@@ -45,7 +45,7 @@ from simnba.fetch.requests import (
 from simnba.nba_client import RawCache, RequestKey
 from simnba.store import connect, row_counts
 
-__all__ = ["main", "build_report", "teams_and_games"]
+__all__ = ["main", "build_report"]
 
 MAX_LISTED = 30
 ROTATION_TOLERANCE_S = 5.0
@@ -321,33 +321,43 @@ class ScoreCheck:
     checked: int
     matching: int
     mismatches: list[Row]
+    not_in_log: list[str] = field(default_factory=list)
 
 
 def pbp_score_check(gamelog: pd.DataFrame, pbp: pd.DataFrame | None) -> ScoreCheck:
     """Compare each game's final PBP score with the game-log points of home and away teams.
 
-    The final score is read from the row with the highest ``action_number`` whose scores are
-    non-empty (non-scoring actions carry blank scores). Home is the team whose matchup contains
-    " vs. ". A game whose log lacks a home or away row is a mismatch with None points.
+    The final score is the maximum numeric ``score_home`` and ``score_away`` over the game's
+    rows (blank scores of non-scoring actions are dropped). The maximum is used instead of the
+    row with the highest ``action_number`` because ``action_number`` is not chronological in
+    about 1% of games, while scores never decrease. Home is the team whose matchup contains
+    " vs. ". A game absent from the game log is listed in ``not_in_log``, not as a mismatch;
+    a game whose log lacks only the home or away row is a mismatch with None points.
     """
     if pbp is None or pbp.empty:
         return ScoreCheck(0, 0, [])
     scored = pbp.assign(
         sh=pd.to_numeric(pbp["score_home"], errors="coerce"),
         sa=pd.to_numeric(pbp["score_away"], errors="coerce"),
-        an=pd.to_numeric(pbp["action_number"], errors="coerce"),
-    ).dropna(subset=["sh", "sa", "an"])
-    final = scored.loc[scored.groupby("game_id")["an"].idxmax()]
+    ).dropna(subset=["sh", "sa"])
+    final = scored.groupby("game_id")[["sh", "sa"]].max()
     is_home = gamelog["matchup"].str.contains(" vs. ", regex=False)
     home_pts = gamelog[is_home].groupby("game_id")["pts"].first()
     away_pts = gamelog[~is_home].groupby("game_id")["pts"].first()
+    in_log = _game_ids(gamelog)
     matching = 0
+    checked = 0
     mismatches: list[Row] = []
-    for row in final.itertuples():
-        gid = str(row.game_id)
+    not_in_log: list[str] = []
+    for game_id, row in final.iterrows():
+        gid = str(game_id)
+        if gid not in in_log:
+            not_in_log.append(gid)
+            continue
+        checked += 1
         log_home = int(home_pts[gid]) if gid in home_pts.index else None
         log_away = int(away_pts[gid]) if gid in away_pts.index else None
-        pbp_home, pbp_away = int(float(str(row.sh))), int(float(str(row.sa)))
+        pbp_home, pbp_away = int(row["sh"]), int(row["sa"])
         if (log_home, log_away) == (pbp_home, pbp_away):
             matching += 1
         else:
@@ -360,12 +370,39 @@ def pbp_score_check(gamelog: pd.DataFrame, pbp: pd.DataFrame | None) -> ScoreChe
                     "log_away": log_away,
                 }
             )
-    return ScoreCheck(len(final), matching, mismatches)
+    return ScoreCheck(checked, matching, mismatches, sorted(not_in_log))
 
 
-def render_pbp_score(res: ScoreCheck) -> str:
-    """Counts and a capped mismatch list."""
-    if res.checked == 0:
+def non_chronological_games(pbp: pd.DataFrame | None) -> list[str]:
+    """Sorted ids of games whose period ever decreases when rows are ordered by action_number.
+
+    PlayByPlayV3 ``action_number`` is not chronological in some games (corrected or inserted
+    events), so consumers must not rely on it for event order.
+    """
+    if pbp is None or pbp.empty:
+        return []
+    df = pbp.assign(
+        an=pd.to_numeric(pbp["action_number"], errors="coerce"),
+        pr=pd.to_numeric(pbp["period"], errors="coerce"),
+    ).dropna(subset=["an", "pr"])
+    ordered = df.sort_values(["game_id", "an"], kind="stable")
+    decreased = ordered.groupby("game_id")["pr"].diff() < 0
+    return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
+
+
+def render_non_chronological(ids: Sequence[str]) -> str:
+    """Count and capped list of games with non-chronological action_number."""
+    text = f"Games where action_number is not chronological: {len(ids)}"
+    if ids:
+        text += "\n\n" + "\n".join(f"- {line}" for line in _capped(ids))
+    return (
+        text + "\n\nPhase 3 must therefore order events by (period, clock), never by action_number."
+    )
+
+
+def render_pbp_score(res: ScoreCheck, non_chronological: Sequence[str] = ()) -> str:
+    """Counts, capped mismatch and not-in-log lists, then the action_number ordering check."""
+    if res.checked == 0 and not res.not_in_log:
         return NO_DATA
     text = (
         f"- Checked: {res.checked}\n- Matching: {res.matching}\n- Mismatches: {len(res.mismatches)}"
@@ -377,7 +414,10 @@ def render_pbp_score(res: ScoreCheck) -> str:
             for m in res.mismatches
         ]
         text += "\n\n" + "\n".join(f"- {line}" for line in _capped(items))
-    return text
+    if res.not_in_log:
+        lines = "\n".join(f"- {line}" for line in _capped(res.not_in_log))
+        text += f"\n\nNot in game log ({len(res.not_in_log)}):\n\n{lines}"
+    return text + "\n\n" + render_non_chronological(non_chronological)
 
 
 # ---------------------------------------------------------------- rotation check
@@ -612,7 +652,7 @@ def build_report(
         ("Request coverage per tier", render_coverage(covs, season)),
         ("Fetch log summary", render_fetch_log(fetch_log_summary(fetch_log, season, cache))),
         ("Games", render_games(games)),
-        ("PBP score check", render_pbp_score(score)),
+        ("PBP score check", render_pbp_score(score, non_chronological_games(pbp))),
         ("Rotation check", render_rotation(rotation_check(rotation, pbp))),
         (
             "Coach segments",

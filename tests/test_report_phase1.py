@@ -11,7 +11,7 @@ from conftest import load_fixture
 
 from simnba import report_phase1 as rp
 from simnba.config import TIERS
-from simnba.fetch.requests import game_requests, season_requests, team_requests
+from simnba.fetch.requests import game_requests, season_requests, team_requests, teams_and_games
 from simnba.nba_client import RawCache, RequestKey
 from simnba.store import build_raw_tables, connect
 
@@ -44,7 +44,7 @@ def seed_fixture(cache: RawCache, name: str) -> None:
 def test_coverage_counts_missing_with_partial_cache(tmp_path: Path) -> None:
     cache = RawCache(tmp_path / "raw")
     seed_fixture(cache, "LeagueGameLog__T_2023-24")  # 5 rows: 5 teams, 5 games
-    teams_games = rp.teams_and_games(cache, SEASON)
+    teams_games = teams_and_games(cache, SEASON)
     assert teams_games is not None
     teams, games = teams_games
     for req in game_requests("pbp", SEASON, games)[:2]:
@@ -188,6 +188,47 @@ def test_pbp_score_check_reports_planted_mismatch() -> None:
     m = res.mismatches[0]
     assert m["game_id"] == "g2" and (m["pbp_home"], m["pbp_away"]) == (84, 80)
     assert (m["log_home"], m["log_away"]) == (85, 80)
+
+
+def test_pbp_score_check_ignores_non_chronological_action_number() -> None:
+    p = pbp(
+        [
+            ("g1", 1, 1, "2", "0"),
+            ("g1", 2, 4, "100", "90"),
+            ("g1", 900, 2, "40", "35"),  # highest action_number, but an earlier score
+        ]
+    )
+    res = rp.pbp_score_check(LOG, p)
+    assert (res.checked, res.matching) == (1, 1)
+    assert res.mismatches == [] and res.not_in_log == []
+
+
+def test_pbp_score_check_separates_games_not_in_log() -> None:
+    p = pbp([("g1", 1, 4, "100", "90"), ("gX", 1, 4, "50", "40")])
+    res = rp.pbp_score_check(LOG, p)
+    assert res.mismatches == []
+    assert res.not_in_log == ["gX"]
+    assert (res.checked, res.matching) == (1, 1)
+    text = rp.render_pbp_score(res)
+    assert "Not in game log (1)" in text and "gX" in text
+    assert "Mismatches: 0" in text
+
+
+def test_non_chronological_games_counts_period_decrease() -> None:
+    p = pbp(
+        [
+            ("ok", 1, 1, "0", "0"),
+            ("ok", 2, 2, "5", "5"),
+            ("bad", 1, 1, "0", "0"),
+            ("bad", 2, 4, "9", "9"),
+            ("bad", 3, 2, "4", "4"),
+        ]
+    )
+    assert rp.non_chronological_games(p) == ["bad"]
+    assert rp.non_chronological_games(None) == []
+    text = rp.render_non_chronological(["bad"])
+    assert "Games where action_number is not chronological: 1" in text
+    assert "bad" in text and "(period, clock)" in text
 
 
 def test_pbp_score_check_no_data() -> None:
