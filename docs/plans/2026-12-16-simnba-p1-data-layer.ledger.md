@@ -74,8 +74,12 @@ Wave 3: merged T6 into feat/simnba-p1, integration gate green; worktree and bran
 Fetch: 2023-24 progress at 17:09 UTC — 251 live, 0 failed, 4 empty (Synergy P defensive Transition/Cut/OffRebound/Misc — likely not published at player level), ~2.5 s/request
 Fetch: 2023-24 complete — 2,650 requests, 2,636 live + 14 cached, 0 failed, 4 empty (Synergy P defensive Transition/Cut/OffRebound/Misc; team-level has all 11); 2,646 cache files, 30 MB; rerun = 4 live (the empties), 2,646 cached → resumable
 Store: 65 tables, 0 schema errors, 22 MB Parquet, built in 8 s; PBP 598,705 actions
-Finding: PBP score check flagged 16/1,230 games, but max scores match the game log in all 16 — PlayByPlayV3 action_number is not chronological in ~1.3% of games (check bug, not data loss). Phase 3 must order by (period, clock)
+Finding: PBP score check flagged 16/1,230 games, but max scores match the game log in all 16 — PlayByPlayV3 action_number is not chronological in ~1.3% of games (check bug, not data loss). Phase 3 must order by (period, clock) [CORRECTED below: order by action_id]
 Finding: GameRotation corrupt in 6/1,230 games (4 with out<in stints: 0022300452, 0022300501, 0022300503, 0022300820; 2 with overlapping stints: 0022300324, 0022300380) — Phase 3 must rebuild lineups from PBP substitutions or drop these games
 Task T6a: dispatched — fix PBP score check (max score), add non-chronological action_number count, T6 minors (integration fix after the live run)
 Task T6a: complete (branch feat/simnba-p1-t6a, commit f224acd, review approved)
 Report: regenerated on real 2023-24 — PBP score check 1230/1230 match; action_number non-chronological (period regression) in 409/1230 games; rotation check 2448/2460 game-teams pass (6 corrupt games)
+Final review (reviewer, opus): changes required — I1 coach snapshot/no-head-coach flag, I2 ordering key, I3 spacing floor, I4 known gaps; M1 store paths, M2 fetch CLI, M4 "from recall" wording + date_confidence; M3 reports/generated → ask user
+Correction: line 77's "order by (period, clock)" is wrong — 296,891 rows share (game, period, clock). Verified: ordering by action_id gives 0 period regressions; (game_id, action_id) unique over 598,705 rows → Phase 3 orders by action_id
+Finding: CommonTeamRoster Coaches is a fetch-time snapshot — 2023-24 BKN=Jordi Fernandez, PHX=Mike Budenholzer (2024-25 hires); LAL, DET no Head Coach row; 28/30 teams have one. coach_changes.csv missed BKN 2023-24 (Vaughn → Ollie, 2024-02-19)
+Task P1-FINAL: dispatched consolidated fix pass (implementer, worktree, branch feat/simnba-p1-final)
