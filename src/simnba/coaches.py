@@ -1,0 +1,218 @@
+"""Head-coach changes: loader, per-team coach segments and consistency checks.
+
+nba_api cannot date mid-season coaching changes, so ``data/reference/coach_changes.csv`` is
+maintained by hand. A *segment* is one team's games under one coach within a season.
+"""
+
+import re
+from pathlib import Path
+
+import pandas as pd
+
+DATE_KINDS = frozenset({"announced", "first_game"})
+DATE_CONFIDENCES = frozenset({"exact", "approx"})
+_SEASON_RE = re.compile(r"^\d{4}-\d{2}$")
+_COACH_COLUMNS = ["outgoing_coach", "incoming_coach"]
+_SEGMENT_COLUMNS = [
+    "season",
+    "team_id",
+    "team_abbreviation",
+    "segment",
+    "coach",
+    "first_game_id",
+    "last_game_id",
+    "first_game_date",
+    "last_game_date",
+    "n_games",
+    "source",
+]
+
+
+class CoachDataError(ValueError):
+    """The coach-change CSV contains invalid rows."""
+
+
+def _norm(name: str) -> str:
+    """Normalise a coach name for comparison (case and surrounding whitespace ignored)."""
+    return name.strip().casefold()
+
+
+def load_coach_changes(path: Path) -> pd.DataFrame:
+    """Load and validate ``coach_changes.csv``.
+
+    ``change_date`` is parsed to datetime64. Every invalid row is collected, so one failure
+    reports all of them.
+
+    Raises:
+        CoachDataError: listing every bad row (CSV line number, team and reason).
+    """
+    # keep_default_na=False: an empty ``notes`` stays "" and a coach named "NA" is not NaN.
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    parsed = pd.to_datetime(df["change_date"], format="%Y-%m-%d", errors="coerce")
+    problems: list[str] = []
+    for pos, (_, row) in enumerate(df.iterrows()):
+        reasons: list[str] = []
+        if pd.isna(parsed.iloc[pos]):
+            reasons.append(f"change_date {row['change_date']!r} is not YYYY-MM-DD")
+        if row["date_kind"] not in DATE_KINDS:
+            reasons.append(f"date_kind {row['date_kind']!r} not in {sorted(DATE_KINDS)}")
+        if row["date_confidence"] not in DATE_CONFIDENCES:
+            reasons.append(
+                f"date_confidence {row['date_confidence']!r} not in {sorted(DATE_CONFIDENCES)}"
+            )
+        if not _SEASON_RE.match(row["season"]):
+            reasons.append(f"season {row['season']!r} is not YYYY-YY")
+        for col in _COACH_COLUMNS:
+            if not row[col].strip():
+                reasons.append(f"{col} is empty")
+        if reasons:
+            # +2: header is line 1 and ``pos`` is 0-based.
+            line = pos + 2
+            problems.append(
+                f"line {line} ({row['season']} {row['team_abbreviation']}): " + "; ".join(reasons)
+            )
+    if problems:
+        raise CoachDataError(f"{path}: {len(problems)} bad row(s):\n" + "\n".join(problems))
+    df["change_date"] = parsed
+    return df
+
+
+def head_coaches(coaches_frame: pd.DataFrame, season: str) -> pd.DataFrame:
+    """Head coach per team from snake-cased CommonTeamRoster ``Coaches`` rows.
+
+    ``season`` is passed in ("2023-24") because the roster's own ``season`` column holds only
+    the start year. Returns columns ``season``, ``team_id``, ``coach_name``.
+    """
+    heads = coaches_frame.loc[
+        coaches_frame["coach_type"] == "Head Coach", ["team_id", "coach_name"]
+    ]
+    out = heads.reset_index(drop=True)
+    out.insert(0, "season", season)
+    return out
+
+
+def _head_lookup(heads: pd.DataFrame) -> dict[tuple[str, int], str]:
+    """Map (season, team_id) to the head coach's name."""
+    return {
+        (str(s), int(t)): str(c)
+        for s, t, c in zip(heads["season"], heads["team_id"], heads["coach_name"], strict=True)
+    }
+
+
+def _start_index(dates: pd.Series, change_date: pd.Timestamp, kind: str) -> int:
+    """Index (into the team's date-sorted games) where the incoming coach's segment starts."""
+    # announced: coach first works the next game after the announcement day;
+    # first_game: change_date is itself the incoming coach's first game.
+    mask = dates > change_date if kind == "announced" else dates >= change_date
+    hits = mask.to_numpy().nonzero()[0]
+    return int(hits[0]) if len(hits) else len(dates)
+
+
+def coach_segments(
+    changes: pd.DataFrame, team_games: pd.DataFrame, heads: pd.DataFrame
+) -> pd.DataFrame:
+    """Split each team-season's games into per-coach segments.
+
+    Changes are matched to games by (season, team_abbreviation) and applied in ``change_date``
+    order. Segments with no games are dropped and the rest renumbered from 0. A team-season
+    without change rows is one segment coached by its roster head coach ("unknown" if absent).
+    """
+    games = team_games.copy()
+    games["_date"] = pd.to_datetime(games["game_date"])
+    ordered_changes = changes.sort_values("change_date", kind="stable")
+    head_lookup = _head_lookup(heads)
+    rows: list[dict[str, object]] = []
+    for (season, team_id, abbr), grp in games.groupby(
+        ["season", "team_id", "team_abbreviation"], sort=True
+    ):
+        grp = grp.sort_values(["_date", "game_id"], kind="stable").reset_index(drop=True)
+        ch = ordered_changes[
+            (ordered_changes["season"] == season) & (ordered_changes["team_abbreviation"] == abbr)
+        ]
+        if ch.empty:
+            coaches = [head_lookup.get((str(season), int(str(team_id))), "unknown")]
+            starts = [0]
+            source = "roster"
+        else:
+            coaches = [str(ch["outgoing_coach"].iloc[0])] + [
+                str(c) for c in ch["incoming_coach"].tolist()
+            ]
+            starts = [0] + [
+                _start_index(grp["_date"], pd.Timestamp(d), str(k))
+                for d, k in zip(ch["change_date"].tolist(), ch["date_kind"].tolist(), strict=True)
+            ]
+            source = "coach_changes.csv"
+        ends = starts[1:] + [len(grp)]
+        seg_no = 0
+        for coach, lo, hi in zip(coaches, starts, ends, strict=True):
+            if hi <= lo:
+                continue
+            first, last = grp.iloc[lo], grp.iloc[hi - 1]
+            rows.append(
+                {
+                    "season": season,
+                    "team_id": int(str(team_id)),
+                    "team_abbreviation": abbr,
+                    "segment": seg_no,
+                    "coach": coach,
+                    "first_game_id": first["game_id"],
+                    "last_game_id": last["game_id"],
+                    "first_game_date": first["_date"],
+                    "last_game_date": last["_date"],
+                    "n_games": hi - lo,
+                    "source": source,
+                }
+            )
+            seg_no += 1
+    return pd.DataFrame(rows, columns=_SEGMENT_COLUMNS)
+
+
+def check_coach_changes(
+    changes: pd.DataFrame, team_games: pd.DataFrame, heads: pd.DataFrame
+) -> list[str]:
+    """Return human-readable problems in the change table; empty when clean.
+
+    Checks: team abbreviation exists in that season's games; each row's outgoing coach equals
+    the previous row's incoming coach; the final incoming coach is the roster head coach (only
+    when ``heads`` has that team-season); ``change_date`` lies within the team's game dates.
+    """
+    games = team_games.assign(_date=pd.to_datetime(team_games["game_date"]))
+    # (season, abbreviation) -> (team_id, first game date, last game date)
+    team_info: dict[tuple[str, str], tuple[int, pd.Timestamp, pd.Timestamp]] = {}
+    for (season, abbr), g in games.groupby(["season", "team_abbreviation"]):
+        team_info[(str(season), str(abbr))] = (
+            int(g["team_id"].iloc[0]),
+            pd.Timestamp(g["_date"].min()),
+            pd.Timestamp(g["_date"].max()),
+        )
+    head_lookup = _head_lookup(heads)
+    problems: list[str] = []
+    ordered = changes.sort_values("change_date", kind="stable")
+    for (season, abbr), grp in ordered.groupby(["season", "team_abbreviation"], sort=True):
+        key = (str(season), str(abbr))
+        if key not in team_info:
+            problems.append(f"{season} {abbr}: team not found in that season's team_games")
+            continue
+        team_id, first_date, last_date = team_info[key]
+        dates = [pd.Timestamp(d) for d in grp["change_date"].tolist()]
+        outgoing = [str(c) for c in grp["outgoing_coach"].tolist()]
+        incoming = [str(c) for c in grp["incoming_coach"].tolist()]
+        for k in range(1, len(dates)):
+            if _norm(outgoing[k]) != _norm(incoming[k - 1]):
+                problems.append(
+                    f"{season} {abbr}: chain break on {dates[k]:%Y-%m-%d}: outgoing "
+                    f"{outgoing[k]!r} != previous incoming {incoming[k - 1]!r}"
+                )
+        for d in dates:
+            if not first_date <= d <= last_date:
+                problems.append(
+                    f"{season} {abbr}: change_date {d:%Y-%m-%d} outside games "
+                    f"{first_date:%Y-%m-%d}..{last_date:%Y-%m-%d}"
+                )
+        roster = head_lookup.get((str(season), team_id))
+        if roster is not None and _norm(incoming[-1]) != _norm(roster):
+            problems.append(
+                f"{season} {abbr}: final incoming coach {incoming[-1]!r} "
+                f"!= roster head coach {roster!r}"
+            )
+    return problems
