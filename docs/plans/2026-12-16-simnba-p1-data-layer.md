@@ -138,8 +138,8 @@ class CoachDataError(ValueError)
 def load_coach_changes(path: Path) -> pd.DataFrame
     # columns as in data/reference/coach_changes.csv; change_date parsed to datetime64; validates date_kind ∈ {announced, first_game},
     # date_confidence ∈ {exact, approx}; raises CoachDataError listing bad rows
-def head_coaches(coaches_frame: pd.DataFrame) -> pd.DataFrame
-    # input: snake-cased CommonTeamRoster "Coaches" rows (team_id, season, coach_name, coach_type, ...); output: season, team_id, coach_name for coach_type == "Head Coach"
+def head_coaches(coaches_frame: pd.DataFrame, season: str) -> pd.DataFrame
+    # input: snake-cased CommonTeamRoster "Coaches" rows (team_id, season, coach_name, coach_type, ...); output: season (the passed "2023-24" string; the roster's own SEASON is a start year), team_id, coach_name for coach_type == "Head Coach"
 def coach_segments(changes: pd.DataFrame, team_games: pd.DataFrame, heads: pd.DataFrame) -> pd.DataFrame
     # team_games: snake-cased LeagueGameLog T rows with a `season` column (team_id, team_abbreviation, game_id, game_date)
     # returns: season, team_id, team_abbreviation, segment (0-based), coach, first_game_id, last_game_id, first_game_date, last_game_date, n_games, source ("roster" | "coach_changes.csv")
