@@ -546,6 +546,13 @@ def render_rotation(res: RotationCheck) -> str:
 # ---------------------------------------------------------------- coaches
 
 
+COACH_NOTE = (
+    "Note: `coach_changes.csv` was compiled from recall and is unverified until checked "
+    "against rosters. The CommonTeamRoster Coaches set is a snapshot of the staff at fetch "
+    "time, not the season's staff, so segments with source `roster` may name the wrong coach."
+)
+
+
 def render_coaches(
     changes: pd.DataFrame, team_games: pd.DataFrame | None, heads: pd.DataFrame
 ) -> str:
@@ -559,6 +566,23 @@ def render_coaches(
         if not problems
         else f"Problems ({len(problems)}):\n\n" + "\n".join(f"- {p}" for p in problems)
     )
+    # A CSV segment after the first starts at the change row whose incoming coach it is.
+    confidence = {
+        (str(s), str(a), str(c)): str(k)
+        for s, a, c, k in zip(
+            changes["season"],
+            changes["team_abbreviation"],
+            changes["incoming_coach"],
+            changes["date_confidence"],
+            strict=True,
+        )
+    }
+
+    def date_confidence(r: Any) -> str:
+        if r.source != "coach_changes.csv" or r.segment == 0:
+            return "-"
+        return confidence.get((str(r.season), str(r.team_abbreviation), str(r.coach)), "-")
+
     rows = [
         (
             r.team_abbreviation,
@@ -567,13 +591,23 @@ def render_coaches(
             f"{r.first_game_date:%Y-%m-%d} / {r.last_game_date:%Y-%m-%d}",
             r.n_games,
             r.source,
+            date_confidence(r),
         )
         for r in segments.itertuples()
     ]
     table = _md_table(
-        ["team", "segment", "coach", "first/last game date", "n_games", "source"], rows
+        [
+            "team",
+            "segment",
+            "coach",
+            "first/last game date",
+            "n_games",
+            "source",
+            "date_confidence",
+        ],
+        rows,
     )
-    return f"{head}\n\n{table}"
+    return f"{COACH_NOTE}\n\n{head}\n\n{table}"
 
 
 # ---------------------------------------------------------------- play types
@@ -606,7 +640,17 @@ KNOWN_GAPS = (
     "- Mid-season coaching change dates are not available from the API; they come from "
     "`coach_changes.csv` (hand-maintained, unverified).\n"
     "- Synergy player rows are censored below 10 possessions of a play type.\n"
-    "- ShotChartDetail is not fetched; PBPv3 carries shot x/y."
+    "- ShotChartDetail is not fetched; PBPv3 carries shot x/y.\n"
+    "- Synergy player-level defensive Transition, Cut, OffRebound and Misc come back empty; "
+    "the team level has all 11 types. Empty responses are not cached, so these 4 requests are "
+    "re-made on every rerun. Decide before the multi-season backfill.\n"
+    "- GameRotation is corrupt in some games: in 2023-24, four have stints with out < in and "
+    "two have overlapping stints. Phase 3 must rebuild those lineups from PBP substitutions "
+    "or drop the games (the rotation check section lists them).\n"
+    "- The ScheduleLeagueV2 season games include non-regular-season games (1,396 rows in "
+    "2023-24). Filter on game ids starting with `002` for the regular season.\n"
+    "- The CommonTeamRoster Coaches set is a fetch-time snapshot, not the season's staff "
+    "(see section 8)."
 )
 
 
