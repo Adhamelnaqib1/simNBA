@@ -83,3 +83,13 @@ Final review (reviewer, opus): changes required — I1 coach snapshot/no-head-co
 Correction: line 77's "order by (period, clock)" is wrong — 296,891 rows share (game, period, clock). Verified: ordering by action_id gives 0 period regressions; (game_id, action_id) unique over 598,705 rows → Phase 3 orders by action_id
 Finding: CommonTeamRoster Coaches is a fetch-time snapshot — 2023-24 BKN=Jordi Fernandez, PHX=Mike Budenholzer (2024-25 hires); LAL, DET no Head Coach row; 28/30 teams have one. coach_changes.csv missed BKN 2023-24 (Vaughn → Ollie, 2024-02-19)
 Task P1-FINAL: dispatched consolidated fix pass (implementer, worktree, branch feat/simnba-p1-final)
+Task P1-FINAL: complete (branch feat/simnba-p1-final, commits 6b83e1f..9f7676b, scoped re-review approved (reviewer, opus), 5 parked)
+Parked (Minor): render_coaches date_confidence shows "-" when a change predates the team's first game; keyed by incoming coach (repeat incoming coach in one season overwrites)
+Parked (Minor): fetch progress line prints client s.failed, summary prints run.failed
+Parked (Minor): --spacing accepts nan/inf (add math.isfinite)
+Parked (Minor): KNOWN_GAPS schedule wording — 1,396 is the total; 166 non-regular-season, 1,230 with 002 ids
+Parked (Minor, process): P1-FINAL commits lack a "why" body
+Final fix pass: merged into feat/simnba-p1 (9981b21), integration gate green (465 passed, ruff, format, mypy clean); store rebuilt (65 tables); report regenerated — action_id period regressions 0, duplicate (game_id, action_id) 0, coach problems 3 (DET, LAL no head coach; BKN roster snapshot mismatch); worktree and branches removed
+Decision: reports/generated/ left untracked pending user choice (gitignore vs commit) — cost if wrong: none, one-line .gitignore change
+Decision: tests/fixtures/raw (62 trimmed real responses) committed — needs user confirmation (CLAUDE.md forbids committing raw cache, not trimmed fixtures)
+Phase 1: reported to user on 2026-12-16; waiting for approval
