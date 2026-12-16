@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from conftest import FIXTURE_DIR, load_fixture
+
 from simnba.parse import frames, snake
 
 ALL_FIXTURES = sorted(p.stem for p in FIXTURE_DIR.glob("*.json"))
