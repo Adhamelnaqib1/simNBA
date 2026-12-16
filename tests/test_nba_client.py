@@ -16,6 +16,7 @@ from simnba.nba_client import (
     NbaClient,
     RawCache,
     RequestKey,
+    error_message,
     is_empty_response,
 )
 
@@ -386,17 +387,41 @@ def test_legit_empties_with_other_keys_stay_empty(tmp_path: Path) -> None:
     assert client.stats.empty == 1 and len(factory.calls) == 1
 
 
-def test_constructor_typeerror_raises_at_once_without_backoff(tmp_path: Path) -> None:
+def test_bad_kwarg_rejected_by_signature_with_no_attempt(tmp_path: Path) -> None:
     log = tmp_path / "log.jsonl"
-    err = TypeError("unexpected keyword 'bogus'")
-    client, factory, fc, _ = make(tmp_path, [CtorError(err), NONEMPTY], log_path=log)
-    with pytest.raises(NbaApiError) as ei:
-        client.get("E", {"bogus": 1}, season=None)
-    assert ei.value.__cause__ is err
-    assert len(factory.calls) == 1 and fc.sleeps == []
+    created: list[object] = []
+
+    class Strict:
+        def __init__(self, season: str, headers: dict[str, str], timeout: float) -> None:
+            created.append(self)
+
+    fc = FakeClock()
+    client = NbaClient(
+        RawCache(tmp_path / "raw"),
+        sleep=fc.sleep,
+        clock=fc.clock,
+        now=lambda: "2026-12-16T12:00:00+00:00",
+        endpoint_factory=lambda name: Strict,
+        log_path=log,
+    )
+    with pytest.raises(NbaApiError, match="bogus") as ei:
+        client.get("E", {"season": "2023-24", "bogus": 1}, season="2023-24")
+    assert isinstance(ei.value.__cause__, TypeError)
+    assert created == [] and fc.sleeps == []
     assert client.stats.failed == 1
     (line,) = [json.loads(x) for x in log.read_text().splitlines()]
-    assert line["status"] == "failed" and line["attempts"] == 1
+    assert line["status"] == "failed" and line["attempts"] == 0 and "bogus" in line["error"]
+
+
+def test_constructor_typeerror_during_call_is_retried(tmp_path: Path) -> None:
+    # nba_api parses the HTTP response inside __init__, so e.g. {"resultSets": null} surfaces as
+    # a TypeError from the constructor; that is a server problem and must be retried.
+    err = TypeError("'NoneType' object is not iterable")
+    client, factory, fc, _ = make(tmp_path, [CtorError(err), NONEMPTY])
+    env = client.get("E", {"a": 1}, season=None)
+    assert env["response"] == NONEMPTY
+    assert len(factory.calls) == 2 and fc.sleeps == [2.0]
+    assert client.stats.failed == 0 and client.stats.live == 1
 
 
 @pytest.mark.parametrize("bad", ["headers", "timeout"])
@@ -470,3 +495,46 @@ def test_refresh_with_empty_live_response_keeps_old_cache(tmp_path: Path) -> Non
     got = client.get("E", {"a": 1}, season=None)
     assert got["response"] == EMPTY
     assert cache.load(key) == old
+
+
+# ---- every fixture ----
+
+# Fixtures whose response carries no data rows / actions / games (found by inspecting each one).
+EMPTY_FIXTURES = {
+    "GameRotation__0029500001",
+    "LeagueDashLineups__1996-97",
+    "LeagueDashLineups__2006-07",
+    "LeagueDashLineups__2006-07_1610612741",
+    "LeagueDashPlayerShotLocations__1995-96",
+    "LeagueDashPlayerStats__Advanced_1995-96",
+    "LeagueDashPlayerStats__Base_1995-96",
+    "LeagueDashPtStats__Player_Drives_2012-13",
+    "LeagueDashTeamStats__1979-80",
+    "LeagueDashTeamStats__1995-96",
+    "PlayByPlayV3__0029500001",
+    "ShotChartDetail__FGA_0_1995-96_1610612741",
+    "SynergyPlayTypes__Isolation_T_2011-12_offensive",
+    "SynergyPlayTypes__P_2023-24_offensive",
+}
+ALL_FIXTURES = sorted(p.stem for p in (Path(__file__).parent / "fixtures" / "raw").glob("*.json"))
+
+
+def test_expected_empty_fixtures_exist() -> None:
+    assert EMPTY_FIXTURES <= set(ALL_FIXTURES)
+
+
+@pytest.mark.parametrize("name", ALL_FIXTURES)
+def test_is_empty_response_matches_every_fixture(name: str) -> None:
+    response = load_fixture(name)["response"]
+    assert is_empty_response(response) is (name in EMPTY_FIXTURES)
+    assert error_message(response) is None
+
+
+def test_result_sets_as_single_dict_is_one_result_set() -> None:
+    row = {"name": "ShotLocations", "headers": [{"a": 1}, {"b": 2}], "rowSet": [[1, 2]]}
+    assert not is_empty_response({"resultSets": row})
+    assert is_empty_response({"resultSets": {**row, "rowSet": []}})
+
+
+def test_malformed_result_sets_is_empty_not_a_crash() -> None:
+    assert is_empty_response({"resultSets": None})

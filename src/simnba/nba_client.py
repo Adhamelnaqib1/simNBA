@@ -9,6 +9,7 @@ is lazy (inside the default endpoint factory) so tests and offline code never lo
 
 import gzip
 import hashlib
+import inspect
 import json
 import os
 import tempfile
@@ -152,20 +153,28 @@ def _has_nonempty_list(node: Any) -> bool:
     return False
 
 
+def _result_sets(raw: Any) -> list[Mapping[str, Any]]:
+    """Normalise ``resultSets``/``resultSet`` to a list of set dicts.
+
+    Most endpoints use a list of sets, shot-location endpoints one dict (``name``/``headers``/
+    ``rowSet``) and ``resultSet`` is a single set; anything else (e.g. null) holds no sets.
+    """
+    if isinstance(raw, Mapping):
+        return [raw]
+    if isinstance(raw, list):
+        return [s for s in raw if isinstance(s, Mapping)]
+    return []
+
+
 def is_empty_response(response: Mapping[str, Any]) -> bool:
     """True when the response carries no data rows.
 
     Classic payloads (``resultSets``/``resultSet``) are empty when every ``rowSet`` is. Others
     (V3 play-by-play, schedules) are empty when no non-empty list appears anywhere.
     """
-    sets: list[Any] | None = None
-    if "resultSets" in response:
-        raw = response["resultSets"]
-        sets = list(raw.values()) if isinstance(raw, dict) else list(raw)
-    elif "resultSet" in response:
-        sets = [response["resultSet"]]
-    if sets is not None:
-        return not any(isinstance(s, Mapping) and s.get("rowSet") for s in sets)
+    for key in ("resultSets", "resultSet"):
+        if key in response:
+            return not any(s.get("rowSet") for s in _result_sets(response[key]))
     return not _has_nonempty_list(dict(response))
 
 
@@ -185,10 +194,6 @@ def error_message(response: Mapping[str, Any]) -> str | None:
         if key in response and not _has_nonempty_list(dict(response)):
             return str(response[key])
     return None
-
-
-class _BadRequest(Exception):
-    """The endpoint constructor rejected our arguments (programmer error, never retried)."""
 
 
 class _ErrorPayload(Exception):
@@ -262,10 +267,7 @@ class NbaClient:
     ) -> dict[str, Any]:
         """Run one live attempt and return the response dict, or raise."""
         try:
-            try:
-                instance = endpoint_cls(**params, headers=STATS_HEADERS, timeout=self.timeout)
-            except TypeError as exc:
-                raise _BadRequest(f"{endpoint} rejected its parameters: {exc}") from exc
+            instance = endpoint_cls(**params, headers=STATS_HEADERS, timeout=self.timeout)
             response: dict[str, Any] = instance.get_dict()
         finally:
             # Stamped here, not in get(), so retry backoff sleeps count toward the next gap.
@@ -317,15 +319,22 @@ class NbaClient:
                 return hit
 
         endpoint_cls = self._factory(endpoint)
+        # nba_api parses the HTTP response inside the constructor, so a TypeError raised during
+        # the call can be a malformed server reply (retryable). Argument mistakes are caught
+        # here instead, without touching the network.
+        try:
+            inspect.signature(endpoint_cls).bind(
+                **params, headers=STATS_HEADERS, timeout=self.timeout
+            )
+        except TypeError as exc:
+            self.stats.failed += 1
+            self._log(endpoint, season, params, "failed", 0, str(exc))
+            raise NbaApiError(f"{endpoint} rejected its parameters: {exc}") from exc
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
             self._wait_for_spacing()
             try:
                 response = self._request(endpoint_cls, endpoint, params)
-            except _BadRequest as exc:
-                self.stats.failed += 1
-                self._log(endpoint, season, params, "failed", attempt + 1, str(exc))
-                raise NbaApiError(str(exc)) from exc.__cause__
             # Deliberately broad: nba_api/requests raise many unrelated types for network and
             # parse failures, and all of them are worth a retry. Programmer errors are filtered
             # above; the last error is re-raised (chained) once retries are exhausted.
