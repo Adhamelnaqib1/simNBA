@@ -39,3 +39,43 @@ Task T1: complete (branch feat/simnba-p1-t1, commits 517c26b..689f488, review ap
 Parked (Minor): T1 R1 — inspect.signature ValueError on uninspectable callables escapes unlogged (cannot happen with nba_api classes)
 Parked (Minor): T1 — {"resultSets": null} from a tolerant parser logs as "empty" rather than "failed" (never cached)
 Wave 1: merged T1 into feat/simnba-p1 (e75f472); T2 in fix round, T5 approved awaiting merge order
+Task T2: fix round 1 committed 2cd680c (242 tests); scoped re-review dispatched; M2 deviation (skipped-columns check) noted
+Task T2: complete (branch feat/simnba-p1-t2, commits 517c26b..2cd680c, review approved after 1 fix round, 3 parked)
+Parked (Minor): T2 tests/test_schema.py — stray blank lines in two test bodies; test_validate_unknown_endpoint_or_set_is_noop name now stale
+Task T5: complete (branch feat/simnba-p1-t5, commits 517c26b..d2979b5, review clean, 3 parked)
+Wave 1: merged into feat/simnba-p1 (T1 e75f472, T2 afacc4d, T5 f338191), integration gate green (366 passed, ruff, format, mypy clean); worktrees and task branches removed
+Decision: T4's store CLI duplicates config path defaults (config.py is written in parallel by T3) — unify in the final fix pass — cost if wrong: path drift, caught by review
+Wave 2: dispatched T3, T4 (parallel, worktrees)
+Task T3: report received (branch feat/simnba-p1-t3, commit c8097c7, 405 tests, dry-run OK); review dispatched (reviewer, opus)
+Task T4: report received (branch feat/simnba-p1-t4, commit 4711f08, 380 tests); review dispatched (reviewer, opus); deviation: roster season column renamed source_season (T6 brief must know)
+Task T3: review approved (reviewer, opus) — 0 critical/important; minors parked for the final consolidated fix pass
+Parked (Minor, fix in final pass): T3 __main__.py summary prints client.stats.failed but exit uses run.failed (print run.failed)
+Parked (Minor, fix in final pass): T3 --limit-games accepts negatives; progress totals are run-wide; no season header on the rotation+pbp stream
+Parked (Minor): T3 pbp skipped whenever rotation is also selected — latent if FIRST_SEASON values ever diverge
+Parked (Minor): T3 dry-run ignores --refresh; errors print to stdout; corrupt T log crashes with traceback; duplicate tiers-order test
+Ruling: reviewer's belief that Synergy starts 2015-16 rejected — Phase 0 live probe returned 2012-13 data (SEASON_ID 22012, 313 players)
+Follow-up (backfill): empty responses are never cached, so seasons with legitimately empty endpoints are re-requested on every resume — decide before the 2007-08+ backfill (e.g. cache empties with a marker)
+Task T3: complete (branch feat/simnba-p1-t3, commit c8097c7, review approved, minors parked)
+Wave 2: merged T3 into feat/simnba-p1 (ffd0fe7); suite 405 passed, mypy clean; T4 under review
+Decision: T7's fetch started early (after T3 merge, before T4/T6) — single approved season, writes only gitignored data/raw, no code change; saves ~3.5 h — cost if wrong: a later client fix could require --refresh of affected endpoints
+Fetch: smoke test gamelogs+box 2023-24 — 14 live, 0 failed
+Task T4: review 1 changes required — I1 season-less envelopes dropped, I2 partial table-season written, I3 int/float mixes stringified; fix round 1 sent (with M1 doc, M2, M3, test gaps)
+Parked (Minor): T4 M4 — glob metacharacters in processed_root not escaped (not injection)
+Task T4: fix round 1 committed 966bc39 (390 tests); scoped re-review dispatched
+Task T4: complete (branch feat/simnba-p1-t4, commits f338191..966bc39, review approved after 1 fix round)
+Parked (Minor): T4 m1 — season "none" build scans the whole cache (only if season-less endpoints are ever fetched)
+Parked (Minor): T4 m2 — dict/list-only or bool+int object columns are cast to str
+Wave 2: merged into feat/simnba-p1 (T3 ffd0fe7, T4 e06f5be), integration gate green (429 passed, ruff, format, mypy clean); worktrees and task branches removed
+Wave 3: dispatched T6
+Task T6: report received (branch feat/simnba-p1-t6, commit 4d50b18, 445 tests); review dispatched (reviewer-routine — project agent types now loaded)
+Task T6: complete (branch feat/simnba-p1-t6, commit 4d50b18, review approved, 2 parked)
+Parked (Minor): T6 __all__ re-exports teams_and_games; PBP games absent from the game log show None/None rather than "not in game log"
+Wave 3: merged T6 into feat/simnba-p1, integration gate green; worktree and branches removed
+Fetch: 2023-24 progress at 17:09 UTC — 251 live, 0 failed, 4 empty (Synergy P defensive Transition/Cut/OffRebound/Misc — likely not published at player level), ~2.5 s/request
+Fetch: 2023-24 complete — 2,650 requests, 2,636 live + 14 cached, 0 failed, 4 empty (Synergy P defensive Transition/Cut/OffRebound/Misc; team-level has all 11); 2,646 cache files, 30 MB; rerun = 4 live (the empties), 2,646 cached → resumable
+Store: 65 tables, 0 schema errors, 22 MB Parquet, built in 8 s; PBP 598,705 actions
+Finding: PBP score check flagged 16/1,230 games, but max scores match the game log in all 16 — PlayByPlayV3 action_number is not chronological in ~1.3% of games (check bug, not data loss). Phase 3 must order by (period, clock)
+Finding: GameRotation corrupt in 6/1,230 games (4 with out<in stints: 0022300452, 0022300501, 0022300503, 0022300820; 2 with overlapping stints: 0022300324, 0022300380) — Phase 3 must rebuild lineups from PBP substitutions or drop these games
+Task T6a: dispatched — fix PBP score check (max score), add non-chronological action_number count, T6 minors (integration fix after the live run)
+Task T6a: complete (branch feat/simnba-p1-t6a, commit f224acd, review approved)
+Report: regenerated on real 2023-24 — PBP score check 1230/1230 match; action_number non-chronological (period regression) in 409/1230 games; rotation check 2448/2460 game-teams pass (6 corrupt games)
