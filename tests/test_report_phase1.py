@@ -1,0 +1,367 @@
+"""Tests for the Phase 1 data report (offline; everything under tmp_path)."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+import pytest
+from conftest import load_fixture
+
+from simnba import report_phase1 as rp
+from simnba.config import TIERS
+from simnba.fetch.requests import game_requests, season_requests, team_requests
+from simnba.nba_client import RawCache, RequestKey
+from simnba.store import build_raw_tables, connect
+
+SEASON = "2023-24"
+NOW = datetime(2024, 5, 1, 12, 0, tzinfo=UTC)
+HEADER = (
+    "season,team_abbreviation,change_date,date_kind,date_confidence,"
+    "outgoing_coach,incoming_coach,notes\n"
+)
+
+
+def save(cache: RawCache, endpoint: str, params: dict[str, str | int], season: str) -> None:
+    """Cache a minimal envelope for a request (content is irrelevant for coverage)."""
+    cache.save(RequestKey.make(endpoint, params, season), {"endpoint": endpoint})
+
+
+def seed_fixture(cache: RawCache, name: str) -> None:
+    """Cache a fixture; the T game log is re-keyed to the planner's exact request."""
+    env = load_fixture(name)
+    params = env["params"]
+    if env["endpoint"] == "LeagueGameLog":
+        params = season_requests("gamelogs", env["season"])[0].kwargs()
+        env = {**env, "params": params}
+    cache.save(RequestKey.make(env["endpoint"], params, env["season"]), env)
+
+
+# ---------------------------------------------------------------- coverage
+
+
+def test_coverage_counts_missing_with_partial_cache(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path / "raw")
+    seed_fixture(cache, "LeagueGameLog__T_2023-24")  # 5 rows: 5 teams, 5 games
+    teams_games = rp.teams_and_games(cache, SEASON)
+    assert teams_games is not None
+    teams, games = teams_games
+    for req in game_requests("pbp", SEASON, games)[:2]:
+        save(cache, req.endpoint, req.kwargs(), SEASON)
+    for req in team_requests("rosters", SEASON, teams)[:1]:
+        save(cache, req.endpoint, req.kwargs(), SEASON)
+    cov = {c.tier: c for c in rp.coverage(cache, SEASON)}
+    assert set(cov) == set(TIERS)
+    assert cov["pbp"].expected == len(games) and cov["pbp"].cached == 2
+    assert len(cov["pbp"].missing) == len(games) - 2
+    assert cov["rosters"].expected == len(teams) and cov["rosters"].cached == 1
+    assert cov["gamelogs"].expected == 2 and cov["gamelogs"].cached == 1
+    assert cov["playtypes"].expected == len(season_requests("playtypes", SEASON))
+    assert cov["playtypes"].cached == 0
+    assert cov["lineups"].expected == 2 * len(teams)
+
+
+def test_coverage_without_game_log_and_unavailable_tier(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path / "raw")
+    cov = {c.tier: c for c in rp.coverage(cache, "2010-11")}
+    assert cov["tracking"].available is False
+    assert cov["tracking"].first_season == "2013-14"
+    assert cov["pbp"].expected is None and cov["pbp"].note == "team game log (T) not cached"
+    text = rp.render_coverage(list(cov.values()), "2010-11")
+    assert "not available for 2010-11 (first season 2013-14)" in text
+    assert "team game log (T) not cached" in text
+
+
+def test_render_coverage_caps_missing_list(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path / "raw")
+    cov = rp.coverage(cache, SEASON)
+    text = rp.render_coverage(cov, SEASON)
+    playtypes = next(c for c in cov if c.tier == "playtypes")
+    assert len(playtypes.missing) > rp.MAX_LISTED
+    assert f"and {len(playtypes.missing) - rp.MAX_LISTED} more" in text
+    assert "SynergyPlayTypes" in text
+
+
+# ---------------------------------------------------------------- fetch log
+
+
+def write_log(path: Path, entries: list[dict[str, object]]) -> None:
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+
+
+def entry(status: str, ts: str, *, game: str = "g1", error: str | None = None) -> dict[str, object]:
+    return {
+        "ts": ts,
+        "endpoint": "PlayByPlayV3",
+        "season": SEASON,
+        "params": {"game_id": game},
+        "status": status,
+        "attempts": 1,
+        "error": error,
+    }
+
+
+def test_fetch_log_latest_status_and_cached_excluded(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path / "raw")
+    log = tmp_path / "log.jsonl"
+    other = entry("failed", "2024-01-01T00:00:00", game="g9", error="x")
+    other["season"] = "2022-23"
+    write_log(
+        log,
+        [
+            entry("failed", "2024-01-01T00:00:00", game="g1", error="timeout"),
+            entry("ok", "2024-01-02T00:00:00", game="g1"),  # recovered
+            entry("ok", "2024-01-01T00:00:00", game="g2"),
+            entry("empty", "2024-01-03T00:00:00", game="g2"),  # now a gap
+            entry("failed", "2024-01-01T00:00:00", game="g3", error="boom"),  # gap
+            entry("failed", "2024-01-01T00:00:00", game="g4", error="cached later"),
+            other,
+        ],
+    )
+    save(cache, "PlayByPlayV3", {"game_id": "g4"}, SEASON)
+    summary = rp.fetch_log_summary(log, SEASON, cache)
+    assert summary is not None
+    counts = summary.counts.set_index("endpoint").loc["PlayByPlayV3"]
+    assert (counts["ok"], counts["empty"], counts["failed"]) == (2, 1, 3)
+    gaps = {g["params"]["game_id"]: g for g in summary.gaps}
+    assert set(gaps) == {"g2", "g3"}
+    assert gaps["g3"]["error"] == "boom" and gaps["g2"]["status"] == "empty"
+
+
+def test_fetch_log_missing_file_and_bad_line(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path / "raw")
+    assert rp.fetch_log_summary(tmp_path / "nope.jsonl", SEASON, cache) is None
+    assert "no data" in rp.render_fetch_log(None)
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("not json\n")
+    with pytest.raises(ValueError, match="line 1"):
+        rp.fetch_log_summary(bad, SEASON, cache)
+
+
+# ---------------------------------------------------------------- games
+
+
+def gamelog(rows: list[tuple[str, int, str, str, int]]) -> pd.DataFrame:
+    """rows: (game_id, team_id, abbr, matchup, pts)."""
+    return pd.DataFrame(rows, columns=["game_id", "team_id", "team_abbreviation", "matchup", "pts"])
+
+
+def pbp(rows: list[tuple[str, int, int, str | None, str | None]]) -> pd.DataFrame:
+    """rows: (game_id, action_number, period, score_home, score_away)."""
+    return pd.DataFrame(
+        rows, columns=["game_id", "action_number", "period", "score_home", "score_away"]
+    )
+
+
+LOG = gamelog(
+    [("g1", 1, "BOS", "BOS vs. NYK", 100), ("g1", 2, "NYK", "NYK @ BOS", 90)]
+    + [("g2", 1, "BOS", "BOS @ MIA", 80), ("g2", 3, "MIA", "MIA vs. BOS", 85)]
+)
+
+
+def test_games_coverage_lists_missing() -> None:
+    p = pbp([("g1", 1, 1, "0", "0")])
+    r = pd.DataFrame({"game_id": ["g2"]})
+    res = rp.games_coverage(LOG, p, r)
+    assert res.n_games == 2
+    assert res.n_pbp == 1 and res.missing_pbp == ["g2"]
+    assert res.n_rotation == 1 and res.missing_rotation == ["g1"]
+    none = rp.games_coverage(LOG, None, None)
+    assert none.missing_pbp == ["g1", "g2"] and none.n_pbp == 0
+
+
+def test_pbp_score_check_reports_planted_mismatch() -> None:
+    p = pbp(
+        [
+            ("g1", 1, 1, "2", "0"),
+            ("g1", 2, 4, "100", "90"),
+            ("g1", 3, 4, "", ""),  # highest action but no score: ignored
+            ("g2", 1, 1, "10", "10"),
+            ("g2", 2, 4, "84", "80"),  # home 84 != 85
+            ("g2", 3, 4, None, None),
+        ]
+    )
+    res = rp.pbp_score_check(LOG, p)
+    assert (res.checked, res.matching) == (2, 1)
+    assert len(res.mismatches) == 1
+    m = res.mismatches[0]
+    assert m["game_id"] == "g2" and (m["pbp_home"], m["pbp_away"]) == (84, 80)
+    assert (m["log_home"], m["log_away"]) == (85, 80)
+
+
+def test_pbp_score_check_no_data() -> None:
+    assert rp.pbp_score_check(LOG, None).checked == 0
+    assert "no data" in rp.render_pbp_score(rp.pbp_score_check(LOG, None))
+
+
+# ---------------------------------------------------------------- rotation
+
+
+def rot(game: str, team: int, stints: list[tuple[float, float]]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "game_id": game,
+            "team_id": team,
+            "person_id": range(len(stints)),
+            "in_time_real": [s[0] for s in stints],
+            "out_time_real": [s[1] for s in stints],
+        }
+    )
+
+
+def test_rotation_check_pass_fail_and_ot() -> None:
+    full = [(0.0, 28800.0)] * 5  # 5 players x 2880 s
+    ot = [(0.0, 31800.0)] * 5  # 5 x 3180 s (one OT)
+    short = [(0.0, 28800.0)] * 4 + [(0.0, 28000.0)]  # 80 s short
+    r = pd.concat([rot("g1", 1, full), rot("g1", 2, short), rot("g2", 1, ot), rot("g3", 1, full)])
+    p = pbp([("g1", 1, 4, "0", "0"), ("g2", 1, 5, "0", "0")])  # g3 has no PBP
+    res = rp.rotation_check(r, p)
+    assert res.checked == 4 and res.passing == 3
+    assert len(res.failures) == 1
+    f = res.failures[0]
+    assert (f["game_id"], f["team_id"]) == ("g1", 2)
+    assert f["expected_s"] == 14400.0 and f["actual_s"] == 14320.0
+    assert res.no_pbp_games == ["g3"]
+    # without the OT period count g2 would fail
+    r2 = rp.rotation_check(rot("g2", 1, ot), pbp([("g2", 1, 4, "0", "0")]))
+    assert r2.passing == 0
+    assert rp.expected_game_seconds(6) == 2880 + 600
+
+
+def test_rotation_tolerance_is_five_seconds() -> None:
+    p = pbp([("g1", 1, 4, "0", "0")])
+    ok = rot("g1", 1, [(0.0, 28800.0)] * 4 + [(0.0, 28750.0)])  # 5 s short
+    bad = rot("g1", 1, [(0.0, 28800.0)] * 4 + [(0.0, 28749.0)])  # 5.1 s short
+    assert rp.rotation_check(ok, p).passing == 1
+    assert rp.rotation_check(bad, p).passing == 0
+
+
+# ---------------------------------------------------------------- coaches
+
+
+def test_coach_section_lists_problems_and_every_team() -> None:
+    games = pd.DataFrame(
+        {
+            "season": SEASON,
+            "team_id": [1, 1, 2, 2],
+            "team_abbreviation": ["BOS", "BOS", "NYK", "NYK"],
+            "game_id": ["g1", "g2", "g1", "g2"],
+            "game_date": ["2023-10-24", "2023-10-26", "2023-10-24", "2023-10-26"],
+        }
+    )
+    heads = pd.DataFrame({"season": SEASON, "team_id": [1, 2], "coach_name": ["A", "B"]})
+    changes = pd.DataFrame(
+        {
+            "season": [SEASON],
+            "team_abbreviation": ["NYK"],
+            "change_date": [pd.Timestamp("2023-10-25")],
+            "date_kind": ["first_game"],
+            "date_confidence": ["exact"],
+            "outgoing_coach": ["Z"],
+            "incoming_coach": ["Q"],  # != roster head B -> problem
+            "notes": [""],
+        }
+    )
+    text = rp.render_coaches(changes, games, heads)
+    assert "final incoming coach" in text
+    assert text.count("| BOS ") == 1 and text.count("| NYK ") == 2
+    assert "coach_changes.csv" in text and "roster" in text
+    clean = rp.render_coaches(changes.iloc[0:0], games, heads)
+    assert "Problems: none" in clean
+
+
+def test_coach_section_no_game_log() -> None:
+    assert "no data" in rp.render_coaches(pd.DataFrame(), None, pd.DataFrame())
+
+
+# ---------------------------------------------------------------- play types / views
+
+
+def test_playtype_counts_and_missing_view() -> None:
+    con = duckdb.connect()
+    assert "no data" in rp.render_playtypes(rp.playtype_counts(con, SEASON))
+    assert rp.read_view(con, "leaguegamelog__t", SEASON) is None
+    assert "no data" in rp.render_row_counts(pd.DataFrame(columns=["table", "season", "rows"]))
+    with pytest.raises(ValueError, match="invalid table"):
+        rp.read_view(con, 'x"; drop', SEASON)
+
+
+def test_playtype_counts_groups_rows(tmp_path: Path) -> None:
+    root = tmp_path / "proc" / "raw" / "synergyplaytypes__p" / f"season={SEASON}"
+    root.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "type_grouping": ["Offensive"] * 3 + ["Defensive"],
+            "play_type": ["Cut", "Cut", "Isolation", "Cut"],
+        }
+    ).to_parquet(root / "data.parquet")
+    con = connect(tmp_path / "t.duckdb", tmp_path / "proc")
+    counts = rp.playtype_counts(con, SEASON)
+    assert counts is not None
+    got = {(r.type_grouping, r.play_type): r.players for r in counts.itertuples()}
+    assert got == {("Offensive", "Cut"): 2, ("Offensive", "Isolation"): 1, ("Defensive", "Cut"): 1}
+    assert "fewer than 10 possessions" in rp.render_playtypes(counts)
+
+
+# ---------------------------------------------------------------- end to end
+
+FIXTURES = [
+    "LeagueGameLog__T_2023-24",
+    "CommonTeamRoster__2023-24_1610612749",
+    "GameRotation__0022300062",
+    "PlayByPlayV3__0022300062",
+    "SynergyPlayTypes__OffRebound_P_2023-24_offensive",
+]
+SECTIONS = [
+    "## 1. Header",
+    "## 2. Row counts",
+    "## 3. Request coverage per tier",
+    "## 4. Fetch log summary",
+    "## 5. Games",
+    "## 6. PBP score check",
+    "## 7. Rotation check",
+    "## 8. Coach segments",
+    "## 9. Play-type censoring",
+    "## 10. Known gaps",
+]
+
+
+def test_main_writes_report_with_all_sections(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw, proc, out = tmp_path / "raw", tmp_path / "proc", tmp_path / "out" / "deep"
+    cache = RawCache(raw)
+    for name in FIXTURES:
+        seed_fixture(cache, name)
+    build_raw_tables(cache, proc)
+    csv = tmp_path / "coach_changes.csv"
+    csv.write_text(HEADER)
+    log = tmp_path / "log.jsonl"
+    write_log(log, [entry("failed", "2024-01-01T00:00:00", error="boom")])
+    argv = [
+        "--season", SEASON, "--raw-dir", str(raw), "--processed-dir", str(proc),
+        "--db", str(tmp_path / "t.duckdb"), "--fetch-log", str(log),
+        "--coach-csv", str(csv), "--out-dir", str(out),
+    ]  # fmt: skip
+    assert rp.main(argv) == 0
+    path = out / f"phase1_{SEASON}.md"
+    assert capsys.readouterr().out.strip() == str(path)
+    text = path.read_text()
+    positions = [text.index(s) for s in SECTIONS]
+    assert positions == sorted(positions)
+    assert "boom" in text and "synergyplaytypes__p" in text
+
+
+def test_build_report_runs_on_empty_store(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path / "raw")
+    con = connect(tmp_path / "t.duckdb", tmp_path / "proc")
+    csv = tmp_path / "c.csv"
+    csv.write_text(HEADER)
+    text = rp.build_report(
+        SEASON, cache=cache, con=con, fetch_log=tmp_path / "none.jsonl", coach_csv=csv, now=NOW
+    )
+    assert "2024-05-01" in text
+    for s in SECTIONS:
+        assert s in text
+    assert text.count("no data") >= 5
