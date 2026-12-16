@@ -76,6 +76,15 @@ class RequestKey:
         return hashlib.sha1(payload.encode()).hexdigest()[:16]  # noqa: S324 - not security
 
 
+def _read_envelope(path: Path) -> dict[str, Any]:
+    """Read one cache file; corruption is an error (never a silent miss) that names the path."""
+    try:
+        envelope: dict[str, Any] = json.loads(gzip.decompress(path.read_bytes()))
+    except (OSError, EOFError, ValueError) as exc:
+        raise NbaApiError(f"corrupt or unreadable cache file {path}: {exc}") from exc
+    return envelope
+
+
 class RawCache:
     """On-disk gzip-JSON cache of envelopes: ``root/<endpoint>/<season|none>/<digest>.json.gz``."""
 
@@ -91,8 +100,7 @@ class RawCache:
         path = self.path_for(key)
         if not path.exists():
             return None
-        envelope: dict[str, Any] = json.loads(gzip.decompress(path.read_bytes()))
-        return envelope
+        return _read_envelope(path)
 
     def save(self, key: RequestKey, envelope: dict[str, Any]) -> Path:
         """Atomically write ``envelope``; a crash never leaves a partial cache file."""
@@ -104,6 +112,8 @@ class RawCache:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp_name, path)
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
@@ -113,11 +123,17 @@ class RawCache:
     def iter_envelopes(
         self, endpoint: str | None = None, season: str | None = None
     ) -> Iterator[dict[str, Any]]:
-        """Yield cached envelopes in sorted path order, optionally filtered."""
+        """Yield cached envelopes in sorted path order, optionally filtered.
+
+        Filters narrow the glob by folder first so files of other endpoints/seasons are never
+        opened (the real cache holds tens of thousands of files); the envelope content is still
+        checked as a guard. A corrupt file raises NbaApiError.
+        """
         if not self.root.is_dir():
             return
-        for path in sorted(self.root.glob("*/*/*.json.gz")):
-            envelope: dict[str, Any] = json.loads(gzip.decompress(path.read_bytes()))
+        pattern = f"{endpoint.lower() if endpoint else '*'}/{season or '*'}/*.json.gz"
+        for path in sorted(self.root.glob(pattern)):
+            envelope = _read_envelope(path)
             if (
                 endpoint is not None
                 and str(envelope.get("endpoint", "")).lower() != endpoint.lower()
@@ -151,6 +167,32 @@ def is_empty_response(response: Mapping[str, Any]) -> bool:
     if sets is not None:
         return not any(isinstance(s, Mapping) and s.get("rowSet") for s in sets)
     return not _has_nonempty_list(dict(response))
+
+
+_ERROR_KEYS = ("message", "Message", "error")
+
+
+def error_message(response: Mapping[str, Any]) -> str | None:
+    """Return the server's message when ``response`` is an error payload, else None.
+
+    An error payload has no ``resultSets``/``resultSet``, carries a top-level message/error key
+    and no data anywhere; an empty-but-valid payload (e.g. V3 ``game.actions == []``) has no such
+    key and stays an "empty" success.
+    """
+    if "resultSets" in response or "resultSet" in response:
+        return None
+    for key in _ERROR_KEYS:
+        if key in response and not _has_nonempty_list(dict(response)):
+            return str(response[key])
+    return None
+
+
+class _BadRequest(Exception):
+    """The endpoint constructor rejected our arguments (programmer error, never retried)."""
+
+
+class _ErrorPayload(Exception):
+    """stats.nba.com answered 200 with an error message instead of data (retried)."""
 
 
 @dataclass
@@ -208,11 +250,30 @@ class NbaClient:
         self._last_attempt: float | None = None
 
     def _wait_for_spacing(self) -> None:
+        # Gap semantics: `spacing` seconds between the END of the previous attempt and the start
+        # of this one, so slow responses (3 s play-by-play) don't eat the politeness delay.
         if self._last_attempt is not None:
             remaining = self.spacing - (self._clock() - self._last_attempt)
             if remaining > 0:
                 self._sleep(remaining)
-        self._last_attempt = self._clock()
+
+    def _request(
+        self, endpoint_cls: Callable[..., Any], endpoint: str, params: Params
+    ) -> dict[str, Any]:
+        """Run one live attempt and return the response dict, or raise."""
+        try:
+            try:
+                instance = endpoint_cls(**params, headers=STATS_HEADERS, timeout=self.timeout)
+            except TypeError as exc:
+                raise _BadRequest(f"{endpoint} rejected its parameters: {exc}") from exc
+            response: dict[str, Any] = instance.get_dict()
+        finally:
+            # Stamped here, not in get(), so retry backoff sleeps count toward the next gap.
+            self._last_attempt = self._clock()
+        message = error_message(response)
+        if message is not None:
+            raise _ErrorPayload(f"{endpoint} returned an error payload: {message}")
+        return response
 
     def _log(
         self,
@@ -239,7 +300,15 @@ class NbaClient:
             fh.write(json.dumps(line) + "\n")
 
     def get(self, endpoint: str, params: Params, *, season: str | None) -> dict[str, Any]:
-        """Return the envelope for a request, from cache or live (see module docs)."""
+        """Return the envelope for a request, from cache or live (see module docs).
+
+        Empty live responses are returned but not cached, so ``refresh=True`` with an empty
+        response leaves any previously cached file untouched. ``headers``/``timeout`` are
+        reserved and rejected with ValueError.
+        """
+        reserved = sorted({"headers", "timeout"} & set(params))
+        if reserved:
+            raise ValueError(f"params must not contain {reserved}; the client supplies them")
         key = RequestKey.make(endpoint, params, season)
         if not self.refresh:
             hit = self.cache.load(key)
@@ -252,10 +321,15 @@ class NbaClient:
         for attempt in range(self.max_retries + 1):
             self._wait_for_spacing()
             try:
-                response = endpoint_cls(
-                    **params, headers=STATS_HEADERS, timeout=self.timeout
-                ).get_dict()
-            except Exception as exc:  # noqa: BLE001 - nba_api/requests raise many types; all retryable
+                response = self._request(endpoint_cls, endpoint, params)
+            except _BadRequest as exc:
+                self.stats.failed += 1
+                self._log(endpoint, season, params, "failed", attempt + 1, str(exc))
+                raise NbaApiError(str(exc)) from exc.__cause__
+            # Deliberately broad: nba_api/requests raise many unrelated types for network and
+            # parse failures, and all of them are worth a retry. Programmer errors are filtered
+            # above; the last error is re-raised (chained) once retries are exhausted.
+            except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 if attempt < self.max_retries:
                     self._sleep(BACKOFF_BASE_SEC * 2**attempt)

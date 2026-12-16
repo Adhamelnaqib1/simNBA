@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -34,11 +35,19 @@ class FakeClock:
         return self.t
 
 
+class CtorError:
+    """Outcome marker: the endpoint constructor itself raises (as nba_api does on bad kwargs)."""
+
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+
 class FakeFactory:
     """Stands in for nba_api endpoint classes; each outcome is a response dict or an Exception."""
 
-    def __init__(self, outcomes: list[Any], clock: FakeClock) -> None:
+    def __init__(self, outcomes: list[Any], clock: FakeClock, duration: float = 0.0) -> None:
         self.outcomes = list(outcomes)
+        self.duration = duration
         self.calls: list[dict[str, Any]] = []
         self.call_times: list[float] = []
         self.names: list[str] = []
@@ -53,8 +62,11 @@ class FakeFactory:
                 factory.calls.append(kwargs)
                 factory.call_times.append(factory.fake_clock.t)
                 self.outcome = factory.outcomes.pop(0)
+                if isinstance(self.outcome, CtorError):
+                    raise self.outcome.exc
 
             def get_dict(self) -> dict[str, Any]:
+                factory.fake_clock.t += factory.duration  # the request itself takes time
                 if isinstance(self.outcome, Exception):
                     raise self.outcome
                 out: dict[str, Any] = self.outcome
@@ -69,10 +81,10 @@ PARAMS = {"season": "1996-97", "measure_type_detailed_defense": "Base"}
 
 
 def make(
-    tmp_path: Path, outcomes: list[Any], **kw: Any
+    tmp_path: Path, outcomes: list[Any], duration: float = 0.0, **kw: Any
 ) -> tuple[NbaClient, FakeFactory, FakeClock, RawCache]:
     fc = FakeClock()
-    factory = FakeFactory(outcomes, fc)
+    factory = FakeFactory(outcomes, fc, duration)
     cache = RawCache(tmp_path / "raw")
     client = NbaClient(
         cache,
@@ -308,3 +320,153 @@ def test_nonempty_fixtures_cached(tmp_path: Path, name: str, ep: str, season: st
     client.get(ep, {"a": 1}, season=season)
     assert cache.load(RequestKey.make(ep, {"a": 1}, season)) is not None
     assert client.stats.empty == 0
+
+
+# ---- fix round 1 ----
+
+
+def test_iter_envelopes_never_opens_other_endpoint_or_season_folders(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path)
+    cache.save(RequestKey.make("A", {"n": 1}, "2023-24"), {"endpoint": "A", "season": "2023-24"})
+    cache.save(RequestKey.make("A", {"n": 2}, None), {"endpoint": "A", "season": None})
+    for folder in ("b/2023-24", "a/2022-23"):
+        bad = tmp_path / folder
+        bad.mkdir(parents=True)
+        (bad / "corrupt.json.gz").write_bytes(b"not gzip")
+    assert len(list(cache.iter_envelopes("A", "2023-24"))) == 1
+    assert len(list(cache.iter_envelopes("a", "none"))) == 0  # "none" is a folder, not a season
+
+
+def test_iter_envelopes_season_none_includes_seasonless_folder(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path)
+    cache.save(RequestKey.make("A", {"n": 2}, None), {"endpoint": "A", "season": None})
+    assert len(list(cache.iter_envelopes("A"))) == 1
+
+
+def test_spacing_is_gap_from_end_of_previous_attempt(tmp_path: Path) -> None:
+    client, factory, fc, _ = make(tmp_path, [NONEMPTY, NONEMPTY], duration=3.0)
+    client.get("E", {"a": 1}, season=None)  # starts at 100, response received at 103
+    client.get("E", {"a": 2}, season=None)
+    assert factory.call_times[1] - 103.0 == pytest.approx(1.5)
+    assert fc.sleeps == [pytest.approx(1.5)]
+
+
+def test_spacing_gap_counts_from_failed_attempt_end(tmp_path: Path) -> None:
+    client, factory, fc, _ = make(tmp_path, [OSError("a"), NONEMPTY], duration=0.0)
+    client.get("E", {"a": 1}, season=None)
+    # backoff of 2s already exceeds the 1.5s gap, so only the backoff sleep happens
+    assert fc.sleeps == [2.0]
+    assert factory.call_times[1] - factory.call_times[0] == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("key", ["message", "Message", "error"])
+def test_error_payload_is_failure_not_empty(tmp_path: Path, key: str) -> None:
+    log = tmp_path / "log.jsonl"
+    payload = {key: "Rate limited"}
+    client, factory, fc, cache = make(tmp_path, [payload] * 4, log_path=log)
+    with pytest.raises(NbaApiError, match="Rate limited"):
+        client.get("E", {"a": 1}, season=None)
+    assert len(factory.calls) == 4
+    assert fc.sleeps[:3] == [2.0, 4.0, 8.0]
+    assert client.stats.failed == 1 and client.stats.empty == 0 and client.stats.live == 0
+    assert cache.load(RequestKey.make("E", {"a": 1}, None)) is None
+    (line,) = [json.loads(x) for x in log.read_text().splitlines()]
+    assert line["status"] == "failed" and "Rate limited" in line["error"]
+
+
+def test_error_payload_then_success_retries(tmp_path: Path) -> None:
+    client, factory, _, _ = make(tmp_path, [{"message": "busy"}, NONEMPTY])
+    assert client.get("E", {"a": 1}, season=None)["response"] == NONEMPTY
+    assert len(factory.calls) == 2
+
+
+def test_legit_empties_with_other_keys_stay_empty(tmp_path: Path) -> None:
+    client, factory, _, _ = make(tmp_path, [{"resultSets": [{"rowSet": []}], "message": "x"}])
+    client.get("E", {"a": 1}, season=None)
+    assert client.stats.empty == 1 and len(factory.calls) == 1
+
+
+def test_constructor_typeerror_raises_at_once_without_backoff(tmp_path: Path) -> None:
+    log = tmp_path / "log.jsonl"
+    err = TypeError("unexpected keyword 'bogus'")
+    client, factory, fc, _ = make(tmp_path, [CtorError(err), NONEMPTY], log_path=log)
+    with pytest.raises(NbaApiError) as ei:
+        client.get("E", {"bogus": 1}, season=None)
+    assert ei.value.__cause__ is err
+    assert len(factory.calls) == 1 and fc.sleeps == []
+    assert client.stats.failed == 1
+    (line,) = [json.loads(x) for x in log.read_text().splitlines()]
+    assert line["status"] == "failed" and line["attempts"] == 1
+
+
+@pytest.mark.parametrize("bad", ["headers", "timeout"])
+def test_reserved_params_rejected_before_any_attempt(tmp_path: Path, bad: str) -> None:
+    client, factory, fc, _ = make(tmp_path, [NONEMPTY])
+    with pytest.raises(ValueError, match=bad):
+        client.get("E", {bad: "x"}, season=None)
+    assert factory.calls == [] and fc.sleeps == []
+
+
+@pytest.mark.parametrize("content", [b"", b"not gzip", gzip.compress(b"{broken")])
+def test_load_corrupt_file_raises_naming_path(tmp_path: Path, content: bytes) -> None:
+    cache = RawCache(tmp_path)
+    k = RequestKey.make("E", {"a": 1}, "2023-24")
+    path = cache.path_for(k)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(content)
+    with pytest.raises(NbaApiError, match=str(path)) as ei:
+        cache.load(k)
+    assert ei.value.__cause__ is not None
+
+
+def test_iter_envelopes_corrupt_file_raises_naming_path(tmp_path: Path) -> None:
+    cache = RawCache(tmp_path)
+    bad = tmp_path / "e" / "2023-24" / "x.json.gz"
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b"")
+    with pytest.raises(NbaApiError, match=str(bad)):
+        list(cache.iter_envelopes())
+
+
+def test_save_fsyncs_before_replace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (order.append("fsync"), real_fsync(fd))[1])
+    monkeypatch.setattr(
+        os, "replace", lambda a, b: (order.append("replace"), real_replace(a, b))[1]
+    )
+    RawCache(tmp_path).save(RequestKey.make("E", {"a": 1}, None), {"endpoint": "E"})
+    assert order == ["fsync", "replace"]
+
+
+def test_save_interrupt_cleans_tmp_and_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = RawCache(tmp_path)
+    k = RequestKey.make("E", {"a": 1}, None)
+
+    def boom(src: object, dst: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(KeyboardInterrupt):
+        cache.save(k, {"endpoint": "E"})
+    assert list(cache.path_for(k).parent.iterdir()) == []
+
+
+def test_cache_hit_writes_no_log_line(tmp_path: Path) -> None:
+    log = tmp_path / "log.jsonl"
+    client, _, _, _ = make(tmp_path, [NONEMPTY], log_path=log)
+    client.get("E", {"a": 1}, season=None)
+    client.get("E", {"a": 1}, season=None)
+    assert len(log.read_text().splitlines()) == 1
+
+
+def test_refresh_with_empty_live_response_keeps_old_cache(tmp_path: Path) -> None:
+    key = RequestKey.make("E", {"a": 1}, None)
+    seed, _, _, cache = make(tmp_path, [NONEMPTY])
+    old = seed.get("E", {"a": 1}, season=None)
+    client, _, _, _ = make(tmp_path, [EMPTY], refresh=True)
+    got = client.get("E", {"a": 1}, season=None)
+    assert got["response"] == EMPTY
+    assert cache.load(key) == old
