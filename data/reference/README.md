@@ -16,5 +16,20 @@ Mid-season head-coach changes. nba_api has no endpoint that dates them (`CommonT
 1. Within a team-season, each row's `outgoing_coach` equals the previous row's `incoming_coach`.
 2. The last `incoming_coach` equals the head coach in that season's `CommonTeamRoster` → `Coaches` (needs that season's rosters cached).
 3. Every `change_date` falls between the team's first and last regular-season game.
+4. Every team-season has a head coach, from the CSV or from the roster's `Head Coach` row.
 
 A team-season with no row is assumed to have one coach all season. That cannot be checked from nba_api, so a missing row is the main residual risk.
+
+### Roster snapshot caveat
+
+The `CommonTeamRoster` Coaches set is a snapshot of the staff at fetch time, not the season's staff. For 2023-24 it shows:
+
+- **BKN:** Jordi Fernandez, a 2024-25 hire. The CSV ends BKN 2023-24 with Kevin Ollie (interim, added 2024-02-19), so check 2 flags a mismatch. That flag is expected.
+- **PHX:** Mike Budenholzer, also a 2024-25 hire. PHX 2023-24 is wrong in the roster data: Frank Vogel coached that season (from recall). This cannot be detected automatically because PHX has no CSV row.
+- **LAL and DET:** no `Head Coach` row at all, and no CSV rows, so check 4 flags both.
+
+Segments whose `source` is `roster` are therefore unverified.
+
+### Changes
+
+- The 2023-24 BKN row (Vaughn to Ollie, interim) was added after the final review found BKN's mid-season change missing.

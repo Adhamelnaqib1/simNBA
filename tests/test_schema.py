@@ -121,6 +121,13 @@ def test_required_covers_every_fetched_endpoint() -> None:
     assert {("GameRotation", "AwayTeam"), ("GameRotation", "HomeTeam")} <= set(REQUIRED)
 
 
+def test_pbp_requires_action_id() -> None:
+    assert "action_id" in REQUIRED[("PlayByPlayV3", "PlayByPlay")]
+    df = frames(load_fixture("PlayByPlayV3__0022300062"))["PlayByPlay"]
+    with pytest.raises(SchemaError, match="action_id"):
+        validate("PlayByPlayV3", "PlayByPlay", df.drop(columns=["action_id"]))
+
+
 def _fixture_sets() -> list[tuple[str, str, str]]:
     out = []
     for name in ALL_FIXTURES:

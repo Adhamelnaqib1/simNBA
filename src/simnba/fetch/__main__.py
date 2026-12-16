@@ -16,6 +16,9 @@ from simnba.fetch.requests import (
 from simnba.nba_client import REQUEST_SPACING_SEC, NbaApiError, NbaClient, RawCache, RequestKey
 
 PROGRESS_EVERY = 50
+# Hard network-etiquette floor from CLAUDE.md §13 (>= 0.6 s between requests); a user-mandated
+# constraint, not a tuned value.
+MIN_SPACING_SEC = 0.6
 TEAM_TIERS = ("rosters", "lineups")
 GAME_TIERS = ("rotation", "pbp")
 
@@ -25,14 +28,39 @@ def _default_client_factory(**kwargs: Any) -> NbaClient:
     return NbaClient(cache, log_path=FETCH_LOG, **kwargs)
 
 
+def _spacing(value: str) -> float:
+    """argparse type for ``--spacing``: seconds, never below ``MIN_SPACING_SEC``."""
+    seconds = float(value)
+    if seconds < MIN_SPACING_SEC:
+        raise argparse.ArgumentTypeError(
+            f"{seconds} is below the {MIN_SPACING_SEC} s minimum spacing between requests"
+        )
+    return seconds
+
+
+def _positive_int(value: str) -> int:
+    """argparse type for ``--limit-games``: an integer of at least 1."""
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{n} is not at least 1")
+    return n
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m simnba.fetch", description=__doc__)
     p.add_argument("--season", action="append", required=True, help="e.g. 2023-24; repeatable")
     p.add_argument("--tier", action="append", choices=TIERS, help="default: all; repeatable")
     p.add_argument("--refresh", action="store_true", help="refetch even when cached")
     p.add_argument("--dry-run", action="store_true", help="count cached vs to-fetch; no calls")
-    p.add_argument("--limit-games", type=int, help="only the first N game ids (smoke tests)")
-    p.add_argument("--spacing", type=float, default=REQUEST_SPACING_SEC, help="seconds between")
+    p.add_argument(
+        "--limit-games", type=_positive_int, help="only the first N game ids (smoke tests)"
+    )
+    p.add_argument(
+        "--spacing",
+        type=_spacing,
+        default=REQUEST_SPACING_SEC,
+        help=f"seconds between requests (minimum {MIN_SPACING_SEC})",
+    )
     p.add_argument("--allow-multi-season", action="store_true", help="needs user approval")
     return p
 
@@ -184,7 +212,7 @@ def main(
     s = client.stats
     run.say(
         f"done: {run.done} requests live={s.live} cached={s.cached} "
-        f"empty={s.empty} failed={s.failed}"
+        f"empty={s.empty} failed={run.failed}"
     )
     return 1 if run.failed else 0
 

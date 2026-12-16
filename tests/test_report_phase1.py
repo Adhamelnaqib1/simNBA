@@ -228,7 +228,46 @@ def test_non_chronological_games_counts_period_decrease() -> None:
     assert rp.non_chronological_games(None) == []
     text = rp.render_non_chronological(["bad"])
     assert "Games where action_number is not chronological: 1" in text
-    assert "bad" in text and "(period, clock)" in text
+    assert "bad" in text
+    assert "action_id" in text and "never by `action_number`" in text
+    assert "(period, clock)" in text  # named as a non-unique order
+
+
+def pbp_ids(rows: list[tuple[str, int, int]]) -> pd.DataFrame:
+    """rows: (game_id, action_id, period)."""
+    return pd.DataFrame(rows, columns=["game_id", "action_id", "period"])
+
+
+def test_action_id_period_decreases_flags_only_bad_games() -> None:
+    p = pbp_ids(
+        [
+            ("ok", 1, 1),
+            ("ok", 2, 2),
+            ("bad", 1, 1),
+            ("bad", 2, 4),
+            ("bad", 3, 2),  # period falls when ordered by action_id
+        ]
+    )
+    assert rp.action_id_period_decreases(p) == ["bad"]
+    assert rp.action_id_period_decreases(None) == []
+    # order of rows in the frame must not matter, only action_id
+    assert rp.action_id_period_decreases(p.iloc[::-1]) == ["bad"]
+
+
+def test_duplicate_action_ids_counts_extra_rows_per_game_pair() -> None:
+    p = pbp_ids([("g1", 1, 1), ("g1", 1, 1), ("g1", 2, 1), ("g2", 1, 1)])
+    assert rp.duplicate_action_ids(p) == 1  # (g1, 1) repeated; (g2, 1) is a different pair
+    assert rp.duplicate_action_ids(pbp_ids([("g1", 1, 1), ("g1", 2, 1)])) == 0
+    assert rp.duplicate_action_ids(None) == 0
+
+
+def test_render_pbp_score_shows_action_id_checks_with_expected() -> None:
+    res = rp.pbp_score_check(LOG, pbp([("g1", 1, 4, "100", "90")]))
+    text = rp.render_pbp_score(res, [], ["gBad"], 3)
+    assert "Games whose period decreases when ordered by action_id: 1 (expected 0)" in text
+    assert "gBad" in text
+    assert "Duplicate (game_id, action_id) pairs: 3 (expected 0)" in text
+    assert "action_number is not chronological: 0" in text
 
 
 def test_pbp_score_check_no_data() -> None:
@@ -310,6 +349,85 @@ def test_coach_section_lists_problems_and_every_team() -> None:
     assert "coach_changes.csv" in text and "roster" in text
     clean = rp.render_coaches(changes.iloc[0:0], games, heads)
     assert "Problems: none" in clean
+
+
+def test_coach_section_starts_with_caveat_note() -> None:
+    games = pd.DataFrame(
+        {
+            "season": SEASON,
+            "team_id": [1],
+            "team_abbreviation": ["BOS"],
+            "game_id": ["g1"],
+            "game_date": ["2023-10-24"],
+        }
+    )
+    text = rp.render_coaches(
+        pd.DataFrame(
+            columns=[
+                "season",
+                "team_abbreviation",
+                "change_date",
+                "date_kind",
+                "date_confidence",
+                "outgoing_coach",
+                "incoming_coach",
+                "notes",
+            ]  # fmt: skip
+        ).astype({"change_date": "datetime64[ns]"}),
+        games,
+        pd.DataFrame({"season": SEASON, "team_id": [1], "coach_name": ["A"]}),
+    )
+    first = text.split("\n\n")[0].lower()
+    assert "compiled from recall" in first and "unverified" in first
+    assert "snapshot" in first and "fetch time" in first
+    assert "may name the wrong coach" in first
+
+
+def test_coach_section_date_confidence_column() -> None:
+    games = pd.DataFrame(
+        {
+            "season": SEASON,
+            "team_id": [1] * 4 + [2] * 4,
+            "team_abbreviation": ["BOS"] * 4 + ["NYK"] * 4,
+            "game_id": [f"g{i}" for i in range(1, 5)] * 2,
+            "game_date": ["2023-10-24", "2023-10-26", "2023-10-28", "2023-10-30"] * 2,
+        }
+    )
+    heads = pd.DataFrame({"season": SEASON, "team_id": [1, 2], "coach_name": ["A", "Q"]})
+    changes = pd.DataFrame(
+        {
+            "season": [SEASON] * 2,
+            "team_abbreviation": ["NYK"] * 2,
+            "change_date": pd.to_datetime(["2023-10-25", "2023-10-29"]),
+            "date_kind": ["announced", "first_game"],
+            "date_confidence": ["exact", "approx"],
+            "outgoing_coach": ["Z", "Y"],
+            "incoming_coach": ["Y", "Q"],
+            "notes": ["", ""],
+        }
+    )
+    text = rp.render_coaches(changes, games, heads)
+    assert "date_confidence" in text
+    rows = {
+        (cells[0], cells[1]): cells
+        for line in text.splitlines()
+        if line.startswith("| ")
+        and len(cells := [c.strip() for c in line.strip("|").split("|")]) == 7
+    }
+    # columns: team, segment, coach, dates, n_games, source, date_confidence
+    assert rows[("BOS", "0")][6] == "-"  # roster-sourced
+    assert rows[("NYK", "0")][6] == "-"  # first segment of a CSV season
+    assert rows[("NYK", "1")][6] == "exact"
+    assert rows[("NYK", "2")][6] == "approx"
+
+
+def test_known_gaps_cover_final_review_items() -> None:
+    gaps = rp.KNOWN_GAPS
+    assert "Transition, Cut, OffRebound and Misc" in gaps
+    assert "re-made on every rerun" in gaps
+    assert "GameRotation is corrupt" in gaps and "out < in" in gaps
+    assert "1,396" in gaps and "`002`" in gaps
+    assert "fetch-time snapshot" in gaps
 
 
 def test_coach_section_no_game_log() -> None:

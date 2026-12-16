@@ -112,7 +112,7 @@ REQUIRED: dict[tuple[str, str], frozenset[str]] = {
     ("GameRotation", "AwayTeam"): frozenset(_ROTATION),
     ("GameRotation", "HomeTeam"): frozenset(_ROTATION),
     ("PlayByPlayV3", "PlayByPlay"): frozenset(
-        {"game_id", "action_number", "period", "clock", "person_id"}
+        {"game_id", "action_id", "action_number", "period", "clock", "person_id"}
     ),
 }
 

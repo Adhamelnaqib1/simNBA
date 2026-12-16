@@ -330,9 +330,9 @@ def pbp_score_check(gamelog: pd.DataFrame, pbp: pd.DataFrame | None) -> ScoreChe
     The final score is the maximum numeric ``score_home`` and ``score_away`` over the game's
     rows (blank scores of non-scoring actions are dropped). The maximum is used instead of the
     row with the highest ``action_number`` because ``action_number`` is not chronological in
-    about 1% of games, while scores never decrease. Home is the team whose matchup contains
-    " vs. ". A game absent from the game log is listed in ``not_in_log``, not as a mismatch;
-    a game whose log lacks only the home or away row is a mismatch with None points.
+    409 of 1,230 games in 2023-24, while scores never decrease. Home is the team whose matchup
+    contains " vs. ". A game absent from the game log is listed in ``not_in_log``, not as a
+    mismatch; a game whose log lacks only the home or away row is a mismatch with None points.
     """
     if pbp is None or pbp.empty:
         return ScoreCheck(0, 0, [])
@@ -396,12 +396,40 @@ def render_non_chronological(ids: Sequence[str]) -> str:
     if ids:
         text += "\n\n" + "\n".join(f"- {line}" for line in _capped(ids))
     return (
-        text + "\n\nPhase 3 must therefore order events by (period, clock), never by action_number."
+        text + "\n\nPhase 3 must therefore order events by `action_id`, the unique, chronological "
+        "key `(game_id, action_id)`, never by `action_number` or by `(period, clock)`. "
+        "296,891 rows share a (game, period, clock) with another row, so `(period, clock)` "
+        "does not give a unique order."
     )
 
 
-def render_pbp_score(res: ScoreCheck, non_chronological: Sequence[str] = ()) -> str:
-    """Counts, capped mismatch and not-in-log lists, then the action_number ordering check."""
+def action_id_period_decreases(pbp: pd.DataFrame | None) -> list[str]:
+    """Sorted ids of games whose period ever decreases when rows are ordered by action_id."""
+    if pbp is None or pbp.empty:
+        return []
+    df = pbp.assign(
+        aid=pd.to_numeric(pbp["action_id"], errors="coerce"),
+        pr=pd.to_numeric(pbp["period"], errors="coerce"),
+    ).dropna(subset=["aid", "pr"])
+    ordered = df.sort_values(["game_id", "aid"], kind="stable")
+    decreased = ordered.groupby("game_id")["pr"].diff() < 0
+    return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
+
+
+def duplicate_action_ids(pbp: pd.DataFrame | None) -> int:
+    """Number of rows repeating an earlier ``(game_id, action_id)`` pair (expected 0)."""
+    if pbp is None or pbp.empty:
+        return 0
+    return int(pbp.duplicated(subset=["game_id", "action_id"]).sum())
+
+
+def render_pbp_score(
+    res: ScoreCheck,
+    non_chronological: Sequence[str] = (),
+    action_id_decreases: Sequence[str] = (),
+    n_duplicate_action_ids: int = 0,
+) -> str:
+    """Counts, capped mismatch and not-in-log lists, then the event-ordering checks."""
     if res.checked == 0 and not res.not_in_log:
         return NO_DATA
     text = (
@@ -417,7 +445,14 @@ def render_pbp_score(res: ScoreCheck, non_chronological: Sequence[str] = ()) -> 
     if res.not_in_log:
         lines = "\n".join(f"- {line}" for line in _capped(res.not_in_log))
         text += f"\n\nNot in game log ({len(res.not_in_log)}):\n\n{lines}"
-    return text + "\n\n" + render_non_chronological(non_chronological)
+    text += "\n\n" + render_non_chronological(non_chronological)
+    text += (
+        f"\n\nGames whose period decreases when ordered by action_id: "
+        f"{len(action_id_decreases)} (expected 0)"
+    )
+    if action_id_decreases:
+        text += "\n\n" + "\n".join(f"- {line}" for line in _capped(action_id_decreases))
+    return text + f"\n\nDuplicate (game_id, action_id) pairs: {n_duplicate_action_ids} (expected 0)"
 
 
 # ---------------------------------------------------------------- rotation check
@@ -511,6 +546,13 @@ def render_rotation(res: RotationCheck) -> str:
 # ---------------------------------------------------------------- coaches
 
 
+COACH_NOTE = (
+    "Note: `coach_changes.csv` was compiled from recall and is unverified until checked "
+    "against rosters. The CommonTeamRoster Coaches set is a snapshot of the staff at fetch "
+    "time, not the season's staff, so segments with source `roster` may name the wrong coach."
+)
+
+
 def render_coaches(
     changes: pd.DataFrame, team_games: pd.DataFrame | None, heads: pd.DataFrame
 ) -> str:
@@ -524,6 +566,23 @@ def render_coaches(
         if not problems
         else f"Problems ({len(problems)}):\n\n" + "\n".join(f"- {p}" for p in problems)
     )
+    # A CSV segment after the first starts at the change row whose incoming coach it is.
+    confidence = {
+        (str(s), str(a), str(c)): str(k)
+        for s, a, c, k in zip(
+            changes["season"],
+            changes["team_abbreviation"],
+            changes["incoming_coach"],
+            changes["date_confidence"],
+            strict=True,
+        )
+    }
+
+    def date_confidence(r: Any) -> str:
+        if r.source != "coach_changes.csv" or r.segment == 0:
+            return "-"
+        return confidence.get((str(r.season), str(r.team_abbreviation), str(r.coach)), "-")
+
     rows = [
         (
             r.team_abbreviation,
@@ -532,13 +591,23 @@ def render_coaches(
             f"{r.first_game_date:%Y-%m-%d} / {r.last_game_date:%Y-%m-%d}",
             r.n_games,
             r.source,
+            date_confidence(r),
         )
         for r in segments.itertuples()
     ]
     table = _md_table(
-        ["team", "segment", "coach", "first/last game date", "n_games", "source"], rows
+        [
+            "team",
+            "segment",
+            "coach",
+            "first/last game date",
+            "n_games",
+            "source",
+            "date_confidence",
+        ],
+        rows,
     )
-    return f"{head}\n\n{table}"
+    return f"{COACH_NOTE}\n\n{head}\n\n{table}"
 
 
 # ---------------------------------------------------------------- play types
@@ -571,7 +640,17 @@ KNOWN_GAPS = (
     "- Mid-season coaching change dates are not available from the API; they come from "
     "`coach_changes.csv` (hand-maintained, unverified).\n"
     "- Synergy player rows are censored below 10 possessions of a play type.\n"
-    "- ShotChartDetail is not fetched; PBPv3 carries shot x/y."
+    "- ShotChartDetail is not fetched; PBPv3 carries shot x/y.\n"
+    "- Synergy player-level defensive Transition, Cut, OffRebound and Misc come back empty; "
+    "the team level has all 11 types. Empty responses are not cached, so these 4 requests are "
+    "re-made on every rerun. Decide before the multi-season backfill.\n"
+    "- GameRotation is corrupt in some games: in 2023-24, four have stints with out < in and "
+    "two have overlapping stints. Phase 3 must rebuild those lineups from PBP substitutions "
+    "or drop the games (the rotation check section lists them).\n"
+    "- The ScheduleLeagueV2 season games include non-regular-season games (1,396 rows in "
+    "2023-24). Filter on game ids starting with `002` for the regular season.\n"
+    "- The CommonTeamRoster Coaches set is a fetch-time snapshot, not the season's staff "
+    "(see section 8)."
 )
 
 
@@ -652,7 +731,15 @@ def build_report(
         ("Request coverage per tier", render_coverage(covs, season)),
         ("Fetch log summary", render_fetch_log(fetch_log_summary(fetch_log, season, cache))),
         ("Games", render_games(games)),
-        ("PBP score check", render_pbp_score(score, non_chronological_games(pbp))),
+        (
+            "PBP score check",
+            render_pbp_score(
+                score,
+                non_chronological_games(pbp),
+                action_id_period_decreases(pbp),
+                duplicate_action_ids(pbp),
+            ),
+        ),
         ("Rotation check", render_rotation(rotation_check(rotation, pbp))),
         (
             "Coach segments",

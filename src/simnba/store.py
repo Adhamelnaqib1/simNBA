@@ -17,6 +17,7 @@ from typing import Any
 import duckdb
 import pandas as pd
 
+from simnba.config import DUCKDB_PATH, PROCESSED_DIR, RAW_DIR
 from simnba.nba_client import RawCache
 from simnba.parse import frames
 from simnba.schema import SchemaError, table_name, validate
@@ -26,12 +27,6 @@ _SAFE_NAME = re.compile(r"^[a-z0-9_]+$")
 _PARAM_NAME = re.compile(r"^[A-Za-z0-9_]+$")
 # Season is the request's own identity (a hive partition), not a parameter column.
 _SKIPPED_PARAMS = frozenset({"season", "season_nullable"})
-
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-# Duplicated from simnba.config on purpose (written in parallel); keep the values identical.
-_RAW_DIR = _REPO_ROOT / "data" / "raw"
-_PROCESSED_DIR = _REPO_ROOT / "data" / "processed"
-_DUCKDB_PATH = _REPO_ROOT / "data" / "simnba.duckdb"
 
 
 def _check_season(season: str) -> str:
@@ -237,9 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     """CLI: build the raw tables, (re)create views, print row counts. Returns exit code."""
     parser = argparse.ArgumentParser(prog="python -m simnba.store", description=__doc__)
     parser.add_argument("--season", action="append", help="season to build (repeatable)")
-    parser.add_argument("--raw-dir", type=Path, default=_RAW_DIR)
-    parser.add_argument("--processed-dir", type=Path, default=_PROCESSED_DIR)
-    parser.add_argument("--db", type=Path, default=_DUCKDB_PATH)
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
+    parser.add_argument("--db", type=Path, default=DUCKDB_PATH)
     args = parser.parse_args(argv)
     for season in args.season or []:
         try:

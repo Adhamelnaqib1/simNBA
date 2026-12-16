@@ -198,6 +198,48 @@ def test_multi_season_needs_flag(tmp_path: Path) -> None:
     assert not c.calls
 
 
+@pytest.mark.parametrize("spacing", ["0", "0.59", "-1"])
+def test_spacing_below_floor_rejected(
+    spacing: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _run(["--season", "2023-24", "--tier", "hustle", "--spacing", spacing], tmp_path)
+    assert exc.value.code == 2
+    assert "0.6" in capsys.readouterr().err
+
+
+def test_spacing_at_floor_accepted(tmp_path: Path) -> None:
+    code, _, c = _run(["--season", "2023-24", "--tier", "hustle", "--spacing", "0.6"], tmp_path)
+    assert code == 0 and c.calls
+
+
+@pytest.mark.parametrize("limit", ["0", "-3"])
+def test_limit_games_below_one_rejected(limit: str, tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _run(["--season", "2023-24", "--limit-games", limit], tmp_path)
+    assert exc.value.code == 2
+
+
+class _UncountedFailClient(FakeClient):
+    """Raises like FakeClient but leaves ``stats.failed`` at 0."""
+
+    def get(self, endpoint: str, params: Any, *, season: str | None) -> dict[str, Any]:
+        if endpoint in self.fail:
+            raise NbaApiError(f"boom {endpoint}")
+        return super().get(endpoint, params, season=season)
+
+
+def test_summary_failed_count_matches_exit_code(tmp_path: Path) -> None:
+    code, out, _ = _run(
+        ["--season", "2023-24", "--tier", "hustle"],
+        tmp_path,
+        fail=frozenset({"LeagueHustleStatsPlayer"}),
+        client_cls=_UncountedFailClient,
+    )
+    assert code == 1
+    assert out.strip().splitlines()[-1].endswith("failed=1")
+
+
 def test_invalid_season_exit_2(tmp_path: Path) -> None:
     code, _, _ = _run(["--season", "2023-25"], tmp_path)
     assert code == 2
@@ -205,7 +247,7 @@ def test_invalid_season_exit_2(tmp_path: Path) -> None:
 
 def test_gamelogs_first_then_ids_resolved(tmp_path: Path) -> None:
     code, _, c = _run(
-        ["--season", "2023-24", "--tier", "rosters", "--tier", "gamelogs", "--spacing", "0"],
+        ["--season", "2023-24", "--tier", "rosters", "--tier", "gamelogs", "--spacing", "0.6"],
         tmp_path,
     )
     assert code == 0
