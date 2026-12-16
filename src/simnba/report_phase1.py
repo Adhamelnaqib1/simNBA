@@ -330,9 +330,9 @@ def pbp_score_check(gamelog: pd.DataFrame, pbp: pd.DataFrame | None) -> ScoreChe
     The final score is the maximum numeric ``score_home`` and ``score_away`` over the game's
     rows (blank scores of non-scoring actions are dropped). The maximum is used instead of the
     row with the highest ``action_number`` because ``action_number`` is not chronological in
-    about 1% of games, while scores never decrease. Home is the team whose matchup contains
-    " vs. ". A game absent from the game log is listed in ``not_in_log``, not as a mismatch;
-    a game whose log lacks only the home or away row is a mismatch with None points.
+    409 of 1,230 games in 2023-24, while scores never decrease. Home is the team whose matchup
+    contains " vs. ". A game absent from the game log is listed in ``not_in_log``, not as a
+    mismatch; a game whose log lacks only the home or away row is a mismatch with None points.
     """
     if pbp is None or pbp.empty:
         return ScoreCheck(0, 0, [])
@@ -396,12 +396,40 @@ def render_non_chronological(ids: Sequence[str]) -> str:
     if ids:
         text += "\n\n" + "\n".join(f"- {line}" for line in _capped(ids))
     return (
-        text + "\n\nPhase 3 must therefore order events by (period, clock), never by action_number."
+        text + "\n\nPhase 3 must therefore order events by `action_id`, the unique, chronological "
+        "key `(game_id, action_id)`, never by `action_number` or by `(period, clock)`. "
+        "296,891 rows share a (game, period, clock) with another row, so `(period, clock)` "
+        "does not give a unique order."
     )
 
 
-def render_pbp_score(res: ScoreCheck, non_chronological: Sequence[str] = ()) -> str:
-    """Counts, capped mismatch and not-in-log lists, then the action_number ordering check."""
+def action_id_period_decreases(pbp: pd.DataFrame | None) -> list[str]:
+    """Sorted ids of games whose period ever decreases when rows are ordered by action_id."""
+    if pbp is None or pbp.empty:
+        return []
+    df = pbp.assign(
+        aid=pd.to_numeric(pbp["action_id"], errors="coerce"),
+        pr=pd.to_numeric(pbp["period"], errors="coerce"),
+    ).dropna(subset=["aid", "pr"])
+    ordered = df.sort_values(["game_id", "aid"], kind="stable")
+    decreased = ordered.groupby("game_id")["pr"].diff() < 0
+    return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
+
+
+def duplicate_action_ids(pbp: pd.DataFrame | None) -> int:
+    """Number of rows repeating an earlier ``(game_id, action_id)`` pair (expected 0)."""
+    if pbp is None or pbp.empty:
+        return 0
+    return int(pbp.duplicated(subset=["game_id", "action_id"]).sum())
+
+
+def render_pbp_score(
+    res: ScoreCheck,
+    non_chronological: Sequence[str] = (),
+    action_id_decreases: Sequence[str] = (),
+    n_duplicate_action_ids: int = 0,
+) -> str:
+    """Counts, capped mismatch and not-in-log lists, then the event-ordering checks."""
     if res.checked == 0 and not res.not_in_log:
         return NO_DATA
     text = (
@@ -417,7 +445,14 @@ def render_pbp_score(res: ScoreCheck, non_chronological: Sequence[str] = ()) -> 
     if res.not_in_log:
         lines = "\n".join(f"- {line}" for line in _capped(res.not_in_log))
         text += f"\n\nNot in game log ({len(res.not_in_log)}):\n\n{lines}"
-    return text + "\n\n" + render_non_chronological(non_chronological)
+    text += "\n\n" + render_non_chronological(non_chronological)
+    text += (
+        f"\n\nGames whose period decreases when ordered by action_id: "
+        f"{len(action_id_decreases)} (expected 0)"
+    )
+    if action_id_decreases:
+        text += "\n\n" + "\n".join(f"- {line}" for line in _capped(action_id_decreases))
+    return text + f"\n\nDuplicate (game_id, action_id) pairs: {n_duplicate_action_ids} (expected 0)"
 
 
 # ---------------------------------------------------------------- rotation check
@@ -652,7 +687,15 @@ def build_report(
         ("Request coverage per tier", render_coverage(covs, season)),
         ("Fetch log summary", render_fetch_log(fetch_log_summary(fetch_log, season, cache))),
         ("Games", render_games(games)),
-        ("PBP score check", render_pbp_score(score, non_chronological_games(pbp))),
+        (
+            "PBP score check",
+            render_pbp_score(
+                score,
+                non_chronological_games(pbp),
+                action_id_period_decreases(pbp),
+                duplicate_action_ids(pbp),
+            ),
+        ),
         ("Rotation check", render_rotation(rotation_check(rotation, pbp))),
         (
             "Coach segments",
