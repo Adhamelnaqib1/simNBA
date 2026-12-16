@@ -51,6 +51,7 @@ _VARIANT_DEFAULTS: dict[str, str] = {
 }
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_ENDPOINT = re.compile(r"[A-Za-z0-9]+")
 
 
 def _slug(value: str) -> str:
@@ -59,11 +60,20 @@ def _slug(value: str) -> str:
     Table names need ``HomeTeam`` -> ``hometeam`` and ``CatchShoot`` -> ``catchshoot``, which
     ``parse.snake`` (``home_team``) would not give.
     """
-    return _NON_ALNUM.sub("_", value.lower()).strip("_")
+    out = _NON_ALNUM.sub("_", value.lower()).strip("_")
+    if not out:
+        raise ValueError(f"cannot build a table name part from {value!r}")
+    return out
 
 
 def table_name(endpoint: str, set_name: str, params: Mapping[str, str | int]) -> str:
-    """Return the table for a result set, e.g. ``leaguedashptstats__player__catchshoot``."""
+    """Return the table for a result set, e.g. ``leaguedashptstats__player__catchshoot``.
+
+    The result feeds Parquet paths and SQL view names, so it is guaranteed to match
+    ``[a-z0-9_]+``; an endpoint that is not purely alphanumeric is rejected.
+    """
+    if not _ENDPOINT.fullmatch(endpoint):
+        raise ValueError(f"invalid endpoint name {endpoint!r}: expected letters and digits only")
     parts = [endpoint.lower()]
     if endpoint in COMMON_MULTI_SET:
         parts.append(_slug(set_name))
@@ -77,7 +87,8 @@ _GAME_LOG = ("season_id", "team_id", "game_id", "game_date", "min")
 _ROTATION = ("game_id", "team_id", "person_id", "in_time_real", "out_time_real")
 
 # (endpoint class name, original result set name) -> required snake_case columns. Variants that
-# differ by player/team (game log, Synergy, PtStats) only require what every variant carries.
+# differ by player/team (game log, Synergy, PtStats) only require what every variant carries,
+# because validate() cannot see request params (known limitation, accepted for P1).
 REQUIRED: dict[tuple[str, str], frozenset[str]] = {
     ("LeagueGameLog", "LeagueGameLog"): frozenset(_GAME_LOG),
     ("LeagueDashPlayerStats", "LeagueDashPlayerStats"): frozenset({"player_id", "team_id", "min"}),
@@ -109,10 +120,13 @@ REQUIRED: dict[tuple[str, str], frozenset[str]] = {
 def validate(endpoint: str, set_name: str, df: pd.DataFrame) -> None:
     """Raise SchemaError naming required columns absent from ``df``.
 
-    Unknown (endpoint, set) pairs are a no-op: only sets we depend on are contracted.
+    Endpoints with no REQUIRED entries are a no-op (we do not depend on them). For a contracted
+    endpoint, a result set we have no entry for means the API changed shape, so it raises too.
     """
     required = REQUIRED.get((endpoint, set_name))
     if required is None:
+        if any(e == endpoint for e, _ in REQUIRED):
+            raise SchemaError(f"unknown result set {set_name} for {endpoint}")
         return
     missing = sorted(required - set(df.columns))
     if missing:

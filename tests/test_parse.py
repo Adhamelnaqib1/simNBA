@@ -142,3 +142,134 @@ def test_duplicate_columns_raise_naming_them() -> None:
 def test_unexpected_shape_raises() -> None:
     with pytest.raises(ValueError, match="resultSet"):
         frames({"endpoint": "X", "response": {"nope": 1}})
+
+
+# --- fix round 1: hostile input, collisions, constants, grouping ---------------------------
+
+
+def _env(response: dict[str, Any], endpoint: str = "X") -> dict[str, Any]:
+    return {"endpoint": endpoint, "response": response}
+
+
+def _rs(headers: Any, rows: Any) -> dict[str, Any]:
+    return _env({"resultSets": [{"name": "S", "headers": headers, "rowSet": rows}]})
+
+
+def _schedule(games: Any, dates: Any = None) -> dict[str, Any]:
+    gd = dates if dates is not None else [{"gameDate": "d", "games": games}]
+    return _env({"leagueSchedule": {"gameDates": gd}}, "ScheduleLeagueV2")
+
+
+def _pbp(actions: Any, game: Any = None) -> dict[str, Any]:
+    g = game if game is not None else {"gameId": "0021", "actions": actions}
+    return _env({"game": g}, "PlayByPlayV3")
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        _rs(["A", 3], []),
+        _rs(["A", ""], []),
+        _rs("PLAYER_ID", []),
+        _rs(None, []),
+        _rs(["A", "B"], [[1]]),
+        _rs(["A", "B"], ["xy"]),
+        _rs(["A", "B"], [{"A": 1, "B": 2}]),
+        _rs(["A", "B"], "rows"),
+        _rs(["A", "-"], []),
+        _env({"resultSets": "oops"}),
+        _env({"resultSets": [5]}),
+        _env({"resultSet": 5}),
+    ],
+)
+def test_hostile_result_sets_raise_value_error(env: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        frames(env)
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        _schedule([], dates="nope"),
+        _schedule([], dates=[{"gameDate": "d"}]),
+        _schedule("nope"),
+        _schedule([5]),
+        _schedule([], dates=[7]),
+        _env({"leagueSchedule": "x"}, "ScheduleLeagueV2"),
+        _env({"leagueSchedule": {}}, "ScheduleLeagueV2"),
+        _pbp([], game={"gameId": "1"}),
+        _pbp("nope"),
+        _pbp([5]),
+        _pbp([], game="x"),
+        _pbp([{"actionNumber": 1}, {"actionNumber": 1, "extra": 2}]),
+    ],
+)
+def test_hostile_pbp_and_schedule_raise_value_error(env: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        frames(env)
+
+
+def test_schedule_snake_collision_names_both_keys_and_column() -> None:
+    with pytest.raises(ValueError, match=r"gameId.*game_id|game_id.*gameId") as exc:
+        frames(_schedule([{"gameId": "1", "game_id": "2"}]))
+    assert "game_id" in str(exc.value)
+
+
+def test_schedule_flatten_collision_raises() -> None:
+    game = {"homeTeam": {"teamId": 1, "team_id": 2}}
+    with pytest.raises(ValueError, match="home_team__team_id"):
+        frames(_schedule([game]))
+
+
+def test_schedule_empty_keeps_columns() -> None:
+    for env in (_schedule([], dates=[]), _schedule([])):
+        df = frames(env)["SeasonGames"]
+        assert len(df) == 0
+        assert {"game_id", "home_team__team_id", "away_team__team_id"} <= set(df.columns)
+
+
+def test_schedule_constant_matches_real_fixture() -> None:
+    real = frames(load_fixture("ScheduleLeagueV2__2024-25"))["SeasonGames"]
+    empty = frames(_schedule([]))["SeasonGames"]
+    assert set(empty.columns) == set(real.columns)
+
+
+def test_pbp_constant_matches_real_fixture() -> None:
+    real = frames(load_fixture("PlayByPlayV3__0022300062"))["PlayByPlay"]
+    empty = frames(load_fixture("PlayByPlayV3__0029500001"))["PlayByPlay"]
+    assert set(empty.columns) == set(real.columns)
+
+
+def test_pbp_and_schedule_key_order_is_irrelevant() -> None:
+    a = {"actionNumber": 1, "period": 2}
+    b = {"period": 4, "actionNumber": 3}
+    df = frames(_pbp([a, b]))["PlayByPlay"]
+    assert df["action_number"].tolist() == [1, 3]
+    assert df["period"].tolist() == [2, 4]
+    g1 = {"gameId": "1", "day": "Mon"}
+    g2 = {"day": "Tue", "gameId": "2"}
+    sched = frames(_schedule([g1, g2]))["SeasonGames"]
+    assert sched["game_id"].tolist() == ["1", "2"]
+    assert sched["day"].tolist() == ["Mon", "Tue"]
+
+
+def test_shot_locations_wrong_skip_raises() -> None:
+    env = load_fixture("LeagueDashTeamShotLocations__Opponent_1996-97")
+    env["response"]["resultSets"]["headers"][0]["columnsToSkip"] = 5
+    with pytest.raises(ValueError, match="stat names"):
+        frames(env)
+
+
+def test_shot_locations_non_string_group_name_raises() -> None:
+    env = load_fixture("LeagueDashTeamShotLocations__Opponent_1996-97")
+    env["response"]["resultSets"]["headers"][0]["columnNames"][0] = 7
+    with pytest.raises(ValueError, match="shot location"):
+        frames(env)
+
+
+def test_ids_keep_dtypes() -> None:
+    log = frames(load_fixture("LeagueGameLog__T_1995-96"))["LeagueGameLog"]
+    assert str(log["game_id"].dtype) == "str"
+    assert log["game_id"].str.startswith("00").all()
+    assert str(log["season_id"].dtype) == "str"
+    assert log["team_id"].dtype == "int64"

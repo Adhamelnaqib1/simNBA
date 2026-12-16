@@ -1,5 +1,8 @@
 """Tests for simnba.schema: table naming and required-column validation."""
 
+import re
+
+import pandas as pd
 import pytest
 from conftest import FIXTURE_DIR, load_fixture
 
@@ -144,7 +147,6 @@ def test_validate_passes_on_empty_frames_with_columns() -> None:
 @pytest.mark.parametrize(("endpoint", "set_name"), sorted(REQUIRED))
 def test_validate_names_each_missing_column(endpoint: str, set_name: str) -> None:
     # Build a frame holding exactly the required columns, then drop each in turn.
-    import pandas as pd
 
     required = sorted(REQUIRED[(endpoint, set_name)])
     full = pd.DataFrame({c: [1] for c in required})
@@ -161,11 +163,59 @@ def test_validate_on_real_frame_names_dropped_column() -> None:
 
 
 def test_validate_unknown_endpoint_or_set_is_noop() -> None:
-    import pandas as pd
 
     validate("NoSuchEndpoint", "X", pd.DataFrame())
-    validate("LeagueGameLog", "NoSuchSet", pd.DataFrame())
 
 
 def test_schema_error_is_value_error() -> None:
     assert issubclass(SchemaError, ValueError)
+
+
+# --- fix round 1 ---------------------------------------------------------------------------
+
+# (endpoint, set) pairs with no non-empty fixture, so REQUIRED cannot be exercised on real data.
+NO_NONEMPTY_FIXTURE: set[tuple[str, str]] = set()
+
+
+def test_every_required_key_is_produced_by_a_nonempty_fixture() -> None:
+    produced = {(e, s) for _, e, s in _fixture_sets()}
+    assert set(REQUIRED) - produced == NO_NONEMPTY_FIXTURE
+
+
+def test_id_columns_keep_dtypes_on_real_data() -> None:
+    log = frames(load_fixture("LeagueGameLog__P_1995-96"))["LeagueGameLog"]
+    assert str(log["game_id"].dtype) == "str"
+    assert log["game_id"].str.startswith("00").all()
+    assert str(log["season_id"].dtype) == "str"
+    assert log["player_id"].dtype == "int64"
+    assert log["team_id"].dtype == "int64"
+    stats = frames(load_fixture("LeagueDashPlayerStats__Base_1996-97"))["LeagueDashPlayerStats"]
+    assert stats["player_id"].dtype == "int64"
+    assert stats["team_id"].dtype == "int64"
+
+
+@pytest.mark.parametrize("endpoint", ["", "a b", "Foo_Bar", "x/../y", "a__b", "Léague", "A\n"])
+def test_table_name_rejects_bad_endpoint(endpoint: str) -> None:
+    with pytest.raises(ValueError, match="endpoint"):
+        table_name(endpoint, "S", {})
+
+
+@pytest.mark.parametrize("value", ["", "  ", "---"])
+def test_table_name_rejects_param_value_with_no_usable_characters(value: str) -> None:
+    with pytest.raises(ValueError, match="table name"):
+        table_name("LeagueGameLog", "S", {"player_or_team_abbreviation": value})
+
+
+@pytest.mark.parametrize("value", ["../x", "a'; DROP", "Ünï"])
+def test_table_name_output_is_always_safe(value: str) -> None:
+    name = table_name("LeagueGameLog", "S", {"player_or_team_abbreviation": value})
+    assert re.fullmatch(r"[a-z0-9_]+", name)
+
+
+def test_table_name_set_name_is_safe() -> None:
+    assert re.fullmatch(r"[a-z0-9_]+", table_name("GameRotation", "Ho/me Team!", {}))
+
+
+def test_validate_unknown_set_for_known_endpoint_raises() -> None:
+    with pytest.raises(SchemaError, match="unknown result set NoSuchSet for LeagueGameLog"):
+        validate("LeagueGameLog", "NoSuchSet", pd.DataFrame())
