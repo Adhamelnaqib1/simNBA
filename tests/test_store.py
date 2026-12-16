@@ -58,7 +58,12 @@ def test_build_writes_expected_tables(cache: RawCache, tmp_path: Path) -> None:
     # CommonTeamRoster and GameRotation have two sets each
     assert sum(t.startswith("commonteamroster") for t in out) == 2
     assert sum(t.startswith("gamerotation") for t in out) == 2
-    assert all(n > 0 for n in out.values())
+    # every fixture is trimmed to 5 rows per set; PBP is 2 games x 40 actions
+    # (the trimmed schedule fixture yields 3 games)
+    assert {t: n for t, n in out.items() if n != 5} == {
+        "playbyplayv3__playbyplay": 80,
+        "scheduleleaguev2__seasongames": 3,
+    }
     # the 1995-96 fixture is empty: no partition is written for it
     assert not list((tmp_path / "proc").glob("raw/*/season=1995-96"))
     assert (tmp_path / "proc/raw/playbyplayv3__playbyplay/season=2023-24/data.parquet").exists()
@@ -237,3 +242,171 @@ def test_source_season_column_renamed_not_dropped(cache: RawCache, tmp_path: Pat
     cols = desc["column_name"].tolist()
     assert cols.count("season") == 1
     assert "source_season" in cols
+
+
+def test_seasonless_envelopes_are_built(tmp_path: Path) -> None:
+    c = RawCache(tmp_path / "raw")
+    seed(c, ["PlayerCareerStats__893"])  # the fixture envelope already has season None
+    out = build_raw_tables(c, tmp_path / "proc")
+    assert out["playercareerstats__seasontotalsregularseason"] == 5
+    assert (
+        tmp_path / "proc/raw/playercareerstats__seasontotalsregularseason/season=none/data.parquet"
+    ).exists()
+
+
+def test_failing_frame_blocks_whole_table_season(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = RawCache(tmp_path / "raw")
+    seed(c, ["PlayByPlayV3__0022300062", "PlayByPlayV3__0022300100"])
+    proc = tmp_path / "proc"
+    build_raw_tables(c, proc)
+    part = proc / "raw/playbyplayv3__playbyplay/season=2023-24/data.parquet"
+    before = part.read_bytes()
+    real = store.frames
+
+    def broken(env: Any) -> dict[str, pd.DataFrame]:
+        out = real(env)
+        if env["params"].get("game_id") == "0022300100":
+            out = {k: v.drop(columns=["period"]) for k, v in out.items()}
+        return out
+
+    monkeypatch.setattr(store, "frames", broken)
+    with pytest.raises(SchemaError) as exc:
+        build_raw_tables(c, proc)
+    msg = str(exc.value)
+    for needle in ("playbyplayv3__playbyplay", "2023-24", "PlayByPlayV3", "0022300100", "period"):
+        assert needle in msg
+    assert "0022300062" not in msg
+    assert part.read_bytes() == before
+    con = connect(tmp_path / "t.duckdb", proc)
+    assert row_counts(con)["rows"].tolist() == [80]
+
+
+def test_error_detail_lists_each_envelope_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = RawCache(tmp_path / "raw")
+    env = load_fixture("PlayByPlayV3__0022300062")
+    for i in range(25):
+        env["params"] = {"game_id": f"00223{i:05d}"}
+        c.save(RequestKey.make(env["endpoint"], env["params"], env["season"]), env)
+    real = store.frames
+    monkeypatch.setattr(
+        store, "frames", lambda e: {k: v.drop(columns=["period"]) for k, v in real(e).items()}
+    )
+    with pytest.raises(SchemaError) as exc:
+        build_raw_tables(c, tmp_path / "proc")
+    msg = str(exc.value)
+    assert "25 envelope(s)" in msg
+    assert msg.count("game_id") == 20  # listed envelopes are capped at 20
+
+
+def test_numeric_mixes_stay_numeric_and_real_mixes_become_str() -> None:
+    df = pd.DataFrame(
+        {
+            "num": pd.Series([None, None, 1, 2, 1.5], dtype=object),
+            "txt": pd.Series([1, "a", None, "b", 2], dtype=object),
+        }
+    )
+    out = store._stringify_mixed(df)
+    assert out["txt"].tolist()[:2] == ["1", "a"]
+    assert pd.isna(out["txt"].iloc[2])
+    assert out["num"].tolist()[2:] == [1, 2, 1.5]
+
+
+def test_numeric_mix_across_envelopes_is_float_column(tmp_path: Path) -> None:
+    df = pd.concat(
+        [
+            pd.DataFrame({"x": pd.Series([None, None], dtype=object)}),
+            pd.DataFrame({"x": [1, 2]}),
+            pd.DataFrame({"x": [1.5]}),
+        ],
+        ignore_index=True,
+    )
+    path = tmp_path / "proc" / "raw" / "t" / "season=2023-24" / "data.parquet"
+    store._write_partition(store._stringify_mixed(df), path)
+    con = connect(tmp_path / "t.duckdb", tmp_path / "proc")
+    desc = con.execute("DESCRIBE raw_t").df().set_index("column_name")
+    assert desc.loc["x", "column_type"] == "DOUBLE"
+
+
+def test_connect_skips_empty_table_dirs_and_drops_their_views(
+    cache: RawCache, tmp_path: Path
+) -> None:
+    build_raw_tables(cache, tmp_path / "proc")
+    db = tmp_path / "t.duckdb"
+    connect(db, tmp_path / "proc").close()
+    for f in (tmp_path / "proc/raw/playbyplayv3__playbyplay").rglob("*.parquet"):
+        f.unlink()
+    (tmp_path / "proc/raw/emptytable/season=2023-24").mkdir(parents=True)
+    con = connect(db, tmp_path / "proc")
+    assert "raw_playbyplayv3__playbyplay" not in views(con)
+    assert "raw_emptytable" not in views(con)
+    assert "raw_leaguegamelog__t" in views(con)
+
+
+def test_failed_write_leaves_no_empty_dir(tmp_path: Path) -> None:
+    class Boom:
+        def to_parquet(self, *args: Any, **kwargs: Any) -> None:
+            raise OSError("disk full")
+
+    path = tmp_path / "raw" / "t" / "season=2023-24" / "data.parquet"
+    with pytest.raises(OSError, match="disk full"):
+        store._write_partition(Boom(), path)  # type: ignore[arg-type]
+    assert not (tmp_path / "raw" / "t").exists()
+
+
+def test_main_bad_season_is_argparse_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["--season", "2023/24", "--raw-dir", str(tmp_path), "--db", str(tmp_path / "x.db")])
+    assert exc.value.code == 2
+    assert "season" in capsys.readouterr().err
+
+
+def test_main_schema_error_still_prints_good_tables(
+    cache: RawCache,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    real = store.frames
+    monkeypatch.setattr(
+        store,
+        "frames",
+        lambda e: (
+            {k: v.drop(columns=["team_id"]) for k, v in real(e).items()}
+            if e["endpoint"] == "LeagueGameLog"
+            else real(e)
+        ),
+    )
+    rc = main(
+        [
+            "--raw-dir",
+            str(cache.root),
+            "--processed-dir",
+            str(tmp_path / "proc"),
+            "--db",
+            str(tmp_path / "x.duckdb"),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "playbyplayv3__playbyplay" in cap.out
+    assert "leaguegamelog__t" in cap.err
+
+
+def test_two_seasons_in_one_table(tmp_path: Path) -> None:
+    c = RawCache(tmp_path / "raw")
+    seed(c, ["LeagueDashPlayerStats__Base_1996-97"])
+    env = load_fixture("LeagueDashPlayerStats__Base_1996-97")
+    env["season"] = "1997-98"
+    env["params"] = {**env["params"], "season": "1997-98"}
+    c.save(RequestKey.make(env["endpoint"], env["params"], env["season"]), env)
+    build_raw_tables(c, tmp_path / "proc")
+    con = connect(tmp_path / "t.duckdb", tmp_path / "proc")
+    base = row_counts(con)
+    assert base["season"].tolist() == ["1996-97", "1997-98"]
+    assert base["rows"].tolist() == [5, 5]
