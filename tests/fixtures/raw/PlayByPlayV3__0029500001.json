@@ -1,0 +1,1 @@
+{"endpoint": "PlayByPlayV3", "params": {"game_id": "0029500001"}, "season": "1995-96", "fetched_at": "2026-12-16T00:00:00Z", "nba_api_version": "1.12.0", "response": {"meta": {"version": 1, "request": "http://nba.cloud/games/0029500001/playbyplay?Format=json", "time": "2026-12-16T15:30:34.3034Z"}, "game": {"gameId": "0029500001", "videoAvailable": 0, "actions": []}}}
