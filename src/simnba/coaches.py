@@ -1,7 +1,15 @@
 """Head-coach changes: loader, per-team coach segments and consistency checks.
 
 nba_api cannot date mid-season coaching changes, so ``data/reference/coach_changes.csv`` is
-maintained by hand. A *segment* is one team's games under one coach within a season.
+maintained by hand. It was compiled from recall and is unverified until checked against
+rosters.
+
+The CommonTeamRoster Coaches set is a snapshot of the staff at fetch time, not the season's
+staff. For 2023-24 it lists BKN = Jordi Fernandez and PHX = Mike Budenholzer, both 2024-25
+hires, and has no Head Coach row for LAL or DET. Segments whose source is ``roster`` are
+therefore unverified.
+
+A *segment* is one team's games under one coach within a season.
 """
 
 import re
@@ -174,7 +182,8 @@ def check_coach_changes(
 
     Checks: team abbreviation exists in that season's games; each row's outgoing coach equals
     the previous row's incoming coach; the final incoming coach is the roster head coach (only
-    when ``heads`` has that team-season); ``change_date`` lies within the team's game dates.
+    when ``heads`` has that team-season); ``change_date`` lies within the team's game dates;
+    every team-season in ``team_games`` has a head coach from the CSV or the roster.
     """
     games = team_games.assign(_date=pd.to_datetime(team_games["game_date"]))
     # (season, abbreviation) -> (team_id, first game date, last game date)
@@ -187,6 +196,13 @@ def check_coach_changes(
         )
     head_lookup = _head_lookup(heads)
     problems: list[str] = []
+    with_rows = set(zip(changes["season"].astype(str), changes["team_abbreviation"], strict=True))
+    for (season, abbr), (team_id, _, _) in sorted(team_info.items()):
+        if (season, abbr) not in with_rows and (season, team_id) not in head_lookup:
+            problems.append(
+                f"{season} {abbr}: no head coach "
+                "(no coach_changes.csv rows and no roster Head Coach row)"
+            )
     ordered = changes.sort_values("change_date", kind="stable")
     for (season, abbr), grp in ordered.groupby(["season", "team_abbreviation"], sort=True):
         key = (str(season), str(abbr))

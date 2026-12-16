@@ -268,6 +268,24 @@ def test_reports_out_of_range_date() -> None:
 
 def test_reports_unknown_team() -> None:
     changes = make_changes(("ZZZ", "2023-10-22", "announced", "Old", "New"))
-    problems = check_coach_changes(changes, make_games(), NO_HEADS)
+    problems = check_coach_changes(changes, make_games(), make_heads({1: "Boss"}))
     assert len(problems) == 1
     assert "ZZZ" in problems[0]
+
+
+def test_reports_team_with_no_head_coach() -> None:
+    games = pd.concat([make_games("AAA", 1), make_games("BBB", 2)], ignore_index=True)
+    changes = make_changes(("AAA", "2023-10-22", "announced", "Old", "New"))
+    problems = check_coach_changes(changes, games, make_heads({1: "New"}))
+    assert problems == [
+        "2023-24 BBB: no head coach (no coach_changes.csv rows and no roster Head Coach row)"
+    ]
+
+
+def test_team_with_roster_head_and_no_rows_is_not_flagged() -> None:
+    assert check_coach_changes(make_changes(), make_games(), make_heads({1: "Boss"})) == []
+
+
+def test_team_with_rows_but_no_roster_head_is_not_flagged_as_missing() -> None:
+    changes = make_changes(("AAA", "2023-10-22", "announced", "Old", "New"))
+    assert check_coach_changes(changes, make_games(), NO_HEADS) == []
