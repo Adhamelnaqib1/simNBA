@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import os
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -32,23 +33,53 @@ _LOG_2PI = float(np.log(2.0 * np.pi))
 # ------------------------------------------------------------------ rank-normal transform
 
 
+@dataclass
+class _ColumnTable:
+    """Reference distribution of one feature in one season."""
+
+    values: FloatArr  # sorted distinct reference values
+    lower: FloatArr  # weighted ECDF just below each value
+    upper: FloatArr  # weighted ECDF at each value
+    n_rows: NDArray[np.int64]  # reference rows per distinct value (>1 means a tie block)
+    ref_value: pd.Series  # reference value by row label
+    ref_pos: pd.Series  # stored position by row label
+
+    @property
+    def mid(self) -> FloatArr:
+        """Hazen mid-rank of each distinct value."""
+        return 0.5 * (self.lower + self.upper)
+
+
 class SeasonRankNormal:
     """Weighted rank-normal transform, fitted and applied independently per season.
 
-    Each reference value maps to ``norm.ppf`` of its weighted Hazen mid-rank. Other values are
-    interpolated linearly on that position and clamped to the reference range.
+    Each reference value maps to ``norm.ppf`` of its weighted ECDF position. Exact ties span a
+    block (a, b) of the ECDF; instead of collapsing them to one point (which lets a mixture
+    component collapse onto it, with a variance set only by ``reg_covar``) each tied row gets a
+    uniform draw inside the block: the randomized probability integral transform (Dunn and Smyth,
+    1996). Untied values keep the Hazen mid-rank. Draws come from generators seeded by
+    ``(seed, season, feature)``, so results are deterministic. Reference rows (same index labels
+    and values as in ``fit``) transform to their stored positions; other values interpolate
+    linearly on the mid-ranks and clamp to the reference range, except values equal to a
+    reference tie block, which draw fresh positions inside that block.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, seed: int = 42) -> None:
+        self.seed = seed
         self._cols: list[str] = []
         self._season = "season"
-        # (season, column) -> (sorted distinct values, their positions in (0, 1))
-        self._tables: dict[tuple[str, str], tuple[FloatArr, FloatArr]] = {}
+        self._tables: dict[tuple[str, str], _ColumnTable] = {}
+
+    def _rng(self, season: str, feature_index: int, stage: int) -> np.random.Generator:
+        # crc32, not hash(): Python string hashing is salted per process.
+        return np.random.default_rng([self.seed, zlib.crc32(season.encode()), feature_index, stage])
 
     def fit(
         self, df: pd.DataFrame, cols: Sequence[str], weight: str, season: str = "season"
     ) -> SeasonRankNormal:
         """Build the weighted empirical CDF of each column in each season (NaN rows skipped)."""
+        if not df.index.is_unique:
+            raise ValueError("rank-normal fit needs a unique index (it keys reference rows)")
         self._cols = list(cols)
         self._season = season
         self._tables = {}
@@ -56,14 +87,42 @@ class SeasonRankNormal:
         if not np.all(np.isfinite(w_all)) or np.any(w_all <= 0):
             raise ValueError("rank-normal weights must be finite and > 0")
         for s, idx in df.groupby(season).indices.items():
-            for col in self._cols:
+            for fi, col in enumerate(self._cols):
                 x = df[col].to_numpy(dtype=float)[idx]
-                w = w_all[idx]
+                if np.isinf(x).any():
+                    raise ValueError(f"column {col!r} contains inf in season {s!r}")
                 keep = ~np.isnan(x)
                 if not keep.any():
                     raise ValueError(f"no non-NaN values of {col!r} in season {s!r}")
-                self._tables[(str(s), col)] = _hazen_table(x[keep], w[keep])
+                labels = df.index[idx][keep]
+                self._tables[(str(s), col)] = self._build_table(
+                    x[keep], w_all[idx][keep], labels, self._rng(str(s), fi, 0)
+                )
         return self
+
+    @staticmethod
+    def _build_table(
+        x: FloatArr, w: FloatArr, labels: pd.Index, rng: np.random.Generator
+    ) -> _ColumnTable:
+        u, inverse, counts = np.unique(x, return_inverse=True, return_counts=True)
+        mass = np.bincount(inverse, weights=w, minlength=len(u))
+        below = np.cumsum(mass) - mass
+        lower, upper = below / mass.sum(), (below + mass) / mass.sum()
+        draws = _open_unit(rng.random(len(x)))
+        tied = counts[inverse] > 1
+        pos = np.where(
+            tied,
+            lower[inverse] + draws * (upper[inverse] - lower[inverse]),
+            0.5 * (lower[inverse] + upper[inverse]),
+        )
+        return _ColumnTable(
+            u,
+            lower,
+            upper,
+            counts.astype(np.int64),
+            pd.Series(x, index=labels),
+            pd.Series(pos, index=labels),
+        )
 
     def transform(self, df: pd.DataFrame) -> pd.DataFrame:
         """Return a copy of ``df`` with the fitted columns replaced by their normal scores."""
@@ -72,23 +131,38 @@ class SeasonRankNormal:
         if unseen:
             raise ValueError(f"seasons not seen in fit: {unseen}")
         out = df.copy()
-        for col in self._cols:
-            vals = np.full(len(df), np.nan)
-            x = df[col].to_numpy(dtype=float)
+        for fi, col in enumerate(self._cols):
+            pos = np.full(len(df), np.nan)
+            x_all = df[col].to_numpy(dtype=float)
             for s in seasons.unique():
                 mask = (seasons == s).to_numpy()
-                u, p = self._tables[(s, col)]
-                vals[mask] = norm.ppf(np.interp(x[mask], u, p))  # clamps outside [u[0], u[-1]]
-            out[col] = vals
+                pos[mask] = self._positions(
+                    self._tables[(s, col)], x_all[mask], df.index[mask], self._rng(s, fi, 1)
+                )
+            out[col] = norm.ppf(pos)
         return out
 
+    @staticmethod
+    def _positions(
+        t: _ColumnTable, x: FloatArr, labels: pd.Index, rng: np.random.Generator
+    ) -> FloatArr:
+        pos = np.interp(x, t.values, t.mid)  # clamps outside the reference range; NaN stays NaN
+        j = np.clip(np.searchsorted(t.values, x), 0, len(t.values) - 1)
+        in_tie_block = (t.values[j] == x) & (t.n_rows[j] > 1)
+        if in_tie_block.any():
+            draws = _open_unit(rng.random(int(in_tie_block.sum())))
+            jj = j[in_tie_block]
+            pos[in_tie_block] = t.lower[jj] + draws * (t.upper[jj] - t.lower[jj])
+        ref_value = t.ref_value.reindex(labels).to_numpy()
+        is_reference = ref_value == x  # NaN (unmatched label or NaN value) compares False
+        pos[is_reference] = t.ref_pos.reindex(labels).to_numpy()[is_reference]
+        return pos
 
-def _hazen_table(x: FloatArr, w: FloatArr) -> tuple[FloatArr, FloatArr]:
-    """Distinct sorted values and the weighted Hazen mid-rank position of each."""
-    u, inverse = np.unique(x, return_inverse=True)
-    mass = np.bincount(inverse, weights=w, minlength=len(u))
-    below = np.cumsum(mass) - mass
-    return u, (below + 0.5 * mass) / mass.sum()
+
+def _open_unit(u: FloatArr) -> FloatArr:
+    """Keep uniform draws strictly inside (0, 1) so ``norm.ppf`` stays finite."""
+    eps = np.finfo(float).eps
+    return np.clip(u, eps, 1.0 - eps)
 
 
 # ------------------------------------------------------------------ weighted GMM
@@ -123,9 +197,39 @@ def _check_xw(x: FloatArr, w: FloatArr) -> tuple[FloatArr, FloatArr]:
     return x, w / w.mean()
 
 
+def _min_eff_members(cov_type: CovType, d: int) -> int:
+    """Smallest effective membership a component needs before its covariance is estimable.
+
+    These are rank minimums, not tuned values: a full covariance of a component needs more than
+    d points to be non-singular (d + 1), a diagonal one needs 2 points to have a variance, and a
+    tied covariance is pooled over all components so one member per component is enough.
+    """
+    return {"full": d + 1, "diag": 2, "tied": 1}[cov_type]
+
+
+class _Fit(NamedTuple):
+    """Result of one EM run."""
+
+    loglik: float
+    weights: FloatArr
+    means: FloatArr
+    covariances: FloatArr
+    converged: bool
+    n_iter: int
+    trace: list[float]
+
+
 @dataclass
 class WeightedGMM:
-    """Gaussian mixture fitted by weighted EM (weights scale each row's likelihood term)."""
+    """Gaussian mixture fitted by weighted EM (weights scale each row's likelihood term).
+
+    Fitted attributes (set by ``fit``): ``weights_``, ``means_``, ``covariances_``, ``loglik_``,
+    ``converged_``, ``n_iter_``, ``loglik_trace_`` (per-iteration loglik of the kept start),
+    ``n_failed_starts_`` (starts skipped for a singular covariance), and degeneracy diagnostics
+    ``min_mass_`` (smallest N_k), ``min_eff_members_`` (smallest Kish membership of a component),
+    ``min_var_ratio_`` (smallest covariance eigenvalue over ``reg_covar``) and ``degenerate_``
+    (a component has fewer effective members than its covariance type can estimate).
+    """
 
     k: int
     cov_type: CovType
@@ -137,9 +241,15 @@ class WeightedGMM:
     weights_: FloatArr = field(init=False, repr=False)
     means_: FloatArr = field(init=False, repr=False)
     covariances_: FloatArr = field(init=False, repr=False)
-    loglik_: float = field(init=False)
-    converged_: bool = field(init=False)
-    n_iter_: int = field(init=False)
+    loglik_: float = field(init=False, repr=False, default=float("nan"))
+    converged_: bool = field(init=False, repr=False, default=False)
+    n_iter_: int = field(init=False, repr=False, default=0)
+    loglik_trace_: list[float] = field(init=False, repr=False, default_factory=list)
+    n_failed_starts_: int = field(init=False, repr=False, default=0)
+    min_mass_: float = field(init=False, repr=False, default=float("nan"))
+    min_eff_members_: float = field(init=False, repr=False, default=float("nan"))
+    min_var_ratio_: float = field(init=False, repr=False, default=float("nan"))
+    degenerate_: bool = field(init=False, repr=False, default=False)
 
     # ---- fitting
 
@@ -150,19 +260,36 @@ class WeightedGMM:
             starts = [self._gamma_from_means(x, np.asarray(init_means, dtype=float))]
         else:
             starts = [self._gamma_from_kmeans(x, wt, self.seed + j) for j in range(self.n_init)]
-        best: tuple[float, FloatArr, FloatArr, FloatArr, bool, int] | None = None
+        best: _Fit | None = None
+        failed = 0
         for gamma in starts:
             try:
                 res = self._run_em(x, wt, gamma)
             except np.linalg.LinAlgError:
-                continue  # a degenerate start; other starts may still work
-            if best is None or res[0] > best[0]:
+                failed += 1  # a singular start; counted, other starts may still work
+                continue
+            if best is None or res.loglik > best.loglik:
                 best = res
         if best is None:
             raise ValueError("every initialisation produced a singular covariance")
         self.loglik_, self.weights_, self.means_, self.covariances_ = best[:4]
-        self.converged_, self.n_iter_ = best[4], best[5]
+        self.converged_, self.n_iter_, self.loglik_trace_ = best.converged, best.n_iter, best.trace
+        self.n_failed_starts_ = failed
+        self._set_degeneracy_diagnostics(x, wt)
         return self
+
+    def _set_degeneracy_diagnostics(self, x: FloatArr, wt: FloatArr) -> None:
+        r = wt[:, None] * self.predict_proba(x)
+        mass = r.sum(axis=0)
+        eff = mass**2 / np.sum(r**2, axis=0)
+        if self.cov_type == "diag":
+            smallest = float(self.covariances_.min())
+        else:
+            smallest = float(np.linalg.eigvalsh(self.covariances_).min())
+        self.min_mass_ = float(mass.min())
+        self.min_eff_members_ = float(eff.min())
+        self.min_var_ratio_ = smallest / self.reg_covar
+        self.degenerate_ = self.min_eff_members_ < _min_eff_members(self.cov_type, x.shape[1])
 
     def _gamma_from_kmeans(self, x: FloatArr, wt: FloatArr, seed: int) -> FloatArr:
         km = KMeans(n_clusters=self.k, n_init=1, random_state=seed).fit(x, sample_weight=wt)
@@ -174,13 +301,12 @@ class WeightedGMM:
         d2 = ((x[:, None, :] - means[None, :, :]) ** 2).sum(axis=2)
         return np.eye(self.k)[d2.argmin(axis=1)]
 
-    def _run_em(
-        self, x: FloatArr, wt: FloatArr, gamma: FloatArr
-    ) -> tuple[float, FloatArr, FloatArr, FloatArr, bool, int]:
+    def _run_em(self, x: FloatArr, wt: FloatArr, gamma: FloatArr) -> _Fit:
         n = len(x)
         pi, mu, cov = self._m_step(x, wt, gamma)
         prev = -np.inf
         ll = -np.inf
+        trace: list[float] = []
         converged = False
         n_iter = 0
         while n_iter < self.max_iter:
@@ -188,6 +314,7 @@ class WeightedGMM:
             log_joint = self._log_joint(x, pi, mu, cov)
             lse = logsumexp(log_joint, axis=1)
             ll = float(np.sum(wt * lse))
+            trace.append(ll)
             if abs(ll / n - prev / n) < self.tol:
                 converged = True
                 break
@@ -196,7 +323,7 @@ class WeightedGMM:
         if not converged:
             # report the likelihood of the parameters actually returned
             ll = float(np.sum(wt * logsumexp(self._log_joint(x, pi, mu, cov), axis=1)))
-        return ll, pi, mu, cov, converged, n_iter
+        return _Fit(ll, pi, mu, cov, converged, n_iter, trace)
 
     def _m_step(
         self, x: FloatArr, wt: FloatArr, gamma: FloatArr
@@ -264,8 +391,16 @@ class WeightedGMM:
         return float(np.sum(wt * self.score_samples(x)))
 
     def bic(self, x: FloatArr, w: FloatArr) -> float:
-        """-2 weighted loglik + n_params * ln(Kish n_eff)."""
-        return -2.0 * self._loglik(x, w) + self.n_params() * float(np.log(kish_n_eff(w)))
+        """BIC with the likelihood put on the effective sample size.
+
+        ``-2 (n_eff / n) loglik + n_params ln(n_eff)``, where loglik is computed with weights
+        normalised to mean 1. Without this rescaling the likelihood term would count n rows while
+        the penalty counts n_eff, so heavily weighted data would be under-penalised. Invariant to
+        the scale of ``w``; equals the usual BIC when all weights are equal.
+        """
+        n = len(np.asarray(x))
+        n_eff = kish_n_eff(w)
+        return -2.0 * (n_eff / n) * self._loglik(x, w) + self.n_params() * float(np.log(n_eff))
 
 
 def select_model(
@@ -275,11 +410,14 @@ def select_model(
     cov_types: Sequence[CovType] = ("full", "tied", "diag"),
     seed: int = 42,
     n_init: int = 10,
+    max_iter: int = 500,
 ) -> tuple[WeightedGMM, pd.DataFrame]:
     """Fit every (k, cov_type); return the min-BIC model and the full grid sorted by BIC.
 
-    Configurations with ``n_params >= n_eff`` cannot be estimated: they stay in the grid with
-    ``bic = inf`` and ``converged = False``.
+    Configurations with ``n_params >= n_eff`` cannot be estimated, and fitted configurations
+    flagged ``degenerate_`` (a component on too few effective members) are not trustworthy: both
+    stay in the grid with ``bic = inf``. The selected model is never degenerate. Raises
+    ValueError if nothing is selectable.
     """
     x, _ = _check_xw(x, w)
     n_eff = kish_n_eff(w)
@@ -291,23 +429,41 @@ def select_model(
             p = _count_params(k, d, cov)
             if p >= n_eff:
                 rows.append(
-                    dict(k=k, cov_type=cov, bic=np.inf, loglik=np.nan, n_params=p, converged=False)
+                    dict(
+                        k=k,
+                        cov_type=cov,
+                        bic=np.inf,
+                        loglik=np.nan,
+                        n_params=p,
+                        converged=False,
+                        degenerate=False,
+                        min_mass=np.nan,
+                        min_eff_members=np.nan,
+                        min_var_ratio=np.nan,
+                        n_failed_starts=0,
+                    )
                 )
                 continue
-            m = WeightedGMM(k, cov, seed=seed, n_init=n_init).fit(x, w)
-            models[(k, cov)] = m
+            m = WeightedGMM(k, cov, seed=seed, n_init=n_init, max_iter=max_iter).fit(x, w)
+            if not m.degenerate_:
+                models[(k, cov)] = m
             rows.append(
                 dict(
                     k=k,
                     cov_type=cov,
-                    bic=m.bic(x, w),
+                    bic=np.inf if m.degenerate_ else m.bic(x, w),
                     loglik=m._loglik(x, w),
                     n_params=p,
                     converged=m.converged_,
+                    degenerate=m.degenerate_,
+                    min_mass=m.min_mass_,
+                    min_eff_members=m.min_eff_members_,
+                    min_var_ratio=m.min_var_ratio_,
+                    n_failed_starts=m.n_failed_starts_,
                 )
             )
     if not models:
-        raise ValueError("no configuration is estimable: every n_params >= n_eff")
+        raise ValueError("no configuration is selectable: all are infeasible or degenerate")
     grid = pd.DataFrame(rows).sort_values("bic", kind="stable").reset_index(drop=True)
     top = grid.iloc[0]
     return models[(int(top["k"]), str(top["cov_type"]))], grid
@@ -318,20 +474,28 @@ def select_model(
 
 def map_clusters(
     gamma_src: FloatArr, gamma_tgt: FloatArr, w: FloatArr
-) -> tuple[FloatArr, NDArray[np.bool_]]:
+) -> tuple[FloatArr, FloatArr]:
     """Soft mapping M[c, k] = sum_i w_i g_src[i,c] g_tgt[i,k] / sum_i w_i g_src[i,c].
 
-    Returns ``(M, empty_rows)``. A source cluster with zero total weight gets a uniform row and
-    is flagged in ``empty_rows`` so callers cannot miss it.
+    Returns ``(M, source_mass)`` with ``source_mass[c] = sum_i w_i g_src[i,c]``. A source cluster
+    with zero mass gets a uniform row; callers judge how sparse a row is from ``source_mass``.
     """
+    gamma_src = np.asarray(gamma_src, dtype=float)
+    gamma_tgt = np.asarray(gamma_tgt, dtype=float)
     w = np.asarray(w, dtype=float)
+    if gamma_src.ndim != 2 or gamma_tgt.ndim != 2:
+        raise ValueError("gamma matrices must be 2-dimensional")
+    if not (len(gamma_src) == len(gamma_tgt) == len(w)):
+        raise ValueError("gamma_src, gamma_tgt and w must have the same number of rows")
+    if not np.allclose(gamma_tgt.sum(axis=1), 1.0, atol=1e-8):
+        raise ValueError("rows of gamma_tgt must sum to 1")
     num = (gamma_src * w[:, None]).T @ gamma_tgt
-    den = num.sum(axis=1)
-    empty = den <= 0
+    mass = num.sum(axis=1)
+    empty = mass <= 0
     m = np.empty_like(num)
-    m[~empty] = num[~empty] / den[~empty, None]
+    m[~empty] = num[~empty] / mass[~empty, None]
     m[empty] = 1.0 / gamma_tgt.shape[1]
-    return m, empty
+    return m, mass
 
 
 def row_entropy_bits(m: FloatArr) -> FloatArr:
@@ -342,9 +506,9 @@ def row_entropy_bits(m: FloatArr) -> FloatArr:
 
 
 def heldout_mean_loglik(model: WeightedGMM, x: FloatArr, w: FloatArr) -> float:
-    """Weighted mean log density of ``x`` under a fitted model."""
-    w = np.asarray(w, dtype=float)
-    return float(np.sum(w * model.score_samples(x)) / w.sum())
+    """Weighted mean log density of ``x`` under a fitted model (inputs validated as in fit)."""
+    x, wt = _check_xw(x, w)
+    return float(np.sum(wt * model.score_samples(x)) / wt.sum())
 
 
 def split_half_ari(
@@ -396,6 +560,11 @@ def save_model(path: Path, model: WeightedGMM, meta: Mapping[str, object]) -> No
             "loglik": model.loglik_,
             "converged": model.converged_,
             "n_iter": model.n_iter_,
+            "n_failed_starts": model.n_failed_starts_,
+            "min_mass": model.min_mass_,
+            "min_eff_members": model.min_eff_members_,
+            "min_var_ratio": model.min_var_ratio_,
+            "degenerate": model.degenerate_,
         },
         "meta": dict(meta),
     }
@@ -417,4 +586,9 @@ def load_model(path: Path) -> tuple[WeightedGMM, dict[str, object]]:
     model.loglik_ = float(diag["loglik"])
     model.converged_ = bool(diag["converged"])
     model.n_iter_ = int(diag["n_iter"])
+    model.n_failed_starts_ = int(diag["n_failed_starts"])
+    model.min_mass_ = float(diag["min_mass"])
+    model.min_eff_members_ = float(diag["min_eff_members"])
+    model.min_var_ratio_ = float(diag["min_var_ratio"])
+    model.degenerate_ = bool(diag["degenerate"])
     return model, dict(payload["meta"])
