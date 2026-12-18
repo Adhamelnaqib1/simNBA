@@ -165,9 +165,9 @@ where w̃ = w / mean(w), so that Σw̃ = n.
 - **Degeneracy.** For each component k, its effective membership is m_k = (Σ_i w_i γ_ik)² / Σ_i (w_i γ_ik)². The configuration is **degenerate** if any m_k is below the identifiability minimum:
   - full: d + 1;
   - diag: 2;
-  - tied: 1 (the covariance is shared).
+  - tied: 2 (amended after the T2 fix round: the covariance is shared, so one member fixes the mean exactly but leaves no residual degree of freedom, and a one-point component cannot be told apart from an outlier of another component).
 
-  The minimum is a rank condition, not a tuned threshold. Degenerate configurations are listed in the grid with bic = inf and `degenerate = True`, and are never selected.
+  The rule is the same for every type: a component needs enough effective members to estimate its own parameters with at least one residual degree of freedom. It is a structural minimum, not a tuned threshold. Degenerate configurations are listed in the grid with bic = inf and `degenerate = True`, and are never selected.
 - **Grid columns.** The grid also reports `min_mass` (the smallest N_k), `min_eff_members` (the smallest m_k), `min_var_ratio` (the smallest covariance eigenvalue or variance, divided by reg_covar) and `n_failed_starts`.
 - **Failed starts.** A start that fails with LinAlgError is counted in `n_failed_starts_` and stored in the model diagnostics. If every start fails, fitting raises.
 
