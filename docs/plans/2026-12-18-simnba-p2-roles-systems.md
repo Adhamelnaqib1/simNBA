@@ -81,7 +81,7 @@ Outputs:
 - **No network except T12.** Nothing in this phase calls stats.nba.com. T12 fetches about 47 Basketball-Reference coaches pages (user-approved 2026-12-18).
   - robots.txt allows `/leagues/` for `*` with `Crawl-delay: 3`; we use 6 s spacing.
   - Standard library only (`urllib.request`, `html.parser`), honest User-Agent `simNBA-research/0.1`, timeout, at most 3 retries with backoff.
-  - Pages are cached under `data/raw/bref_coaches/<season>/page.json.gz` and never re-requested without `--refresh`.
+  - Pages are cached under `data/external/bref_coaches/<season>/<digest>.json.gz` (a separate root, because the store scans every endpoint under `data/raw/`; log at `data/external/_fetch_log.jsonl`) and never re-requested without `--refresh`.
 
 ## Skills read during planning
 
@@ -259,7 +259,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Acceptance criteria:**
   - [ ] `uv add scikit-learn scipy` is run. Both appear in `[project].dependencies`, and `uv.lock` is updated.
   - [ ] mypy config: add `ignore_missing_imports` overrides for `sklearn.*` and `scipy.*` only if `uv run mypy src` needs them.
-  - [ ] `.gitignore` gains `reports/generated/` and `outputs/`.
+  - [ ] `.gitignore` gains `reports/generated/`, `outputs/` and `data/external/`.
   - [ ] `git status` no longer lists `reports/`.
   - [ ] The full suite, lint and mypy pass.
 - **Tests:** `uv run pytest -q`, `uv run python -c "import sklearn, scipy; print(sklearn.__version__, scipy.__version__)"`
@@ -452,7 +452,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 
 ### T11 — Basketball-Reference coaches fetcher and parser
 - **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
-- **Shared resources:** raw cache `data/raw/bref_coaches/` (new layout)
+- **Shared resources:** cache `data/external/bref_coaches/` (new root; reuses `RawCache`/`RequestKey` from nba_client unchanged)
 - **Depends on:** none
 - **Acceptance criteria:**
   - [ ] `season_url(season)`: the URL for season "2023-24" is `https://www.basketball-reference.com/leagues/NBA_2024_coaches.html`. BR names a season by its end year.
@@ -461,7 +461,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
     - backoff is exponential;
     - HTTP 429 or 5xx is retried, any other 4xx fails at once;
     - the envelope is `{source:"basketball-reference", url, season, fetched_at, status, html}`, gzipped and written atomically;
-    - every live outcome is appended to `data/raw/_fetch_log.jsonl` with `endpoint: "bref_coaches"`;
+    - every live outcome is appended to `data/external/_fetch_log.jsonl` with `endpoint: "bref_coaches"`;
     - a page without the `NBA_coaches` table is not cached.
   - [ ] `parse_coaches(html, season) -> pd.DataFrame`, using `html.parser` from the standard library and the `data-stat` attributes. One row per coach-team, columns `season, bref_team, coach, order (row order within team, 0-based), games, wins, losses`. Header rows are skipped. Missing table or columns raise ValueError.
   - [ ] `data/reference/bref_team_codes.csv` has columns `bref_team,first_season,last_season,team_id,nba_abbreviation`. It covers every franchise 1979-80…2025-26, including relocations and renames (NJN/BRK, SEA/OKC, VAN/MEM, KCK/SAC, SDC/LAC, CHH/CHA/CHO, NOH/NOK/NOP, WSB/WAS and the others).
@@ -476,7 +476,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 
 ### T12 — Fetch Basketball-Reference coaches 1979-80…2025-26
 - **Files:** none
-- **Shared resources:** live Basketball-Reference, `data/raw/bref_coaches/`
+- **Shared resources:** live Basketball-Reference, `data/external/bref_coaches/`
 - **Depends on:** T11
 - **Acceptance criteria:**
   - [ ] 47 pages are cached, or every failure is listed in the ledger.

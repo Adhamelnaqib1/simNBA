@@ -14,3 +14,4 @@ Decision: user chose option (b) — head coaches from Basketball-Reference. Veri
 Fetch: bref robots.txt + NBA_2024_coaches.html — 2 requests (curl, 4 s apart), 0 failures; saved to session scratchpad as T11's fixture source
 Decision: BR spacing 6 s (2× robots Crawl-delay), stdlib urllib/html.parser — no new dependency — cost if wrong: none
 Wave 1: dispatched T1, T3, T4, T11
+Decision: BR cache root = data/external/ (not data/raw/): store.build_raw_tables iterates every endpoint folder under data/raw/<season>/ and would fail parsing HTML envelopes — T1 gitignores data/external/ — cost if wrong: none
