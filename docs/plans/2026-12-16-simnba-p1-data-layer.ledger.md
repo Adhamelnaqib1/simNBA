@@ -98,3 +98,4 @@ Decision: backfill scope = season-level tiers (gamelogs, box, shots, schedule, r
 Decision: empty Synergy responses stay uncached (CLAUDE.md §13 rule); they cost ~4 repeat requests per Synergy season per rerun (~1 min) — cheaper than a cache-layout change, which would need approval
 Decision: Phase 2 branches from feat/simnba-p1 (main has no commits; the guard hook blocks commits to main) — cost if wrong: one merge later
 Unanswered (carried to Phase 2 plan): source of per-season head coaches (CommonTeamRoster Coaches is a fetch-time snapshot)
+Fetch: backfill started 2026-12-18T13:58Z (caffeinate, background) — season-level 1979-80→2025-26 (~3,500 req), then rotation+pbp 2025-26→2007-08 (~43,158 req); est. ~32 h at ~2.5 s/req; stdout log in session scratchpad, outcomes in data/raw/_fetch_log.jsonl
