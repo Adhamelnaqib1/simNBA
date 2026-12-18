@@ -45,7 +45,7 @@ def _validate(seasons: Sequence[str]) -> list[str]:
 def _check_pairs(con: duckdb.DuckDBPyConnection, seasons: list[str]) -> None:
     """Raise ValueError if any game in the game log has other than two team rows."""
     bad = con.execute(
-        f"select game_id, count(*) from {_GAMELOG} where season = any(?) "  # noqa: S608
+        f"select game_id, count(*) from {_GAMELOG} where season = any(?) "
         "group by game_id having count(*) <> 2 order by game_id",
         [seasons],
     ).fetchall()
@@ -58,9 +58,9 @@ def games_without_pbp(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) ->
     """Return sorted game_ids in the game log for ``seasons`` that have no PBP rows at all."""
     wanted = _validate(seasons)
     rows = con.execute(
-        f"select distinct g.game_id from {_GAMELOG} g "  # noqa: S608
-        f"where g.season = any(?) and g.game_id not in "
-        f"(select distinct game_id from {_PBP} where season = any(?)) "
+        f"select distinct g.game_id from {_GAMELOG} g "
+        "where g.season = any(?) and not exists "
+        f"(select 1 from {_PBP} p where p.game_id = g.game_id and p.season = any(?)) "
         "order by g.game_id",
         [wanted, wanted],
     ).fetchall()
@@ -103,6 +103,6 @@ def pbp_zone_counts(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> p
     from teams t
     join teams o on o.game_id = t.game_id and o.team_id <> t.team_id
     order by t.season, t.game_id, t.team_id
-    """  # noqa: S608
+    """
     out = con.execute(query, [wanted, wanted, wanted]).df()
     return out.astype({c: "int64" for c in out.columns[3:]})
