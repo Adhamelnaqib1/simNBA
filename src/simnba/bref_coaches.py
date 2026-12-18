@@ -9,6 +9,7 @@ robots.txt allows ``/leagues/`` with ``Crawl-delay: 3``, so spacing below 3 s is
 """
 
 import argparse
+import http.client
 import json
 import sys
 import time
@@ -40,8 +41,13 @@ _REQUIRED_STATS = ("coach", "team", "cur_g", "cur_w", "cur_l")
 _COACH_COLUMNS = ["season", "bref_team", "coach", "order", "games", "wins", "losses"]
 
 
+# Subclass of NbaApiError so callers can catch every fetch failure with one except clause.
 class BrefError(NbaApiError):
     """Raised when a Basketball-Reference page cannot be fetched or is not the expected page."""
+
+
+class BrefRateLimited(BrefError):
+    """HTTP 429: a temporary block, so callers must stop rather than keep requesting."""
 
 
 class _RetryableError(Exception):
@@ -97,25 +103,25 @@ class BrefClient:
                 return _html_of(cached, self.cache.path_for(key))
 
         attempts = 0
-        last_error = "no attempt made"
-        for attempt in range(self.max_retries + 1):
-            attempts = attempt + 1
-            try:
-                html = self._attempt(url)
-            except _RetryableError as exc:
-                last_error = str(exc)
-                if attempt < self.max_retries:
-                    self._sleep(BACKOFF_BASE_SEC * 2**attempt)
-                continue
-            except BrefError as exc:
-                self._log(season, params, "failed", attempts, str(exc))
-                raise
-            self.cache.save(key, _envelope(params, season, html))
-            self._log(season, params, "ok", attempts, None)
-            return html
-
-        self._log(season, params, "failed", attempts, last_error)
-        raise BrefError(f"{url} failed after {attempts} attempts: {last_error}")
+        try:
+            last_error = "no attempt made"
+            for attempt in range(self.max_retries + 1):
+                attempts = attempt + 1
+                try:
+                    html = self._attempt(url)
+                except _RetryableError as exc:
+                    last_error = str(exc)
+                    if attempt < self.max_retries:
+                        self._sleep(BACKOFF_BASE_SEC * 2**attempt)
+                    continue
+                self.cache.save(key, _envelope(params, season, html))
+                self._log(season, params, "ok", attempts, None)
+                return html
+            raise BrefError(f"{url} failed after {attempts} attempts: {last_error}")
+        except Exception as exc:
+            # Every live outcome is logged, including bugs and cache-write errors; then re-raised.
+            self._log(season, params, "failed", attempts, f"{type(exc).__name__}: {exc}")
+            raise
 
     def _attempt(self, url: str) -> str:
         """One HTTP request. Retryable failures raise ``_RetryableError``; others ``BrefError``."""
@@ -126,8 +132,10 @@ class BrefClient:
                 status = int(response.status)
                 body: bytes = response.read()
         except urllib.error.HTTPError as exc:
-            raise _status_error(exc.code) from exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            retry_after = exc.headers.get("Retry-After") if exc.headers is not None else None
+            exc.close()
+            raise _status_error(exc.code, retry_after) from exc
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             raise _RetryableError(f"{type(exc).__name__}: {exc}") from exc
         finally:
             # Stamped after the attempt so backoff sleeps count toward the next gap.
@@ -170,9 +178,12 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _status_error(code: int) -> Exception:
-    """429 and 5xx are worth retrying; any other non-200 is final."""
-    if code == 429 or 500 <= code < 600:
+def _status_error(code: int, retry_after: str | None = None) -> Exception:
+    """5xx is worth retrying. 429 is a temporary block, so it is final; so is any other non-200."""
+    if code == 429:
+        hint = f" (Retry-After: {retry_after})" if retry_after else ""
+        return BrefRateLimited(f"HTTP 429{hint}")
+    if 500 <= code < 600:
         return _RetryableError(f"HTTP {code}")
     return BrefError(f"HTTP {code}")
 
@@ -220,6 +231,8 @@ class _CoachTableParser(HTMLParser):
         elif tag == "tbody":
             self._in_body = True
         elif tag == "tr" and self._in_body:
+            if self._row_class is not None:
+                raise ValueError(f"malformed {_TABLE_ID} table: <tr> opened inside another row")
             self._row_class = attributes.get("class") or ""
             self._cells = {}
         elif tag in ("td", "th") and self._row_class is not None:
@@ -259,8 +272,13 @@ def parse_coaches(html: str, season: str) -> pd.DataFrame:
     records: list[dict[str, Any]] = []
     seen: dict[str, int] = {}
     for row_class, cells in parser.rows:
-        if "thead" in row_class.split() or cells.get("coach", "") in ("", "Coach"):
+        coach = cells.get("coach", "")
+        if "thead" in row_class.split() or coach == "Coach":
             continue
+        if coach == "":
+            if any(cells.get(stat) for stat in _REQUIRED_STATS[1:]):
+                raise ValueError(f"row with empty coach name but data: {cells}")
+            continue  # spacer row
         missing = [stat for stat in _REQUIRED_STATS if stat not in cells]
         if missing:
             raise ValueError(f"row for {cells['coach']!r} lacks data-stat column(s) {missing}")
@@ -302,11 +320,23 @@ def load_team_codes(path: Path = TEAM_CODES_PATH) -> pd.DataFrame:
     for team, group in codes.sort_values("_first").groupby("bref_team"):
         if (group["_first"].to_numpy()[1:] <= group["_last"].to_numpy()[:-1]).any():
             raise ValueError(f"overlapping season ranges for bref_team {team}")
+    for year in range(int(codes["_first"].min()), int(codes["_last"].max()) + 1):
+        active = codes[(codes["_first"] <= year) & (codes["_last"] >= year)]
+        shared = active[active["team_id"].duplicated(keep=False)]
+        if not shared.empty:
+            raise ValueError(
+                f"team_id {sorted(set(shared['team_id']))} maps to several bref codes in {year}"
+            )
     return codes.drop(columns=["_first", "_last"]).reset_index(drop=True)
 
 
-def to_nba_teams(df: pd.DataFrame, codes: pd.DataFrame) -> pd.DataFrame:
-    """Add ``team_id`` and ``nba_abbreviation`` by (season, bref_team); ValueError if unmapped."""
+def to_nba_teams(df: pd.DataFrame, codes: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Add ``team_id`` and ``nba_abbreviation`` by (season, bref_team); ValueError if unmapped.
+
+    ``codes`` defaults to the shipped ``data/reference/bref_team_codes.csv``.
+    """
+    if codes is None:
+        codes = load_team_codes()
     ranges = codes.assign(
         _first=codes["first_season"].map(season_start_year),
         _last=codes["last_season"].map(season_start_year),
@@ -382,7 +412,12 @@ def main(
 
     client = client_factory(args.refresh, args.spacing)
     for season in seasons:
-        coaches = parse_coaches(client.get(season), season)
+        try:
+            page = client.get(season)
+        except BrefRateLimited as exc:
+            print(f"{season}: stopped, Basketball-Reference is rate limiting us: {exc}", file=out)
+            return 1
+        coaches = parse_coaches(page, season)
         per_team = coaches.groupby("bref_team", sort=False)["coach"].count()
         multi = sorted(per_team[per_team > 1].index)
         print(
