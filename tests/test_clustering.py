@@ -544,3 +544,12 @@ def test_em_loglik_is_monotone(cov: str) -> None:
 
 def test_unfitted_model_has_working_repr() -> None:
     assert "WeightedGMM(k=3" in repr(WeightedGMM(3, "full"))
+
+
+def test_probe_a_with_tied_in_grid_selects_k1_and_flags_tied_k2() -> None:
+    x, w = _probe_a()
+    best, grid = select_model(x, w, ks=range(1, 4), cov_types=("full", "tied", "diag"), n_init=3)
+    assert best.k == 1
+    row = grid[(grid["cov_type"] == "tied") & (grid["k"] == 2)].iloc[0]
+    assert bool(row["degenerate"])
+    assert np.isinf(row["bic"])

@@ -198,13 +198,15 @@ def _check_xw(x: FloatArr, w: FloatArr) -> tuple[FloatArr, FloatArr]:
 
 
 def _min_eff_members(cov_type: CovType, d: int) -> int:
-    """Smallest effective membership a component needs before its covariance is estimable.
+    """Smallest effective membership a component needs to be identifiable.
 
-    These are rank minimums, not tuned values: a full covariance of a component needs more than
-    d points to be non-singular (d + 1), a diagonal one needs 2 points to have a variance, and a
-    tied covariance is pooled over all components so one member per component is enough.
+    These are rank minimums, not tuned values. Every component needs enough members to estimate
+    its own parameters plus at least one residual degree of freedom: full needs d + 1 (a
+    non-singular d x d covariance), diag needs 2 (a variance), and tied needs 2 as well. A single
+    member fixes a tied component's mean exactly, but then the component cannot be told apart
+    from an outlier of another component.
     """
-    return {"full": d + 1, "diag": 2, "tied": 1}[cov_type]
+    return {"full": d + 1, "diag": 2, "tied": 2}[cov_type]
 
 
 class _Fit(NamedTuple):
