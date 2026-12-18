@@ -390,6 +390,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
   - [ ] A team-season whose segments get different hard labels is flagged as a "system change".
   - [ ] Leakage guard and synthetic recovery tests as in T6. The synthetic data plants 3 O systems and 3 D systems over 8 seasons × 30 teams.
   - [ ] The possession coefficient `c` is fitted on training seasons only and stored in the metadata.
+  - [ ] `fit_systems(con, *, train, heldout, seed, tiers=("box","pbp","full"))` fits only the requested tiers (user option 1: PBP may be pending). Box→full and PBP→full mappings need full among the tiers. Segments are assigned with whichever of box and PBP is present.
 - **Tests:** `uv run pytest -q tests/test_systems.py`
 - **Model:** sonnet (`implementer`)
 - **Reviewer:** `reviewer`: statistical method, leakage.
@@ -400,7 +401,8 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Shared resources:** `reports/generated/phase2.md`
 - **Depends on:** T6, T7, T13
 - **Acceptance criteria:**
-  - [ ] `python -m simnba.phase2 [--seed 42]` runs `fit_roles` and `fit_systems`, writes the outputs, and writes `reports/generated/phase2.md`.
+  - [ ] `python -m simnba.phase2 [--seed 42] [--system-tiers box,pbp,full] [--report-only]` runs. A tier left out is shown as "pending data" in the report.
+  - [ ] The runner `fit_roles` and `fit_systems`, writes the outputs, and writes `reports/generated/phase2.md`.
   - [ ] The report has one section per model (roles × 3 tiers, systems O/D × 3 tiers), each with:
     - tier and seasons;
     - unit counts, including `unassigned_undefined`;
@@ -422,14 +424,15 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Reviewer:** `reviewer-routine`
 - **Skills for the brief:** superpowers:test-driven-development
 
-### T9 — Build the store for all seasons and run Phase 2
+### T9 — Build the store and run Phase 2 on season-level data (PBP tier pending)
 - **Files:** none
 - **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
 - **Depends on:** T8, T12
 - **Acceptance criteria:**
-  - [ ] Runs after the backfill has finished: every planned request cached, or a gap explained in the ledger.
+  - [ ] Runs after the season-level backfill has finished (user option 1, 2026-12-18). PBP is not required.
+  - [ ] Pre-flight check: BR team_ids equal game-log team_ids for every season 1979-80…2025-26.
   - [ ] `uv run python -m simnba.store --season <each season 1979-80…2025-26>` finishes with 0 schema errors.
-  - [ ] `uv run python -m simnba.phase2` finishes.
+  - [ ] `uv run python -m simnba.phase2 --system-tiers box,full` finishes. The report marks the PBP system tier as "pending data".
   - [ ] Row counts and wall time are recorded in the ledger.
 - **Tests:** the commands above; `uv run pytest -q`
 - **Model:** orchestrator (opus) runs the commands. There is no code.
@@ -449,6 +452,21 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Model:** opus (orchestrator). Naming is a judgment task the plan cannot pre-decide.
 - **Reviewer:** the user (the Phase 2 stop).
 - **Skills for the brief:** n/a
+
+### T14 — Fit the PBP system tier once PBP is backfilled
+- **Files:** none
+- **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
+- **Depends on:** T10
+- **Acceptance criteria:**
+  - [ ] Runs after PBP is cached for every game 2007-08…2025-26 (`games_without_pbp` is empty, or each gap is explained in the ledger).
+  - [ ] The store is rebuilt.
+  - [ ] `uv run python -m simnba.phase2` with all tiers finishes.
+  - [ ] Role and full/box system results are unchanged from T9 (same seed and data), or any difference is explained.
+  - [ ] The PBP-tier mapping to full-tier clusters, and the coach-segment assignments, are in the report.
+- **Tests:** the commands above; `uv run pytest -q`
+- **Model:** orchestrator (opus) runs the commands. There is no code.
+- **Reviewer:** `reviewer` reviews the PBP-tier sections (`data:validate-data`).
+- **Skills for the brief:** data:validate-data
 
 ### T11 — Basketball-Reference coaches fetcher and parser
 - **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
@@ -545,7 +563,7 @@ def select_model(
     cov_types: Sequence[CovType] = ("full", "tied", "diag"), seed: int = 42, n_init: int = 10,
 ) -> tuple[WeightedGMM, pd.DataFrame]   # grid columns: k, cov_type, bic, loglik, n_params, converged
 
-def map_clusters(gamma_src: np.ndarray, gamma_tgt: np.ndarray, w: np.ndarray) -> np.ndarray
+def map_clusters(gamma_src: np.ndarray, gamma_tgt: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]  # (M, empty_rows mask); empty source rows are uniform and flagged
 def row_entropy_bits(m: np.ndarray) -> np.ndarray
 def heldout_mean_loglik(model: WeightedGMM, X: np.ndarray, w: np.ndarray) -> float
 def split_half_ari(X: np.ndarray, w: np.ndarray, seasons: np.ndarray, k: int, cov_type: CovType, seed: int = 42) -> float
@@ -617,7 +635,7 @@ Under `outputs/phase2/`:
 - T5 → T4 (sequential): uses the zone counts.
 - T6 → T2, T3 (sequential). T7 → T2, T5 (sequential).
 - T6 ∥ T7 (independent): disjoint files and output names. Both import the clustering interface, which neither changes.
-- T8 → T6, T7. T9 → T8 (and the backfill finishing). T10 → T9.
+- T8 → T6, T7. T9 → T8 (and the season-level backfill finishing). T10 → T9. T14 → T10 (and the PBP backfill finishing).
 - T1 ∥ T3 ∥ T4 (independent): disjoint files. T3 and T4 import neither sklearn nor scipy.
 - T2 ∥ T5 (independent): disjoint files.
 - T12 → T11 and T13 → T11 (sequential). T8 → T13 (it wires BR segments into the runner). T9 → T12.
@@ -633,12 +651,13 @@ Under `outputs/phase2/`:
 | 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments, T12 Fetch Basketball-Reference coaches 1979-80…2025-26, T13 Coach segments from Basketball-Reference, reconciled with the CSV | W1 |
 | 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence) | W2 |
 | 4 | T8 Phase 2 runner and report | W3 |
-| 5 | T9 Build the store for all seasons and run Phase 2 | W4 |
+| 5 | T9 Build the store and run Phase 2 on season-level data (PBP tier pending) | W4 |
 | 6 | T10 Propose cluster names with confidence | W5 |
+| 7 | T14 Fit the PBP system tier once PBP is backfilled | W6 |
 
 ## Live API budget
 
-None in this phase. The approved backfill, started 2026-12-18 13:58Z (about 46,600 requests, about 32 h), feeds T9. T1–T8 run on synthetic data and 2023-24 while it runs.
+None in this phase. The approved backfill, started 2026-12-18 13:58Z (about 46,600 requests, about 32 h), feeds T9 and T14. On 2026-12-18 the user chose to reorder it: season-level first (about 17:00Z), then PBP for every season (about 15 h), then rotations (about 15 h). T9 and T10 run on season-level data; T14 adds the PBP tier. T1–T8 run on synthetic data and 2023-24 while it runs.
 
 ## Risks and open questions
 
