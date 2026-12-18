@@ -170,6 +170,12 @@ where w̃ = w / mean(w), so that Σw̃ = n.
   The rule is the same for every type: a component needs enough effective members to estimate its own parameters with at least one residual degree of freedom. It is a structural minimum, not a tuned threshold. Degenerate configurations are listed in the grid with bic = inf and `degenerate = True`, and are never selected.
 - **Grid columns.** The grid also reports `min_mass` (the smallest N_k), `min_eff_members` (the smallest m_k), `min_var_ratio` (the smallest covariance eigenvalue or variance, divided by reg_covar) and `n_failed_starts`.
 - **Failed starts.** A start that fails with LinAlgError is counted in `n_failed_starts_` and stored in the model diagnostics. If every start fails, fitting raises.
+- **Selection diagnostics (amended after the T2 re-review).** The rank-normal transform closes the gaps between clusters, so a cluster is no longer Gaussian on that scale. On planted data BIC can then pick more components than there are clusters, especially when a feature has a cluster-specific block of zeros; ICL picks fewer (probes 8–10 in the ledger). Selection stays the minimum BIC, as CLAUDE.md requires (BIC plus basketball sense). For the BIC-best configuration and the next two, T6 and T7 also report:
+  - ICL = BIC + 2·(n_eff/n)·Σ_i w̃_i·H(γ_i), the entropy of the soft assignments;
+  - split-half ARI.
+
+  The report says plainly that the BIC K is the density-optimal number of components, which can be larger than the number of interpretable roles. T10 may group components only with the ICL, stability and centroid evidence written down. The existing ΔBIC < 10 override rule is unchanged.
+- **Feature-keyed tie seeds.** The tie generator is seeded by (seed, season, feature name), not by column position, so a feature gets the same draws in every tier.
 
 **Baseline:** K = 1 with full covariance (a single Gaussian: "no roles/systems"). The held-out mean weighted log-likelihood per unit is reported for the chosen model and for the baseline, on 2024-25 and 2025-26. Losing to the baseline is reported as a finding.
 
