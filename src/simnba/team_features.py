@@ -102,6 +102,17 @@ _SYNERGY_TYPES = (
     "Handoff",
     "OffScreen",
 )
+_PLAYTYPE_SOURCES: dict[str, tuple[str, ...]] = {
+    "pt_isolation": ("Isolation",),
+    "pt_prballhandler": ("PRBallHandler",),
+    "pt_prrollman": ("PRRollMan",),
+    "pt_postup": ("Postup",),
+    "pt_spotup": ("Spotup",),
+    "pt_cut": ("Cut",),
+    "pt_transition": ("Transition",),
+    "pt_offrebound": ("OffRebound",),
+    "pt_offball_screen": ("Handoff", "OffScreen"),
+}
 _SYNERGY_GROUPING: dict[Side, str] = {"O": "Offensive", "D": "Defensive"}
 
 
@@ -141,6 +152,15 @@ def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) 
         raise ValueError("seasons must not be empty")
     for season in seasons:
         season_start_year(season)
+    for view in (_BASE, _ADVANCED):
+        dupes = _query(
+            con,
+            f"SELECT season, team_id FROM {view} WHERE season IN ({{marks}}) "
+            "GROUP BY season, team_id HAVING count(*) > 1",
+            seasons,
+        )
+        if not dupes.empty:
+            raise ValueError(f"{view} has more than one row per (season, team_id)")
     sql = f"""
         SELECT b.fga, b.fta, b.oreb, b.tov, a.poss
         FROM {_BASE} b JOIN {_ADVANCED} a ON a.season = b.season AND a.team_id = b.team_id
@@ -162,6 +182,17 @@ def _game_rows(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], coef: flo
         FROM {_GAMELOG} WHERE season IN ({{marks}})
     """
     df = _query(con, sql, seasons)
+    absent = [s for s in seasons if s not in set(df["season"])]
+    if absent:
+        raise ValueError(f"no rows in {_GAMELOG} for seasons {absent}")
+    stat_cols = ["min", *_GL_STATS]
+    null_rows = df[df[stat_cols].isna().any(axis=1)]
+    if not null_rows.empty:
+        listed = ", ".join(
+            f"{r['season']}/{r['game_id']}/team {r['team_id']}"
+            for r in null_rows.head(10).to_dict("records")
+        )
+        raise ValueError(f"null game-log stats in {_GAMELOG}: {listed}")
     shape = df.groupby("game_id").agg(rows=("team_id", "size"), teams=("team_id", "nunique"))
     bad = shape[(shape["rows"] != 2) | (shape["teams"] != 2)]
     if not bad.empty:
@@ -176,6 +207,21 @@ def _game_rows(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], coef: flo
     out = out[out["team_id"] != out["opp_team_id"]].drop(columns="opp_team_id")
     out["game_date"] = pd.to_datetime(out["game_date"])
     return out.reset_index(drop=True)
+
+
+def _check_segment_coverage(games: pd.DataFrame, joined: pd.DataFrame) -> None:
+    """Raise unless every game is in exactly one segment."""
+    keys = [*_KEY, "game_id"]
+    hits = joined.groupby(keys).size().rename("n_segments").reset_index()
+    both = games[keys].merge(hits, on=keys, how="left").fillna({"n_segments": 0})
+    multi = both[both["n_segments"] > 1]
+    if not multi.empty:
+        listed = ", ".join(f"{r.game_id} (team {r.team_id})" for r in multi.head(10).itertuples())
+        raise ValueError(f"games in more than one segment: {listed}")
+    none = both[both["n_segments"] == 0]
+    if not none.empty:
+        listed = ", ".join(f"{r.game_id} (team {r.team_id})" for r in none.head(10).itertuples())
+        raise ValueError(f"games in no segment: {listed}")
 
 
 def _assign_units(
@@ -206,6 +252,7 @@ def _assign_units(
             for r in off.head(10).to_dict("records")
         )
         raise ValueError(f"segment game counts differ from n_games: {listed}")
+    _check_segment_coverage(games, joined)
     return joined.drop(columns=["first_game_date", "last_game_date", "n_games"])
 
 
@@ -292,11 +339,7 @@ def _synergy_shares(
     total = poss.sum(axis=1, skipna=False)
     out = pd.DataFrame(index=poss.index)
     for name in _PLAYTYPE:
-        if name == "pt_offball_screen":
-            num = poss["Handoff"] + poss["OffScreen"]
-        else:
-            num = poss[next(t for t in _SYNERGY_TYPES if t.lower() == name[3:].replace("_", ""))]
-        out[name] = _ratio(num, total)
+        out[name] = _ratio(poss[list(_PLAYTYPE_SOURCES[name])].sum(axis=1, skipna=False), total)
     return out.reset_index()
 
 
@@ -365,6 +408,12 @@ def team_features(
     ``units='segment'`` with the ``full`` tier or without ``segments``, a segment count
     mismatch, or a LeagueDash/tracking/Synergy table with duplicate team rows.
     """
+    if tier not in SYSTEM_TIER_FIRST_SEASON:
+        raise ValueError(f"unknown tier {tier!r}; expected one of {list(SYSTEM_TIER_FIRST_SEASON)}")
+    if side not in ("O", "D"):
+        raise ValueError(f"unknown side {side!r}; expected 'O' or 'D'")
+    if units not in ("team_season", "segment"):
+        raise ValueError(f"unknown units {units!r}; expected 'team_season' or 'segment'")
     _validate(seasons, tier)
     if units == "segment" and tier == "full":
         raise ValueError("segment units are not available for the 'full' tier")
@@ -380,7 +429,8 @@ def team_features(
     features = [_box_features(sums, side)]
     if with_zones:
         features.append(_zone_features(sums, side))
-    frame = pd.concat([sums[[*_KEY, "segment"]], *features], axis=1)
+    carried = [*_UNIT, "n_games", *(["n_games_no_pbp"] if tier == "pbp" else [])]
+    frame = pd.concat([sums[carried], *features], axis=1)
     if tier == "full":
         frame = frame.merge(_full_features(con, seasons, sums, side), on=_KEY, how="left")
 
@@ -388,10 +438,9 @@ def team_features(
     frame = frame.merge(coaches, on=_UNIT, how="left").merge(
         _team_abbreviations(games), on=_KEY, how="left"
     )
-    frame["n_games"] = sums["n_games"].to_numpy()
     lead = ["season", "team_id", "team_abbreviation", "segment", "coach", "n_games"]
     if tier == "pbp":
-        frame["n_games_no_pbp"] = sums["n_games_no_pbp"].to_numpy().astype("int64")
+        frame["n_games_no_pbp"] = frame["n_games_no_pbp"].astype("int64")
         lead.append("n_games_no_pbp")
     wanted = list(SYSTEM_FEATURES[(tier, side)])
     frame["defined"] = np.isfinite(frame[wanted].to_numpy(dtype="float64")).all(axis=1)

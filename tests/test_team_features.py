@@ -305,10 +305,12 @@ def test_two_game_segment_and_single_game_segments() -> None:
             (3, "CCC", 0, "Coach X", "2024-01-02", "2024-01-04", 2),
             (1, "AAA", 0, "Coach Y", "2024-01-01", "2024-01-01", 1),
             (1, "AAA", 1, "Coach Z", "2024-01-02", "2024-01-03", 1),
+            (2, "BBB", 0, "Coach W", "2024-01-01", "2024-01-03", 2),
+            (4, "DDD", 0, "Coach V", "2024-01-02", "2024-01-04", 2),
         ]
     )
     df = team_features(_make_con(), [S], "box", "O", C, units="segment", segments=segs)
-    assert len(df) == 3
+    assert len(df) == 5
     c0 = _row(df, 3)
     assert c0["coach"] == "Coach X" and c0["n_games"] == 2
     _check(c0, BOX_O_A)  # team C's games are clones of team A's
@@ -437,6 +439,98 @@ def test_early_or_bad_seasons_raise() -> None:
         team_features(con, [], "box", "O", C)
     with pytest.raises(ValueError):
         team_features(con, ["2023"], "box", "O", C)
+
+
+def test_missing_season_raises() -> None:
+    with pytest.raises(ValueError, match="2022-23"):
+        team_features(_make_con(), [S, "2022-23"], "box", "O", C)
+
+
+def test_null_gamelog_stat_raises() -> None:
+    gl = _gamelog()
+    gl["tov"] = gl["tov"].astype("float64")
+    gl.loc[(gl["game_id"] == "g2") & (gl["team_id"] == 1), "tov"] = np.nan
+    with pytest.raises(ValueError, match="g2"):
+        team_features(_make_con(gamelog=gl), [S], "box", "O", C)
+
+
+def test_partial_synergy_team_gets_all_nan() -> None:
+    syn = _synergy()
+    missing = (
+        (syn["team_id"] == 4) & (syn["type_grouping"] == "Offensive") & (syn["play_type"] == "Cut")
+    )
+    df = team_features(_make_con(synergy=syn[~missing]), [S], "full", "O", C)
+    pt = [f for f in SYSTEM_FEATURES[("full", "O")] if f.startswith("pt_")]
+    d = _row(df, 4)
+    assert d[pt].isna().all() and bool(d["defined"]) is False
+    assert df[df["team_id"] != 4][pt].notna().all().all()
+
+
+def test_segment_coverage_gaps_and_overlaps_raise() -> None:
+    # g2 (Jan 3) is in no segment of team 1
+    gap = _segments([(1, "AAA", 0, "Y", "2024-01-01", "2024-01-01", 1)])
+    with pytest.raises(ValueError, match="no segment"):
+        team_features(_make_con(), [S], "box", "O", C, units="segment", segments=gap)
+    # team 1 has no segments at all
+    none = _segments([(3, "CCC", 0, "X", "2024-01-02", "2024-01-04", 2)])
+    with pytest.raises(ValueError, match="no segment"):
+        team_features(_make_con(), [S], "box", "O", C, units="segment", segments=none)
+    overlap = _segments(
+        [
+            (1, "AAA", 0, "Y", "2024-01-01", "2024-01-03", 2),
+            (1, "AAA", 1, "Z", "2024-01-03", "2024-01-03", 1),
+        ]
+    )
+    with pytest.raises(ValueError, match="more than one"):
+        team_features(_make_con(), [S], "box", "O", C, units="segment", segments=overlap)
+
+
+def test_invalid_literals_raise() -> None:
+    con = _make_con()
+    with pytest.raises(ValueError, match="tier"):
+        team_features(con, [S], "bogus", "O", C)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="side"):
+        team_features(con, [S], "box", "X", C)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="units"):
+        team_features(con, [S], "box", "O", C, units="bogus")  # type: ignore[arg-type]
+
+
+def _coef_con(planted: dict[str, float], dup_base: bool = False) -> duckdb.DuckDBPyConnection:
+    rng = np.random.default_rng(1)
+    base_rows, adv_rows = [], []
+    for season, c in planted.items():
+        n = 30
+        fga, fta = rng.integers(6000, 7500, n), rng.integers(1500, 2300, n)
+        oreb, tov = rng.integers(700, 1100, n), rng.integers(900, 1300, n)
+        ids = np.arange(n)
+        base_rows.append(
+            pd.DataFrame(
+                {"season": season, "team_id": ids, "fga": fga, "fta": fta, "oreb": oreb, "tov": tov}
+            )
+        )
+        adv_rows.append(
+            pd.DataFrame({"season": season, "team_id": ids, "poss": fga + c * fta - oreb + tov})
+        )
+    base, adv = pd.concat(base_rows), pd.concat(adv_rows)
+    if dup_base:
+        base = pd.concat([base, base.iloc[[0]]])
+    con = duckdb.connect()
+    con.register("_b", base)
+    con.register("_a", adv)
+    con.execute("CREATE VIEW raw_leaguedashteamstats__base AS SELECT * FROM _b")
+    con.execute("CREATE VIEW raw_leaguedashteamstats__advanced AS SELECT * FROM _a")
+    return con
+
+
+def test_fit_possession_coef_uses_only_requested_seasons() -> None:
+    con = _coef_con({"2021-22": 0.40, "2022-23": 0.48})
+    assert fit_possession_coef(con, ["2021-22"]) == pytest.approx(0.40, abs=1e-6)
+    assert fit_possession_coef(con, ["2022-23"]) == pytest.approx(0.48, abs=1e-6)
+
+
+def test_fit_possession_coef_duplicate_team_rows_raise() -> None:
+    with pytest.raises(ValueError, match="raw_leaguedashteamstats__base"):
+        fit_possession_coef(_coef_con({S: 0.44}, dup_base=True), [S])
 
 
 def test_real_data_2023_24() -> None:
