@@ -1,6 +1,6 @@
 # simNBA Phase 2: Roles (A) and systems (B)
 
-**Status:** draft
+**Status:** approved by user on 2026-12-18 ("approved, go with (b) for coaches"); amended the same day with T11–T13 (Basketball-Reference coaches, user option b)
 **Feature branch:** feat/simnba-p2, branched from feat/simnba-p1. `main` has no commits and the guard hook blocks commits to it.
 **Task branches:** feat/simnba-p2-t<ID>
 
@@ -51,6 +51,7 @@ Outputs:
 
 - **2026-12-16:** PBP and rotation backfill from 2007-08. Game logs from 1979-80.
 - **2026-12-18:**
+  - Head coaches per season come from Basketball-Reference (option b): one coaches page per season, about 47 pages.
   - Fixtures commit is OK.
   - `reports/generated/` is gitignored.
   - The multi-season backfill is approved and running.
@@ -77,7 +78,10 @@ Outputs:
   - `models/phase2/<model>.json`: fitted parameters plus metadata (gitignored).
   - `outputs/phase2/*.parquet`: assignments, centroids, BIC grids. `outputs/` is added to `.gitignore` in T1, consistent with "data out of git".
   - `reports/generated/phase2.md`.
-- **No network.** Nothing in this phase calls stats.nba.com.
+- **No network except T12.** Nothing in this phase calls stats.nba.com. T12 fetches about 47 Basketball-Reference coaches pages (user-approved 2026-12-18).
+  - robots.txt allows `/leagues/` for `*` with `Crawl-delay: 3`; we use 6 s spacing.
+  - Standard library only (`urllib.request`, `html.parser`), honest User-Agent `simNBA-research/0.1`, timeout, at most 3 retries with backoff.
+  - Pages are cached under `data/raw/bref_coaches/<season>/page.json.gz` and never re-requested without `--refresh`.
 
 ## Skills read during planning
 
@@ -333,6 +337,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
     - `side` is "O" or "D".
     - `units` is "team_season" or "segment". Segments come from `coaches.coach_segments` and `load_coach_changes`.
     - The full tier with "segment" raises ValueError.
+    - Head coaches and segments are passed in as `segments: pd.DataFrame | None`, in `coach_segments`' column layout. T5 never chooses the coach source; the T8 runner passes T13's segments.
   - [ ] Game-level aggregation sums counts over the unit's games first, then forms ratios (a ratio of sums, not a mean of ratios).
   - [ ] Opponent mirrors come from the opponent's row in the same game.
   - [ ] It raises if a game lacks exactly two team rows.
@@ -393,7 +398,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 ### T8 — Phase 2 runner and report
 - **Files:** `src/simnba/phase2.py` (new), `tests/test_phase2.py` (new)
 - **Shared resources:** `reports/generated/phase2.md`
-- **Depends on:** T6, T7
+- **Depends on:** T6, T7, T13
 - **Acceptance criteria:**
   - [ ] `python -m simnba.phase2 [--seed 42]` runs `fit_roles` and `fit_systems`, writes the outputs, and writes `reports/generated/phase2.md`.
   - [ ] The report has one section per model (roles × 3 tiers, systems O/D × 3 tiers), each with:
@@ -407,6 +412,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
     - split-half ARI;
     - for lower tiers, the mapping matrix with row entropy.
   - [ ] Role × roster-position cross-tab for the full tier, using `commonteamroster.position`, so roles can be compared with positions.
+  - [ ] Coach segments come from T13's `bref_segments`. The report has a coach-source section listing T13's reconciliation problems.
   - [ ] System-change list for coach segments.
   - [ ] Disclosures: the Synergy censoring rule; the coach-data caveats from `coaches.py`; the held-out seasons.
   - [ ] If `data/reference/cluster_names.csv` exists (`model,cluster,name,confidence,evidence`), names and confidences are shown next to each cluster. If not, it shows "unnamed".
@@ -419,7 +425,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 ### T9 — Build the store for all seasons and run Phase 2
 - **Files:** none
 - **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
-- **Depends on:** T8
+- **Depends on:** T8, T12
 - **Acceptance criteria:**
   - [ ] Runs after the backfill has finished: every planned request cached, or a gap explained in the ledger.
   - [ ] `uv run python -m simnba.store --season <each season 1979-80…2025-26>` finishes with 0 schema errors.
@@ -443,6 +449,66 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Model:** opus (orchestrator). Naming is a judgment task the plan cannot pre-decide.
 - **Reviewer:** the user (the Phase 2 stop).
 - **Skills for the brief:** n/a
+
+### T11 — Basketball-Reference coaches fetcher and parser
+- **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
+- **Shared resources:** raw cache `data/raw/bref_coaches/` (new layout)
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `season_url(season)`: the URL for season "2023-24" is `https://www.basketball-reference.com/leagues/NBA_2024_coaches.html`. BR names a season by its end year.
+  - [ ] `BrefClient(cache_root, *, refresh=False, spacing=6.0, timeout=30, max_retries=3, sleep=time.sleep, opener=urllib.request.urlopen)`:
+    - spacing is measured from the end of the previous request;
+    - backoff is exponential;
+    - HTTP 429 or 5xx is retried, any other 4xx fails at once;
+    - the envelope is `{source:"basketball-reference", url, season, fetched_at, status, html}`, gzipped and written atomically;
+    - every live outcome is appended to `data/raw/_fetch_log.jsonl` with `endpoint: "bref_coaches"`;
+    - a page without the `NBA_coaches` table is not cached.
+  - [ ] `parse_coaches(html, season) -> pd.DataFrame`, using `html.parser` from the standard library and the `data-stat` attributes. One row per coach-team, columns `season, bref_team, coach, order (row order within team, 0-based), games, wins, losses`. Header rows are skipped. Missing table or columns raise ValueError.
+  - [ ] `data/reference/bref_team_codes.csv` has columns `bref_team,first_season,last_season,team_id,nba_abbreviation`. It covers every franchise 1979-80…2025-26, including relocations and renames (NJN/BRK, SEA/OKC, VAN/MEM, KCK/SAC, SDC/LAC, CHH/CHA/CHO, NOH/NOK/NOP, WSB/WAS and the others).
+  - [ ] `to_nba_teams(df) -> pd.DataFrame` adds `team_id` and `nba_abbreviation`, and raises on an unmapped (season, bref_team).
+  - [ ] CLI `python -m simnba.bref_coaches --season S [--allow-multi-season] [--refresh] [--dry-run]`. More than one season without the flag exits 2.
+  - [ ] Tests use the trimmed real fixture (copy from `/private/tmp/claude-501/s/415074291258/scratchpad/bref/NBA_2024_coaches.html`, keep the BRK and MIL rows plus 3 single-coach teams) and an injected opener. No network.
+  - [ ] Real-data test (read-only DuckDB, skipped if absent): for 2023-24 the mapped team_ids equal the 30 in `raw_leaguegamelog__t`.
+- **Tests:** `uv run pytest -q tests/test_bref_coaches.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: a new external data source and a new raw-cache layout.
+- **Skills for the brief:** superpowers:test-driven-development
+
+### T12 — Fetch Basketball-Reference coaches 1979-80…2025-26
+- **Files:** none
+- **Shared resources:** live Basketball-Reference, `data/raw/bref_coaches/`
+- **Depends on:** T11
+- **Acceptance criteria:**
+  - [ ] 47 pages are cached, or every failure is listed in the ledger.
+  - [ ] Spacing is 6 s, for about 5 minutes total.
+  - [ ] For every season, the set of mapped team_ids equals the set of team_ids in game logs T, once those seasons are backfilled.
+- **Tests:** the CLI run plus a parse of every cached page
+- **Model:** orchestrator (opus) runs it. There is no code.
+- **Reviewer:** none (a run task). Its results are checked in T13 and T9.
+- **Skills for the brief:** n/a
+
+### T13 — Coach segments from Basketball-Reference, reconciled with the CSV
+- **Files:** `src/simnba/coaches.py`, `tests/test_coaches.py`
+- **Shared resources:** coach segment interface (`coach_segments` columns unchanged)
+- **Depends on:** T11
+- **Acceptance criteria:**
+  - [ ] `bref_segments(bref: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame` returns `coach_segments`' exact columns, with `source = "basketball-reference"`.
+    - Within a team-season, coaches in BR row order take consecutive games by game date: coach k gets games Σ_{j<k} g_j + 1 … Σ_{j≤k} g_j.
+    - It raises if Σ games ≠ the team's game count.
+  - [ ] `reconcile_coaches(bref, changes, team_games) -> list[str]` reports each problem:
+    - a CSV change whose implied segment game counts differ from BR's;
+    - a BR multi-coach team-season with no CSV rows ("BR-only change; consecutive-order assumption unverified");
+    - a coach who appears in BR with a non-contiguous stint, which shows as a CSV/BR disagreement;
+    - a CSV row with no BR counterpart.
+  - [ ] Tests:
+    - a synthetic team-season with 3 coaches gives the exact segment boundaries;
+    - a game-count mismatch raises;
+    - each reconcile problem type is detected;
+    - the existing tests keep passing.
+- **Tests:** `uv run pytest -q tests/test_coaches.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: the coach segment logic feeds the system models.
+- **Skills for the brief:** superpowers:test-driven-development
 
 ## Interfaces
 
@@ -520,7 +586,8 @@ Side = Literal["O", "D"]
 SYSTEM_FEATURES: dict[tuple[SystemTier, Side], tuple[str, ...]]
 def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> float
 def team_features(con, seasons, tier: SystemTier, side: Side, coef: float,
-                  units: Literal["team_season", "segment"] = "team_season", coach_csv: Path | None = None) -> pd.DataFrame
+                  units: Literal["team_season", "segment"] = "team_season",
+                  segments: pd.DataFrame | None = None) -> pd.DataFrame   # required when units == "segment" 
 ```
 
 Columns: `season, team_id, team_abbreviation, segment (int, 0 for team_season), coach, n_games, defined, <features...>`.
@@ -553,14 +620,17 @@ Under `outputs/phase2/`:
 - T8 → T6, T7. T9 → T8 (and the backfill finishing). T10 → T9.
 - T1 ∥ T3 ∥ T4 (independent): disjoint files. T3 and T4 import neither sklearn nor scipy.
 - T2 ∥ T5 (independent): disjoint files.
+- T12 → T11 and T13 → T11 (sequential). T8 → T13 (it wires BR segments into the runner). T9 → T12.
+- T13 ∥ T5 (independent): T5 receives segments as a parameter.
+- T11 ∥ T1, T3, T4 (independent): disjoint files. The BR fetch never runs in parallel with itself and does not touch stats.nba.com.
 - Codependent pairs: none. `tests/synthetic.py` is owned by T2 only. T6 and T7 import it and never edit it.
 
 ## Execution waves
 
 | Wave | Tasks (run simultaneously) | Waits for |
 |---|---|---|
-| 1 | T1 Add scikit-learn and scipy, ignore generated outputs, T3 Player-season role features per tier, T4 PBP shot-zone counts per team-game | — |
-| 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments | W1 |
+| 1 | T1 Add scikit-learn and scipy, ignore generated outputs, T3 Player-season role features per tier, T4 PBP shot-zone counts per team-game, T11 Basketball-Reference coaches fetcher and parser | — |
+| 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments, T12 Fetch Basketball-Reference coaches 1979-80…2025-26, T13 Coach segments from Basketball-Reference, reconciled with the CSV | W1 |
 | 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence) | W2 |
 | 4 | T8 Phase 2 runner and report | W3 |
 | 5 | T9 Build the store for all seasons and run Phase 2 | W4 |
@@ -572,7 +642,7 @@ None in this phase. The approved backfill, started 2026-12-18 13:58Z (about 46,6
 
 ## Risks and open questions
 
-1. **Head coaches per season (needs a user decision).** CommonTeamRoster's Coaches set is a fetch-time snapshot. The system models do not need coach names: segments are split by `coach_changes.csv` dates, and fits are per team-season. But segment labels, and Phase 3's "players who changed coach", need correct names. Options:
+1. **Head coaches per season: resolved 2026-12-18, option (b), Basketball-Reference (T11–T13).** Original note: CommonTeamRoster's Coaches set is a fetch-time snapshot. The system models do not need coach names: segments are split by `coach_changes.csv` dates, and fits are per team-season. But segment labels, and Phase 3's "players who changed coach", need correct names. Options:
    - (a) the orchestrator extends `coach_changes.csv` into a full per-season head-coach table from recall, unverified;
    - (b) the user allows fetching coach lists from another site (needs approval; Basketball-Reference's terms restrict scraping);
    - (c) the user supplies a list.
