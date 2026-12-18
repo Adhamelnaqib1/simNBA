@@ -114,6 +114,15 @@ Why this transform:
 
 The cost is that absolute magnitudes are lost, so centroids are reported in **raw units** as well.
 
+**M1 amendment (2026-12-18, Opus ruling after the T2 review).** Tied values are spread with a randomized probability integral transform (Dunn & Smyth 1996).
+- A reference row in a tie block, whose weighted ECDF positions run from a to b, gets position a + U·(b − a), where U ~ Uniform(0, 1).
+- U comes from `numpy.random.default_rng` seeded by (seed, season, feature). The seed defaults to 42 and is recorded.
+- Reference rows keep their drawn positions.
+- New rows whose value equals a reference tie block draw a fresh U from a generator seeded the same way, in row order. They are deterministic for the same input.
+- New rows with values between distinct reference values are interpolated as before.
+
+Why: exact ties (zero 3PA, censored play types) otherwise form point masses that a mixture component can collapse onto, which inflates the likelihood. Then `reg_covar`, a numerical constant, would decide K. That would be a hand-set value deciding the model.
+
 ### M2. Weighted Gaussian mixture
 
 Within a cluster:
@@ -137,7 +146,7 @@ where w̃ = w / mean(w), so that Σw̃ = n.
 
 **Selection:**
 
-  BIC = −2ℓ + p · ln(n_eff)
+  BIC = −2·(n_eff/n)·ℓ + p · ln(n_eff) (see the M2 amendments)
 
 - n_eff = (Σw)² / Σw² is Kish's effective sample size.
 - p is the free-parameter count:
@@ -150,6 +159,17 @@ where w̃ = w / mean(w), so that Σw̃ = n.
 
 - The grid is K ∈ {1, …, 15} × the three covariance types.
 - Pick the minimum BIC. The report then lists the three best configurations with ΔBIC, and the orchestrator records "basketball sense" reasoning. Overriding the BIC choice requires ΔBIC < 10 and a written reason.
+
+**M2 amendments (2026-12-18, Opus ruling after the T2 review).**
+- **BIC scale.** BIC = −2·(n_eff/n)·ℓ + p·ln(n_eff). The weighted log-likelihood is rescaled to the Kish effective sample size, the design-effect adjustment for weighted pseudo-likelihoods, so fit and penalty use the same scale. Selection stays invariant to the scale of the weights.
+- **Degeneracy.** For each component k, its effective membership is m_k = (Σ_i w_i γ_ik)² / Σ_i (w_i γ_ik)². The configuration is **degenerate** if any m_k is below the identifiability minimum:
+  - full: d + 1;
+  - diag: 2;
+  - tied: 1 (the covariance is shared).
+
+  The minimum is a rank condition, not a tuned threshold. Degenerate configurations are listed in the grid with bic = inf and `degenerate = True`, and are never selected.
+- **Grid columns.** The grid also reports `min_mass` (the smallest N_k), `min_eff_members` (the smallest m_k), `min_var_ratio` (the smallest covariance eigenvalue or variance, divided by reg_covar) and `n_failed_starts`.
+- **Failed starts.** A start that fails with LinAlgError is counted in `n_failed_starts_` and stored in the model diagnostics. If every start fails, fitting raises.
 
 **Baseline:** K = 1 with full covariance (a single Gaussian: "no roles/systems"). The held-out mean weighted log-likelihood per unit is reported for the chosen model and for the baseline, on 2024-25 and 2025-26. Losing to the baseline is reported as a finding.
 
