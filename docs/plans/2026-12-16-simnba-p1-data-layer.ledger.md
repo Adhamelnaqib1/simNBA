@@ -93,3 +93,8 @@ Final fix pass: merged into feat/simnba-p1 (9981b21), integration gate green (46
 Decision: reports/generated/ left untracked pending user choice (gitignore vs commit) — cost if wrong: none, one-line .gitignore change
 Decision: tests/fixtures/raw (62 trimmed real responses) committed — needs user confirmation (CLAUDE.md forbids committing raw cache, not trimmed fixtures)
 Phase 1: reported to user on 2026-12-16; waiting for approval
+Phase 1: approved by user on 2026-12-18 — fixtures commit OK; reports/generated/ to be gitignored (folded into Phase 2's dependency task); multi-season backfill approved; scikit-learn approved
+Decision: backfill scope = season-level tiers (gamelogs, box, shots, schedule, rosters, lineups, tracking, playtypes, hustle) from each tier's FIRST_SEASON through 2025-26, plus rotation+pbp 2007-08 → 2025-26 only (user: "start at 07-08"), game-level newest season first so tracking-era seasons land first — cost if wrong: pre-2007 PBP can be added later, resumable
+Decision: empty Synergy responses stay uncached (CLAUDE.md §13 rule); they cost ~4 repeat requests per Synergy season per rerun (~1 min) — cheaper than a cache-layout change, which would need approval
+Decision: Phase 2 branches from feat/simnba-p1 (main has no commits; the guard hook blocks commits to main) — cost if wrong: one merge later
+Unanswered (carried to Phase 2 plan): source of per-season head coaches (CommonTeamRoster Coaches is a fetch-time snapshot)
