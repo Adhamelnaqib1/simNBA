@@ -40,3 +40,7 @@ Task T11: fix round 1 committed 7920879 (500 tests; 9 red before fix; CHH → 16
 Task T11: complete (branch feat/simnba-p2-t11, commits 5b0964e..7920879, scoped re-review approved after 1 fix round, 2 parked)
 Parked (Minor): T11 theoretical double log line if writing the "ok" line fails; 429/exception tests don't assert exactly one log line (reviewer probe confirms behaviour)
 Wave 1: complete — T1, T3, T4, T11 merged (T11 0e77f80), integration gate green (532 passed, ruff, format, mypy clean); worktrees and branches removed
+Wave 2: dispatched T2, T5, T13 (parallel worktrees); T12 running (orchestrator, BR fetch 47 pages @ 6 s, background)
+Fetch: bref_coaches 1979-80..2025-26 — 47 requests, 0 cache hits, 0 failures (6 s spacing, ~5 min); all 47 pages parse and map via bref_team_codes.csv; league sizes 22/23/25/27/29/30 as expected; team-season game totals match schedule quirks (50 in 1998-99, 66 in 2011-12, 64–75 in 2019-20); 159/1,314 team-seasons have >1 coach
+Task T12: fetch complete; team-id cross-check vs game logs OK for the 5 seasons backfilled so far (2021-22..2025-26 excl. none) — remaining 42 seasons re-checked as a T9 pre-flight step once the season-level backfill reaches them
+Fetch: backfill progress 2026-12-18T14:31Z — 722 requests (706 ok, 16 empty = the 4 Synergy P defensive empties × 4 seasons, 0 failed), ~2.7 s/request, at 2021-22
