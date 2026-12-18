@@ -34,3 +34,9 @@ Parked (Minor): simnba.player_features.Tier vs simnba.config.Tier name clash
 Task T4: complete (branch feat/simnba-p2-t4, commits 5b0964e..fe764d1, scoped re-review approved after 1 fix round; reviewer re-verified 3/5 mutations; null-clause Minor withdrawn)
 Note: T4 reviewer's rm -rf of its own scratch dir was blocked by the guard hook; it did not work around it (scratch outside project, harmless)
 Wave 1: merged T1 (1b695e8), T3 (4a60df2), T4 (93b6f9e) into feat/simnba-p2, integration gate green (496 passed incl. real-data tests, ruff, format, mypy clean); T11 under review; worktrees and task branches removed
+Task T11: review 1 changes required (reviewer, opus) — I1 CHH team_id should be 1610612766 (nba_api static teams: Charlotte founded 1988, New Orleans 2002); I2 real-data test lacks season filter; fix round 1 sent to same implementer with M3 (429 final + CLI stops), M4 (log every exception), M5, M6/M7 (parser raises on malformed rows), M8 (team_id unique per season), to_nba_teams default codes, M9 spacing test, M11 comment
+Parked (Minor): T11 fixture rows not in page order (harmless)
+Task T11: fix round 1 committed 7920879 (500 tests; 9 red before fix; CHH → 1610612766, all other team_ids match nba_api static teams); scoped re-review dispatched (same opus reviewer)
+Task T11: complete (branch feat/simnba-p2-t11, commits 5b0964e..7920879, scoped re-review approved after 1 fix round, 2 parked)
+Parked (Minor): T11 theoretical double log line if writing the "ok" line fails; 429/exception tests don't assert exactly one log line (reviewer probe confirms behaviour)
+Wave 1: complete — T1, T3, T4, T11 merged (T11 0e77f80), integration gate green (532 passed, ruff, format, mypy clean); worktrees and branches removed
