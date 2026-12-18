@@ -13,3 +13,7 @@ data/processed/
 data/*.duckdb
 data/*.duckdb.wal
 models/
+# Generated reports, model outputs and the Basketball-Reference cache
+reports/generated/
+outputs/
+data/external/
