@@ -441,7 +441,8 @@ def test_reconcile_orphan_csv_row_single_coach_in_bref() -> None:
     changes = make_changes(("AAA", "2023-10-07", "first_game", "A", "B"))
     problems = reconcile_coaches(bref, changes, games)
     assert len(problems) == 1
-    assert "orphan" in problems[0] and "AAA" in problems[0]
+    assert "CSV change not in BR" in problems[0] and "AAA" in problems[0]
+    assert "acting coach" in problems[0]
 
 
 def test_reconcile_orphan_csv_row_incoming_not_in_bref() -> None:
@@ -539,7 +540,7 @@ def test_load_bref_coaches_uncached_season_raises(tmp_path: Path) -> None:
 
 # ---- real data (optional) --------------------------------------------------------------
 
-REAL_BREF_ROOT = Path("/Users/a/simNBA/data/external")
+REAL_BREF_ROOT = Path(os.environ.get("SIMNBA_BREF_CACHE", str(bref_coaches.DEFAULT_CACHE_ROOT)))
 
 
 def _real_duckdb() -> Path | None:
@@ -572,4 +573,110 @@ def test_real_2023_24_segments_and_reconcile() -> None:
         "Doc Rivers",
     ]
     problems = reconcile_coaches(bref, load_coach_changes(REAL_CSV), team_games, wl)
-    print("\n".join(problems))
+    assert problems == []
+
+
+# ---- review fixes: game-less seasons, non-contiguous stints, name matching -------------
+
+
+def test_reconcile_team_season_without_games_reports_one_problem() -> None:
+    other = make_games("BBB", 2, n=10)  # game data exists, but not for AAA
+    bref = pd.concat(
+        [
+            make_bref("AAA", 1, [("A", 5, 5, 0), ("B", 5, 0, 5)]),
+            make_bref("BBB", 2, [("C", 10, 10, 0)]),
+        ],
+        ignore_index=True,
+    )
+    changes = make_changes(("AAA", "2023-10-07", "first_game", "A", "B"))
+    expected = ["2023-24 AAA: no game-log games; counts not checked"]
+    assert reconcile_coaches(bref, changes, other) == expected
+    assert reconcile_coaches(bref, changes, other, make_wl(other)) == expected
+
+
+def test_reconcile_non_contiguous_stint_per_csv() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("A", 8, 0, 0), ("B", 2, 0, 0)])
+    # A -> B on game 4 (Oct 7), B -> A on game 6 (Oct 11): B coached games 4-5, A the rest.
+    changes = make_changes(
+        ("AAA", "2023-10-07", "first_game", "A", "B"),
+        ("AAA", "2023-10-11", "first_game", "B", "A"),
+    )
+    assert reconcile_coaches(bref, changes, games) == [
+        "2023-24 AAA: non-contiguous stint per CSV (A); "
+        "BR consecutive-order segments misplace games"
+    ]
+
+
+def test_reconcile_outgoing_name_not_in_bref() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("Q", 3, 0, 0), ("B", 7, 0, 0)])
+    changes = make_changes(("AAA", "2023-10-07", "first_game", "Nobody", "B"))
+    problems = reconcile_coaches(bref, changes, games)
+    assert len(problems) == 1
+    assert "name not in BR" in problems[0] and "Nobody" in problems[0]
+
+
+def test_reconcile_suffix_ignored_within_team_season() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("Wes Unseld", 3, 0, 0), ("Bob", 7, 0, 0)])
+    changes = make_changes(("AAA", "2023-10-07", "first_game", "Wes Unseld Jr.", "Bob"))
+    assert reconcile_coaches(bref, changes, games) == []
+
+
+def test_reconcile_suffix_not_stripped_when_ambiguous() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("Wes Unseld Sr.", 3, 0, 0), ("Wes Unseld Jr.", 7, 0, 0)])
+    changes = make_changes(("AAA", "2023-10-07", "first_game", "Wes Unseld", "Wes Unseld Jr."))
+    problems = reconcile_coaches(bref, changes, games)
+    assert len(problems) == 1 and "name not in BR" in problems[0]
+
+
+def test_reconcile_suffix_exact_match_wins_between_sr_and_jr() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("Wes Unseld Sr.", 3, 0, 0), ("Wes Unseld Jr.", 7, 0, 0)])
+    changes = make_changes(("AAA", "2023-10-07", "first_game", "Wes Unseld Sr.", "Wes Unseld Jr."))
+    assert reconcile_coaches(bref, changes, games) == []
+
+
+def test_reconcile_wl_games_lacking_gamelog_are_reported() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("A", 4, 4, 0), ("B", 6, 0, 6)])
+    changes = make_changes(("AAA", "2023-10-09", "first_game", "A", "B"))
+    wl = make_wl(games, 4).iloc[:7]  # three games have no W/L row
+    problems = reconcile_coaches(bref, changes, games, wl)
+    assert problems == ["2023-24 AAA: 3 game(s) lack game-log W/L"]
+
+
+def test_reconcile_wl_assign_error_is_reported() -> None:
+    games = make_games("AAA", 1, n=10)
+    bref = make_bref("AAA", 1, [("A", 4, 4, 0), ("B", 5, 0, 5)])  # 9 != 10 games
+    changes = make_changes(("AAA", "2023-10-09", "first_game", "A", "B"))
+    problems = reconcile_coaches(bref, changes, games, make_wl(games, 4))
+    assert any("BR coach games sum to 9, team played 10" in p for p in problems)
+
+
+def test_load_bref_coaches_empty_seasons_raises(tmp_path: Path) -> None:
+    with pytest.raises(CoachDataError, match="no seasons"):
+        load_bref_coaches([], cache_root=tmp_path)
+
+
+def test_bref_segments_duplicate_team_game_raises() -> None:
+    games = make_games("AAA", 1, n=4)
+    games = pd.concat([games, games.iloc[[0]]], ignore_index=True)
+    with pytest.raises(CoachDataError, match="duplicate"):
+        bref_segments(make_bref("AAA", 1, [("A", 5, 0, 0)]), games)
+
+
+def test_real_csv_rows_corrected_against_bref() -> None:
+    changes = load_coach_changes(REAL_CSV)
+    barrise = changes[(changes["season"] == "2009-10") & (changes["team_abbreviation"] == "NJN")]
+    assert "Tom Barrise" in barrise["incoming_coach"].tolist()
+    assert (
+        "Tom Barrett" not in barrise["incoming_coach"].tolist() + barrise["outgoing_coach"].tolist()
+    )
+    chi = changes[(changes["season"] == "2018-19") & (changes["team_abbreviation"] == "CHI")]
+    assert "Jim Boylen" in chi["incoming_coach"].tolist()
+    was = changes[(changes["season"] == "2023-24") & (changes["team_abbreviation"] == "WAS")]
+    assert was["date_kind"].tolist() == ["first_game"]
+    assert was["change_date"].dt.strftime("%Y-%m-%d").tolist() == ["2024-01-25"]
