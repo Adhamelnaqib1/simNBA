@@ -583,7 +583,7 @@ def select_model(
     cov_types: Sequence[CovType] = ("full", "tied", "diag"), seed: int = 42, n_init: int = 10,
 ) -> tuple[WeightedGMM, pd.DataFrame]   # grid columns: k, cov_type, bic, loglik, n_params, converged
 
-def map_clusters(gamma_src: np.ndarray, gamma_tgt: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]  # (M, empty_rows mask); empty source rows are uniform and flagged
+def map_clusters(gamma_src: np.ndarray, gamma_tgt: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]  # (M, source_mass); callers judge sparse source clusters by source_mass
 def row_entropy_bits(m: np.ndarray) -> np.ndarray
 def heldout_mean_loglik(model: WeightedGMM, X: np.ndarray, w: np.ndarray) -> float
 def split_half_ari(X: np.ndarray, w: np.ndarray, seasons: np.ndarray, k: int, cov_type: CovType, seed: int = 42) -> float
