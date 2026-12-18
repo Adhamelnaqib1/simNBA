@@ -15,3 +15,22 @@ Fetch: bref robots.txt + NBA_2024_coaches.html — 2 requests (curl, 4 s apart),
 Decision: BR spacing 6 s (2× robots Crawl-delay), stdlib urllib/html.parser — no new dependency — cost if wrong: none
 Wave 1: dispatched T1, T3, T4, T11
 Decision: BR cache root = data/external/ (not data/raw/): store.build_raw_tables iterates every endpoint folder under data/raw/<season>/ and would fail parsing HTML envelopes — T1 gitignores data/external/ — cost if wrong: none
+Task T1: report received (branch feat/simnba-p2-t1, commit 54ca828, 465 tests; sklearn 1.10.0, scipy 1.18.1); review dispatched (reviewer-routine)
+Task T1: complete (branch feat/simnba-p2-t1, commits 5b0964e..54ca828, review clean)
+Task T4: report received (branch feat/simnba-p2-t4, commit 1e10ab5, 480 tests; 2023-24 zones vs API within 0.65%, unknown_fga 0); review dispatched (reviewer-routine)
+Task T3: report received (branch feat/simnba-p2-t3, commit c5071ff, 479 tests; 2023-24 defined rows: box 568/571, shots 557/571, full 432/571); review dispatched (reviewer, opus)
+Finding: full-tier undefined rows (139/571 players with no offensive Synergy rows) hold 2.7% of 2023-24 minutes (median 66 min, max 576) — they take roles from the shots tier via mapping; acceptable, report it in T8
+Note: 571 not 572 player-seasons in 2023-24 — one player (1628382) has 0 total minutes and is dropped by spec
+Task T4: review approved (reviewer-routine) with one unchecked box (tests not written first) — Ruling: blocking per CLAUDE.md §9; remedy = mutation evidence (4 planted defects must fail the tests) + minor cleanups (redundant null check, noqa S608, NOT IN → NOT EXISTS); fix round 1 sent to same implementer
+Task T11: report received (branch feat/simnba-p2-t11, commit 716108e, 493 tests, no live requests); review dispatched (reviewer, opus)
+Concern: bref_team_codes.csv maps CHH 1988-2002 to the New Orleans id per the orchestrator's brief — stats.nba.com may assign that era to Charlotte (1610612766) after the 2014 history swap; T12's acceptance (mapped team_ids == game-log team_ids every season) will catch it once older seasons are backfilled
+Task T4: fix round 1 committed fe764d1 — 5/5 planted mutations fail tests; kept 'or shot_value is null' (SQL NULL semantics, mutation e proves it); scoped re-review dispatched (same reviewer)
+Task T3: complete (branch feat/simnba-p2-t3, commits 5b0964e..c5071ff, review approved (reviewer, opus), 6 parked; test-first confirmed by implementer report — tests failed on missing module first)
+Decision: T3 acceptance "572 players" amended to 571 — M4 drops zero-minute units (Justin Jackson, 2 GP, 0 min) — cost if wrong: none
+Parked (Minor): T3 no tests for empty-seasons ValueError, multi-season call, zero-touches denominator; real-data test bounds only zone shares
+Parked (Minor, carry to T8 brief): censoring is per (player, team, play type) — traded player's bias up to 10 poss per team per type; T8 disclosure must say so (player_features.py docstring says per player)
+Parked (Minor, carry to T6/T8 briefs): 17 defined 2023-24 rows have a Synergy share of exactly 1.0 (censoring artefact; 0.64% of defined minutes) — report as known artefact
+Parked (Minor): simnba.player_features.Tier vs simnba.config.Tier name clash
+Task T4: complete (branch feat/simnba-p2-t4, commits 5b0964e..fe764d1, scoped re-review approved after 1 fix round; reviewer re-verified 3/5 mutations; null-clause Minor withdrawn)
+Note: T4 reviewer's rm -rf of its own scratch dir was blocked by the guard hook; it did not work around it (scratch outside project, harmless)
+Wave 1: merged T1 (1b695e8), T3 (4a60df2), T4 (93b6f9e) into feat/simnba-p2, integration gate green (496 passed incl. real-data tests, ruff, format, mypy clean); T11 under review; worktrees and task branches removed
