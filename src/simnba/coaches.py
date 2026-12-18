@@ -1,8 +1,15 @@
-"""Head-coach changes: loader, per-team coach segments and consistency checks.
+"""Head-coach segments: Basketball-Reference is the head-coach source.
 
-nba_api cannot date mid-season coaching changes, so ``data/reference/coach_changes.csv`` is
-maintained by hand. It was compiled from recall and is unverified until checked against
-rosters.
+BR's season coaches page lists each team's head coaches in tenure order with regular-season
+games, wins and losses per coach. ``load_bref_coaches`` reads the cached pages and
+``bref_segments`` lays those game counts over the team's date-ordered games (coach k takes the
+next ``g_k`` games), giving segments with ``source = "basketball-reference"``. That
+consecutive-order assumption fails for a coach who missed games mid-season, which
+``reconcile_coaches`` catches by comparing game-log W-L with BR's record.
+
+``data/reference/coach_changes.csv`` is maintained by hand from recall and is unverified.
+``coach_segments`` still builds segments from it, and ``reconcile_coaches`` cross-checks it
+against BR.
 
 The CommonTeamRoster Coaches set is a snapshot of the staff at fetch time, not the season's
 staff. For 2023-24 it lists BKN = Jordi Fernandez and PHX = Mike Budenholzer, both 2024-25
@@ -13,9 +20,13 @@ A *segment* is one team's games under one coach within a season.
 """
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
+
+from simnba import bref_coaches
+from simnba.nba_client import RawCache, RequestKey
 
 DATE_KINDS = frozenset({"announced", "first_game"})
 DATE_CONFIDENCES = frozenset({"exact", "approx"})
@@ -231,4 +242,237 @@ def check_coach_changes(
                 f"{season} {abbr}: final incoming coach {incoming[-1]!r} "
                 f"!= roster head coach {roster!r}"
             )
+    return problems
+
+
+# ------------------------------------------------------------------ Basketball-Reference source
+def load_bref_coaches(seasons: Sequence[str], cache_root: Path | None = None) -> pd.DataFrame:
+    """Parse the cached BR coaches pages for ``seasons`` and map them to NBA teams.
+
+    Reads the raw cache only, never the network. The cache key is built exactly as
+    ``BrefClient.get`` builds it. Returns ``season, bref_team, coach, order, games, wins,
+    losses, team_id, nba_abbreviation``.
+
+    Raises:
+        CoachDataError: naming every season whose page is not cached, or whose page or team
+            mapping is invalid.
+    """
+    cache = RawCache(cache_root if cache_root is not None else bref_coaches.DEFAULT_CACHE_ROOT)
+    frames: list[pd.DataFrame] = []
+    missing: list[str] = []
+    for season in seasons:
+        params = {"url": bref_coaches.season_url(season)}
+        envelope = cache.load(RequestKey.make(bref_coaches.ENDPOINT, params, season))
+        if envelope is None:
+            missing.append(season)
+            continue
+        response = envelope.get("response")
+        html = response.get("html") if isinstance(response, dict) else None
+        if not isinstance(html, str):
+            raise CoachDataError(f"{season}: cached BR page has no response.html")
+        try:
+            frames.append(bref_coaches.to_nba_teams(bref_coaches.parse_coaches(html, season)))
+        except ValueError as exc:
+            raise CoachDataError(f"{season}: {exc}") from exc
+    if missing:
+        raise CoachDataError(f"BR coaches page not cached for season(s): {', '.join(missing)}")
+    return pd.concat(frames, ignore_index=True)
+
+
+def _assign_team_season(bref_rows: pd.DataFrame, grp: pd.DataFrame, label: str) -> pd.DataFrame:
+    """Give each game of one team-season (date, game_id order) its BR coach and tenure order.
+
+    Raises:
+        CoachDataError: if BR's games sum differs from the team's game count.
+    """
+    coaches = bref_rows.sort_values("order", kind="stable")
+    total = int(coaches["games"].sum())
+    if total != len(grp):
+        raise CoachDataError(f"{label}: BR coach games sum to {total}, team played {len(grp)}")
+    out = grp.copy()
+    out["coach"] = coaches["coach"].repeat(coaches["games"].tolist()).to_numpy()
+    out["order"] = coaches["order"].repeat(coaches["games"].tolist()).to_numpy()
+    return out
+
+
+def _assign_games(bref: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
+    """Assign every team-game its BR coach; raises CoachDataError on any inconsistency."""
+    games = team_games.copy()
+    games["_date"] = pd.to_datetime(games["game_date"])
+    games = games.sort_values(["_date", "game_id"], kind="stable")
+    abbr = {
+        (str(s), int(t)): str(a)
+        for s, t, a in zip(
+            games["season"], games["team_id"], games["team_abbreviation"], strict=True
+        )
+    }
+    bref_abbr = {
+        (str(s), int(t)): str(a)
+        for s, t, a in zip(bref["season"], bref["team_id"], bref["nba_abbreviation"], strict=True)
+    }
+    problems = [
+        f"{s} {abbr[(s, t)]}: team has games but no BR coaches"
+        for s, t in sorted(abbr.keys() - bref_abbr.keys())
+    ] + [
+        f"{s} {bref_abbr[(s, t)]}: BR team has no games"
+        for s, t in sorted(bref_abbr.keys() - abbr.keys())
+    ]
+    if problems:
+        raise CoachDataError("; ".join(problems))
+    parts = [
+        _assign_team_season(
+            bref[(bref["season"] == season) & (bref["team_id"] == team_id)],
+            grp,
+            f"{season} {abbr[(str(season), int(str(team_id)))]}",
+        )
+        for (season, team_id), grp in games.groupby(["season", "team_id"], sort=True)
+    ]
+    return pd.concat(parts, ignore_index=True)
+
+
+def bref_segments(bref: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
+    """Per-coach segments from BR game counts laid over each team's date-ordered games.
+
+    Within each (season, team_id) the games are sorted by ``game_date`` then ``game_id`` and
+    the BR coaches, in tenure order, take consecutive blocks of ``games`` games. Coaches with
+    0 games get no segment; segments are numbered from 0. Returns ``coach_segments``' columns
+    with ``source = "basketball-reference"``.
+
+    Raises:
+        CoachDataError: if a team's BR games do not sum to its game count, a team with games
+            is missing from BR, or a BR team has no games.
+    """
+    assigned = _assign_games(bref, team_games)
+    rows: list[dict[str, object]] = []
+    for (season, team_id), grp in assigned.groupby(["season", "team_id"], sort=True):
+        for seg_no, (_, stint) in enumerate(grp.groupby("order", sort=True)):
+            first, last = stint.iloc[0], stint.iloc[-1]
+            rows.append(
+                {
+                    "season": season,
+                    "team_id": int(str(team_id)),
+                    "team_abbreviation": first["team_abbreviation"],
+                    "segment": seg_no,
+                    "coach": first["coach"],
+                    "first_game_id": first["game_id"],
+                    "last_game_id": last["game_id"],
+                    "first_game_date": first["_date"],
+                    "last_game_date": last["_date"],
+                    "n_games": len(stint),
+                    "source": bref_coaches.SOURCE,
+                }
+            )
+    return pd.DataFrame(rows, columns=_SEGMENT_COLUMNS)
+
+
+def _csv_counts(
+    changes: pd.DataFrame, team_games: pd.DataFrame, season: str, abbr: str
+) -> dict[str, int]:
+    """Games per (normalised) coach implied by the CSV rows of one team-season."""
+    rows = changes[(changes["season"] == season) & (changes["team_abbreviation"] == abbr)]
+    games = team_games[(team_games["season"] == season) & (team_games["team_abbreviation"] == abbr)]
+    heads = pd.DataFrame({"season": [], "team_id": [], "coach_name": []})
+    seg = coach_segments(rows, games, heads)
+    counts: dict[str, int] = {}
+    for coach, n in zip(seg["coach"], seg["n_games"], strict=True):
+        counts[_norm(str(coach))] = counts.get(_norm(str(coach)), 0) + int(n)
+    return counts
+
+
+def _reconcile_csv(
+    bref: pd.DataFrame, changes: pd.DataFrame, team_games: pd.DataFrame
+) -> list[str]:
+    """Count mismatches, BR-only changes and orphan CSV rows."""
+    problems: list[str] = []
+    # CSV rows of seasons without a loaded BR page cannot be judged, so they are out of scope.
+    bref_seasons = set(bref["season"].astype(str))
+    csv_keys = sorted(
+        {
+            (s, a)
+            for s, a in zip(
+                changes["season"].astype(str), changes["team_abbreviation"], strict=True
+            )
+            if s in bref_seasons
+        }
+    )
+    for season, abbr in csv_keys:
+        br = bref[(bref["season"] == season) & (bref["nba_abbreviation"] == abbr)]
+        rows = changes[(changes["season"] == season) & (changes["team_abbreviation"] == abbr)]
+        br_names = {_norm(str(c)) for c in br["coach"]}
+        label = f"{season} {abbr}"
+        if len(br) <= 1:
+            problems.append(f"{label}: orphan CSV row(s), BR lists {len(br)} coach(es)")
+            continue
+        unknown = [str(c) for c in rows["incoming_coach"] if _norm(str(c)) not in br_names]
+        if unknown:
+            problems.append(f"{label}: orphan CSV row, incoming coach {unknown} not in BR")
+            continue
+        counts = _csv_counts(changes, team_games, season, abbr)
+        for coach, games in zip(
+            br.sort_values("order")["coach"], br.sort_values("order")["games"], strict=True
+        ):
+            implied = counts.get(_norm(str(coach)), 0)
+            if implied != int(games):
+                problems.append(
+                    f"{label}: count mismatch for {coach}: CSV {implied} games, BR {games}"
+                )
+    csv_set = set(csv_keys)
+    per_team = bref.groupby(["season", "nba_abbreviation"], sort=True, as_index=False).agg(
+        coach=("coach", "count")
+    )
+    for season, abbr, n in zip(
+        per_team["season"], per_team["nba_abbreviation"], per_team["coach"], strict=True
+    ):
+        if n > 1 and (str(season), str(abbr)) not in csv_set:
+            problems.append(
+                f"{season} {abbr}: BR-only change; consecutive-order assumption unverified"
+            )
+    return problems
+
+
+def _reconcile_wl(bref: pd.DataFrame, team_games: pd.DataFrame, wl: pd.DataFrame) -> list[str]:
+    """Compare each coach's game-log W-L under consecutive order with BR's record."""
+    problems: list[str] = []
+    for (season, team_id), br in bref.groupby(["season", "team_id"], sort=True):
+        grp = team_games[(team_games["season"] == season) & (team_games["team_id"] == team_id)]
+        label = f"{season} {br['nba_abbreviation'].iloc[0]}"
+        try:
+            assigned = _assign_games(br, grp)
+        except CoachDataError as exc:
+            problems.append(str(exc))
+            continue
+        log = wl[(wl["season"] == season) & (wl["team_id"] == team_id)]
+        merged = assigned.merge(log[["game_id", "wl"]], on="game_id", how="left")
+        if merged["wl"].isna().any():
+            problems.append(f"{label}: {int(merged['wl'].isna().sum())} game(s) lack game-log W/L")
+            continue
+        for rec in br.sort_values("order").to_dict("records"):
+            mine = merged[merged["order"] == rec["order"]]
+            won, lost = int((mine["wl"] == "W").sum()), int((mine["wl"] == "L").sum())
+            if (won, lost) != (int(rec["wins"]), int(rec["losses"])):
+                problems.append(
+                    f"{label}: W-L mismatch for {rec['coach']}: game log {won}-{lost} "
+                    f"under consecutive order, BR {rec['wins']}-{rec['losses']}"
+                )
+    return problems
+
+
+def reconcile_coaches(
+    bref: pd.DataFrame,
+    changes: pd.DataFrame,
+    team_games: pd.DataFrame,
+    gamelog_wl: pd.DataFrame | None = None,
+) -> list[str]:
+    """Cross-check the hand-made CSV and BR; return human-readable problems (empty if clean).
+
+    Problems: (1) CSV-implied games per coach differ from BR's; (2) a BR team-season with
+    several coaches has no CSV rows ("BR-only change; consecutive-order assumption
+    unverified"); (3) an orphan CSV row, whose team-season has one BR coach or whose incoming
+    coach is not in BR; (4) with ``gamelog_wl`` (``season, team_id, game_id, wl``), a coach's
+    W-L from the game log under the consecutive-order assumption differs from BR's, which
+    exposes non-contiguous stints.
+    """
+    problems = _reconcile_csv(bref, changes, team_games)
+    if gamelog_wl is not None:
+        problems += _reconcile_wl(bref, team_games, gamelog_wl)
     return problems
