@@ -1,0 +1,593 @@
+# simNBA Phase 2: Roles (A) and systems (B)
+
+**Status:** draft
+**Feature branch:** feat/simnba-p2, branched from feat/simnba-p1. `main` has no commits and the guard hook blocks commits to it.
+**Task branches:** feat/simnba-p2-t<ID>
+
+## Goal
+
+Cluster **player-seasons into roles** and **team-seasons into offensive and defensive systems** using minutes-weighted Gaussian mixtures.
+
+Each data tier gets its own model:
+- full (tracking era);
+- shots (1996-97+);
+- box (1979-80+);
+- for systems only, a PBP tier (2007-08+).
+
+Each lower tier is mapped to the modern (full-tier) clusters through the player- or team-seasons where both tiers exist.
+
+Outputs:
+- centroid tables;
+- cluster sizes;
+- BIC tables;
+- assignment certainty;
+- held-out fit against a no-clusters baseline;
+- split-half stability;
+- proposed names with a confidence for each.
+
+**Success criteria:**
+- Every model passes synthetic recovery tests.
+- Every model is fitted on training seasons only.
+- The generated report shows, for every model:
+  - the BIC grid;
+  - the chosen K and covariance type, with the reasoning written down;
+  - cluster sizes;
+  - centroids;
+  - held-out mean log-likelihood against the single-Gaussian baseline;
+  - split-half ARI;
+  - for lower tiers, the mapping matrix with its entropy.
+- Proposed names are written and Phase 2 **stops for the user to review them** (CLAUDE.md §15).
+
+## Non-goals
+
+- System factors, RAPM and usage curves. Those are Phase 3.
+- Identification counts for system × role cells. These are reported in Phase 3, where the cells are used.
+- PBP and rotation data before 2007-08. Following the user's backfill decision, the systems PBP tier starts in 2007-08.
+- Hustle features. Hustle starts in 2016-17, which would cut the full tier to 8 training seasons. It is left for later.
+- Playoffs.
+- Fetching anything new. This phase uses only the approved backfill.
+
+## User decisions
+
+- **2026-12-16:** PBP and rotation backfill from 2007-08. Game logs from 1979-80.
+- **2026-12-18:**
+  - Fixtures commit is OK.
+  - `reports/generated/` is gitignored.
+  - The multi-season backfill is approved and running.
+  - scikit-learn is approved.
+
+## Constraints
+
+- **Toolchain:** Python 3.12, uv, pandas 3.x, mypy strict, ruff (line 100).
+- **Dependencies:** scikit-learn is the only new one, added in T1. scipy comes in as its dependency and is used for `scipy.stats.norm` and `scipy.special.logsumexp`. T1 declares it explicitly, because it becomes a direct import.
+- **Data tiers** (CLAUDE.md §14): every output carries its tier.
+  - No tier is imputed. A player- or team-season without tracking data never enters the full-tier model.
+  - It gets roles from a lower tier, mapped to the modern clusters, with the mapping's uncertainty attached.
+- **Held-out seasons (fixed now, before any fit): 2024-25 and 2025-26.**
+  - Nothing from them enters any fit, BIC, mapping or stability statistic.
+  - They are only transformed, using their own season's reference distribution, and assigned.
+  - Phase 3 and later use the same held-out seasons.
+- **Learned, not hand-set:**
+  - K and covariance type are chosen by BIC, with the basketball-sense reasoning written in the report.
+  - Weights are minutes for players and 1 for each team-season. There is no minimum-minutes cut.
+  - The possession formula's free-throw coefficient is fitted (T5).
+  - Zone geometry uses the NBA's own court definitions. These are definitions, not tuned values.
+- **Seed:** 42 everywhere. The seed is recorded in every model file.
+- **Storage (new, nothing existing changes):**
+  - `models/phase2/<model>.json`: fitted parameters plus metadata (gitignored).
+  - `outputs/phase2/*.parquet`: assignments, centroids, BIC grids. `outputs/` is added to `.gitignore` in T1, consistent with "data out of git".
+  - `reports/generated/phase2.md`.
+- **No network.** Nothing in this phase calls stats.nba.com.
+
+## Skills read during planning
+
+- `superpowers:writing-plans`: plan structure and task sizing.
+- `data:statistical-analysis`: skewed rate features and choosing a robust transform; small-sample caution behind minutes weighting; no automatic outlier removal; ranges, not point claims.
+
+Skills for briefs:
+- `superpowers:test-driven-development` (all tasks)
+- `superpowers:verification-before-completion` (all tasks)
+- `data:statistical-analysis` (T2, T6, T7)
+- `engineering:testing-strategy` (T2: synthetic data with planted clusters)
+- `data:sql-queries` (T4, T5: DuckDB)
+
+## Model specification
+
+### M1. Feature transform: within-season weighted rank-normal
+
+For each feature and each season:
+
+1. Compute a weighted empirical CDF over the reference units of that season (training or held-out alike). The weights are the units' clustering weights.
+2. Take each value's Hazen mid-rank position: `(cum_w_below + 0.5 · w_tied_total) / Σw`. Tied values share one position.
+3. Apply `Φ⁻¹` to the position.
+
+A new value that is not a reference unit (for example a coach segment) is placed by linear interpolation of the ECDF over the reference values. Values outside the reference range are clamped to the smallest and largest reference positions.
+
+Why this transform:
+- It removes era drift in levels, so roles are relative to their own league.
+- It removes the skew of rate features.
+- It has no tuned constants.
+
+The cost is that absolute magnitudes are lost, so centroids are reported in **raw units** as well.
+
+### M2. Weighted Gaussian mixture
+
+Within a cluster:
+
+  x_i | z_i = k ~ N(μ_k, Σ_k)
+
+The weighted log-likelihood is:
+
+  ℓ = Σ_i w̃_i log Σ_k π_k N(x_i | μ_k, Σ_k)
+
+where w̃ = w / mean(w), so that Σw̃ = n.
+
+**Estimation:** EM.
+- The M-step uses weighted responsibilities `w̃_i γ_ik`.
+- `reg_covar = 1e-6` is added to covariance diagonals. This is sklearn's default and a numerical stabiliser, not a model weight.
+- Initialisation: `n_init = 10` seeded starts. Each is `sklearn.cluster.KMeans(k, n_init=1, random_state=seed+j)` fitted with `sample_weight=w̃`.
+- Keep the start with the highest ℓ.
+- Stop when the change in mean weighted log-likelihood is below `tol = 1e-6`, or after `max_iter = 500`. If max_iter is reached, record it as a warning in the model metadata.
+
+**Covariance types:** `full`, `tied`, `diag`.
+
+**Selection:**
+
+  BIC = −2ℓ + p · ln(n_eff)
+
+- n_eff = (Σw)² / Σw² is Kish's effective sample size.
+- p is the free-parameter count:
+
+| Covariance type | p |
+|---|---|
+| full | (k−1) + k·d + k·d(d+1)/2 |
+| tied | (k−1) + k·d + d(d+1)/2 |
+| diag | (k−1) + 2k·d |
+
+- The grid is K ∈ {1, …, 15} × the three covariance types.
+- Pick the minimum BIC. The report then lists the three best configurations with ΔBIC, and the orchestrator records "basketball sense" reasoning. Overriding the BIC choice requires ΔBIC < 10 and a written reason.
+
+**Baseline:** K = 1 with full covariance (a single Gaussian: "no roles/systems"). The held-out mean weighted log-likelihood per unit is reported for the chosen model and for the baseline, on 2024-25 and 2025-26. Losing to the baseline is reported as a finding.
+
+**Stability:** refit the chosen configuration separately on odd and even training seasons (by start year). Assign all training units with both fits and report the ARI of the hard labels (`sklearn.metrics.adjusted_rand_score`).
+
+### M3. Cross-tier mapping
+
+On units present in both the lower tier L and the full tier F (training seasons only), with posteriors γ^L (n × K_L) and γ^F (n × K_F):
+
+  M[c, k] = Σ_i w_i γ^L_ic γ^F_ik / Σ_i w_i γ^L_ic
+
+Each row of M sums to 1. Any unit's modern-role probabilities are `γ^L @ M`.
+
+Reported for each lower-tier cluster:
+- the row entropy, in bits;
+- the top modern cluster and its probability.
+
+This is how earlier eras get modern roles with honest, wider uncertainty.
+
+### M4. Role models: units, weights and features
+
+**Unit:** player-season, with traded players combined across teams, keyed by (season, player_id).
+
+**Weight:** total regular-season minutes from `raw_leaguegamelog__p`.
+
+**Exclusions:** units with zero minutes. Units with any undefined feature (a zero denominator, such as FGA = 0) are left out of the fit and of assignment for that tier, and counted as `unassigned_undefined` in the report. They are not imputed.
+
+All rates use totals.
+
+**Box tier** (1979-80+, from game logs P; 10 features): `fga_pm`, `fg3a_share` = fg3a/fga, `fta_per_fga`, `ast_pm`, `oreb_pm`, `dreb_pm`, `stl_pm`, `blk_pm`, `tov_pm`, `pf_pm`.
+- `_pm` means per minute.
+- Before 1979-80 the 3-pointer did not exist, so it is not an issue here.
+
+**Shots tier** (1996-97+; the box features plus 5):
+- From `raw_leaguedashplayershotlocations__base`, shares of total FGA:
+  - `rim_share` (restricted_area__fga);
+  - `paint_share` (in_the_paint_non_ra__fga);
+  - `mid_share` (mid_range__fga);
+  - `corner3_share` (corner_3__fga).
+- `usg_pct` from `raw_leaguedashplayerstats__advanced`.
+- Above-the-break threes are implied by the others and `fg3a_share`, so they are dropped to avoid an exact linear dependency.
+
+**Full tier** (2013-14+; the shots features plus 19, for 34 in total):
+- From the tracking tables:
+  - `touches_pm` (possessions.touches / min);
+  - `sec_per_touch` (possessions.avg_sec_per_touch);
+  - `drives_pm` (drives.drives / min);
+  - `cs_share` (catchshoot.catch_shoot_fga / fga);
+  - `pullup_share` (pullupshot.pull_up_fga / fga);
+  - `post_touch_share`, `paint_touch_share`, `elbow_touch_share` (each / touches);
+  - `passes_per_touch` (passing.passes_made / touches);
+  - `rim_dfga_pm` (defense.def_rim_fga / min).
+- From Synergy P **offensive** play types, 9 shares of play-type possessions:
+  - `pt_isolation`, `pt_prballhandler`, `pt_prrollman`, `pt_postup`, `pt_spotup`, `pt_cut`, `pt_transition`, `pt_offrebound`;
+  - `pt_offball_screen`, which combines Handoff and OffScreen.
+  - Misc is excluded.
+  - The denominator is the sum over the included types.
+  - **A missing player row means under 10 possessions of that type (Synergy's censoring), so it counts as 0 possessions.** This is a known downward bias of at most 10/total possessions. It is a censored value, not a missing tier, and it is disclosed in the report.
+
+The full tier starts in 2013-14 because tracking starts then. Synergy starts in 2012-13.
+
+### M5. System models: units, weights and features
+
+**Unit:** team-season for fitting, with every team-season weighted 1.
+
+**Coach segments:** segments from `simnba.coaches.coach_segments` are assigned, never fitted. They are scored with the PBP and box tiers only, because the full-tier features exist only per season.
+
+Offence (O) and defence (D) are separate models in every tier.
+
+**Box tier** (1979-80+, from game logs T, aggregable over any game subset):
+- Possessions per game: `poss = fga + c·fta − oreb + tov`.
+  - `c` is fitted by least squares on 1996-97–2023-24 team-seasons against `raw_leaguedashteamstats__advanced.poss`.
+  - `c` is stored in the model metadata.
+- O features: `pace` (poss per 48 min), `fg3a_share`, `fta_per_fga`, `ast_per_fgm`, `oreb_rate` = oreb / (oreb + opp dreb), `tov_per_poss`.
+- D features: the opponent mirror, from the opponent's row in the same game: `opp_fg3a_share`, `opp_fta_per_fga`, `opp_ast_per_fgm`, `dreb_rate`, `forced_tov_per_poss`, `stl_per_poss`, `blk_per_opp_fga`.
+
+**PBP tier** (2007-08+; the box features plus zone shares from PBPv3 shots):
+- Coordinates are `x_legacy`, `y_legacy` in tenths of a foot, with the hoop at (0, 0).
+- Zones:
+
+| Zone | Definition |
+|---|---|
+| `rim` | shot_value 2 and √(x²+y²) ≤ 40 |
+| `paint` | shot_value 2, not rim, \|x\| ≤ 80 and y ≤ 137.5 |
+| `mid` | other 2s |
+| `corner3` | shot_value 3 and y ≤ 87.5 |
+| `ab3` | other 3s; dropped from features, as in M4 |
+
+- O gets the team's shares; D gets the opponent's shares.
+
+**Full tier** (2013-14+, team-season only; the PBP features plus the following):
+- O:
+  - team tracking: `touches_per_poss`, `sec_per_touch`, `drives_per_poss`, `passes_per_poss`, `cs_share`, `pullup_share`, `post_touch_share`, `paint_touch_share`;
+  - Synergy T offensive shares: the 9 play-type features as in M4. Team rows are not censored.
+- D:
+  - Synergy T defensive shares: 9 features, the frequency of the opponent's play types;
+  - pt team defend: `rim_contest_share` = less_than_6ft fga_lt_06 / overall d_fga, and `three_contest_share` = 3_pointers fg3a / overall d_fga.
+
+These scheme hints are partial. Names for D clusters must carry a confidence (CLAUDE.md §14).
+
+## Tasks
+
+### T1 — Add scikit-learn and scipy, ignore generated outputs
+- **Files:** `pyproject.toml`, `uv.lock`, `.gitignore`
+- **Shared resources:** pyproject.toml/uv.lock
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `uv add scikit-learn scipy` is run. Both appear in `[project].dependencies`, and `uv.lock` is updated.
+  - [ ] mypy config: add `ignore_missing_imports` overrides for `sklearn.*` and `scipy.*` only if `uv run mypy src` needs them.
+  - [ ] `.gitignore` gains `reports/generated/` and `outputs/`.
+  - [ ] `git status` no longer lists `reports/`.
+  - [ ] The full suite, lint and mypy pass.
+- **Tests:** `uv run pytest -q`, `uv run python -c "import sklearn, scipy; print(sklearn.__version__, scipy.__version__)"`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`
+- **Skills for the brief:** superpowers:verification-before-completion
+
+### T2 — Weighted GMM, rank-normal transform, model selection, mapping, stability
+- **Files:** `src/simnba/clustering.py` (new), `tests/test_clustering.py` (new), `tests/synthetic.py` (new)
+- **Shared resources:** clustering public interface (I1 below)
+- **Depends on:** T1
+- **Acceptance criteria:**
+  - [ ] Implements M1–M3 exactly as specified, with the I1 signatures.
+  - [ ] Recovery: three planted Gaussian clusters in d = 6 (n = 3,000, seed 42). `select_model` picks K = 3, and the ARI against the truth is ≥ 0.95.
+  - [ ] On single-Gaussian data `select_model` picks K = 1.
+  - [ ] Weights: integer weights give the same parameters as duplicating rows (same starts, atol 1e-6).
+  - [ ] With unit weights, the mean log-likelihood is within 1e-3 of sklearn `GaussianMixture` on the same data from the same initial means.
+  - [ ] Down-weighting a planted cluster's units to near zero removes it from the BIC choice.
+  - [ ] `SeasonRankNormal` checks:
+    - per season, the output has a weighted mean ≈ 0 and is monotone in the input;
+    - ties share one value;
+    - new values interpolate and clamp;
+    - a level shift of a whole season leaves the output unchanged.
+  - [ ] `map_clusters` recovers a planted 4→3 mapping matrix within 0.05. Its rows sum to 1.
+  - [ ] Determinism: the same seed gives identical parameters.
+  - [ ] `max_iter` exhaustion is recorded, not swallowed.
+  - [ ] Model JSON save/load round-trips the parameters and metadata.
+- **Tests:** `uv run pytest -q tests/test_clustering.py`
+- **Model:** sonnet (`implementer`), with the full M1–M3 specification pasted into the brief.
+- **Reviewer:** `reviewer`: a statistical method.
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, engineering:testing-strategy
+
+### T3 — Player-season role features per tier
+- **Files:** `src/simnba/player_features.py` (new), `tests/test_player_features.py` (new)
+- **Shared resources:** none (reads the existing `raw_*` views; writes nothing)
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `player_features(con, seasons, tier)` implements M4 for each tier and returns I2's frame.
+  - [ ] Traded players form one row per (season, player_id). Minutes and box come from game logs P summed over teams.
+  - [ ] It raises if a joined LeagueDash table has a duplicate (season, player_id).
+  - [ ] Zero-denominator features are NaN. `defined` is False for those rows. Nothing is filled.
+  - [ ] Synergy censoring: an absent (player, play type) counts as 0 possessions. A player absent from every play type has `defined = False` in the full tier.
+  - [ ] A tier requested for a season before its first season raises ValueError.
+  - [ ] Tests run against in-memory DuckDB views built from small synthetic frames with hand-computed expected values.
+  - [ ] One sanity test runs on the real `data/simnba.duckdb` for 2023-24, read-only, and is skipped when the file is absent. It checks 572 players in the shots tier and the share bounds.
+  - [ ] Before writing code, the implementer verifies every source column against the real DuckDB (read-only) and lists them in the report.
+- **Tests:** `uv run pytest -q tests/test_player_features.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: defines the model's inputs.
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries
+
+### T4 — PBP shot-zone counts per team-game
+- **Files:** `src/simnba/pbp_features.py` (new), `tests/test_pbp_features.py` (new)
+- **Shared resources:** none
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `pbp_zone_counts(con, seasons)` returns I3's frame, using one DuckDB SQL aggregation over `raw_playbyplayv3__playbyplay`. Zones are as in M5. Only field-goal attempts count (`is_field_goal = 1`).
+  - [ ] Each row carries the team's own and the opponent's counts. The opponent is the other team_id in the same game.
+  - [ ] Shots with null coordinates are counted in `unknown_fga` and excluded from the shares.
+  - [ ] Boundary tests cover each zone edge: distance 40 inside the rim and 41 outside; y = 87.5 corner and 88 above the break; |x| = 80 paint.
+  - [ ] Real-data check (read-only, skipped if absent): 2023-24 league zone FGA totals from PBP against `raw_leaguedashteamshotlocations__base`. Each zone's total is within 3%, and the agreement is printed in the report. A larger gap is a finding to report, not something to tune.
+  - [ ] SQL takes season values as bound parameters, never string-built.
+- **Tests:** `uv run pytest -q tests/test_pbp_features.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries
+
+### T5 — Team system features per tier, team-seasons and coach segments
+- **Files:** `src/simnba/team_features.py` (new), `tests/test_team_features.py` (new)
+- **Shared resources:** none
+- **Depends on:** T4
+- **Acceptance criteria:**
+  - [ ] `fit_possession_coef(con, seasons) -> float` fits `c` by least squares (M5). A test plants c = 0.44 on synthetic data and recovers it within 1e-6.
+  - [ ] `team_features(con, seasons, tier, side, coef, units)` implements M5 and returns I4's frame.
+    - `side` is "O" or "D".
+    - `units` is "team_season" or "segment". Segments come from `coaches.coach_segments` and `load_coach_changes`.
+    - The full tier with "segment" raises ValueError.
+  - [ ] Game-level aggregation sums counts over the unit's games first, then forms ratios (a ratio of sums, not a mean of ratios).
+  - [ ] Opponent mirrors come from the opponent's row in the same game.
+  - [ ] It raises if a game lacks exactly two team rows.
+  - [ ] Synthetic tests use hand-computed values for one two-game segment.
+  - [ ] Real-data sanity (read-only, skipped if absent), 2023-24:
+    - 30 team-seasons;
+    - MIL has 3 segments, WAS 2, BKN 2;
+    - computed `pace` correlates with API `pace` at r > 0.95.
+- **Tests:** `uv run pytest -q tests/test_team_features.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: model inputs and a learned coefficient.
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries, data:statistical-analysis
+
+### T6 — Role models: fit, select, map, assign
+- **Files:** `src/simnba/roles.py` (new), `tests/test_roles.py` (new)
+- **Shared resources:** `models/phase2/roles_*.json`, `outputs/phase2/roles_*.parquet` (new layout, I5)
+- **Depends on:** T2, T3
+- **Acceptance criteria:**
+  - [ ] `fit_roles(con, *, train, heldout, seed) -> RoleResult`.
+    - Each of the box, shots and full tiers is fitted on its own training seasons: tier first season through 2023-24.
+    - Each tier's selection, baseline, stability and (for box and shots) mapping to full are computed per M2–M3.
+    - All seasons, including held-out ones, are assigned.
+  - [ ] Assignments give every (season, player_id, tier):
+    - posterior probabilities;
+    - hard label;
+    - max posterior;
+    - for lower tiers, modern-cluster probabilities via M.
+  - [ ] Each player-season gets a `best_tier`: the highest tier with defined features.
+  - [ ] Centroid tables per tier and cluster:
+    - weighted mean of the **raw** features;
+    - weighted mean of the transformed features;
+    - weighted size (minutes share);
+    - unit count.
+  - [ ] Leakage guard: a test asserts that held-out rows never reach `fit`. It spies on the fit inputs' seasons.
+  - [ ] Recovery test: synthetic player tables with 4 planted roles across 6 seasons. The planted roles are recovered (ARI ≥ 0.9), and the box-tier mapping to full recovers the planted correspondence.
+  - [ ] `write_outputs(result, models_dir, outputs_dir)` writes I5 files. Model JSON metadata includes the seed, tier, features, training seasons, the git commit (`git rev-parse HEAD`) and `created_at`.
+- **Tests:** `uv run pytest -q tests/test_roles.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method, leakage.
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T7 — System models: fit, select, map, assign (offence and defence)
+- **Files:** `src/simnba/systems.py` (new), `tests/test_systems.py` (new)
+- **Shared resources:** `models/phase2/systems_*.json`, `outputs/phase2/systems_*.parquet` (new layout, I5)
+- **Depends on:** T2, T5
+- **Acceptance criteria:**
+  - [ ] Same contract as T6, for O and D separately.
+  - [ ] Tiers are box, PBP and full. Weights are 1 per team-season. Box and PBP map to full.
+  - [ ] Coach segments are assigned, never fitted, with the box and PBP tiers. Each gets modern-cluster probabilities through M.
+  - [ ] A team-season whose segments get different hard labels is flagged as a "system change".
+  - [ ] Leakage guard and synthetic recovery tests as in T6. The synthetic data plants 3 O systems and 3 D systems over 8 seasons × 30 teams.
+  - [ ] The possession coefficient `c` is fitted on training seasons only and stored in the metadata.
+- **Tests:** `uv run pytest -q tests/test_systems.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method, leakage.
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T8 — Phase 2 runner and report
+- **Files:** `src/simnba/phase2.py` (new), `tests/test_phase2.py` (new)
+- **Shared resources:** `reports/generated/phase2.md`
+- **Depends on:** T6, T7
+- **Acceptance criteria:**
+  - [ ] `python -m simnba.phase2 [--seed 42]` runs `fit_roles` and `fit_systems`, writes the outputs, and writes `reports/generated/phase2.md`.
+  - [ ] The report has one section per model (roles × 3 tiers, systems O/D × 3 tiers), each with:
+    - tier and seasons;
+    - unit counts, including `unassigned_undefined`;
+    - the BIC grid's top 10 and the chosen configuration, plus any `max_iter` warnings;
+    - cluster sizes;
+    - centroid table in raw units, plus the 3 most distinctive transformed features per cluster;
+    - mean max-posterior;
+    - held-out mean log-likelihood against the K = 1 baseline, with the difference stated plainly;
+    - split-half ARI;
+    - for lower tiers, the mapping matrix with row entropy.
+  - [ ] Role × roster-position cross-tab for the full tier, using `commonteamroster.position`, so roles can be compared with positions.
+  - [ ] System-change list for coach segments.
+  - [ ] Disclosures: the Synergy censoring rule; the coach-data caveats from `coaches.py`; the held-out seasons.
+  - [ ] If `data/reference/cluster_names.csv` exists (`model,cluster,name,confidence,evidence`), names and confidences are shown next to each cluster. If not, it shows "unnamed".
+  - [ ] Tests run on a tiny synthetic DuckDB, with fast settings injectable (K grid ≤ 3, n_init 1).
+- **Tests:** `uv run pytest -q tests/test_phase2.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`
+- **Skills for the brief:** superpowers:test-driven-development
+
+### T9 — Build the store for all seasons and run Phase 2
+- **Files:** none
+- **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
+- **Depends on:** T8
+- **Acceptance criteria:**
+  - [ ] Runs after the backfill has finished: every planned request cached, or a gap explained in the ledger.
+  - [ ] `uv run python -m simnba.store --season <each season 1979-80…2025-26>` finishes with 0 schema errors.
+  - [ ] `uv run python -m simnba.phase2` finishes.
+  - [ ] Row counts and wall time are recorded in the ledger.
+- **Tests:** the commands above; `uv run pytest -q`
+- **Model:** orchestrator (opus) runs the commands. There is no code.
+- **Reviewer:** `reviewer` reviews the generated report against M1–M5 (`data:validate-data`).
+- **Skills for the brief:** data:validate-data
+
+### T10 — Propose cluster names with confidence
+- **Files:** `data/reference/cluster_names.csv` (new)
+- **Shared resources:** none
+- **Depends on:** T9
+- **Acceptance criteria:**
+  - [ ] Every cluster of every model has a row: `model,cluster,name,confidence(high|medium|low),evidence`.
+  - [ ] Evidence cites centroid values from the report.
+  - [ ] Defensive scheme names (switch, drop, etc.) are at most "medium" unless the play-type and contest evidence is unambiguous. CLAUDE.md §14 says these are only partly visible in this data.
+  - [ ] The report is regenerated with the names, then Phase 2 **stops for user review**.
+- **Tests:** `uv run python -m simnba.phase2 --report-only`. T8 must support `--report-only`, which re-renders from `outputs/` without refitting.
+- **Model:** opus (orchestrator). Naming is a judgment task the plan cannot pre-decide.
+- **Reviewer:** the user (the Phase 2 stop).
+- **Skills for the brief:** n/a
+
+## Interfaces
+
+### I1 — `simnba.clustering` (T2)
+
+```python
+CovType = Literal["full", "tied", "diag"]
+
+class SeasonRankNormal:
+    def fit(self, df: pd.DataFrame, cols: Sequence[str], weight: str, season: str = "season") -> "SeasonRankNormal"
+    def transform(self, df: pd.DataFrame) -> pd.DataFrame   # same index, cols replaced; raises on unseen season
+
+@dataclass
+class WeightedGMM:
+    k: int
+    cov_type: CovType
+    seed: int = 42
+    n_init: int = 10
+    max_iter: int = 500
+    tol: float = 1e-6
+    reg_covar: float = 1e-6
+    # fitted: weights_ (k,), means_ (k,d), covariances_ (full: k,d,d; tied: d,d; diag: k,d),
+    #         loglik_ (weighted total), converged_ (bool), n_iter_
+    def fit(self, X: np.ndarray, w: np.ndarray) -> "WeightedGMM"
+    def predict_proba(self, X: np.ndarray) -> np.ndarray
+    def score_samples(self, X: np.ndarray) -> np.ndarray     # per-row log density
+    def n_params(self) -> int
+    def bic(self, X: np.ndarray, w: np.ndarray) -> float
+
+def kish_n_eff(w: np.ndarray) -> float
+
+def select_model(
+    X: np.ndarray, w: np.ndarray, ks: Sequence[int] = range(1, 16),
+    cov_types: Sequence[CovType] = ("full", "tied", "diag"), seed: int = 42, n_init: int = 10,
+) -> tuple[WeightedGMM, pd.DataFrame]   # grid columns: k, cov_type, bic, loglik, n_params, converged
+
+def map_clusters(gamma_src: np.ndarray, gamma_tgt: np.ndarray, w: np.ndarray) -> np.ndarray
+def row_entropy_bits(m: np.ndarray) -> np.ndarray
+def heldout_mean_loglik(model: WeightedGMM, X: np.ndarray, w: np.ndarray) -> float
+def split_half_ari(X: np.ndarray, w: np.ndarray, seasons: np.ndarray, k: int, cov_type: CovType, seed: int = 42) -> float
+def save_model(path: Path, model: WeightedGMM, meta: Mapping[str, object]) -> None
+def load_model(path: Path) -> tuple[WeightedGMM, dict[str, object]]
+```
+
+`tests/synthetic.py` holds planted-cluster generators that T6 and T7 reuse:
+
+```python
+def planted_gaussians(n: int, centers: np.ndarray, scale: float, seed: int = 42) -> tuple[np.ndarray, np.ndarray]  # X, labels
+```
+
+### I2 — `player_features` frame (T3)
+
+```python
+Tier = Literal["box", "shots", "full"]
+ROLE_FEATURES: dict[Tier, tuple[str, ...]]   # exact M4 lists, in order
+def player_features(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], tier: Tier) -> pd.DataFrame
+```
+
+Columns: `season, player_id, player_name, minutes, defined (bool), <ROLE_FEATURES[tier]...>`. One row per (season, player_id).
+
+### I3 — `pbp_zone_counts` frame (T4)
+
+```python
+ZONES = ("rim", "paint", "mid", "corner3", "ab3")
+def pbp_zone_counts(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.DataFrame
+```
+
+Columns: `season, game_id, team_id, <zone>_fga..., unknown_fga, opp_<zone>_fga..., opp_unknown_fga`. One row per (game_id, team_id).
+
+### I4 — `team_features` frame (T5)
+
+```python
+SystemTier = Literal["box", "pbp", "full"]
+Side = Literal["O", "D"]
+SYSTEM_FEATURES: dict[tuple[SystemTier, Side], tuple[str, ...]]
+def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> float
+def team_features(con, seasons, tier: SystemTier, side: Side, coef: float,
+                  units: Literal["team_season", "segment"] = "team_season", coach_csv: Path | None = None) -> pd.DataFrame
+```
+
+Columns: `season, team_id, team_abbreviation, segment (int, 0 for team_season), coach, n_games, defined, <features...>`.
+
+### I5 — Phase 2 outputs (T6, T7, T8)
+
+Under `models/phase2/`:
+- `roles_<tier>.json`
+- `systems_<side>_<tier>.json`
+
+Each is a `save_model` file.
+
+Under `outputs/phase2/`:
+- `roles_assign.parquet`: season, player_id, tier, cluster, max_post, p_<k>..., modern_p_<k>..., best_tier.
+- `roles_centroids.parquet`
+- `roles_bic.parquet`
+- `roles_mapping.parquet`
+- `systems_assign.parquet`: adds side, segment, coach, system_change.
+- `systems_centroids.parquet`
+- `systems_bic.parquet`
+- `systems_mapping.parquet`
+- `phase2_summary.json`: per model, the chosen configuration, baseline log-likelihoods, ARI and seeds.
+
+## Dependency analysis
+
+- T2 → T1 (sequential): imports sklearn and scipy.
+- T5 → T4 (sequential): uses the zone counts.
+- T6 → T2, T3 (sequential). T7 → T2, T5 (sequential).
+- T6 ∥ T7 (independent): disjoint files and output names. Both import the clustering interface, which neither changes.
+- T8 → T6, T7. T9 → T8 (and the backfill finishing). T10 → T9.
+- T1 ∥ T3 ∥ T4 (independent): disjoint files. T3 and T4 import neither sklearn nor scipy.
+- T2 ∥ T5 (independent): disjoint files.
+- Codependent pairs: none. `tests/synthetic.py` is owned by T2 only. T6 and T7 import it and never edit it.
+
+## Execution waves
+
+| Wave | Tasks (run simultaneously) | Waits for |
+|---|---|---|
+| 1 | T1 Add scikit-learn and scipy, ignore generated outputs, T3 Player-season role features per tier, T4 PBP shot-zone counts per team-game | — |
+| 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments | W1 |
+| 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence) | W2 |
+| 4 | T8 Phase 2 runner and report | W3 |
+| 5 | T9 Build the store for all seasons and run Phase 2 | W4 |
+| 6 | T10 Propose cluster names with confidence | W5 |
+
+## Live API budget
+
+None in this phase. The approved backfill, started 2026-12-18 13:58Z (about 46,600 requests, about 32 h), feeds T9. T1–T8 run on synthetic data and 2023-24 while it runs.
+
+## Risks and open questions
+
+1. **Head coaches per season (needs a user decision).** CommonTeamRoster's Coaches set is a fetch-time snapshot. The system models do not need coach names: segments are split by `coach_changes.csv` dates, and fits are per team-season. But segment labels, and Phase 3's "players who changed coach", need correct names. Options:
+   - (a) the orchestrator extends `coach_changes.csv` into a full per-season head-coach table from recall, unverified;
+   - (b) the user allows fetching coach lists from another site (needs approval; Basketball-Reference's terms restrict scraping);
+   - (c) the user supplies a list.
+
+   Phase 2 can proceed without the answer. Phase 3 cannot.
+2. **Few full-tier team-seasons.** There are 330 training team-seasons (11 × 30) for 27–35 features. BIC will likely choose few, diagonal or tied clusters. That is an honest result, not something to tune.
+3. **Rank-normal loses magnitude.** A league-wide 3-point shift is invisible to roles by design. Raw-unit centroids show it, and era translation (Phase 5) handles levels.
+4. **Older PBP shot coordinates.** `x_legacy`/`y_legacy` may be sparse or zeroed in older seasons. T4 counts these shots as `unknown_fga`. Zone shares use known-coordinate shots only, with no cut-off, and the report lists the unknown share per season. A high share is a finding for the user, not a reason to invent a threshold.
+5. **The backfill may surface new schema variants** in older seasons, such as missing columns before 2001. T9 records them. A schema change to REQUIRED is a stop condition (CLAUDE.md §8 item 5).
+
+## Verification plan
+
+```
+uv run pytest -q
+uv run ruff check . && uv run ruff format --check .
+uv run mypy src
+uv run python -m simnba.phase2          # after the backfill and store build (T9)
+```
