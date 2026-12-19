@@ -22,7 +22,7 @@ import pytest
 from numpy.typing import NDArray
 from synthetic import planted_gaussians
 
-from simnba import phase2
+from simnba import bref_coaches, phase2
 from simnba import roles as roles_mod
 from simnba import systems as systems_mod
 from simnba.config import DUCKDB_PATH, season_str
@@ -197,7 +197,13 @@ def fake_coverage() -> pd.DataFrame:
 class Run:
     """Outcome of one ``phase2.main`` call with every data access faked."""
 
-    def __init__(self, out: Path, calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]]):
+    def __init__(
+        self,
+        out: Path,
+        calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]],
+        segments: pd.DataFrame,
+    ):
+        self.segments = segments
         self.out = out
         self.calls = calls
         self.models = out / "models"
@@ -228,7 +234,14 @@ def run_main(
     calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
     result = sys_result if sys_result is not None else fits.systems
     sentinel_bref = pd.DataFrame({"bref": [1]})
-    sentinel_segments = pd.DataFrame({"segments": [1]})
+    sentinel_segments = pd.DataFrame(
+        [
+            {"season": season, "team_id": team, "segment": seg}
+            for season, team in [(SYS_HELDOUT[0], 1), (SYS_HELDOUT[0], 2), (SYS_TRAIN[0], 3)]
+            + [(SYS_HELDOUT[0], 4)]
+            for seg in (0, 1)
+        ]
+    )
     team_games = pd.DataFrame(
         {
             "season": ["2020-21"],
@@ -266,7 +279,6 @@ def run_main(
         ),
     }.items():
         monkeypatch.setattr(phase2, attr, recording(attr, ret))
-    monkeypatch.setattr(phase2, "SENTINEL_BREF", sentinel_bref, raising=False)
     db = tmp / "empty.duckdb"
     duckdb.connect(str(db)).close()
     names_path = tmp / "cluster_names.csv"
@@ -286,7 +298,7 @@ def run_main(
         *extra,
     ]
     assert phase2.main(argv) == 0
-    return Run(tmp, calls)
+    return Run(tmp, calls, sentinel_segments)
 
 
 @pytest.fixture(scope="module")
@@ -334,8 +346,9 @@ def test_call_order_and_arguments(run: Run, fits: Fits) -> None:
     all_seasons = [*phase2.TRAIN_SEASONS, *phase2.HELDOUT_SEASONS]
     (_, seasons), _ = run.call("played_team_games")
     assert list(seasons) == all_seasons
-    (seasons,), _ = run.call("load_bref_coaches")
+    (seasons,), kw = run.call("load_bref_coaches")
     assert list(seasons) == all_seasons
+    assert kw == {"cache_root": None}  # --bref-cache not given: the default cache is used
 
     (bref, games), _ = run.call("bref_segments")
     assert list(bref.columns) == ["bref"]
@@ -356,7 +369,7 @@ def test_call_order_and_arguments(run: Run, fits: Fits) -> None:
     assert tuple(kw["train"]) == phase2.TRAIN_SEASONS
     assert tuple(kw["heldout"]) == phase2.HELDOUT_SEASONS
     assert tuple(kw["tiers"]) == ("box", "full")
-    assert list(kw["segments"].columns) == ["segments"]
+    assert kw["segments"] is run.segments
     assert kw["config"].seed == 42
 
     (_, positions_seasons), _ = run.call("roster_positions")
@@ -374,6 +387,7 @@ def test_files_written(run: Run) -> None:
         "coach_problems.json",
         "roles_position_xtab.parquet",
         "early_coverage.parquet",
+        "system_changes.parquet",
         "roles_assign.parquet",
         "systems_assign.parquet",
     ):
@@ -392,6 +406,12 @@ def test_phase2_summary_merges_and_records_run(run: Run, fits: Fits) -> None:
     assert s["heldout_seasons"] == list(phase2.HELDOUT_SEASONS)
     assert s["created_at"] and s["git_commit"]
     assert set(s["wall_seconds"]) >= {"segments", "roles", "systems"}
+    assert s["optional_files"] == [
+        "roles_position_xtab.parquet",
+        "early_coverage.parquet",
+        "system_changes.parquet",
+    ]
+    assert s["hidden_coach_changes"] == {"O/box": 1, "D/box": 1}
     assert s["roles"] == json.loads((run.outputs / "roles_summary.json").read_text())
     assert s["systems"] == json.loads((run.outputs / "systems_summary.json").read_text())
 
@@ -540,9 +560,9 @@ def test_lower_tier_mapping_shown(run: Run) -> None:
 
 def test_distinctive_features_follow_largest_abs_z(run: Run) -> None:
     cent = pd.read_parquet(run.outputs / "roles_centroids.parquet")
-    c = cent[(cent["tier"] == "full") & (cent["cluster"] == 0)].copy()
+    c = cent[(cent["tier"] == "box") & (cent["cluster"] == 0)].copy()
     top = c.reindex(c["z_mean"].abs().sort_values(ascending=False, kind="stable").index).head(3)
-    sec = section(run.text(), "## Roles: full tier")
+    sec = section(run.text(), "## Roles: box tier")
     for _, r in top.iterrows():
         assert f"{r['feature']} ({r['z_mean']:+.2f})" in sec
 
@@ -568,9 +588,11 @@ def test_system_sections_match_outputs(run: Run) -> None:
             f"explained variance {m['pca_explained_variance_ratio_sum']:.1%}, "
             f"residual variance {m['pca_noise_variance']:.3g}" in sec
         )
-        if m["k"] > 1:
-            verdict = "beats" if pooled["diff_pca"] > 0 else "**loses to"
-            assert f"{verdict}" in sec
+        assert m["k"] > 1  # the fixture must exercise the PCA-baseline sentence
+        d, se = pooled["diff_pca"], pooled["se_diff_pca"]
+        word = "beats" if d > 0 else "**loses to PCA-Gaussian baseline**"
+        head = "It beats PCA-Gaussian baseline" if d > 0 else f"It {word}"
+        assert f"{head} by {abs(d):.3f} nats/unit (SE {se:.3f}, {abs(d) / se:.1f} SE)" in sec
         if m["tier"] == "box":
             assert "Mapping to the full-tier systems" in sec
 
@@ -723,47 +745,182 @@ def test_malformed_names_file_is_rejected(
 # ------------------------------------------------------------------ (e) loses to baseline
 
 
-def test_loses_to_baseline_wording(run: Run, tmp_path: Path) -> None:
+def rerender(run: Run, tmp_path: Path, mutate: Callable[[dict[str, Any]], None]) -> str:
+    """Copy the run's outputs, edit the combined summary, re-render with --report-only."""
     out = tmp_path / "outputs"
     shutil.copytree(run.outputs, out)
     path = out / "phase2_summary.json"
     s = json.loads(path.read_text())
-    for rec in s["roles"]["tiers"]["full"]["heldout_loglik"]:
-        rec["diff"] = -0.25
-        rec["model"] = rec["baseline"] - 0.25
-    for m in s["systems"]["models"]:
-        if m["side"] == "O" and m["tier"] == "box" and m["k"] > 1:
-            for rec in m["heldout_loglik"]:
-                rec["diff_pca"] = -0.5
+    mutate(s)
     path.write_text(json.dumps(s))
     report = tmp_path / "r.md"
-    phase2.main(
-        [
-            "--report-only",
-            "--outputs-dir",
-            str(out),
-            "--report",
-            str(report),
-            "--names",
-            str(run.names),
-        ]
-    )
-    text = report.read_text()
+    argv = ["--report-only", "--outputs-dir", str(out), "--report", str(report)]
+    assert phase2.main([*argv, "--names", str(run.names)]) == 0
+    return report.read_text()
+
+
+def model_of(s: dict[str, Any], side: str, tier: str) -> dict[str, Any]:
+    return next(m for m in s["systems"]["models"] if m["side"] == side and m["tier"] == tier)
+
+
+def test_loses_to_baseline_wording(run: Run, tmp_path: Path) -> None:
+    def mutate(s: dict[str, Any]) -> None:
+        for rec in s["roles"]["tiers"]["full"]["heldout_loglik"]:
+            rec["diff"] = -0.25
+            rec["model"] = rec["baseline"] - 0.25
+        m = model_of(s, "O", "box")
+        assert m["k"] > 1
+        for rec in m["heldout_loglik"]:
+            rec["diff_pca"] = -0.5
+            rec["se_diff_pca"] = 0.25
+
+    text = rerender(run, tmp_path, mutate)
     sec = section(text, "## Roles: full tier")
     assert "**loses to baseline** by 0.250 nats/unit" in sec
     assert "beats baseline" not in sec
-    if "Systems: O side, box tier" in text:
-        o_box = next(m for m in s["systems"]["models"] if m["side"] == "O" and m["tier"] == "box")
-        if o_box["k"] > 1:
-            assert "**loses to PCA-Gaussian baseline**" in section(
-                text, "## Systems: O side, box tier"
-            )
+    o_box = section(text, "## Systems: O side, box tier")
+    assert "**loses to PCA-Gaussian baseline** by 0.500 nats/unit (SE 0.250, 2.0 SE)" in o_box
+
+
+def test_systems_loses_to_k1_baseline_with_se(run: Run, tmp_path: Path) -> None:
+    def mutate(s: dict[str, Any]) -> None:
+        for rec in model_of(s, "D", "box")["heldout_loglik"]:
+            rec["diff"] = -0.3
+            rec["se_diff"] = 0.1
+
+    o = section(rerender(run, tmp_path, mutate), "## Systems: D side, box tier")
+    assert "**loses to baseline** by 0.300 nats/unit (SE 0.100, 3.0 SE)" in o
+
+
+def test_verdict_with_se() -> None:
+    assert phase2.verdict(0.003, "baseline", 0.006) == (
+        "beats baseline by 0.003 nats/unit (SE 0.006, 0.5 SE)"
+    )
+    assert phase2.verdict(-0.2, "baseline", 0.1) == (
+        "**loses to baseline** by 0.200 nats/unit (SE 0.100, 2.0 SE)"
+    )
+    assert phase2.verdict(0.2, "baseline", None) == "beats baseline by 0.200 nats/unit"
+    assert phase2.verdict(0.2, "baseline", float("nan")) == "beats baseline by 0.200 nats/unit"
+    assert phase2.verdict(0.2, "baseline", 0.0) == "beats baseline by 0.200 nats/unit"
+
+
+def test_verdict_sentence_precedes_the_table_and_se_sits_next_to_diff(run: Run) -> None:
+    sec = section(run.text(), "## Systems: O side, box tier")
+    held = section(sec, "### Held-out mean log-likelihood")
+    assert held.index("Pooled over") < held.index("| season |")
+    header = next(ln for ln in held.splitlines() if ln.startswith("| season |"))
+    cols = [c.strip() for c in header.strip("|").split("|")]
+    assert cols.index("se_diff") == cols.index("diff") + 1
+    assert cols.index("se_diff_pca") == cols.index("diff_pca") + 1
 
 
 def test_beats_baseline_wording() -> None:
     assert phase2.verdict(0.1234, "baseline") == "beats baseline by 0.123 nats/unit"
     assert phase2.verdict(-0.1234, "baseline") == "**loses to baseline** by 0.123 nats/unit"
     assert phase2.verdict(0.0, "baseline") == "equals baseline (0.000 nats/unit)"
+
+
+# ------------------------------------------------------------------ fix round 1
+
+
+def test_leftover_optional_files_do_not_render_sections(run: Run, tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    shutil.copytree(run.outputs, out)
+    pd.DataFrame(
+        {"season": ["2007-08"], "unknown_fga": [5], "total_fga": [100], "share": [0.05]}
+    ).to_parquet(out / "pbp_unknown.parquet", index=False)
+    report = tmp_path / "r.md"
+    argv = ["--report-only", "--outputs-dir", str(out), "--report", str(report)]
+    phase2.main([*argv, "--names", str(run.names)])
+    assert "PBP unknown-coordinate share" not in report.read_text()
+    assert report.read_bytes() == run.report.read_bytes()
+
+
+def test_early_coverage_is_always_computed(
+    fits: Fits, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = run_main(tmp_path, monkeypatch, fits, extra=("--system-tiers", "full"))
+    assert "early_coverage" in r.order
+    assert (r.outputs / "early_coverage.parquet").exists()
+    assert "## Early-era data coverage" in r.text()
+
+
+def test_roles_seasons_split_train_and_heldout(run: Run) -> None:
+    sec = section(run.text(), "## Roles: box tier")
+    assert "Seasons: train 2018-19 to 2020-21 (3), held-out 2021-22" in sec
+    assert "2021-22" not in sec.split("Seasons:")[1].split("(3)")[0]
+
+
+def test_k1_has_no_contrast_and_no_constant_columns(
+    fits: Fits, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = run_main(
+        tmp_path, monkeypatch, fits, sys_result=fits.systems_k1, extra=("--system-tiers", "box")
+    )
+    sec = section(r.text(), "## Systems: O side, box tier")
+    assert "K=1: no contrast" in sec
+    assert "- cluster 0" not in sec
+    changes = section(r.text(), "### System changes: O side, box tier")
+    header = next(ln for ln in changes.splitlines() if ln.startswith("| season |"))
+    assert "cluster" not in header and "system_change" not in header
+    assert "Δaxis_1" in header
+    k1_roles = section(r.text(), "## Roles: box tier")
+    assert "K=1: no contrast" not in k1_roles  # roles have K=3 in this fixture
+
+
+def test_system_changes_capped_at_20_and_full_list_saved(run: Run, tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    shutil.copytree(run.outputs, out)
+    full = pd.read_parquet(out / "system_changes.parquet")
+    mask = (full["side"] == "O") & (full["tier"] == "box")
+    template = full[mask].iloc[[0]]
+    big = pd.concat([template.assign(team=f"X{i}", distance=float(i)) for i in range(25)])
+    pd.concat([full[~mask], big], ignore_index=True).to_parquet(
+        out / "system_changes.parquet", index=False
+    )
+    report = tmp_path / "r.md"
+    phase2.main(
+        ["--report-only", "--outputs-dir", str(out), "--report", str(report), "--names", "x"]
+    )
+    sec = section(report.read_text(), "### System changes: O side, box tier")
+    rows = [ln for ln in sec.splitlines() if ln.startswith("| ") and " X" in ln]
+    assert len(rows) == 20
+    assert "25 changes in total; full list in outputs/phase2/system_changes.parquet" in sec
+    assert "| X24 |" in sec and "| X4 |" not in sec  # the largest distances are kept
+
+
+def test_system_changes_file_holds_every_change(run: Run) -> None:
+    full = pd.read_parquet(run.outputs / "system_changes.parquet")
+    o_box = full[(full["side"] == "O") & (full["tier"] == "box")]
+    assert len(o_box) == 3
+    assert {"distance", "from_coach", "to_coach", "delta_1"} <= set(full.columns)
+
+
+def test_hidden_coach_changes_are_counted(run: Run) -> None:
+    sec = section(run.text(), "### System changes: O side, box tier")
+    assert "1 coach change hidden: an adjacent segment is undefined or unassigned" in sec
+    assert "3 changes in total" in sec
+
+
+def test_pbp_share_with_zero_total_is_not_nan(
+    fits: Fits, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = run_main(tmp_path, monkeypatch, fits, extra=("--system-tiers", "box,pbp,full"))
+    pd.DataFrame(
+        {"season": ["2007-08"], "unknown_fga": [0], "total_fga": [0], "share": [np.nan]}
+    ).to_parquet(r.outputs / "pbp_unknown.parquet", index=False)
+    argv = ["--report-only", "--outputs-dir", str(r.outputs), "--report", str(r.report)]
+    phase2.main([*argv, "--names", str(r.names)])
+    sec = section(r.text(), "## PBP unknown-coordinate share")
+    assert "nan" not in sec and "n/a" in sec
+
+
+def test_db_defaults_to_the_config_path() -> None:
+    assert phase2.DEFAULT_DB == DUCKDB_PATH
+
+
+def test_module_docstring_states_the_byte_identity_assumption() -> None:
+    assert "docstring is unchanged" in (phase2.__doc__ or "")
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -891,16 +1048,23 @@ def _real_duckdb() -> Path | None:
     return path if path.exists() else None
 
 
+def _real_bref_cache() -> Path | None:
+    path = Path(os.environ.get("SIMNBA_BREF_CACHE", str(bref_coaches.DEFAULT_CACHE_ROOT)))
+    return path if path.exists() else None
+
+
 @pytest.mark.skipif(
-    _real_duckdb() is None or os.environ.get("SIMNBA_SLOW") != "1",
-    reason="needs the DuckDB store and SIMNBA_SLOW=1",
+    _real_duckdb() is None or _real_bref_cache() is None or os.environ.get("SIMNBA_SLOW") != "1",
+    reason="needs the DuckDB store, the Basketball-Reference cache and SIMNBA_SLOW=1",
 )
 def test_real_data_smoke_box_tier(tmp_path: Path) -> None:
-    db = _real_duckdb()
-    assert db is not None
+    db, cache = _real_duckdb(), _real_bref_cache()
+    assert db is not None and cache is not None
     argv = [
         "--db",
         str(db),
+        "--bref-cache",
+        str(cache),
         "--system-tiers",
         "box",
         "--fast",
