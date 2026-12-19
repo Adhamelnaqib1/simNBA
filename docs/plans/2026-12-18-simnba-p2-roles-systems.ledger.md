@@ -192,3 +192,5 @@ Task T19 (close-out, added): renderer fixes for T9 validation I1 (shift_z rankin
 Task T19: implementer report accepted (branch feat/simnba-p2-t19, commit b18a3b1; 8 red then green; 791 passed, 3 skipped with DB; real check: top-10 O/box changes ranked by shift_z, shortest segment 11 games; early table 1979-80…1984-85); review dispatched (reviewer-routine)
 Task T19: complete (branch feat/simnba-p2-t19, commit b18a3b1, review approved first pass (reviewer-routine); system-change ranking changed from raw distance to shift_z = distance/√(1/n₁+1/n₂), display only)
 Parked (Minor): T19 n_games 0/NaN unguarded in shift_z (invariant holds on real data: min 1, no NaN); partial-season sentence slightly off for seasons with 0 defined
+Merge: feat/simnba-p2-t19 into feat/simnba-p2 (2ad230c); report regenerated --report-only; gate green (793 passed, 1 skipped with DB; ruff, format, mypy clean)
+Phase 2 Step 4: final whole-branch review dispatched (reviewer, opus; base bee1ad9)
