@@ -156,3 +156,14 @@ Task T8: complete (branch feat/simnba-p2-t8, commits 3309218..cf8ffb2, scoped re
 Parked (Minor): T8 N1 verdict prints "0.000 nats/unit (SE 0.000)" for |diff| < 0.001 (use .3g); N2 models with pa_axes == 0 count every coach change as hidden with the wrong reason
 Wave 5: complete — T18 (6c2214b), T8 (f4f1e9a) merged; integration gate green (784 passed, 1 skipped [SIMNBA_SLOW smoke], ruff, format, mypy clean)
 Task T9: started full run `uv run python -m simnba.phase2 --system-tiers box,pbp,full` at 2026-12-19T09:12:19Z (git f4f1e9a)
+Task T9: full run finished, exit 0. Wall time 8,497 s (user 3,346 s); git 951f697. Command: phase2 --system-tiers box,pbp,full.
+  Roles box: K=7 full, 20,475 units, ARI 0.531; held-out beats K=1 by 0.181 nats/unit.
+  Roles shots: K=7, 13,536 units, ARI 0.411; +0.882.
+  Roles full: K=4, 5,527 units, max-post 0.974, ARI 0.771; +2.729.
+  Systems: K=1 on every side × tier. Held-out O/box loses to the full-cov K=1 by 0.015 nats/unit (SE 0.004, 3.3 SE); D/box loses by 0.0001 (1.5 SE); pbp O and D beat by 0.001.
+  pa_axes: box O 2, box D 2, pbp O 3, pbp D 3, full O 6, full D 4.
+  Output validation dispatched to reviewer (opus, data:validate-data).
+Finding: O/box system model (the PCA-Gaussian on 2 axes) loses to the full-covariance Gaussian on held-out by 0.015 nats/unit (3.3 SE). The style-axis description discards some real covariance in the residual, so the cost is small but significant. Reported in the phase report.
+Task T10: complete (a93fc6b). The orchestrator wrote data/reference/cluster_names.csv with 43 names, each with a confidence and evidence, covering role clusters for all tiers, the K=1 system models and every style axis. Report regenerated with --report-only; 0 "unnamed" left.
+Decision: T10 names were not reviewed by the user. CLAUDE.md §15 asks Phase 2 to stop for name review, but the user's 2026-12-18 instruction waived it. The names stay hypotheses with a confidence attached, and defensive-scheme words are capped at low. Cost if wrong: a misleading label in reports and the app; renaming means editing the CSV and regenerating.
+Task T14: folded into T9 (PBP complete before the run; pbp and full system tiers fitted in the same run)
