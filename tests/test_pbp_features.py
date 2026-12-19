@@ -44,11 +44,16 @@ def shot(
 
 
 def make_con(
-    shots: list[dict[str, object]], log: list[tuple[str, str, int]]
+    shots: list[dict[str, object]],
+    log: list[tuple[str, str, int]],
+    unplayed: list[tuple[str, str, int]] | None = None,
 ) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     pbp = pd.DataFrame(shots).astype({"x_legacy": "float64", "y_legacy": "float64"})
-    gl = pd.DataFrame(log, columns=["season", "game_id", "team_id"])
+    cols = ["season", "game_id", "team_id"]
+    gl = pd.DataFrame(log, columns=cols).assign(min=240, wl="W")
+    if unplayed:
+        gl = pd.concat([gl, pd.DataFrame(unplayed, columns=cols).assign(min=0, wl=None)])
     con.register("pbp_df", pbp)
     con.register("gl_df", gl)
     con.execute("create view raw_playbyplayv3__playbyplay as select * from pbp_df")
@@ -127,6 +132,12 @@ def test_game_without_pbp_omitted_and_listed() -> None:
     assert games_without_pbp(con, ["2023-24"]) == ["G2"]
 
 
+def test_unplayed_game_not_listed_without_pbp() -> None:
+    unplayed = [("2023-24", "G9", 1), ("2023-24", "G9", 2)]
+    con = make_con([shot(1, 0, 0)], LOG, unplayed)
+    assert games_without_pbp(con, ["2023-24"]) == []
+
+
 def test_three_team_rows_raises() -> None:
     con = make_con([shot(1, 0, 0)], [*LOG, ("2023-24", "G1", 3)])
     with pytest.raises(ValueError, match="G1"):
@@ -166,3 +177,15 @@ def test_real_2023_24_zones_match_shot_location_api() -> None:
         diff = (got - float(expected)) / float(expected) * 100
         print(f"{zone:8s} pbp={got:7d} api={int(expected):7d} diff={diff:+.2f}%")
         assert abs(diff) <= 3, f"{zone} off by {diff:.2f}%"
+
+
+@pytest.mark.skipif(_real_db() is None, reason="simnba.duckdb not available")
+def test_real_2012_13_cancelled_game_not_listed_without_pbp() -> None:
+    db = _real_db()
+    assert db is not None
+    con = duckdb.connect(str(db), read_only=True)
+    try:
+        missing = games_without_pbp(con, ["2012-13"])
+    finally:
+        con.close()
+    assert "0021201214" not in missing

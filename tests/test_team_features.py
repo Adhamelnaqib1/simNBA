@@ -50,6 +50,7 @@ def _gamelog(rows: list[tuple[str, str, int, str, list[int]]] | None = None) -> 
     recs = [
         {"season": S, "game_id": g, "game_date": d, "team_id": t, "team_abbreviation": a}
         | dict(zip(GL_COLS, vals, strict=True))
+        | {"wl": "W"}
         for g, d, t, a, vals in rows
     ]
     return pd.DataFrame(recs)
@@ -90,6 +91,16 @@ def _pbp(games: tuple[str, ...] = ("g1", "g2")) -> pd.DataFrame:
                 }
             ] * n
     return pd.DataFrame(rows).astype({"x_legacy": "float64", "y_legacy": "float64"})
+
+
+def test_unplayed_game_excluded_from_n_games() -> None:
+    zeros = [0] * len(GL_COLS)
+    unplayed = [("g9", "2024-01-05", 1, "AAA", zeros), ("g9", "2024-01-05", 2, "BBB", zeros)]
+    gl = _gamelog([*_GAMES, *unplayed])
+    gl.loc[gl["game_id"] == "g9", "wl"] = None
+    out = team_features(_make_con(gamelog=gl), [S], "pbp", "O", C)
+    assert out["n_games"].tolist() == [2, 2, 2, 2]
+    assert out["n_games_no_pbp"].tolist() == [0, 0, 2, 2]
 
 
 def _frame(**cols: list[float]) -> pd.DataFrame:

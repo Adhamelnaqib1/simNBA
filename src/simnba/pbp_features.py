@@ -10,6 +10,7 @@ import duckdb
 import pandas as pd
 
 from simnba.config import season_start_year
+from simnba.games import PLAYED_PREDICATE
 
 __all__ = ["ZONES", "games_without_pbp", "pbp_zone_counts"]
 
@@ -59,7 +60,7 @@ def games_without_pbp(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) ->
     wanted = _validate(seasons)
     rows = con.execute(
         f"select distinct g.game_id from {_GAMELOG} g "
-        "where g.season = any(?) and not exists "
+        f"where g.season = any(?) and {PLAYED_PREDICATE} and not exists "
         f"(select 1 from {_PBP} p where p.game_id = g.game_id and p.season = any(?)) "
         "order by g.game_id",
         [wanted, wanted],
