@@ -425,7 +425,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 ### T8 — Phase 2 runner and report
 - **Files:** `src/simnba/phase2.py` (new), `tests/test_phase2.py` (new)
 - **Shared resources:** `reports/generated/phase2.md`
-- **Depends on:** T6, T7, T13
+- **Depends on:** T6, T7, T13, T15
 - **Acceptance criteria:**
   - [ ] `python -m simnba.phase2 [--seed 42] [--system-tiers box,pbp,full] [--report-only]` runs. A tier left out is shown as "pending data" in the report.
   - [ ] The runner `fit_roles` and `fit_systems`, writes the outputs, and writes `reports/generated/phase2.md`.
@@ -440,7 +440,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
     - split-half ARI;
     - for lower tiers, the mapping matrix with row entropy.
   - [ ] Role × roster-position cross-tab for the full tier, using `commonteamroster.position`, so roles can be compared with positions.
-  - [ ] Coach segments come from T13's `bref_segments`. The report has a coach-source section listing T13's reconciliation problems.
+  - [ ] Coach segments come from T13's `bref_segments`, fed by T15's `played_team_games`. The report has a coach-source section listing T13's reconciliation problems.
   - [ ] System-change list for coach segments.
   - [ ] Disclosures: the Synergy censoring rule; the coach-data caveats from `coaches.py`; the held-out seasons.
   - [ ] If `data/reference/cluster_names.csv` exists (`model,cluster,name,confidence,evidence`), names and confidences are shown next to each cluster. If not, it shows "unnamed".
@@ -493,6 +493,22 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Model:** orchestrator (opus) runs the commands. There is no code.
 - **Reviewer:** `reviewer` reviews the PBP-tier sections (`data:validate-data`).
 - **Skills for the brief:** data:validate-data
+
+### T15 — Exclude unplayed games from team-game inputs
+- **Why (added 2026-12-19, T9 pre-flight):** `raw_leaguegamelog__t` has two rows, both for game 0021201214 (BOS v IND, 2013-04-16), for a game that was cancelled after the Boston Marathon bombing and never played. Both rows have `min = 0` and `wl` NULL, and they are the only such rows in 1979-80…2025-26. The P log has no rows for this game. Basketball-Reference credits 81 games to each team, so `bref_segments` raises. `team_features` overcounts `n_games` (and `n_games_no_pbp`), and `games_without_pbp` lists the game.
+- **Files:** `src/simnba/games.py` (new), `src/simnba/team_features.py`, `src/simnba/pbp_features.py`, `tests/test_games.py` (new), `tests/test_team_features.py`, `tests/test_pbp_features.py`
+- **Shared resources:** none (the views are unchanged; only queries change)
+- **Depends on:** T4, T5
+- **Acceptance criteria:**
+  - [ ] `games.played_team_games(con, seasons) -> pd.DataFrame` returns columns `season, team_id, team_abbreviation, game_id, game_date, wl`, one row per played team-game. A team-game is played iff `min > 0 AND wl IS NOT NULL`. The predicate is defined once, as the module constant `PLAYED_PREDICATE`. An unknown season raises ValueError.
+  - [ ] `team_features` and `games_without_pbp` apply the same predicate. 2012-13 BOS and IND have `n_games == 81`, and 0021201214 is not listed by `games_without_pbp`.
+  - [ ] Tests, written first:
+    - synthetic: an unplayed row is excluded everywhere;
+    - real data (read-only, skipped without the DB): 2012-13 BOS and IND have 81 played games, every other team-season in 2012-13 has 82, and `bref_segments` succeeds for 2012-13.
+- **Tests:** `uv run pytest -q tests/test_games.py tests/test_team_features.py tests/test_pbp_features.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries
 
 ### T11 — Basketball-Reference coaches fetcher and parser
 - **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
@@ -667,6 +683,7 @@ Under `outputs/phase2/`:
 - T12 → T11 and T13 → T11 (sequential). T8 → T13 (it wires BR segments into the runner). T9 → T12.
 - T13 ∥ T5 (independent): T5 receives segments as a parameter.
 - T11 ∥ T1, T3, T4 (independent): disjoint files. The BR fetch never runs in parallel with itself and does not touch stats.nba.com.
+- T15 ∥ T6, T7 (independent): T15 edits team_features.py and pbp_features.py, which T7 imports but does not edit. T8 → T15 (it uses `played_team_games`).
 - Codependent pairs: none. `tests/synthetic.py` is owned by T2 only. T6 and T7 import it and never edit it.
 
 ## Execution waves
@@ -675,7 +692,7 @@ Under `outputs/phase2/`:
 |---|---|---|
 | 1 | T1 Add scikit-learn and scipy, ignore generated outputs, T3 Player-season role features per tier, T4 PBP shot-zone counts per team-game, T11 Basketball-Reference coaches fetcher and parser | — |
 | 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments, T12 Fetch Basketball-Reference coaches 1979-80…2025-26, T13 Coach segments from Basketball-Reference, reconciled with the CSV | W1 |
-| 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence) | W2 |
+| 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence), T15 Exclude unplayed games from team-game inputs | W2 |
 | 4 | T8 Phase 2 runner and report | W3 |
 | 5 | T9 Build the store and run Phase 2 on season-level data (PBP tier pending) | W4 |
 | 6 | T10 Propose cluster names with confidence | W5 |
