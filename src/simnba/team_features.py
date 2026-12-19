@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from simnba.config import FIRST_SEASON, PBP_BACKFILL_FIRST_SEASON, season_start_year
+from simnba.games import PLAYED_PREDICATE
 from simnba.pbp_features import pbp_zone_counts
 
 SystemTier = Literal["box", "pbp", "full"]
@@ -179,7 +180,7 @@ def _game_rows(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], coef: flo
     cols = ", ".join(f'"{c}"' for c in ("min", *_GL_STATS))
     sql = f"""
         SELECT season, team_id, team_abbreviation, game_id, game_date, {cols}
-        FROM {_GAMELOG} WHERE season IN ({{marks}})
+        FROM {_GAMELOG} WHERE season IN ({{marks}}) AND {PLAYED_PREDICATE}
     """
     df = _query(con, sql, seasons)
     absent = [s for s in seasons if s not in set(df["season"])]
