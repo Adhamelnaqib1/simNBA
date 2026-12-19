@@ -136,3 +136,9 @@ Fetch: pbp 2025-26…2007-08 — 19 seasons, 21,579 live requests, 1,230 cache h
 Finding: backfill2.sh stopped before rotations — `${tier^^}` is bash-4 syntax and macOS /bin/bash is 3.2 ("bad substitution"); rotations resumed with backfill_rot.sh (same approved backfill, sequential, caffeinate) at 07:07Z
 Finding: T17 implementer hit the Sonnet 5-hour limit mid fix round 2; resumed via SendMessage after reset
 Task T17: fix round 2 committed d1ef920 (724 passed, 2 skipped; 7 red before; noise false-positive 2/20 under 95th-percentile PA; real pa_axes box D 2, box O 2, full D 4, full O 6); scoped re-review 2 dispatched (same opus reviewer)
+Task T17: complete (branch feat/simnba-p2-t17, commits f37451d..d1ef920, scoped re-review 2 approved after 2 fix rounds, 3 parked)
+Parked (Minor): T17 Mn5 σ² tolerance comment says matrix_rank but uses max(n, d) not d
+Wave 4: complete — T16 (3c0c532), T17 (e041d00) merged into feat/simnba-p2; integration gate green with real DB + BR cache (735 passed, ruff, format, mypy clean)
+Store: rebuilt 2007-08…2025-26 with full PBP cache — 0 errors, 1475 s wall; games_without_pbp empty for every season 2007-08…2025-26
+Decision: T9 runs all system tiers (box, pbp, full) since PBP is complete before T9; T14 reduces to confirming no change is needed (it was only the deferred PBP-tier run) — cost if wrong: none (T14's acceptance criteria are met by T9's run)
+Wave 5: dispatched T8 (brief scratchpad/brief_T8.md, updated for T16/T17 fields and style axes)
