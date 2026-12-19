@@ -127,6 +127,7 @@ class SideTierSystems:
     n_units: int
     n_undefined: int
     warnings: list[str]
+    n_unassigned_no_reference: int = 0
 
 
 @dataclass
@@ -539,19 +540,20 @@ def _required(m: NDArray[np.float64] | None) -> NDArray[np.float64]:
 
 def _segment_assignments(
     fit: _SideFit, seg: pd.DataFrame, full: _SideFit | None
-) -> tuple[pd.DataFrame, int]:
-    """Assign coach-segment rows with the tier's fitted model; returns rows and undefined count."""
+) -> tuple[pd.DataFrame, int, list[str]]:
+    """Assign coach-segment rows with the tier's fitted model.
+
+    Returns the rows, the undefined count and the season of each defined segment that could not
+    be assigned: the transform needs the season's within-season reference, which exists only for
+    seasons with fitted team-season units.
+    """
     tier, side = fit.systems.tier, fit.systems.side
     if tier == "full":
         raise ValueError("segment units are not available for the 'full' tier")
     _check_frame(seg, tier, side, "segment frame")
-    unseen = sorted(set(seg["season"]) - set(fit.units["season"]))
-    if unseen:
-        raise ValueError(
-            f"segment seasons {unseen} are not in the fitted seasons of ({tier}, {side})"
-        )
     defined = seg["defined"].astype(bool)
-    kept = seg[defined].copy()
+    no_reference = defined & ~seg["season"].isin(set(fit.units["season"]))
+    kept = seg[defined & ~no_reference].copy()
     # Labels must not collide with the team-season frame's: the transform treats a row with a
     # known label and equal value as a reference row.
     kept.index = pd.RangeIndex(len(kept)) + len(fit.units)
@@ -563,7 +565,7 @@ def _segment_assignments(
     modern = _modern(gamma, fit, full)
     if modern is not None:
         rows = pd.concat([rows, modern], axis=1)
-    return rows, int((~defined).sum())
+    return rows, int((~defined).sum()), [str(v) for v in seg.loc[no_reference, "season"]]
 
 
 def _system_change(segment_rows: pd.DataFrame) -> pd.DataFrame:
@@ -636,10 +638,20 @@ def fit_systems_from_frames(
     for key, seg in (segment_frames or {}).items():
         if key not in fits:
             raise ValueError(f"segment frame for {key} has no fitted model")
-        rows, n_undefined = _segment_assignments(fits[key], seg, fits.get(("full", key[1])))
+        rows, n_undefined, no_reference = _segment_assignments(
+            fits[key], seg, fits.get(("full", key[1]))
+        )
+        systems = fits[key].systems
         if n_undefined:
-            fits[key].systems.warnings.append(
+            systems.warnings.append(
                 f"{n_undefined} coach segments with undefined features were not assigned"
+            )
+        if no_reference:
+            systems.n_unassigned_no_reference = len(no_reference)
+            systems.warnings.append(
+                f"{key[1]}/{key[0]}: {len(no_reference)} defined segments in seasons "
+                f"{sorted(set(no_reference))} not assigned "
+                "(no fitted team-season for the within-season reference)"
             )
         segment_rows.append(rows)
     return SystemResult(
@@ -751,6 +763,7 @@ def _summary(result: SystemResult) -> dict[str, Any]:
                 "cov_type": fitted.model.cov_type,
                 "n_units": fitted.n_units,
                 "n_undefined": fitted.n_undefined,
+                "n_unassigned_no_reference": fitted.n_unassigned_no_reference,
                 "split_half_ari": fitted.split_half_ari,
                 "heldout_loglik_model": float(pooled["model"].iloc[0]) if len(pooled) else None,
                 "heldout_loglik_baseline": float(pooled["baseline"].iloc[0])

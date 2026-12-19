@@ -519,19 +519,54 @@ def test_segments_are_assigned_never_fitted() -> None:
     assert np.allclose(np.nansum(p, axis=1), 1.0)
 
 
-def test_segment_season_not_in_fit_is_rejected() -> None:
+NO_REF = "1983-84"  # a season with no fitted team-season in the frames
+
+
+def _fit_with_segments(seg: pd.DataFrame) -> SystemResult:
+    frames, _ = planted_frames(("box",))
+    return fit_systems_from_frames(
+        frames,
+        train=TRAIN,
+        heldout=HELDOUT,
+        possession_coef=0.44,
+        segment_frames={("box", "O"): seg},
+        config=FAST,
+    )
+
+
+def _no_reference_rows(seg: pd.DataFrame, defined: list[bool]) -> pd.DataFrame:
+    extra = seg.iloc[: len(defined)].copy()
+    extra["season"] = NO_REF
+    extra["defined"] = defined
+    extra.loc[~extra["defined"], "pace"] = np.nan
+    return pd.concat([seg, extra], ignore_index=True)
+
+
+def test_all_undefined_segments_in_a_season_without_team_seasons_are_only_undefined() -> None:
     frames, _ = planted_frames(("box",))
     seg = segment_frame(frames)
-    seg.loc[0, "season"] = "2001-02"
-    with pytest.raises(ValueError, match="2001-02"):
-        fit_systems_from_frames(
-            frames,
-            train=TRAIN,
-            heldout=HELDOUT,
-            possession_coef=0.44,
-            segment_frames={("box", "O"): seg},
-            config=FAST,
-        )
+    base = _fit_with_segments(seg)
+    result = _fit_with_segments(_no_reference_rows(seg, [False, False]))
+    fitted = result.models[("box", "O")]
+    assert "2 coach segments with undefined features were not assigned" in fitted.warnings
+    assert fitted.n_unassigned_no_reference == 0
+    assert not any(NO_REF in w for w in fitted.warnings)
+    pd.testing.assert_frame_equal(result.assignments, base.assignments)
+
+
+def test_defined_segment_in_a_season_without_team_seasons_is_unassigned_not_an_error() -> None:
+    frames, _ = planted_frames(("box",))
+    seg = segment_frame(frames)
+    base = _fit_with_segments(seg)
+    result = _fit_with_segments(_no_reference_rows(seg, [True, False]))
+    fitted = result.models[("box", "O")]
+    assert "1 coach segments with undefined features were not assigned" in fitted.warnings
+    assert fitted.n_unassigned_no_reference == 1
+    msgs = [w for w in fitted.warnings if "no fitted team-season" in w]
+    assert len(msgs) == 1
+    assert "O/box" in msgs[0] and NO_REF in msgs[0] and "1 defined segments" in msgs[0]
+    # other seasons' assignments are identical to a run without the extra season
+    pd.testing.assert_frame_equal(result.assignments, base.assignments)
 
 
 def test_undefined_rows_are_excluded_and_counted() -> None:
