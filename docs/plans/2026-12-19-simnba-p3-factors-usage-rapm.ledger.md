@@ -64,3 +64,4 @@ Merge: feat/simnba-p3-t4 into feat/simnba-p3 (e71cf82); gate green (868 passed, 
 Merge: feat/simnba-p3-t3 into feat/simnba-p3 (e3b724c)
 Wave 1: merged into feat/simnba-p3 (e3b724c), integration gate green (916 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 2: dispatched T5, T6 (parallel worktrees branched from feat/simnba-p3 at e3b724c+; briefs scratchpad/p3/brief_T5.md, brief_T6.md)
+Task T5: implementer report accepted (branch feat/simnba-p3-t5, commit 00ba5ce; 26 tests; 923 passed, 20 skipped without DB; recovery max |Δβ| 0.0097, 6/6 intervals cover at B=40, no-mover term 0.0000); concern: all-zero-count players have α → −∞; review dispatched (reviewer, opus) with a real-data smoke fit (blk, fg3a)
