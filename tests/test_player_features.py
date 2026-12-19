@@ -138,6 +138,7 @@ def test_columns_order_and_one_row_per_player_season(tier: Tier) -> None:
         "player_id",
         "player_name",
         "minutes",
+        "box_coverage",
         "defined",
         *ROLE_FEATURES[tier],
     ]
@@ -165,6 +166,40 @@ def test_box_values_traded_player_summed() -> None:
     for k, v in expected.items():
         assert ann[k] == pytest.approx(v), k
     assert bool(ann["defined"]) is True
+
+
+def test_complete_data_has_full_box_coverage() -> None:
+    df = player_features(_make_con(), [S], "box")
+    assert (df["box_coverage"] == 1.0).all()
+
+
+def _partial_gamelog() -> pd.DataFrame:
+    # player 7: oreb NULL in game 1 (30 min), recorded in game 2 (10 min); ast recorded in both.
+    # player 8: fg3a NULL in game 1 only; fga recorded in both.
+    rows = [
+        (7, "Eve", 10, 30, 10, 2, 2, 6, None, 5, 1, 1, 1, 2),
+        (7, "Eve", 10, 10, 4, 2, 2, 2, 3, 1, 0, 0, 1, 1),
+        (8, "Fay", 10, 20, 8, None, 4, 2, 2, 2, 0, 0, 0, 0),
+        (8, "Fay", 10, 20, 12, 6, 4, 2, 2, 2, 0, 0, 0, 0),
+    ]
+    df = pd.DataFrame(rows, columns=["player_id", "player_name", "team_id", *GL_COLS])
+    df["season"] = S
+    return df
+
+
+def test_null_stat_games_leave_that_stats_ratios_only() -> None:
+    con = _make_con(raw_leaguegamelog__p=_partial_gamelog())
+    df = player_features(con, [S], "box")
+    eve = _row(df, 7)
+    assert eve["minutes"] == 40
+    assert eve["oreb_pm"] == pytest.approx(3 / 10)  # game 2 only, not 3 / 40
+    assert eve["ast_pm"] == pytest.approx(8 / 40)  # recorded in both games
+    # oreb is the least covered feature: 10 of 40 minutes.
+    assert eve["box_coverage"] == pytest.approx(10 / 40)
+    fay = _row(df, 8)
+    assert fay["fg3a_share"] == pytest.approx(6 / 12)  # fga only from the game with fg3a
+    assert fay["fga_pm"] == pytest.approx(20 / 40)
+    assert fay["box_coverage"] == pytest.approx(12 / 20)  # fga recorded alongside fg3a
 
 
 def test_zero_fga_gives_nan_and_undefined() -> None:
@@ -260,4 +295,52 @@ def test_real_data_2023_24() -> None:
     shares = shots.loc[shots["defined"], share_cols]
     assert ((shares >= 0) & (shares <= 1)).all().all()
     full = player_features(con, [S], "full")
-    assert len(full.columns) == 5 + 34
+    assert len(full.columns) == 6 + 34
+
+
+def _real_con() -> duckdb.DuckDBPyConnection:
+    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
+    if not path.exists():
+        pytest.skip(f"no DuckDB at {path}")
+    return duckdb.connect(str(path), read_only=True)
+
+
+def test_real_data_complete_season_matches_ratio_of_sums() -> None:
+    con = _real_con()
+    df = player_features(con, [S], "box").set_index("player_id")
+    ref = (
+        con.execute(
+            """SELECT player_id, sum(fga) / sum("min") AS fga_pm,
+                  sum(fg3a) / sum(fga) AS fg3a_share,
+                  sum(oreb) / sum("min") AS oreb_pm, sum(pf) / sum("min") AS pf_pm
+           FROM raw_leaguegamelog__p WHERE season = ? GROUP BY player_id
+           HAVING sum("min") > 0 AND sum(fga) > 0""",
+            [S],
+        )
+        .df()
+        .set_index("player_id")
+    )
+    both = df.join(ref.add_suffix("_ref"), how="inner")
+    assert len(both) > 400
+    for col in ("fga_pm", "fg3a_share", "oreb_pm", "pf_pm"):
+        assert (both[col] - both[f"{col}_ref"]).abs().max() < 1e-12, col
+    assert (df["box_coverage"] == 1.0).all()
+
+
+def test_real_data_1980_81_partial_oreb_is_not_zero_imputed() -> None:
+    con = _real_con()
+    season = "1980-81"
+    df = player_features(con, [season], "box")
+    assert (df["box_coverage"] < 1).any()
+    pick = con.execute(
+        """SELECT player_id, sum(oreb) / sum("min") AS zero_filled
+           FROM raw_leaguegamelog__p WHERE season = ? GROUP BY player_id
+           HAVING sum("min") > 0 AND count(*) FILTER (WHERE oreb IS NULL) > 0
+              AND count(oreb) > 0 AND sum(oreb) > 0
+           ORDER BY player_id LIMIT 1""",
+        [season],
+    ).df()
+    assert len(pick) == 1
+    row = _row(df, int(pick.loc[0, "player_id"]))
+    assert row["oreb_pm"] != pytest.approx(float(pick.loc[0, "zero_filled"]))
+    assert row["box_coverage"] < 1
