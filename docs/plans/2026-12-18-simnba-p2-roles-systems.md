@@ -300,7 +300,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Ruling.**
   1. The GMM selection stays as specified and its K = 1 result is reported as a Phase 2 finding, not tuned away. The machinery stays in place, so a tier that does support K > 1 (e.g. after the PBP tier is added) is reported as such.
   2. The system representation becomes **continuous style axes**: the PCA components of M5 amendment A, fitted on training rows.
-     - The number of interpretable axes, `pa_axes`, is chosen by Horn's parallel analysis: keep the leading eigenvalues of the training covariance of x that exceed the mean of the same-rank eigenvalue over B = 200 column-wise permutations of x_train (seed recorded). This is a learned null, not a hand-set count.
+     - The number of interpretable axes, `pa_axes`, is chosen by Horn's parallel analysis: keep the leading eigenvalues of the training covariance of x that exceed the 95th percentile of the same-rank eigenvalue over B = 200 column-wise permutations of x_train (seed recorded): Glorfeld's (1995) version of Horn's test. This is a learned null, not a hand-set count. (Amended after the T17 re-review: the mean criterion kept ≥ 1 axis on 22 of 40 pure-noise draws, and ≥ 3 on 11 of 40.)
      - Each component's sign is fixed so that its largest-|loading| feature is positive, for determinism.
   3. Every unit and coach segment gets scores `axis_1…axis_<pa_axes>`, projected with the training PCA, in `systems_assign`.
   4. T10 names **axes** (from their loadings), with a confidence each, instead of system clusters. It still names role clusters.
