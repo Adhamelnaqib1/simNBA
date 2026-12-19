@@ -133,12 +133,36 @@ def _leaguedash(
     return df
 
 
+# Box feature -> (numerator stat, denominator stat). A feature uses only the games where every
+# stat it involves is recorded (available case); minutes ("min") are always recorded.
+_BOX_RATIOS: dict[str, tuple[str, str]] = {
+    "fga_pm": ("fga", "min"),
+    "fg3a_share": ("fg3a", "fga"),
+    "fta_per_fga": ("fta", "fga"),
+    **{f"{stat}_pm": (stat, "min") for stat in ("ast", "oreb", "dreb", "stl", "blk", "tov", "pf")},
+}
+
+
 def _gamelog_totals(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.DataFrame:
+    """Season sums per player; per box feature, numerator and denominator over its recorded games.
+
+    Early game logs have NULL stats in some rows. ``sum(x)`` skips NULL but the matching minutes
+    would still be counted, which silently treats missing as zero; so each feature's sums are
+    restricted (FILTER) to the games where all its stats are recorded. ``<f>_den_all`` is the
+    same denominator over every game, for ``box_coverage``.
+    """
+    parts: list[str] = []
+    for feat, (num, den) in _BOX_RATIOS.items():
+        recorded = " AND ".join(f'"{c}" IS NOT NULL' for c in dict.fromkeys((num, den)))
+        parts += [
+            f'sum("{num}") FILTER (WHERE {recorded}) AS {feat}_num',
+            f'sum("{den}") FILTER (WHERE {recorded}) AS {feat}_den',
+            f'sum("{den}") AS {feat}_den_all',
+        ]
+    # Feature names and stats come only from the fixed _BOX_RATIOS table.
     sql = f"""
         SELECT season, player_id, max(player_name) AS player_name,
-               sum("min") AS minutes, sum(fga) AS fga, sum(fg3a) AS fg3a, sum(fta) AS fta,
-               sum(ast) AS ast, sum(oreb) AS oreb, sum(dreb) AS dreb, sum(stl) AS stl,
-               sum(blk) AS blk, sum(tov) AS tov, sum(pf) AS pf
+               sum("min") AS minutes, sum(fga) AS fga, {", ".join(parts)}
         FROM {_GAMELOG}
         WHERE season IN ({{marks}})
         GROUP BY season, player_id
@@ -149,11 +173,13 @@ def _gamelog_totals(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> p
 
 def _box_features(base: pd.DataFrame) -> pd.DataFrame:
     out = base[[*_KEY, "player_name", "minutes"]].copy()
-    out["fga_pm"] = _ratio(base["fga"], base["minutes"])
-    out["fg3a_share"] = _ratio(base["fg3a"], base["fga"])
-    out["fta_per_fga"] = _ratio(base["fta"], base["fga"])
-    for stat in ("ast", "oreb", "dreb", "stl", "blk", "tov", "pf"):
-        out[f"{stat}_pm"] = _ratio(base[stat], base["minutes"])
+    coverage: list[pd.Series] = []
+    for feat in _BOX_RATIOS:
+        out[feat] = _ratio(base[f"{feat}_num"], base[f"{feat}_den"])
+        total = base[f"{feat}_den_all"].astype("float64")
+        # A feature whose total denominator is 0 has nothing to cover: ignore it in the min.
+        coverage.append(base[f"{feat}_den"].fillna(0).astype("float64") / total.where(total > 0))
+    out.insert(4, "box_coverage", pd.concat(coverage, axis=1).min(axis=1, skipna=True))
     return out
 
 
@@ -238,8 +264,11 @@ def player_features(
 ) -> pd.DataFrame:
     """Return one row per (season, player_id) with the tier's role features.
 
-    Columns: ``season, player_id, player_name, minutes, defined`` then
-    ``ROLE_FEATURES[tier]``. ``defined`` is True only if every feature is finite. Players
+    Columns: ``season, player_id, player_name, minutes, box_coverage, defined`` then
+    ``ROLE_FEATURES[tier]``. ``defined`` is True only if every feature is finite. Box features
+    are available-case: each uses only the games where its stats are recorded (early seasons have
+    NULL stats), and ``box_coverage`` in [0, 1] is the smallest share of a feature's denominator
+    that was recorded (1.0 for complete data; NaN if no feature has a denominator). Players
     absent from a LeagueDash or Synergy table get NaN for that table's features.
 
     Raises ValueError for a malformed season, a season before the tier's first season, or a
@@ -255,5 +284,5 @@ def player_features(
         frame = frame.merge(_playtype_features(con, seasons), on=_KEY, how="left")
     features = list(ROLE_FEATURES[tier])
     frame["defined"] = np.isfinite(frame[features].to_numpy(dtype="float64")).all(axis=1)
-    cols = [*_KEY, "player_name", "minutes", "defined", *features]
+    cols = [*_KEY, "player_name", "minutes", "box_coverage", "defined", *features]
     return frame[cols].sort_values(_KEY).reset_index(drop=True)
