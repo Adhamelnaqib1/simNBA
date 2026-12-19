@@ -147,3 +147,5 @@ Task T8: review 1 changes required (reviewer, opus) — C1 real run crashes in s
 Plan amended: T18 (systems.py: defined segments in seasons with no fitted team-season are counted as unassigned with a warning, not raised) — Depends on T17; T9 → T18; plan_waves exit 0: W5 T8 ∥ T18
 Task T8: fix round 1 sent to same implementer (I1–I4, M1–M3, M5, M7, M8, top-20 system changes in report + full list in system_changes.parquet; M4 always compute early coverage; M6 note in docstring)
 Wave 5: dispatched T18 (parallel with T8 fix round)
+Task T18: implementer report accepted (branch feat/simnba-p2-t18, commit ca63129; 736 passed with DB + BR cache; real box fit with 1498 BR segments completes, 139 undefined, 0 unassigned-no-reference); review dispatched (reviewer-routine)
+Task T8: fix round 1 committed cf8ffb2 (783 passed, 1 skipped; 18 red before); scoped re-review dispatched (same opus reviewer)
