@@ -61,3 +61,6 @@ Task T3: complete (branch feat/simnba-p3-t3, commits a10408e..1c8dfbb, scoped re
 Decision: the usage-curve headline stays the M4 CV-argmin point estimate. The report must also show the bootstrap median, basis_freq and the per-basis slopes, and state that the three bases are tied, so plausible slopes run from about −0.05 to −0.10. Why: the selection rule was pre-registered, and switching to a bagged estimate after seeing results would be a specification change. Cost if wrong: the headline magnitude leans to the steepest tied basis; the report discloses this. Carried into the T8 brief.
 Parked: T3 M9 git commit field on UsageCurve → T8 runner records git commit for every model
 Merge: feat/simnba-p3-t4 into feat/simnba-p3 (e71cf82); gate green (868 passed, 1 skipped with DB; ruff, format, mypy clean)
+Merge: feat/simnba-p3-t3 into feat/simnba-p3 (e3b724c)
+Wave 1: merged into feat/simnba-p3 (e3b724c), integration gate green (916 passed, 1 skipped with DB; ruff, format, mypy clean)
+Wave 2: dispatched T5, T6 (parallel worktrees branched from feat/simnba-p3 at e3b724c+; briefs scratchpad/p3/brief_T5.md, brief_T6.md)
