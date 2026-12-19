@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -177,7 +177,9 @@ def _heldout_table(
                 "baseline": heldout_mean_loglik(baseline, x[mask], ones),
             }
         )
-    return pd.DataFrame(rows, columns=["season", "n_units", "model", "baseline"])
+    table = pd.DataFrame(rows, columns=["season", "n_units", "model", "baseline"])
+    table["diff"] = table["model"] - table["baseline"]
+    return table
 
 
 def _centroids(
@@ -247,18 +249,27 @@ def _fit_side_tier(
         if m.n_failed_starts_:
             warnings.append(f"{name}: {m.n_failed_starts_} starts failed (singular covariance)")
 
+    heldout_loglik = _heldout_table(model, baseline, units, x, heldout)
+    for _, row in heldout_loglik[heldout_loglik["diff"] < 0].iterrows():
+        warnings.append(
+            f"{side}/{tier}: chosen model loses to the 1-Gaussian baseline on held-out "
+            f"{row['season']} (diff {row['diff']:.3f})"
+        )
+
     gamma = model.predict_proba(x)
+    seasons_used = units["season"]
     fitted = SideTierSystems(
         tier=tier,
         side=side,
         features=features,
-        train_seasons=tuple(train),
-        heldout_seasons=tuple(heldout),
+        # only seasons with defined rows in this tier, not the caller's global lists
+        train_seasons=tuple(sorted(set(seasons_used[is_train]))),
+        heldout_seasons=tuple(sorted(set(seasons_used[~is_train]))),
         model=model,
         baseline=baseline,
         grid=grid,
         top3=top3,
-        heldout_loglik=_heldout_table(model, baseline, units, x, heldout),
+        heldout_loglik=heldout_loglik,
         split_half_ari=float(top3["split_half_ari"].iloc[0]),
         mapping=None,
         source_mass=None,
@@ -546,11 +557,14 @@ def _summary(result: SystemResult) -> dict[str, Any]:
                 else None,
                 "train_seasons": list(fitted.train_seasons),
                 "heldout_seasons": list(fitted.heldout_seasons),
+                "top3": fitted.top3.to_dict("records"),
+                "heldout_loglik": fitted.heldout_loglik.to_dict("records"),
                 "warnings": fitted.warnings,
             }
         )
     return {
         "seed": result.config.seed,
+        "config": asdict(result.config),
         "possession_coef": result.possession_coef,
         "models": models,
     }
@@ -562,7 +576,6 @@ def write_outputs(result: SystemResult, models_dir: Path, outputs_dir: Path) -> 
     The summary is ``systems_summary.json``; the roles task writes its own summary and the phase
     report combines them.
     """
-    models_dir, outputs_dir = Path(models_dir), Path(outputs_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
     outputs_dir.mkdir(parents=True, exist_ok=True)
     commit, created = _git_commit(), datetime.now(UTC).isoformat()

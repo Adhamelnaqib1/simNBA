@@ -237,6 +237,12 @@ def test_write_outputs_round_trip(
     assert mapping.groupby(["side", "src_cluster"])["prob"].sum().round(8).eq(1.0).all()
     summary = json.loads((outputs_dir / "systems_summary.json").read_text())
     assert summary["possession_coef"] == 0.44
+    assert summary["config"]["seed"] == 42 and summary["config"]["ks"] == [1, 2, 3, 4]
+    for entry in summary["models"]:
+        assert len(entry["top3"]) >= 1 and "split_half_ari" in entry["top3"][0]
+        held = {r["season"]: r for r in entry["heldout_loglik"]}
+        assert set(held) == {*HELDOUT, "pooled"}
+        assert {"model", "baseline", "diff"} <= set(held["pooled"])
     assert not (outputs_dir / "phase2_summary.json").exists()
 
 
@@ -281,7 +287,15 @@ def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(systems, "SeasonRankNormal", Marked)
     monkeypatch.setattr(systems, "select_model", spy("select_model", systems.select_model))
     monkeypatch.setattr(systems, "split_half_ari", spy("split_half_ari", systems.split_half_ari))
-    monkeypatch.setattr(systems, "map_clusters", spy("map_clusters", systems.map_clusters))
+    map_rows: list[int] = []
+    orig_map = systems.map_clusters
+
+    def map_spy(gamma_src: Any, gamma_tgt: Any, w: Any) -> Any:
+        # posteriors lie in [0, 1], so the value marker cannot show here: check row counts
+        map_rows.append(len(w))
+        return orig_map(gamma_src, gamma_tgt, w)
+
+    monkeypatch.setattr(systems, "map_clusters", map_spy)
     monkeypatch.setattr(WeightedGMM, "fit", fit_spy)
 
     frames, _ = planted_frames(("box", "full"))
@@ -289,7 +303,9 @@ def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> No
     result = fit_systems_from_frames(
         frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
     )
-    for name in ("select_model", "WeightedGMM.fit", "split_half_ari", "map_clusters"):
+    # one call per side, each on the training team-seasons defined in both tiers only
+    assert map_rows == [len(TRAIN) * TEAMS] * 2
+    for name in ("select_model", "WeightedGMM.fit", "split_half_ari"):
         assert seen[name], f"{name} was never called"
         assert max(seen[name]) < 100.0, f"held-out rows reached {name}"
     # positive control: the marker is real, held-out rows are scored (hugely badly) afterwards
@@ -544,3 +560,73 @@ def test_real_data_smoke_box_tier() -> None:
         )
         assert len(rows) == 3 * 30
         assert rows["cluster"].notna().all()
+
+
+def test_meta_lists_only_seasons_used_by_the_tier(tmp_path: Path) -> None:
+    """A tier with no rows (or no defined rows) in a training season must not claim it."""
+    frames, _ = planted_frames(("box",))
+    frames[("box", "O")] = frames[("box", "O")][lambda f: f["season"] != TRAIN[0]]
+    d = frames[("box", "D")]
+    d.loc[d["season"] == TRAIN[1], "defined"] = False
+    d.loc[d["season"] == TRAIN[1], "pace"] = np.nan
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    assert result.models[("box", "O")].train_seasons == tuple(TRAIN[1:])
+    assert result.models[("box", "D")].train_seasons == (TRAIN[0], *TRAIN[2:])
+    write_outputs(result, tmp_path / "m", tmp_path / "o")
+    _, meta = load_model(tmp_path / "m" / "systems_O_box.json")
+    assert meta["train_seasons"] == TRAIN[1:]
+    assert meta["heldout_seasons"] == HELDOUT
+    summary = json.loads((tmp_path / "o" / "systems_summary.json").read_text())
+    by_side = {m["side"]: m for m in summary["models"]}
+    assert by_side["O"]["train_seasons"] == TRAIN[1:]
+
+
+def test_warns_only_when_model_loses_to_baseline() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        diff = fitted.heldout_loglik["model"] - fitted.heldout_loglik["baseline"]
+        assert np.allclose(fitted.heldout_loglik["diff"], diff)
+        lost = [w for w in fitted.warnings if "loses to the 1-Gaussian baseline" in w]
+        assert bool((diff < 0).any()) == bool(lost)
+        if lost:
+            assert lost[0].startswith(f"{fitted.side}/{fitted.tier}: chosen model loses")
+
+
+def test_warning_text_when_baseline_wins() -> None:
+    # K=1 diag cannot beat the K=1 full baseline on correlated data: force a loss
+    rng = np.random.default_rng(0)
+    frames, _ = planted_frames(("box",))
+    f = frames[("box", "O")]
+    cols = list(SYSTEM_FEATURES[("box", "O")])
+    base = rng.normal(size=(len(f), 1))
+    f[cols] = 50.0 + 5.0 * (base + 0.05 * rng.normal(size=(len(f), len(cols))))
+    cfg = FitConfig(ks=(1,), cov_types=("diag",), n_init=2, max_iter=100)
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+    )
+    warnings = result.models[("box", "O")].warnings
+    assert any(
+        "O/box: chosen model loses to the 1-Gaussian baseline on held-out" in w for w in warnings
+    )
+
+
+def test_segment_modern_posteriors_sum_to_one_when_full_is_fitted() -> None:
+    frames, _ = planted_frames(("box", "full"))
+    result = fit_systems_from_frames(
+        frames,
+        train=TRAIN,
+        heldout=HELDOUT,
+        possession_coef=0.44,
+        segment_frames={("box", "O"): segment_frame(frames)},
+        config=FAST,
+    )
+    a = result.assignments
+    segs = a[a["unit"] == "segment"]
+    assert len(segs) == 6
+    modern = segs[p_cols(segs, "modern_p_")].to_numpy(dtype=float)
+    assert np.allclose(np.nansum(modern, axis=1), 1.0)
