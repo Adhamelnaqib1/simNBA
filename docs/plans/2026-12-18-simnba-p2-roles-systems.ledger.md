@@ -142,3 +142,8 @@ Wave 4: complete — T16 (3c0c532), T17 (e041d00) merged into feat/simnba-p2; in
 Store: rebuilt 2007-08…2025-26 with full PBP cache — 0 errors, 1475 s wall; games_without_pbp empty for every season 2007-08…2025-26
 Decision: T9 runs all system tiers (box, pbp, full) since PBP is complete before T9; T14 reduces to confirming no change is needed (it was only the deferred PBP-tier run) — cost if wrong: none (T14's acceptance criteria are met by T9's run)
 Wave 5: dispatched T8 (brief scratchpad/brief_T8.md, updated for T16/T17 fields and style axes)
+Task T8: implementer report accepted (branch feat/simnba-p2-t8, commit fe1acb5; 756 passed, 15 skipped; new DB queries checked read-only); review dispatched (reviewer, opus)
+Task T8: review 1 changes required (reviewer, opus) — C1 real run crashes in systems._segment_assignments (segment seasons 1979-80, 1983-84, 1984-85 have no fitted box team-seasons; outside T8's files); I1 leftover optional parquet files render sections for unfitted tiers; I2 verdict sentence lacks SE; I3 smoke test fails in worktrees (BR cache path) and was never run; I4 conditional/weak assertions; M1–M8; report length (~340 of 872 lines are system-change lists)
+Plan amended: T18 (systems.py: defined segments in seasons with no fitted team-season are counted as unassigned with a warning, not raised) — Depends on T17; T9 → T18; plan_waves exit 0: W5 T8 ∥ T18
+Task T8: fix round 1 sent to same implementer (I1–I4, M1–M3, M5, M7, M8, top-20 system changes in report + full list in system_changes.parquet; M4 always compute early coverage; M6 note in docstring)
+Wave 5: dispatched T18 (parallel with T8 fix round)

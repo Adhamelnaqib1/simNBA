@@ -490,7 +490,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 ### T9 — Build the store and run Phase 2 on season-level data (PBP tier pending)
 - **Files:** none
 - **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
-- **Depends on:** T8, T12, T16
+- **Depends on:** T8, T12, T16, T18
 - **Acceptance criteria:**
   - [ ] Runs after the season-level backfill has finished (user option 1, 2026-12-18). PBP is not required.
   - [ ] Pre-flight check: BR team_ids equal game-log team_ids for every season 1979-80…2025-26.
@@ -580,6 +580,20 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Model:** sonnet (`implementer`)
 - **Reviewer:** `reviewer`: statistical method.
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, engineering:testing-strategy
+
+### T18 — Coach segments in seasons without fitted team-seasons
+- **Why (added 2026-12-19, T8 review C1):** `systems._segment_assignments` raises when a segment's season has no fitted team-season. Under M5 amendment B, 1979-80, 1983-84 and 1984-85 have no defined box team-seasons, so the real Phase 2 run crashes.
+- **Files:** `src/simnba/systems.py`, `tests/test_systems.py`
+- **Shared resources:** none
+- **Depends on:** T17
+- **Acceptance criteria:**
+  - [ ] Undefined segments are dropped and counted as before. A **defined** segment whose season has no fitted team-season of that tier is not assigned: there is no within-season reference for M1. Such segments are counted as `n_unassigned_no_reference` and produce one warning per (side, tier) naming the seasons. Nothing raises for this case.
+  - [ ] Segments in fitted seasons are assigned exactly as before.
+  - [ ] Tests written first: a synthetic season whose team-seasons are all undefined, with (a) all segments undefined and (b) one segment defined. Neither raises; the counts and the warning are right; the other seasons' assignments are unchanged.
+- **Tests:** `uv run pytest -q tests/test_systems.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`. This is an input-validation path; no method changes.
+- **Skills for the brief:** superpowers:test-driven-development
 
 ### T11 — Basketball-Reference coaches fetcher and parser
 - **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
@@ -757,6 +771,7 @@ Under `outputs/phase2/`:
 - T15 ∥ T6, T7 (independent): T15 edits team_features.py and pbp_features.py, which T7 imports but does not edit. T8 → T15 (it uses `played_team_games`).
 - T16 → T15 (conflicting: both edit team_features.py; T15 first). T16 ∥ T17 (independent: disjoint files; T17 consumes team_features' frame, whose feature columns T16 does not change). T9 → T16 (the run needs the early-era fix).
 - T17 → T7 (sequential and conflicting: same files). T8 → T17 (the runner renders T17's summary fields).
+- T18 → T17 (same files). T18 ∥ T8 (disjoint files). T9 → T18 (the real run needs it).
 - Codependent pairs: none. `tests/synthetic.py` is owned by T2 only. T6 and T7 import it and never edit it.
 
 ## Execution waves
@@ -767,12 +782,12 @@ Under `outputs/phase2/`:
 | 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments, T12 Fetch Basketball-Reference coaches 1979-80…2025-26, T13 Coach segments from Basketball-Reference, reconciled with the CSV | W1 |
 | 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence), T15 Exclude unplayed games from team-game inputs | W2 |
 | 4 | T16 Available-case early-era box stats; undefined incomplete team units, T17 System mixtures in a learned PCA subspace | W3 |
-| 5 | T8 Phase 2 runner and report | W4 |
+| 5 | T8 Phase 2 runner and report, T18 Coach segments in seasons without fitted team-seasons | W4 |
 | 6 | T9 Build the store and run Phase 2 on season-level data (PBP tier pending) | W5 |
 | 7 | T10 Propose cluster names with confidence | W6 |
 | 8 | T14 Fit the PBP system tier once PBP is backfilled | W7 |
 
-Re-planned 2026-12-19 after the wave 3 reviews: T16 and T17 added (M5 amendments A and B); T8 now waits for T17 and T9 for T16.
+Re-planned 2026-12-19 after the wave 3 reviews (T16, T17 added) and the T8 review (T18 added, joining wave 5).
 
 ## Live API budget
 
