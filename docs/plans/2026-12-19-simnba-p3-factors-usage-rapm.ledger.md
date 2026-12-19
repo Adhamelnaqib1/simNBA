@@ -67,3 +67,17 @@ Wave 2: dispatched T5, T6 (parallel worktrees branched from feat/simnba-p3 at e3
 Task T5: implementer report accepted (branch feat/simnba-p3-t5, commit 00ba5ce; 26 tests; 923 passed, 20 skipped without DB; recovery max |Δβ| 0.0097, 6/6 intervals cover at B=40, no-mover term 0.0000); concern: all-zero-count players have α → −∞; review dispatched (reviewer, opus) with a real-data smoke fit (blk, fg3a)
 Task T6: implementer report accepted (branch feat/simnba-p3-t6, commit c5f2710; 18 tests; recovery corr O 0.923 / D 0.936, home 1.975 vs 2; bootstrap coverage 90.0%/88.7% at B=30; real 2023-24 λ=2154 interior, home 2.06, 4,974 zero-poss offence rows with 505 pts dropped); review dispatched (reviewer, opus)
 Finding (carried from Phase 2 final review M6): three_contest_share duplicates opp_fg3a_share (r=0.99998), so 3PA share counts twice in the D/full axes. Phase 3 main fits use box-tier axes, so only the full-tier sensitivity fit is affected; the phase report must note it.
+Task T5: review 1 changes required (reviewer, opus).
+  Design verified correct.
+  Real smoke fit (1985-86…2023-24, 19,584 units, 3,260 players):
+  - blk and fg3a converge; λ sits at the lower grid edge, which is harmless (β at λ=0 is identical to 1e-11).
+  - fg3a: φ 10.1; role 0 (interior big) w = 0.928 per SD of O axis 1 and 1.143 per SD of axis 2. blk terms all within 0.97–1.04.
+  - Every identification cell has 138–1,161 movers; none flagged.
+  Findings:
+  - I1: all-zero players (about 340 per stat) push α to −20 and slow fits 4×. Excluding them is exact; verified |Δβ| ≤ 3e-11.
+  - I2: 3 CV fits at the selected λ did not converge, and this was not surfaced.
+  - I3: coach changes vanish for the full tier, since systems_assign has no full-tier segments.
+  - I4: synthetic interval coverage is 81% (B=40) and 85% (B=200) against nominal 95%; the coverage test passes on the seed only.
+  - Minors m1–m6.
+Decision: all-zero players are excluded and counted as an exact limiting-MLE reduction (not a filter); T7 predicts them via the stored ids — cost if wrong: none for β; T7 must handle those players explicitly
+Task T5: fix round 1 sent to same implementer (I1–I4; I4 adds a multi-world coverage check and an MC-vs-bootstrap SD diagnostic; m1–m5)
