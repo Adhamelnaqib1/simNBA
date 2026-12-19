@@ -23,3 +23,4 @@ Decision: M2 CV folds grouped by player-team-season unit (not player); held-out 
 Decision: M2 drops linear age (age = season − birth year is collinear with player + season FE); keep age² — cost if wrong: none for β; the ageing level trend lives in α/δ
 Decision: keep summed-NLL λ convention (fixed prior precision, transfers across fold and bootstrap sizes); document it
 Task T2: fix round 1 sent to same implementer (Jacobi preconditioning + scale-free convergence, maxiter kwarg, cv_lambda n_nonconverged + warning, drop_unseen option, non-convergence tests, Minors 1–6)
+Task T1: fix round 1 committed 0e5b7f0 (799 passed, 3 skipped; 2 red before; n_games_no_player_rows 0 on 2023-24); scoped re-review dispatched (same reviewer-routine)
