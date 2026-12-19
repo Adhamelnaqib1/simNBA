@@ -310,7 +310,8 @@ def test_real_data_complete_season_matches_ratio_of_sums() -> None:
     df = player_features(con, [S], "box").set_index("player_id")
     ref = (
         con.execute(
-            """SELECT player_id, sum(fga) / sum("min") AS fga_pm, sum(fg3a) / sum(fga) AS fg3a_share,
+            """SELECT player_id, sum(fga) / sum("min") AS fga_pm,
+                  sum(fg3a) / sum(fga) AS fg3a_share,
                   sum(oreb) / sum("min") AS oreb_pm, sum(pf) / sum("min") AS pf_pm
            FROM raw_leaguegamelog__p WHERE season = ? GROUP BY player_id
            HAVING sum("min") > 0 AND sum(fga) > 0""",

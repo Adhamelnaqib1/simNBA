@@ -176,7 +176,12 @@ def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) 
 
 
 def _game_rows(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], coef: float) -> pd.DataFrame:
-    """One row per team-game with own and opponent stats; raises unless each game has 2 teams."""
+    """One row per team-game with own and opponent stats; raises unless each game has 2 teams.
+
+    ``complete`` is True iff both rows of the game have ``min`` and every game-log stat recorded
+    (early seasons have NULL stats). Incomplete games keep their NaN stats; the callers make any
+    unit containing one undefined, so a NaN never feeds a defined feature.
+    """
     cols = ", ".join(f'"{c}"' for c in ("min", *_GL_STATS))
     sql = f"""
         SELECT season, team_id, team_abbreviation, game_id, game_date, {cols}
@@ -187,25 +192,22 @@ def _game_rows(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], coef: flo
     if absent:
         raise ValueError(f"no rows in {_GAMELOG} for seasons {absent}")
     stat_cols = ["min", *_GL_STATS]
-    null_rows = df[df[stat_cols].isna().any(axis=1)]
-    if not null_rows.empty:
-        listed = ", ".join(
-            f"{r['season']}/{r['game_id']}/team {r['team_id']}"
-            for r in null_rows.head(10).to_dict("records")
-        )
-        raise ValueError(f"null game-log stats in {_GAMELOG}: {listed}")
     shape = df.groupby("game_id").agg(rows=("team_id", "size"), teams=("team_id", "nunique"))
     bad = shape[(shape["rows"] != 2) | (shape["teams"] != 2)]
     if not bad.empty:
         listed = ", ".join(f"{g} ({r} rows)" for g, r in bad["rows"].head(10).items())
         raise ValueError(f"games without exactly 2 distinct team rows in {_GAMELOG}: {listed}")
+    df["row_complete"] = df[stat_cols].notna().all(axis=1)
     df["min5"] = df["min"].astype("float64") / 5
     df["poss"] = df["fga"] + coef * df["fta"] - df["oreb"] + df["tov"]
-    opp = df[["game_id", "team_id", *_OPP_STATS]].rename(
-        columns={"team_id": "opp_team_id", **{s: f"opp_{s}" for s in _OPP_STATS}}
+    opp_cols = [*_OPP_STATS, "row_complete"]
+    opp = df[["game_id", "team_id", *opp_cols]].rename(
+        columns={"team_id": "opp_team_id", **{c: f"opp_{c}" for c in opp_cols}}
     )
     out = df.merge(opp, on="game_id")
     out = out[out["team_id"] != out["opp_team_id"]].drop(columns="opp_team_id")
+    out["complete"] = out["row_complete"] & out["opp_row_complete"]
+    out = out.drop(columns=["row_complete", "opp_row_complete"])
     out["game_date"] = pd.to_datetime(out["game_date"])
     return out.reset_index(drop=True)
 
@@ -270,6 +272,7 @@ def _unit_sums(games: pd.DataFrame, with_zones: bool) -> pd.DataFrame:
     """Sum the stats per unit; zone sums only count games that have PBP rows."""
     sums = games.groupby(_UNIT)[list(_SUM_COLS)].sum()
     sums["n_games"] = games.groupby(_UNIT).size()
+    sums["n_games_incomplete"] = (~games["complete"]).groupby([games[c] for c in _UNIT]).sum()
     if with_zones:
         zones = games.groupby(_UNIT)[list(_ZONE_SUM_COLS)].sum()  # NaN (no PBP) sums to 0
         sums = sums.join(zones)
@@ -397,9 +400,12 @@ def team_features(
 ) -> pd.DataFrame:
     """Return one row per unit with the tier's system features for one side of the ball.
 
-    Columns: ``season, team_id, team_abbreviation, segment, coach, n_games`` (plus
-    ``n_games_no_pbp`` for the ``pbp`` tier), ``defined``, then ``SYSTEM_FEATURES[(tier, side)]``.
-    ``defined`` is True only if every feature is finite. Team-season units have ``segment = 0``
+    Columns: ``season, team_id, team_abbreviation, segment, coach, n_games,
+    n_games_incomplete`` (plus ``n_games_no_pbp`` for the ``pbp`` tier), ``defined``, then
+    ``SYSTEM_FEATURES[(tier, side)]``. A game is incomplete if either team's row lacks ``min`` or
+    a game-log stat (NULL in early seasons); a unit with any incomplete game is undefined
+    (``defined`` False, features NaN), never filled in. ``defined`` is True only if every
+    feature is finite. Team-season units have ``segment = 0``
     and ``coach = None``. Segment units take their games from ``segments`` (the
     ``coach_segments`` layout; the caller chooses the coach source) by date range and must match
     each segment's ``n_games``. Games without PBP rows count in box sums but not in zone sums.
@@ -430,7 +436,12 @@ def team_features(
     features = [_box_features(sums, side)]
     if with_zones:
         features.append(_zone_features(sums, side))
-    carried = [*_UNIT, "n_games", *(["n_games_no_pbp"] if tier == "pbp" else [])]
+    carried = [
+        *_UNIT,
+        "n_games",
+        "n_games_incomplete",
+        *(["n_games_no_pbp"] if tier == "pbp" else []),
+    ]
     frame = pd.concat([sums[carried], *features], axis=1)
     if tier == "full":
         frame = frame.merge(_full_features(con, seasons, sums, side), on=_KEY, how="left")
@@ -440,9 +451,13 @@ def team_features(
         _team_abbreviations(games), on=_KEY, how="left"
     )
     lead = ["season", "team_id", "team_abbreviation", "segment", "coach", "n_games"]
+    frame["n_games_incomplete"] = frame["n_games_incomplete"].astype("int64")
+    lead.append("n_games_incomplete")
     if tier == "pbp":
         frame["n_games_no_pbp"] = frame["n_games_no_pbp"].astype("int64")
         lead.append("n_games_no_pbp")
     wanted = list(SYSTEM_FEATURES[(tier, side)])
+    # A unit with any incomplete game has no trustworthy sums: all its features are undefined.
+    frame.loc[frame["n_games_incomplete"] > 0, wanted] = np.nan
     frame["defined"] = np.isfinite(frame[wanted].to_numpy(dtype="float64")).all(axis=1)
     return frame[[*lead, "defined", *wanted]].sort_values(_UNIT).reset_index(drop=True)

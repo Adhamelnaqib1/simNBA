@@ -301,6 +301,7 @@ def test_pbp_values_both_sides() -> None:
 def test_column_order_and_team_season_unit(tier: SystemTier, side: Side) -> None:
     df = team_features(_make_con(), [S], tier, side, C)
     lead = ["season", "team_id", "team_abbreviation", "segment", "coach", "n_games"]
+    lead.append("n_games_incomplete")
     if tier == "pbp":
         lead.append("n_games_no_pbp")
     assert list(df.columns) == [*lead, "defined", *SYSTEM_FEATURES[(tier, side)]]
@@ -457,12 +458,54 @@ def test_missing_season_raises() -> None:
         team_features(_make_con(), [S, "2022-23"], "box", "O", C)
 
 
-def test_null_gamelog_stat_raises() -> None:
+def _null_tov_on_team2_g2() -> pd.DataFrame:
     gl = _gamelog()
     gl["tov"] = gl["tov"].astype("float64")
-    gl.loc[(gl["game_id"] == "g2") & (gl["team_id"] == 1), "tov"] = np.nan
-    with pytest.raises(ValueError, match="g2"):
-        team_features(_make_con(gamelog=gl), [S], "box", "O", C)
+    gl.loc[(gl["game_id"] == "g2") & (gl["team_id"] == 2), "tov"] = np.nan
+    return gl
+
+
+@pytest.mark.parametrize("tier", ["box", "pbp"])
+def test_incomplete_game_makes_both_teams_undefined_and_leaves_others_unchanged(
+    tier: SystemTier,
+) -> None:
+    clean = team_features(_make_con(), [S], tier, "O", C)
+    out = team_features(_make_con(gamelog=_null_tov_on_team2_g2()), [S], tier, "O", C)
+    for team in (1, 2):  # the null is on team 2's row, so team 1's unit is also incomplete
+        row = _row(out, team)
+        assert not row["defined"] and row["n_games_incomplete"] == 1 and row["n_games"] == 2
+        assert row[list(SYSTEM_FEATURES[(tier, "O")])].isna().all()
+    for team in (3, 4):
+        assert _row(out, team)["n_games_incomplete"] == 0
+        pd.testing.assert_series_equal(_row(out, team), _row(clean, team))
+    _check(_row(out, 3), BOX_O_A)  # hand-computed values, unchanged
+    assert out["n_games_incomplete"].dtype == "int64"
+
+
+def test_incomplete_game_undefined_on_defence_side_too() -> None:
+    out = team_features(_make_con(gamelog=_null_tov_on_team2_g2()), [S], "box", "D", C)
+    assert (
+        not _row(out, 1)["defined"]
+        and _row(out, 1)[list(SYSTEM_FEATURES[("box", "D")])].isna().all()
+    )
+    _check(_row(out, 3), BOX_D_A)
+
+
+def test_incomplete_game_only_undefines_its_own_segment() -> None:
+    segs = _segments(
+        [
+            (1, "AAA", 0, "Coach Y", "2024-01-01", "2024-01-01", 1),
+            (1, "AAA", 1, "Coach Z", "2024-01-02", "2024-01-03", 1),
+            (2, "BBB", 0, "Coach W", "2024-01-01", "2024-01-03", 2),
+        ]
+    )
+    gl = _null_tov_on_team2_g2()
+    gl = gl[gl["team_id"].isin([1, 2])]
+    out = team_features(_make_con(gamelog=gl), [S], "box", "O", C, units="segment", segments=segs)
+    assert _row(out, 1, 0)["defined"] and _row(out, 1, 0)["n_games_incomplete"] == 0
+    assert _row(out, 1, 0)["pace"] == pytest.approx(94.5)
+    assert not _row(out, 1, 1)["defined"] and _row(out, 1, 1)["n_games_incomplete"] == 1
+    assert not _row(out, 2, 0)["defined"] and _row(out, 2, 0)["n_games_incomplete"] == 1
 
 
 def test_partial_synergy_team_gets_all_nan() -> None:
@@ -582,3 +625,27 @@ def test_real_data_2023_24() -> None:
     out = team_features(con, [S], "pbp", "O", coef, units="segment", segments=segs)
     assert len(out) == len(segs)
     assert (out["n_games"].to_numpy() == segs["n_games"].to_numpy()).all()
+
+
+def _real_con() -> duckdb.DuckDBPyConnection:
+    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
+    if not path.exists():
+        pytest.skip(f"no DuckDB at {path}")
+    return duckdb.connect(str(path), read_only=True)
+
+
+def test_real_1979_80_all_teams_undefined_without_raising() -> None:
+    con = _real_con()
+    coef = fit_possession_coef(con, ["2022-23"])
+    out = team_features(con, ["1979-80"], "box", "O", coef)
+    assert len(out) == 22
+    assert not out["defined"].any()
+    assert (out["n_games_incomplete"] == out["n_games"]).all()
+
+
+def test_real_1985_86_has_no_undefined_teams() -> None:
+    con = _real_con()
+    coef = fit_possession_coef(con, ["2022-23"])
+    out = team_features(con, ["1985-86"], "box", "D", coef)
+    assert len(out) == 23
+    assert out["defined"].all() and (out["n_games_incomplete"] == 0).all()
