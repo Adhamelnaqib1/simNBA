@@ -218,3 +218,4 @@ Finding: T10 name confidence counts after the M7 edit are 10 high / 20 medium / 
 Merge: feat/simnba-p2-t20 into feat/simnba-p2 (807eed4); report regenerated with --refresh-pbp-unknown; gate green (803 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 10: T20 merged (807eed4), integration gate green
 Phase 2 Step 4: final review complete; all Important findings fixed (T20), Minors parked above
+Phase 2: reported to user on 2026-12-20 (Section 12 report in session); no stop per user instruction 2026-12-18; Phase 3 continues
