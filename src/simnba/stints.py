@@ -22,7 +22,7 @@ Elapsed time. Periods 1-4 last 720 s, each overtime 300 s:
 ``elapsed = start_of_period + (period_length - clock_seconds)``.
 
 Rows are taken in ``action_id`` order, the order of the response. ``action_number`` is not
-chronological (in 2023-24 the clock runs backwards under it in 1,140 of 1,230 games, under
+chronological (in 2023-24 the clock runs backwards under it in 1,144 of 1,230 games, under
 ``action_id`` in none).
 
 Points are the changes of ``score_home`` / ``score_away`` between consecutive scoring rows (V3
@@ -35,24 +35,38 @@ When no foul can be found the free throw keeps its own time and ``ft_undetermine
 
 Possessions are credited to the team that had the ball when it ended, one per ending event:
 
-* a made field goal, unless an ``Free Throw 1 of 1`` of the same team follows at the same clock
+* a made field goal, unless a ``Free Throw 1 of 1`` of the same team follows at the same clock
   (an and-one, which ends at its free throw instead);
-* the last free throw of a trip when made (``Free Throw n of n``). Flagrant and clear-path trips
-  keep the ball with the shooter, so a made last free throw there ends nothing; technical free
-  throws never end or start anything;
+* the last free throw of a trip when made (``Free Throw n of n``), unless the trip keeps the ball
+  with the shooting team: flagrant and clear-path free throws, and trips awarded by a Flagrant,
+  Clear Path, Transition Take or Away From Play foul (read from the awarding foul's ``sub_type``).
+  A missed last free throw of such a trip leaves no pending miss. Technical free throws never
+  end or start anything;
 * a defensive rebound after a missed field goal or a missed last free throw (the miss is held as
   pending until a rebound row, and an offensive rebound just drops it). A rebound row with
   ``team_id`` 0 is a team rebound; the team is then in ``person_id``. Rebounds with no pending
   miss (after a missed first free throw, for example) are dead-ball and credit nothing;
 * a turnover (including offensive-foul turnovers; steal and block rows have an empty
   ``action_type`` and are ignored);
-* the end of a period, for a pending miss that never got a rebound row.
+* the end of a period: the team holding the ball gets one more possession.
+
+The ball holder is tracked through the period: the shooter after a shot or a rebound (a team
+rebound by the shooting team at 0:00 after a buzzer heave leaves the shooting team holding it),
+the free-throw shooter during a trip, and the opponent of the team whose possession an ending
+event just closed. A possession with no ending event by the buzzer is therefore credited to the
+holder, whether it is a shot that never got a rebound row or simply the ball with no shot. The
+exception is a holder who got the ball by an ending event at 0:00.0 itself (made field goal, last
+free throw, turnover or defensive rebound at the buzzer): there is no time to use it, so nothing
+more is credited. Any time left, even 0.1 s, counts. Periods with no live-ball action credit
+nothing.
 
 A pending miss that meets a field goal, free throw trip or turnover by the other team without a
 rebound row in between is resolved as if the other team had rebounded it. Trips cut short by a
 violation (a double-lane jump ball) credit nothing for the lost free throw. The result is a
-diagnostic against the M1 formula ``fga + c * fta - oreb + tov`` (:func:`possession_diagnostic`),
-not a model input.
+diagnostic against the M1 formula ``fga + c * fta - oreb + tov`` (:func:`possession_diagnostic`)
+and the NBA's own team possessions, not a model input. (An earlier hypothesis that the gap to M1
+came from team rebounds missing in the box score is withdrawn: the gap was the possession in
+progress at the buzzer, which the first version left uncredited.)
 """
 
 import re
@@ -108,7 +122,12 @@ _STINT_COLUMNS = [
     "n_ft_undetermined",
 ]
 # Rows a free-throw foul search may step over; anything else means the foul is not adjacent.
-_FT_SKIPPABLE = frozenset({"Free Throw", "Substitution", "Timeout", "Instant Replay", ""})
+_FT_SKIPPABLE = frozenset(
+    {"Free Throw", "Substitution", "Timeout", "Instant Replay", "Ejection", "Violation", ""}
+)
+# Fouls after which the fouled team keeps the ball once the free throws are done (sub_type
+# prefixes in PBP V3; ``Personal Take`` is an ordinary bonus foul and is not in the list).
+_RETAINING_FOULS = ("Flagrant", "Clear Path", "Transition Take", "Away From Play")
 _FT_TRIP_LOOKBACK = 12
 
 
@@ -154,13 +173,14 @@ def _score_changes(pbp: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     points were scored (a technical free throw can follow the next trip's free throws in the
     response). So the rows that carry a score are put in order of total points and each row's
     points are its difference from the row before. ``Instant Replay`` rows are filed late with
-    the score of the moment they refer to; they never score and are left out. A score that goes
+    the score of the moment they refer to, and a few period-start rows already show the score
+    after the period's first basket; neither ever scores, so both are left out. A score that goes
     down in that order (one team losing points) is an error.
     """
     n = len(pbp)
     home = pd.to_numeric(pbp["score_home"], errors="coerce").to_numpy("float64")
     away = pd.to_numeric(pbp["score_away"], errors="coerce").to_numpy("float64")
-    replay = (pbp["action_type"].fillna("") == "Instant Replay").to_numpy()
+    replay = pbp["action_type"].fillna("").isin(["Instant Replay", "period"]).to_numpy()
     rows = np.flatnonzero(~replay & ~np.isnan(home) & ~np.isnan(away))
     order = rows[np.argsort(home[rows] + away[rows], kind="stable")]
     out = []
@@ -192,111 +212,157 @@ def _is_and_one(
     return False
 
 
-def _free_throw_times(
+def _free_throw_context(
     time: np.ndarray, atype: np.ndarray, sub: np.ndarray, team: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return each row's attribution time and a flag for free throws whose foul was not found."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return, per row, the attribution time, an undetermined flag and a ball-retained flag.
+
+    Only free-throw rows differ from the row's own time. A trip is retained (the shooting team
+    keeps the ball after its last free throw) when the free throw itself is flagrant or clear
+    path, or the foul that awarded it is in :data:`_RETAINING_FOULS`.
+    """
     placed = time.copy()
     undetermined = np.zeros(len(time), dtype=bool)
+    retained = np.zeros(len(time), dtype=bool)
     for row in np.flatnonzero(atype == "Free Throw"):
         i = int(row)
-        found = _linked_trip_time(i, placed, atype, sub, team)
-        if found is None:  # not "or": a foul at time 0 is a valid placement
-            found = _foul_time(i, time, atype, team)
-        if found is None:
-            undetermined[i] = True
+        match = _FT_RE.match(sub[i])
+        linked = _linked_trip_row(i, atype, sub, team)
+        if linked is not None:
+            placed[i], retained[i] = placed[linked], retained[linked]
         else:
-            placed[i] = found
-    return placed, undetermined
+            foul = _foul_row(i, atype, team)
+            if foul is None:
+                undetermined[i] = True
+            else:
+                placed[i] = time[foul]
+                retained[i] = sub[foul].startswith(_RETAINING_FOULS)
+        retained[i] |= match is not None and match.group(1) is not None
+    return placed, undetermined, retained
 
 
-def _linked_trip_time(
-    i: int, placed: np.ndarray, atype: np.ndarray, sub: np.ndarray, team: np.ndarray
-) -> int | None:
-    """Time of the previous free throw of the trip (``n - 1 of m``); None for the first one."""
+def _linked_trip_row(i: int, atype: np.ndarray, sub: np.ndarray, team: np.ndarray) -> int | None:
+    """Row of the previous free throw of the trip (``n - 1 of m``); None for the first one."""
     match = _FT_RE.match(sub[i])
     if match is None or int(match.group(2)) == 1:
         return None
     wanted = f"{match.group(1) + ' ' if match.group(1) else ''}{int(match.group(2)) - 1} of"
     for j in range(i - 1, max(i - _FT_TRIP_LOOKBACK, 0) - 1, -1):
         if atype[j] == "Free Throw" and team[j] == team[i] and wanted in sub[j]:
-            return int(placed[j])
+            return j
     return None
 
 
-def _foul_time(i: int, time: np.ndarray, atype: np.ndarray, team: np.ndarray) -> int | None:
-    """Time of the foul by the other team that awarded free throw ``i``, or None."""
+def _foul_row(i: int, atype: np.ndarray, team: np.ndarray) -> int | None:
+    """Row of the foul by the other team that awarded free throw ``i``, or None."""
     for j in range(i - 1, -1, -1):
         if atype[j] == "Foul" and team[j] != team[i]:
-            return int(time[j])
+            return j
         if atype[j] != "Foul" and atype[j] not in _FT_SKIPPABLE:
             return None
     return None
 
 
 class _Possessions:
-    """Possession credits per event row, with the pending-miss state machine."""
+    """Possession credits per event row, with the pending-miss and ball-holder state."""
 
-    def __init__(self, n: int, home_team_id: int) -> None:
+    def __init__(self, n: int, home_team_id: int, away_team_id: int) -> None:
         self.home_id = home_team_id
-        self.away_id: int | None = None
+        self.away_id = away_team_id
         self.home = np.zeros(n, dtype="int64")
         self.away = np.zeros(n, dtype="int64")
-        self.pending: int | None = (
-            None  # team whose missed shot or last free throw awaits a rebound
-        )
+        # team whose missed shot or last free throw awaits a rebound
+        self.pending: int | None = None
+        # team with the ball in this period, and when it got it by an ending event (-1: unknown)
+        self.holder: int | None = None
+        self.since = -1
+
+    def _other(self, who: int) -> int:
+        if who == self.home_id:
+            return self.away_id
+        if who == self.away_id:
+            return self.home_id
+        raise StintError(f"event from team {who}, expected {self.home_id} or {self.away_id}")
 
     def credit(self, i: int, who: int) -> None:
         """Credit one possession to team ``who`` at row ``i``."""
+        self._other(who)
         if who == self.home_id:
             self.home[i] += 1
-            return
-        if self.away_id is None:
-            self.away_id = who
-        if who != self.away_id:
-            raise StintError(f"events from teams {self.home_id}, {self.away_id} and {who}")
-        self.away[i] += 1
+        else:
+            self.away[i] += 1
 
-    def resolve(self, i: int, who: int) -> None:
+    def end(self, i: int, t: int, who: int) -> None:
+        """Team ``who`` ends its possession at time ``t``; the other team gets the ball."""
+        self.credit(i, who)
+        self.holder, self.since = self._other(who), t
+
+    def resolve(self, i: int, t: int, who: int) -> None:
         """Settle a pending miss when team ``who`` acts without a rebound row in between."""
         if self.pending is not None and self.pending != who:
-            self.credit(i, self.pending)  # the rebound row is missing: the other team has the ball
+            self.end(i, t, self.pending)  # the rebound row is missing: the other team has it
         self.pending = None
 
-    def rebound(self, i: int, who: int) -> None:
+    def made_shot(self, i: int, t: int, who: int, and_one: bool) -> None:
+        """A made field goal ends the possession, unless its and-one free throw will."""
+        self.resolve(i, t, who)
+        if and_one:
+            self.holder = who
+        else:
+            self.end(i, t, who)
+
+    def missed_shot(self, i: int, t: int, who: int) -> None:
+        """A missed field goal is pending until the rebound."""
+        self.resolve(i, t, who)
+        self.pending, self.holder = who, who
+
+    def rebound(self, i: int, t: int, who: int) -> None:
         """A rebound by ``who``: defensive if a miss by the other team is pending."""
-        if self.pending is not None and self.pending != who:
-            self.credit(i, self.pending)
-        self.pending = None
+        if self.pending is None:
+            return  # dead-ball rebound
+        if self.pending != who:
+            self.end(i, t, self.pending)
+        self.holder, self.pending = who, None
 
-    def free_throw(self, i: int, who: int, sub_type: str, made: bool) -> None:
-        """A free throw: only the last of a trip ends (or leaves pending) a possession."""
+    def turnover(self, i: int, t: int, who: int) -> None:
+        """A turnover ends the possession."""
+        self.resolve(i, t, who)
+        self.end(i, t, who)
+
+    def free_throw(
+        self, i: int, t: int, who: int, sub_type: str, made: bool, retained: bool
+    ) -> None:
+        """A free throw: only the last of a trip ends, or leaves pending, a possession."""
         match = _FT_RE.match(sub_type)
         if match is None:  # technical free throws keep the ball and the pending state
             return
-        self.resolve(i, who)
-        if match.group(2) != match.group(3):
+        self.resolve(i, t, who)
+        self.holder = who
+        if match.group(2) != match.group(3) or retained:
             return
-        if not made:
+        if made:
+            self.end(i, t, who)
+        else:
             self.pending = who
-        elif match.group(1) is None:  # flagrant and clear-path trips keep the ball
-            self.credit(i, who)
 
-    def period_boundary(self, i: int, ended: bool) -> None:
-        """A period started or ended: a miss still waiting for a rebound ends its possession."""
-        if ended and self.pending is not None:
-            self.credit(i, self.pending)
-        self.pending = None
+    def period_boundary(self, i: int, t: int, ended: bool) -> None:
+        """A period started or ended; at the end the team with the ball gets a last possession.
+
+        Not when it got the ball at the buzzer itself (``since == t``): no time to use it.
+        """
+        if ended and self.holder is not None and self.since < t:
+            self.credit(i, self.holder)
+        self.pending, self.holder, self.since = None, None, -1
 
 
-def game_events(pbp: pd.DataFrame, home_team_id: int) -> pd.DataFrame:
+def game_events(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> pd.DataFrame:
     """Return the points and possession credits of one game, placed in elapsed time.
 
     One row per event that scores, ends a possession or is an unplaced free throw. Columns:
     ``time`` (tenths of a second; free throws at the time of their foul), ``period``,
     ``home_pts, away_pts, home_poss, away_poss``, ``ft_undetermined`` (bool). Rules are in the
     module docstring. Raises StintError for malformed rows, a decreasing score or an event from
-    a team that is neither the home team nor the one other team in the game.
+    a team other than the two given.
     """
     _require(pbp, _PBP_COLUMNS, "pbp")
     ev = pbp.sort_values("action_id", kind="stable").reset_index(drop=True)
@@ -308,27 +374,24 @@ def game_events(pbp: pd.DataFrame, home_team_id: int) -> pd.DataFrame:
     raw_team = ev["team_id"].to_numpy("int64")
     team = np.where(raw_team == 0, ev["person_id"].to_numpy("int64"), raw_team)
     home_pts, away_pts = _score_changes(ev)
-    placed, undetermined = _free_throw_times(time, atype, sub, team)
+    placed, undetermined, retained = _free_throw_context(time, atype, sub, team)
 
-    poss = _Possessions(len(ev), home_team_id)
+    poss = _Possessions(len(ev), home_team_id, away_team_id)
     for i in range(len(ev)):
-        kind, who = atype[i], int(team[i])
+        kind, who, t = atype[i], int(team[i]), int(time[i])
         if kind == "Made Shot":
-            poss.resolve(i, who)
-            if not _is_and_one(i, period, clock, atype, sub, team):
-                poss.credit(i, who)
+            poss.made_shot(i, t, who, _is_and_one(i, period, clock, atype, sub, team))
         elif kind == "Missed Shot":
-            poss.resolve(i, who)
-            poss.pending = who
+            poss.missed_shot(i, t, who)
         elif kind == "Rebound":
-            poss.rebound(i, who)
+            poss.rebound(i, t, who)
         elif kind == "Turnover":
-            poss.resolve(i, who)
-            poss.credit(i, who)
+            poss.turnover(i, t, who)
         elif kind == "Free Throw":
-            poss.free_throw(i, who, sub[i], bool(home_pts[i] + away_pts[i] > 0))
+            made = bool(home_pts[i] + away_pts[i] > 0)
+            poss.free_throw(i, t, who, sub[i], made, bool(retained[i]))
         elif kind == "period":
-            poss.period_boundary(i, ended=sub[i] == "end")
+            poss.period_boundary(i, t, ended=sub[i] == "end")
 
     out = pd.DataFrame(
         {
@@ -414,7 +477,7 @@ def build_stints(
     if len(bounds) < 2:
         raise StintError("rotation has no interval of positive length")
     starts, ends = bounds[:-1], bounds[1:]
-    events = game_events(pbp, home_id)
+    events = game_events(pbp, home_id, away_id)
     at = np.minimum(np.searchsorted(ends, events["time"].to_numpy()), len(ends) - 1)
     n = len(starts)
     sums = {

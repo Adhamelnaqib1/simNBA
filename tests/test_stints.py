@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from simnba.config import season_str
 from simnba.stints import (
     StintError,
     build_season_stints,
@@ -17,6 +18,7 @@ from simnba.stints import (
     possession_diagnostic,
     write_stints,
 )
+from simnba.team_features import fit_possession_coef
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "stints"
 HOME, AWAY = 100, 200
@@ -87,7 +89,7 @@ class Pbp:
 
 
 def _events(pbp: Pbp) -> pd.DataFrame:
-    return game_events(pbp.frame(), HOME)
+    return game_events(pbp.frame(), HOME, AWAY)
 
 
 def _poss(events: pd.DataFrame) -> tuple[int, int]:
@@ -231,6 +233,93 @@ def test_made_shot_after_unrecorded_defensive_rebound_credits_the_missing_team()
     assert _poss(_events(p)) == (1, 1)
 
 
+def test_team_holding_the_ball_at_the_buzzer_with_no_shot_gets_the_possession() -> None:
+    p = Pbp().add(30, HOME, "Made Shot", pts=2).add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 1)
+
+
+def test_buzzer_heave_and_same_team_rebound_at_zero_still_ends_the_possession() -> None:
+    p = Pbp().add(1, AWAY, "Missed Shot").add(0, AWAY, "Rebound", "Unknown", person=AWAY)
+    p.add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (0, 1)
+
+
+def test_defensive_rebound_before_the_buzzer_gives_that_team_the_last_possession() -> None:
+    p = Pbp().add(8, HOME, "Missed Shot").add(6, AWAY, "Rebound", "Unknown")
+    p.add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 1)
+
+
+def test_no_extra_possession_when_the_ball_changes_hands_at_zero() -> None:
+    p = Pbp().add(0, HOME, "Made Shot", pts=2).add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 0)
+    p = Pbp().add(1, HOME, "Missed Shot").add(0, AWAY, "Rebound", "Unknown")
+    p.add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 0)
+    p = Pbp().add(0, AWAY, "Foul", "Shooting")
+    p.add(0, HOME, "Free Throw", "Free Throw 1 of 1", pts=1).add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_a_possession_with_a_tenth_of_a_second_left_still_counts() -> None:
+    p = Pbp().add(0.1, HOME, "Made Shot", pts=2).add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 1)
+
+
+def test_each_period_end_credits_the_ball_holder_once_and_periods_do_not_leak() -> None:
+    p = Pbp().add(30, HOME, "Made Shot", pts=2).add(0, 0, "period", "end")
+    p.add(720, 0, "period", "start", period=2).add(20, AWAY, "Missed Shot", period=2)
+    p.add(0, 0, "period", "end", period=2)
+    assert _poss(_events(p)) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "foul", ["Transition Take", "Away From Play", "Flagrant Type 1", "Clear Path"]
+)
+def test_free_throw_that_keeps_the_ball_ends_no_possession(foul: str) -> None:
+    p = Pbp().add(600, AWAY, "Foul", foul)
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 1", pts=1)
+    p.add(590, HOME, "Made Shot", pts=2)  # the same possession carries on and ends here
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_missed_free_throw_that_keeps_the_ball_leaves_no_pending_miss() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Transition Take")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 1")
+    p.add(598, AWAY, "Rebound", "Unknown", person=AWAY)  # dead ball
+    assert _poss(_events(p)) == (0, 0)
+
+
+def test_personal_take_foul_free_throws_still_end_the_possession() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Personal Take")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 2", pts=1)
+    p.add(600, HOME, "Free Throw", "Free Throw 2 of 2", pts=1)
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_an_event_from_an_unknown_team_is_an_error() -> None:
+    with pytest.raises(StintError):
+        _events(Pbp().add(600, 999, "Made Shot", pts=2))
+
+
+def test_period_rows_never_score() -> None:
+    # In some games the row that opens a period already shows the score after its first basket.
+    frame = Pbp().add(0, 0, "period", "end").add(720, 0, "period", "start", period=2).frame()
+    frame.loc[1, ["score_home", "score_away"]] = ["2", "0"]
+    shot = {**frame.iloc[1].to_dict(), "action_id": 3, "team_id": HOME, "action_type": "Made Shot"}
+    shot["clock"] = _clock(700)
+    frame.loc[2] = shot
+    ev = game_events(frame, HOME, AWAY)
+    scored = ev[ev["home_pts"] > 0]
+    assert list(scored["time"]) == [elapsed_tenths(2, _clock(700))]
+
+
+def test_ejection_between_the_foul_and_the_free_throw_does_not_hide_the_foul() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Shooting").add(600, AWAY, "Ejection", "Other")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 1", pts=1)
+    assert int(_events(p)["ft_undetermined"].sum()) == 0
+
+
 def test_free_throw_is_placed_at_the_time_of_its_foul() -> None:
     p = Pbp().add(600, AWAY, "Foul", "Shooting")
     p.add(598, HOME, "Free Throw", "Free Throw 1 of 2", pts=1)
@@ -250,7 +339,7 @@ def test_a_team_score_going_down_is_an_error() -> None:
     frame = Pbp().add(600, HOME, "Made Shot", pts=2).add(590, AWAY, "Made Shot", pts=3).frame()
     frame.loc[1, "score_home"] = "1"  # home 1, away 3 after home 2, away 0: home lost a point
     with pytest.raises(StintError):
-        game_events(frame, HOME)
+        game_events(frame, HOME, AWAY)
 
 
 def test_rows_filed_out_of_order_are_ordered_by_total_points() -> None:
@@ -260,7 +349,7 @@ def test_rows_filed_out_of_order_are_ordered_by_total_points() -> None:
     shared = {**row, "team_id": AWAY, "action_type": "Free Throw", "score_home": "2"}
     frame.loc[1] = {**shared, "action_id": 2, "sub_type": "Free Throw 2 of 2", "score_away": "2"}
     frame.loc[2] = {**shared, "action_id": 3, "sub_type": "Free Throw Technical", "score_away": "1"}
-    ev = game_events(frame, HOME)
+    ev = game_events(frame, HOME, AWAY)
     assert (ev["home_pts"].sum(), ev["away_pts"].sum()) == (2, 2)
 
 
@@ -356,22 +445,30 @@ def test_fixture_stint_points_sum_to_the_final_score() -> None:
         assert (np.diff(ids, axis=1) > 0).all()  # five distinct players, sorted
 
 
-def test_fixture_possessions_match_a_hand_count_of_the_first_period_and_overtime() -> None:
-    # Hand count of PBP rows (Q1 of game 0022300623, HOU home v POR away), one credit per
-    # possession-ending event: made FG without and-one, last FT made, defensive rebound by the
-    # other team after a missed FG or last FT, turnover. Offensive rebounds, dead-ball team
-    # rebounds after a missed first FT and technical FTs credit nothing. Q1: 24 each, 31-30
-    # (a HOU free-throw trip at 4:52 was cut short by a double-lane violation and jump ball
-    # after its first FT, so a human would give HOU 25; the rules credit nothing for it).
-    # Overtime: 9 each, 7 and 13 points.
-    home, _, pbp, _ = _load_fixture()
-    ev = game_events(pbp, int(home["team_id"].iloc[0]))
+def test_fixture_possessions_match_a_hand_count_including_period_ends() -> None:
+    # Independent hand count of the PBP rows (game 0022300623, HOU home v POR away), one credit
+    # per possession-ending event: made FG without and-one, last FT made, defensive rebound
+    # (credited to the team that missed), turnover. Offensive rebounds, dead-ball team rebounds
+    # after a missed first FT and technical FTs credit nothing. At each period end the team
+    # holding the ball gets one more, unless it got the ball at 0:00 exactly:
+    #   Q1: HOU 24, POR 25 (POR misses a three at 0:00 and rebounds it itself), 31-30. A HOU FT
+    #       trip at 4:52 was cut short by a double-lane violation after its first FT, so a human
+    #       would give HOU 25; the rules credit nothing for it.
+    #   Q2: POR holds the ball from a defensive rebound at 6.1 s, misses at 0:00 and rebounds.
+    #   Q3: HOU misses at 0.5 s and takes the team rebound: HOU.
+    #   Q4: POR makes a three at 0.1 s, HOU holds the ball for 0.1 s: HOU.
+    #   OT: HOU 9, POR 10 (POR's defensive rebound at 1.2 s is never shot), 7 and 13 points.
+    home, away, pbp, _ = _load_fixture()
+    ev = game_events(pbp, int(home["team_id"].iloc[0]), int(away["team_id"].iloc[0]))
     q1 = ev[ev["time"] <= elapsed_tenths(2, "PT12M00.00S")]
     ot = ev[ev["time"] > elapsed_tenths(5, "PT05M00.00S")]
-    assert (q1["home_poss"].sum(), q1["away_poss"].sum()) == (24, 24)
+    assert (q1["home_poss"].sum(), q1["away_poss"].sum()) == (24, 25)
     assert (q1["home_pts"].sum(), q1["away_pts"].sum()) == (31, 30)
-    assert (ot["home_poss"].sum(), ot["away_poss"].sum()) == (9, 9)
+    assert (ot["home_poss"].sum(), ot["away_poss"].sum()) == (9, 10)
     assert (ot["home_pts"].sum(), ot["away_pts"].sum()) == (7, 13)
+    ends = {p: ev[ev["time"] == elapsed_tenths(p, "PT00M00.00S")] for p in range(1, 6)}
+    credited = {p: (int(e["home_poss"].sum()), int(e["away_poss"].sum())) for p, e in ends.items()}
+    assert credited == {1: (0, 1), 2: (0, 1), 3: (1, 0), 4: (1, 0), 5: (0, 1)}
 
 
 # ---------------------------------------------------------------- storage and season runner
@@ -478,3 +575,39 @@ def test_real_2023_24_points_equal_the_final_score_for_every_game() -> None:
     assert len(per_game) + len(skipped) == games["game_id"].nunique()
     # every skipped game is a rotation-data defect (no minute with 5 + 5 players), not a parse error
     assert set(skipped["reason"]) <= {"no stint with 5 + 5 players"}
+
+    # Diagnostics, printed (run with -s): no thresholds, only the exact point reconciliation above.
+    coef = fit_possession_coef(con, [season_str(y) for y in range(1996, 2024)])
+    diag = possession_diagnostic(con, stints, coef)
+    signed = diag["stint_poss"] - diag["m1_poss"]
+    n_stints = len(stints)
+    first = stints.groupby("game_id").first()
+    n_excluded = int(first["n_excluded_stints"].sum())
+    n_ft = int(first["n_ft_undetermined"].sum())
+    print(f"\ngames {len(per_game)}, skipped {len(skipped)}, stints {n_stints}")
+    print(f"excluded stints {n_excluded}, undetermined free throws {n_ft}")
+    print(
+        f"stint - M1 (c={coef:.4f}) per team-game: mean {signed.mean():.2f}, "
+        f"median |d| {diag['abs_diff'].median():.2f}, p95 |d| {diag['abs_diff'].quantile(0.95):.2f}"
+    )
+    nba = con.execute(
+        "SELECT team_id, gp, poss FROM raw_leaguedashteamstats__advanced WHERE season = '2023-24'"
+    ).df()
+    per_team = diag.groupby("team_id")["stint_poss"].agg(["mean", "size"]).reset_index()
+    per_team = per_team.merge(nba, on="team_id", validate="one_to_one")
+    gap = per_team["mean"] - per_team["poss"] / per_team["gp"]
+    print(
+        f"stint - NBA POSS per team-game: mean {gap.mean():.2f}, "
+        f"median |d| {gap.abs().median():.2f}"
+    )
+    games_ = stints.groupby("game_id").agg(
+        h=("home_poss", "sum"),
+        a=("away_poss", "sum"),
+        xh=("excluded_home_poss", "first"),
+        xa=("excluded_away_poss", "first"),
+    )
+    balance = (games_["h"] + games_["xh"]) - (games_["a"] + games_["xa"])
+    print(
+        f"home - away possessions per game: mean {balance.mean():.2f}, "
+        f"mean |d| {balance.abs().mean():.2f}"
+    )
