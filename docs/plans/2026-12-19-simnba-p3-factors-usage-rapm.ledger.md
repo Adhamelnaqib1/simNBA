@@ -52,3 +52,4 @@ Task T3: scoped re-review 1 changes required (reviewer, opus).
 Decision: the usage-curve headline trains on 1996-97…2023-24, the M4 unit as specified; 2007-08…2023-24 is reported as a sensitivity fit. Made without reference to the 2024-25 held-out result. Cost if wrong: none for the code; the report shows both.
 Task T3: fix round 2 sent to same implementer (C1 group copies by original id + regression test; both real windows; docstring minors). A further failure goes to a fresh implementer per §1.
 Merge: feat/simnba-p3-t2 into feat/simnba-p3 (5fffa37); gate green (820 passed, 1 skipped with DB; ruff, format, mypy clean)
+Task T4: fix round 1 committed f3537cf (47 tests; buzzer crediting, retained trips, m1–m4; 2023-24 stint − NBA POSS mean −0.09/team-game, median |diff| 0.07 (was −1.93); stint − M1 mean −0.56, p95 4.38; undetermined FTs 93); scoped re-review dispatched (same opus reviewer)
