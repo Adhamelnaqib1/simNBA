@@ -91,3 +91,6 @@ Decision: pooled RAPM adds unpenalized season-level columns (offence intercept p
 Parked (Minor): T6 m6 commit trailer names Sonnet (cosmetic)
 Merge: feat/simnba-p3-t6 into feat/simnba-p3 (b7cb0c4); gate green (934 passed, 1 skipped with DB; ruff, format, mypy clean)
 Plan amended: T11 (pooled RAPM season terms + exact solver) added; T8 depends on T11; plan_waves exit 0 → W3 = T7 ∥ T11
+Incident (2026-12-20): session restart; the T5 implementer and reviewer could not be resumed. The fix commit d721b01 was found complete on inspection; the orchestrator ran the gate in the T5 worktree: 951 passed, 1 skipped (with DB); ruff, format, mypy clean; multi-world coverage 36/48 = 0.750 (B=40, 8 worlds).
+Decision: T5 fix round 1 goes to a fresh scoped re-review (reviewer, opus) on d721b01 without an implementer report, since the implementer's work is committed and verifiable — why: re-running the fix would redo finished work — cost if wrong: the red-run evidence for round 1 is missing; the reviewer judges the tests on content.
+Decision: wave 3 (T7, T11) waits for T5 approval per CLAUDE.md §2 step 5, although T11 does not depend on T5 — cost if wrong: some hours of idle time.
