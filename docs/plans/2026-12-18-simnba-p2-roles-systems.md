@@ -291,6 +291,22 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Recorded per model:** q, the explained-variance ratios, σ², m and W (in the model JSON), and the PCA's training seasons.
 - **Not changed:** M1, centroids (still computed on the M5 features), mapping (M3 uses posteriors), assignment of held-out seasons and coach segments (transform → project with the training PCA → posterior). Roles (M4) are unchanged: player-seasons outnumber their parameters by more than 10×.
 
+**M5 amendment C — no discrete systems at team-season level; continuous style axes (2026-12-19, Opus ruling after T17).**
+- **Finding.** On real data, BIC selects K = 1 for every side × tier:
+  - T17 probe, train 2013-14…2023-24: Minka's MLE keeps q = d−1 on 3 of 4 models. Held-out log-likelihood ties both K = 1 baselines.
+  - Box tier, train 1985-86…2023-24, 1,177 team-seasons: K = 1, ΔBIC to K = 2 ≈ 54.
+  - The same holds with within-season z-scores instead of M1. Feature skew is < 0.41 and |excess kurtosis| < 0.2. So the result is not an artefact of the rank-normal transform: within a season, team style is close to a single multivariate Gaussian.
+  - CLAUDE.md §14 requires cluster counts from BIC plus basketball sense. Basketball sense recognises styles, but the data shows them as positions on continua, not as separate groups. Overriding K = 1 would need ΔBIC < 10, which is not met.
+- **Ruling.**
+  1. The GMM selection stays as specified and its K = 1 result is reported as a Phase 2 finding, not tuned away. The machinery stays in place, so a tier that does support K > 1 (e.g. after the PBP tier is added) is reported as such.
+  2. The system representation becomes **continuous style axes**: the PCA components of M5 amendment A, fitted on training rows.
+     - The number of interpretable axes, `pa_axes`, is chosen by Horn's parallel analysis: keep the leading eigenvalues of the training covariance of x that exceed the mean of the same-rank eigenvalue over B = 200 column-wise permutations of x_train (seed recorded). This is a learned null, not a hand-set count.
+     - Each component's sign is fixed so that its largest-|loading| feature is positive, for determinism.
+  3. Every unit and coach segment gets scores `axis_1…axis_<pa_axes>`, projected with the training PCA, in `systems_assign`.
+  4. T10 names **axes** (from their loadings), with a confidence each, instead of system clusters. It still names role clusters.
+  5. Phase 3 consequence (carried into the Phase 3 plan): system factors are role-specific slopes on the style axes, log w(S, r) = Σ_j β_{r,j}·axis_j(S), with β shrunk toward 0, i.e. w toward 1.0. A discrete-cell model would be the special case with indicator axes. Coach-change "system change" becomes the shift in axis scores between consecutive segments, not a label change.
+- **Cost if wrong.** If real discrete systems exist but are invisible in these features or at n ≈ 300–1,200, the continuous representation still carries them as regions of axis space, so Phase 3 loses little. What is lost is only the user-facing "system names".
+
 **M5 amendment B — incomplete early-era game logs (2026-12-19, Opus ruling after the T7 review).**
 - **Finding.** Team game logs have NULL stats in every 1979-80 row and in 17–23 of the 23 team-seasons in each season 1980-81…1984-85; they are complete from 1985-86. Player game logs have NULL oreb/dreb (16–36% of rows), stl/tov, blk and fg3a in 1979-80…1982-83; they are complete from 1983-84. Missingness is partly whole-game and mostly mixed within a game.
 - **Players (M4 box and shots).** Available-case rates per statistic: for each statistic, the numerator and its minutes (or FGA) denominator are summed only over the player's games where that statistic is recorded. Ratios of two statistics (`fg3a_share`, `fta_per_fga`) use games where both are recorded. Nothing is filled in. The unit weight stays total minutes. A new column `box_coverage` = min over the box features of (denominator over games where the statistic is recorded) / (total denominator) discloses coverage. It is 1.0 from 1983-84 onward. This replaces the current SQL `sum()`, which skipped NULL stats while keeping those games' minutes, an implicit zero-imputation.
