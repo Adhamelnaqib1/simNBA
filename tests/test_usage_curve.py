@@ -18,6 +18,7 @@ from simnba.usage_curve import (
     UsageCurve,
     _arrays,
     _basis_columns,
+    _bootstrap,
     _design,
     _make_spec,
     _solve_within,
@@ -323,12 +324,49 @@ def test_band_includes_selection_uncertainty(quad_curve: tuple[UsageCurve, pd.Da
     freq = curve.band["basis_freq"]
     assert set(freq) == set(BASES)
     assert sum(freq.values()) == pytest.approx(1.0)
-    # The true curve is quadratic. The spline nests a near-quadratic shape, so those two are a
-    # near tie and split the draws; the (wrong) linear basis is almost never selected.
+    # The true curve is quadratic: the quadratic basis is the modal pick and linear is rare.
     assert freq["linear"] < 0.05
-    assert freq["quadratic"] > 0.25
-    assert freq["quadratic"] + freq["spline"] > 0.95
+    assert freq["quadratic"] > 0.5
+    assert freq["quadratic"] > freq["spline"]
     assert curve.basis == "quadratic"
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_planted_quadratic_selected_most_often_across_panels(seed: int) -> None:
+    curve = fit_usage_curve(make_panel(seed=seed), train=TRAIN, n_boot=60)
+    freq = curve.band["basis_freq"]
+    assert freq["quadratic"] > freq["spline"] and freq["linear"] < 0.05
+
+
+def test_bootstrap_cv_keeps_copies_of_a_player_in_one_fold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Copies of a resampled player must share a CV group, or they leak across folds."""
+    import simnba.usage_curve as uc
+
+    frame = make_panel(n_players=60)
+    a = _arrays(frame)
+    spec = _make_spec(a.usg, a.age, a.season, a.w)
+    calls = []
+    real = uc._cv_folds
+
+    def spy(arrays, groups=None):  # type: ignore[no-untyped-def]
+        calls.append((arrays, groups))
+        return real(arrays, groups=groups)
+
+    monkeypatch.setattr(uc, "_cv_folds", spy)
+    _bootstrap(a, spec, np.zeros(3), seed=1, n_boot=3)
+    assert len(calls) == 3
+    for boot, groups in calls:
+        assert groups is not None
+        n_copies = len(np.unique(boot.codes))
+        assert len(np.unique(groups)) < n_copies  # a bootstrap sample has duplicated players
+        for g in np.unique(groups):
+            copies = np.unique(boot.codes[groups == g])
+            # every copy of one original player sits in the same CV group and is identical
+            usg = [np.sort(boot.usg[boot.codes == c]) for c in copies]
+            assert all(np.array_equal(usg[0], u) for u in usg[1:])
+        assert all(len(np.unique(groups[boot.codes == c])) == 1 for c in np.unique(boot.codes))
 
 
 def test_cv_fold_mse_and_paired_se(quad_curve: tuple[UsageCurve, pd.DataFrame]) -> None:

@@ -9,6 +9,7 @@ Model, per player-season, weighted by attempts ``fga + k*fta``::
 
 Age is season minus birth year, so alpha_i + delta_t already absorb the linear term a1*age; only
 the standardised age^2 column is fitted (a test shows g is unchanged by adding linear age).
+This holds up to data glitches (3 of 2,053 multi-season players have a one-year jump).
 
 Caveat: usage is endogenous (coaches give usage to players who are hot or well matched), so
 the curve is descriptive within a player, not causal.
@@ -288,7 +289,8 @@ def _design(
 ) -> FloatArray:
     """Columns: anchored g basis, standardised age^2, season dummies (first level dropped).
 
-    Linear age is left out: alpha_i + delta_t absorb it exactly (age = season - birth year).
+    Linear age is left out: alpha_i + delta_t absorb it (age = season - birth year) up to data
+    glitches (3 of 2,053 multi-season players have a one-year jump).
     """
     z = (usg - spec.center) / spec.scale
     anchored = _basis_columns(basis, z, spec.knots) - _basis_columns(basis, np.zeros(1), spec.knots)
@@ -368,12 +370,19 @@ def _n_basis(basis: str, spec: _Spec) -> int:
     return int(_basis_columns(basis, np.zeros(1), spec.knots).shape[1])
 
 
-def _cv_folds(a: _Arrays) -> tuple[dict[str, FloatArray], FloatArray]:
-    """Per-fold held-out within-player SSE per basis, and per-fold weight (5-fold GroupKFold)."""
+def _cv_folds(
+    a: _Arrays, groups: npt.NDArray[np.int64] | None = None
+) -> tuple[dict[str, FloatArray], FloatArray]:
+    """Per-fold held-out within-player SSE per basis, and per-fold weight (5-fold GroupKFold).
+
+    ``groups`` assigns rows to folds (default: the player codes). In a bootstrap draw it must be
+    the original player id, so every copy of a resampled player lands in the same fold; the
+    per-copy codes in ``a`` are still used for the within-player demeaning.
+    """
     sse: dict[str, list[float]] = {basis: [] for basis in BASES}
     weights: list[float] = []
     splitter = GroupKFold(n_splits=N_FOLDS)
-    for tr, te in splitter.split(a.usg, groups=a.codes):
+    for tr, te in splitter.split(a.usg, groups=a.codes if groups is None else groups):
         train, test = _subset(a, tr), _subset(a, te)
         spec = _make_spec(train.usg, train.age, train.season, train.w)
         keep = np.isin(test.season, list(spec.seasons))
@@ -400,7 +409,12 @@ def _choose_basis(sse: dict[str, FloatArray], weights: FloatArray) -> tuple[str,
 def _paired_diff_se(
     sse: dict[str, FloatArray], weights: FloatArray, chosen: str
 ) -> dict[str, float]:
-    """SE of each basis's fold-wise MSE difference from ``chosen`` (0.0 for the chosen one)."""
+    """SE of each basis's fold-wise MSE difference from ``chosen`` (0.0 for the chosen one).
+
+    The SE is the standard error of the mean of 5 fold differences, so it has 4 degrees of
+    freedom. The mean of the fold MSEs differs slightly from the pooled ``cv_mse``, which weights
+    folds by attempts.
+    """
     fold_mse = {b: sse[b] / weights for b in BASES}
     out = {}
     for basis in BASES:
@@ -518,7 +532,9 @@ def _bootstrap(
         codes = np.repeat(np.arange(a.n_groups), sizes[draw]).astype("int64")
         boot = _Arrays(a.usg[rows], a.age[rows], a.season[rows], a.eff[rows], a.w[rows],
                        codes, a.n_groups)  # fmt: skip
-        basis, _ = _choose_basis(*_cv_folds(boot))
+        # Folds are split by the ORIGINAL player id: copies of one player must not straddle
+        # train and test, which would favour the more flexible basis.
+        basis, _ = _choose_basis(*_cv_folds(boot, np.repeat(draw, sizes[draw]).astype("int64")))
         wins[basis] += 1
         beta = _fit_basis(boot, basis, spec)
         g_draws[b], slopes[b] = _g_and_slope(basis, spec, beta, z_grid)
