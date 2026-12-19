@@ -7,6 +7,10 @@ pseudo-likelihood, constants in y dropped):
 
 Unpenalized columns (fixed effects, age terms, intercept) stay free. Pseudo-likelihood gives
 consistent means under overdispersion; phi = Pearson chi2 / (n - p) is reported alongside.
+
+lambda multiplies the *summed* negative log-likelihood, so it is a fixed prior precision on beta
+that carries over unchanged between CV folds of different sizes, the full fit and bootstrap
+samples. Callers must not rescale it by n.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import numpy.typing as npt
 import pandas as pd
 from scipy import sparse
 from scipy.optimize import minimize
+from scipy.sparse.linalg import LinearOperator, cg
 from sklearn.model_selection import GroupKFold
 
 FloatArray = npt.NDArray[np.float64]
@@ -27,7 +32,16 @@ BoolArray = npt.NDArray[np.bool_]
 
 # Numerical guard only, not a model parameter: exp(100) ~ 2.7e43, so mu and its sums over any
 # realistic n stay far below the float64 overflow at exp(709). Line searches can probe wild eta.
-_ETA_MAX = 100.0
+# Above it exp is continued linearly (value and slope continuous), so the objective and its
+# analytic gradient stay consistent instead of going flat.
+ETA_MAX = 100.0
+
+# Scale-free convergence tolerance on the Jacobi-scaled gradient max_j |g_j * s_j|, i.e. roughly
+# a Newton step in standard-error units. A numerical tolerance, not a model parameter.
+_SCALED_GRAD_TOL = 1e-6
+
+# Floor for mu in deviance and Pearson terms: exp(eta) underflows to 0 below eta ~ -745.
+_MU_FLOOR = float(np.finfo(float).tiny)
 
 
 @dataclass(frozen=True)
@@ -62,9 +76,16 @@ def _validate(
         raise ValueError("lam must be finite and >= 0")
 
 
+def _mu_and_slope(eta: FloatArray) -> tuple[FloatArray, FloatArray]:
+    """mu(eta) = exp(eta) up to ETA_MAX, linear continuation above it, and dmu/deta."""
+    over = eta > ETA_MAX
+    base = np.exp(np.minimum(eta, ETA_MAX))
+    mu = np.where(over, base * (1.0 + eta - ETA_MAX), base)
+    return np.asarray(mu, dtype=float), np.asarray(base, dtype=float)
+
+
 def _mu(beta: FloatArray, x: sparse.csr_matrix, offset: FloatArray) -> FloatArray:
-    eta = np.minimum(offset + x @ beta, _ETA_MAX)
-    return np.asarray(np.exp(eta), dtype=float)
+    return _mu_and_slope(offset + x @ beta)[0]
 
 
 def objective_and_grad(
@@ -75,20 +96,77 @@ def objective_and_grad(
     penalized: BoolArray,
     lam: float,
 ) -> tuple[float, FloatArray]:
-    """Penalized Poisson objective and its analytic gradient X'(mu - y) + 2*lam*mask*beta."""
-    eta = np.minimum(offset + x @ beta, _ETA_MAX)
-    mu = np.exp(eta)
+    """Penalized Poisson objective and its analytic gradient X'(mu'(eta) - y) + 2*lam*mask*beta."""
+    eta = offset + x @ beta
+    mu, slope = _mu_and_slope(eta)
     pen_beta = np.where(penalized, beta, 0.0)
     value = float(np.sum(mu - y * eta) + lam * np.dot(pen_beta, pen_beta))
-    grad = np.asarray(x.T @ (mu - y)) + 2.0 * lam * pen_beta
+    grad = np.asarray(x.T @ (slope - y)) + 2.0 * lam * pen_beta
     return value, grad
 
 
 def poisson_deviance(y: FloatArray, mu: FloatArray) -> FloatArray:
     """Per-unit Poisson deviance 2*[y*log(y/mu) - (y - mu)], with y*log(y/mu) = 0 at y = 0."""
+    mu = np.maximum(mu, _MU_FLOOR)  # underflowed mu would give inf deviance / division by zero
     with np.errstate(divide="ignore", invalid="ignore"):
         term = np.where(y > 0, y * np.log(y / mu), 0.0)
     return np.asarray(2.0 * (term - (y - mu)), dtype=float)
+
+
+def _jacobi_scale(
+    x: sparse.csr_matrix, y: FloatArray, offset: FloatArray, penalized: BoolArray, lam: float
+) -> FloatArray:
+    """s_j = 1/sqrt(sum_u x_uj^2 mu0_u + 2*lam*mask_j), mu0 from the offset-only fit.
+
+    This is the inverse root of the Hessian diagonal at the null model. Columns with different
+    exposure or magnitude then have comparable curvature, which L-BFGS needs to converge.
+    Empty columns get s_j = 1.
+    """
+    total_exposure = float(np.sum(np.exp(offset)))
+    shift = np.log(y.sum() / total_exposure) if y.sum() > 0 else 0.0
+    mu0 = np.exp(offset + shift)
+    diag = np.asarray(x.multiply(x).T @ mu0).ravel() + 2.0 * lam * penalized
+    return np.asarray(1.0 / np.sqrt(np.where(diag > 0, diag, 1.0)), dtype=float)
+
+
+# Newton polish steps after L-BFGS. A numerical safeguard, not a model parameter: with large
+# summed counts the objective's float64 resolution (~1e-16 * |f|) exceeds the decrease a
+# 1e-6 scaled gradient implies, so f-based line searches stall short of the gradient tolerance.
+_POLISH_STEPS = 8
+
+
+def _newton_polish(
+    gamma: FloatArray,
+    scale: FloatArray,
+    x: sparse.csr_matrix,
+    y: FloatArray,
+    offset: FloatArray,
+    penalized: BoolArray,
+    lam: float,
+) -> tuple[FloatArray, int]:
+    """Full Newton steps (CG on the scaled Hessian), accepted only while |scaled grad| falls."""
+    p = gamma.size
+    steps = 0
+    for _ in range(_POLISH_STEPS):
+        beta = gamma * scale
+        _, grad = objective_and_grad(beta, x, y, offset, penalized, lam)
+        g = grad * scale
+        if np.max(np.abs(g), initial=0.0) < _SCALED_GRAD_TOL:
+            break
+        _, w = _mu_and_slope(offset + x @ beta)
+        pen2 = 2.0 * lam * penalized * scale**2
+
+        def hess_vec(v: FloatArray, w: FloatArray = w, pen2: FloatArray = pen2) -> FloatArray:
+            return np.asarray(scale * (x.T @ (w * (x @ (scale * v)))) + pen2 * v)
+
+        delta, _ = cg(LinearOperator((p, p), matvec=hess_vec), g, rtol=1e-12, maxiter=1000)
+        trial = gamma - delta
+        _, g_new = objective_and_grad(trial * scale, x, y, offset, penalized, lam)
+        if np.max(np.abs(g_new * scale)) >= np.max(np.abs(g)):
+            break
+        gamma = trial
+        steps += 1
+    return gamma, steps
 
 
 def fit_poisson(
@@ -99,26 +177,49 @@ def fit_poisson(
     lam: float,
     *,
     x0: FloatArray | None = None,
+    maxiter: int = 5000,
 ) -> PoissonFit:
-    """Fit the penalized Poisson GLM with L-BFGS-B. `x0` warm-starts the solver."""
+    """Fit the penalized Poisson GLM with Jacobi-preconditioned L-BFGS-B.
+
+    The optimiser works on gamma = beta / s (same optimum, better conditioned) and the result is
+    mapped back. `converged` means the scaled gradient max_j |g_j * s_j| is below 1e-6, a
+    scale-free criterion (roughly a Newton step in SE units); it does not depend on the
+    optimiser's own status message. A few Newton polish steps finish the solve (see
+    _POLISH_STEPS) unless `maxiter` was hit. `x0` warm-starts in beta units. Callers must check
+    `converged`; a non-converged fit is never accepted silently.
+    """
     x = sparse.csr_matrix(x)
     _validate(x, y, offset, penalized, lam)
     n, p = x.shape
-    start = np.zeros(p) if x0 is None else np.asarray(x0, dtype=float)
+    scale = _jacobi_scale(x, y, offset, penalized, lam)
+
+    def scaled(gamma: FloatArray) -> tuple[float, FloatArray]:
+        value, grad = objective_and_grad(gamma * scale, x, y, offset, penalized, lam)
+        return value, grad * scale
+
+    start = np.zeros(p) if x0 is None else np.asarray(x0, dtype=float) / scale
     res = minimize(
-        objective_and_grad,
+        scaled,
         start,
-        args=(x, y, offset, penalized, lam),
         jac=True,
         method="L-BFGS-B",
-        options={"maxiter": 5000, "maxfun": 20000, "ftol": 1e-15, "gtol": 1e-8},
+        options={
+            "maxiter": maxiter,
+            "maxfun": 4 * maxiter,
+            "ftol": 1e-15,
+            "gtol": _SCALED_GRAD_TOL,
+        },
     )
-    coef = np.asarray(res.x, dtype=float)
-    mu = _mu(coef, x, offset)
+    gamma = np.asarray(res.x, dtype=float)
+    polish_steps = 0
+    if res.nit < maxiter:  # an iteration-capped fit must stay visibly non-converged
+        gamma, polish_steps = _newton_polish(gamma, scale, x, y, offset, penalized, lam)
+    coef = gamma * scale
+    converged = bool(np.max(np.abs(scaled(gamma)[1]), initial=0.0) < _SCALED_GRAD_TOL)
+    mu = np.maximum(_mu(coef, x, offset), _MU_FLOOR)
     dev = float(np.sum(poisson_deviance(y, mu)))
-    dof = max(n - p, 1)
-    phi = float(np.sum((y - mu) ** 2 / mu) / dof)
-    return PoissonFit(coef, bool(res.success), int(res.nit), dev, phi, float(lam))
+    phi = float(np.sum((y - mu) ** 2 / mu) / (n - p)) if n > p else float("nan")
+    return PoissonFit(coef, converged, int(res.nit) + polish_steps, dev, phi, float(lam))
 
 
 def cv_lambda(
@@ -130,13 +231,19 @@ def cv_lambda(
     lams: Sequence[float] | FloatArray,
     n_splits: int = 5,
     seed: int = 42,
+    drop_unseen: bool = True,
 ) -> tuple[float, pd.DataFrame]:
     """Choose lambda by GroupKFold CV on mean held-out Poisson deviance per unit.
 
+    Pass the grouping that matches the prediction task (e.g. player-team-season units).
     GroupKFold is deterministic (no shuffle), so `seed` only labels the run; it is stored in
-    `table.attrs["seed"]`. Returns (best_lam, table[lam, mean_dev, se_dev, at_edge]); `at_edge`
-    is True on the best row when it is the smallest or largest grid value, meaning the grid
-    did not bracket the optimum.
+    `table.attrs["seed"]`. With `drop_unseen`, held-out rows with a nonzero entry in any column
+    that is all zero in the training rows (an effect the fold never saw, e.g. a player) are
+    excluded from the held-out deviance. Returns (best_lam, table) with columns lam, mean_dev,
+    se_dev, at_edge, n_nonconverged (fits that did not converge, summed over folds, with a
+    RuntimeWarning) and n_excluded_unseen (summed over folds; per fold in
+    `table.attrs["n_excluded_unseen_by_fold"]`). `at_edge` is True on the best row when it is
+    the smallest or largest grid value, meaning the grid did not bracket the optimum.
     """
     x = sparse.csr_matrix(x)
     grid = np.sort(np.asarray(lams, dtype=float))
@@ -146,20 +253,48 @@ def cv_lambda(
     if groups.shape != (x.shape[0],):
         raise ValueError("groups must have one entry per row")
     fold_dev = np.full((n_splits, grid.size), np.nan)
+    nonconverged = np.zeros(grid.size, dtype=int)
+    excluded_by_fold: list[int] = []
     for k, (tr, te) in enumerate(GroupKFold(n_splits=n_splits).split(x, y, groups)):
+        x_tr, x_te = x[tr], x[te]
+        keep = np.ones(te.size, dtype=bool)
+        if drop_unseen:
+            unseen = np.flatnonzero(x_tr.getnnz(axis=0) == 0)
+            if unseen.size:
+                keep = x_te[:, unseen].getnnz(axis=1) == 0
+        excluded_by_fold.append(int((~keep).sum()))
+        if not keep.any():
+            raise ValueError(f"fold {k}: every held-out row has an unseen column")
+        x_te, y_te, off_te = x_te[keep], y[te][keep], offset[te][keep]
         start: FloatArray | None = None
         for i, lam in enumerate(grid):  # ascending lam, warm-started from the previous fit
-            fit = fit_poisson(x[tr], y[tr], offset[tr], penalized, float(lam), x0=start)
+            fit = fit_poisson(x_tr, y[tr], offset[tr], penalized, float(lam), x0=start)
             start = fit.coef
-            mu = _mu(fit.coef, x[te], offset[te])
-            fold_dev[k, i] = float(np.mean(poisson_deviance(y[te], mu)))
+            nonconverged[i] += 0 if fit.converged else 1
+            fold_dev[k, i] = float(np.mean(poisson_deviance(y_te, _mu(fit.coef, x_te, off_te))))
+    if nonconverged.any():
+        warnings.warn(
+            f"{int(nonconverged.sum())} CV fits did not converge (see n_nonconverged)",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     mean_dev = fold_dev.mean(axis=0)
     se_dev = fold_dev.std(axis=0, ddof=1) / np.sqrt(n_splits)
     best = int(np.argmin(mean_dev))
     at_edge = np.zeros(grid.size, dtype=bool)
     at_edge[best] = best in (0, grid.size - 1)
-    table = pd.DataFrame({"lam": grid, "mean_dev": mean_dev, "se_dev": se_dev, "at_edge": at_edge})
+    table = pd.DataFrame(
+        {
+            "lam": grid,
+            "mean_dev": mean_dev,
+            "se_dev": se_dev,
+            "at_edge": at_edge,
+            "n_nonconverged": nonconverged,
+            "n_excluded_unseen": sum(excluded_by_fold),
+        }
+    )
     table.attrs["seed"] = seed
+    table.attrs["n_excluded_unseen_by_fold"] = excluded_by_fold
     return float(grid[best]), table
 
 
@@ -173,12 +308,17 @@ def cluster_bootstrap(
     B: int = 200,
     seed: int = 42,
     cols: Sequence[int] | None = None,
+    *,
+    full_fit: PoissonFit | None = None,
+    maxiter: int = 5000,
 ) -> FloatArray:
     """Resample groups with replacement, refit at `lam`, return a B x len(cols) coefficient array.
 
-    `cols` defaults to all penalized columns. Each replicate is warm-started from the full-data
-    fit. A replicate that fails to converge is returned as a row of NaN (never silently kept or
-    dropped) and a RuntimeWarning reports how many; callers can mask with np.isnan.
+    `cols` defaults to all penalized columns. Replicates are warm-started from `full_fit` (the
+    caller's full-data fit at the same `lam`; computed here if omitted). A RuntimeWarning is
+    raised when the full fit did not converge. A replicate that fails to converge is returned as
+    a row of NaN (never silently kept or dropped) and a RuntimeWarning reports how many; callers
+    can mask with np.isnan.
     """
     x = sparse.csr_matrix(x)
     _validate(x, y, offset, penalized, lam)
@@ -187,7 +327,11 @@ def cluster_bootstrap(
     if groups.shape != (x.shape[0],):
         raise ValueError("groups must have one entry per row")
     use = np.flatnonzero(penalized) if cols is None else np.asarray(cols, dtype=int)
-    full = fit_poisson(x, y, offset, penalized, lam)
+    if np.any(use < 0) or np.any(use >= x.shape[1]):
+        raise ValueError(f"cols must lie in [0, {x.shape[1]})")
+    full = full_fit or fit_poisson(x, y, offset, penalized, lam, maxiter=maxiter)
+    if not full.converged:
+        warnings.warn("bootstrap full fit did not converge", RuntimeWarning, stacklevel=2)
     uniq, inverse = np.unique(groups, return_inverse=True)
     order = np.argsort(inverse, kind="stable")
     bounds = np.searchsorted(inverse[order], np.arange(uniq.size + 1))
@@ -197,7 +341,9 @@ def cluster_bootstrap(
     for b in range(B):
         drawn = rng.integers(0, uniq.size, size=uniq.size)
         rows = np.concatenate([order[bounds[g] : bounds[g + 1]] for g in drawn])
-        fit = fit_poisson(x[rows], y[rows], offset[rows], penalized, lam, x0=full.coef)
+        fit = fit_poisson(
+            x[rows], y[rows], offset[rows], penalized, lam, x0=full.coef, maxiter=maxiter
+        )
         if fit.converged:
             out[b] = fit.coef[use]
         else:

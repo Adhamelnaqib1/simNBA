@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
+import warnings
+from typing import Any
+
 import numpy as np
 import pytest
 from scipy import sparse
@@ -140,3 +144,144 @@ def test_validation_errors() -> None:
         glm.cv_lambda(x, y, offset, mask, groups[:-1], [1.0, 2.0])
     with pytest.raises(ValueError, match="B"):
         glm.cluster_bootstrap(x, y, offset, mask, groups, 1.0, B=0)
+
+
+def _newton_reference(
+    x: np.ndarray, y: np.ndarray, offset: np.ndarray, mask: np.ndarray, lam: float
+) -> np.ndarray:
+    """Dense damped Newton solve of the penalized Poisson objective, to ~1e-12 in the gradient."""
+    p = x.shape[1]
+    b = np.zeros(p)
+    pen = 2.0 * lam * mask
+    for _ in range(200):
+        mu = np.exp(offset + x @ b)
+        grad = x.T @ (mu - y) + pen * b
+        if np.abs(grad).max() < 1e-10:
+            break
+        hess = x.T @ (x * mu[:, None]) + np.diag(pen)
+        step = np.linalg.solve(hess, grad)
+        t = 1.0
+        f0 = np.sum(mu - y * (offset + x @ b)) + lam * np.sum(mask * b * b)
+        while True:
+            bn = b - t * step
+            f1 = np.sum(np.exp(offset + x @ bn) - y * (offset + x @ bn)) + lam * np.sum(
+                mask * bn * bn
+            )
+            if f1 <= f0 or t < 1e-8:
+                break
+            t /= 2
+        b = bn
+    return b
+
+
+def test_badly_scaled_design_converges_to_reference() -> None:
+    rng = np.random.default_rng(3)
+    n, n_players = 6_000, 300
+    player = rng.integers(0, n_players, n)
+    fe = sparse.csr_matrix((np.ones(n), (np.arange(n), player)), shape=(n, n_players))
+    dense_pen = rng.normal(size=(n, 4))
+    x = sparse.hstack([fe, sparse.csr_matrix(dense_pen)]).tocsr()
+    offset = np.log(np.exp(rng.uniform(np.log(5), np.log(5_000), n)) / 100)  # >100x exposure range
+    beta = np.r_[rng.normal(np.log(15), 0.4, n_players), [0.1, -0.1, 0.05, 0.0]]
+    y = rng.poisson(np.exp(offset + x @ beta)).astype(float)
+    mask = np.zeros(n_players + 4, dtype=bool)
+    mask[n_players:] = True
+    lam = 6.0
+    fit = glm.fit_poisson(x, y, offset, mask, lam)
+    assert fit.converged
+    ref = _newton_reference(x.toarray(), y, offset, mask, lam)
+    np.testing.assert_allclose(fit.coef, ref, atol=1e-4)
+
+
+def test_capped_iterations_report_not_converged() -> None:
+    beta = np.array([0.1, 0.3, -0.2])
+    x, y, offset, _ = _problem(500, beta)
+    fit = glm.fit_poisson(x, y, offset, _mask(3), 1.0, maxiter=1)
+    assert not fit.converged
+    assert fit.n_iter <= 1
+
+
+def test_bootstrap_nonconverged_returns_nan_rows_and_warns() -> None:
+    beta = np.array([0.1, 0.3, -0.2])
+    x, y, offset, groups = _problem(500, beta)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = glm.cluster_bootstrap(x, y, offset, _mask(3), groups, 1.0, B=3, maxiter=1)
+    assert out.shape == (3, 2)
+    assert np.isnan(out).all()
+    texts = [str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert any("3/3 bootstrap replicates did not converge" in t for t in texts)
+    assert any("full fit did not converge" in t for t in texts)
+
+
+def test_bootstrap_accepts_full_fit_and_warns_if_it_did_not_converge() -> None:
+    beta = np.array([0.1, 0.3, -0.2])
+    x, y, offset, groups = _problem(500, beta)
+    mask = _mask(3)
+    full = glm.fit_poisson(x, y, offset, mask, 1.0)
+    a = glm.cluster_bootstrap(x, y, offset, mask, groups, 1.0, B=4, full_fit=full)
+    b = glm.cluster_bootstrap(x, y, offset, mask, groups, 1.0, B=4)
+    np.testing.assert_allclose(a, b, atol=1e-6)
+    bad = dataclasses.replace(full, converged=False)
+    with pytest.warns(RuntimeWarning, match="full fit did not converge"):
+        glm.cluster_bootstrap(x, y, offset, mask, groups, 1.0, B=2, full_fit=bad)
+
+
+def test_bootstrap_cols_validated() -> None:
+    x, y, offset, groups = _problem(100, np.array([0.1, 0.2, 0.3]))
+    with pytest.raises(ValueError, match="cols"):
+        glm.cluster_bootstrap(x, y, offset, _mask(3), groups, 1.0, B=2, cols=[3])
+    with pytest.raises(ValueError, match="cols"):
+        glm.cluster_bootstrap(x, y, offset, _mask(3), groups, 1.0, B=2, cols=[-1])
+
+
+def test_cv_reports_nonconverged_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = glm.fit_poisson
+
+    def fake(*args: Any, **kwargs: Any) -> glm.PoissonFit:
+        return dataclasses.replace(real(*args, **kwargs), converged=False)
+
+    monkeypatch.setattr(glm, "fit_poisson", fake)
+    x, y, offset, groups = _problem(400, np.array([0.1, 0.3, -0.2]))
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        _, table = glm.cv_lambda(x, y, offset, _mask(3), groups, [1.0, 10.0], n_splits=4)
+    assert list(table["n_nonconverged"]) == [4, 4]
+
+
+def test_cv_drop_unseen_excludes_rows_with_columns_absent_from_training() -> None:
+    rng = np.random.default_rng(11)
+    n = 600
+    groups = np.repeat(np.arange(60), 10)
+    rare = (groups == 0).astype(float)  # a "player" seen in exactly one group
+    x = sparse.csr_matrix(np.column_stack([np.ones(n), rare, rng.normal(size=n)]))
+    y = rng.poisson(np.exp(0.2 + 0.3 * x[:, 2].toarray().ravel())).astype(float)
+    off = np.zeros(n)
+    mask = np.array([False, False, True])
+    _, kept = glm.cv_lambda(x, y, off, mask, groups, [1.0, 10.0], n_splits=5)
+    assert kept["n_excluded_unseen"].iloc[0] == 10
+    assert kept.attrs["n_excluded_unseen_by_fold"].count(10) == 1
+    assert np.isfinite(kept["mean_dev"]).all()
+    _, allrows = glm.cv_lambda(x, y, off, mask, groups, [1.0, 10.0], n_splits=5, drop_unseen=False)
+    assert (allrows["n_excluded_unseen"] == 0).all()
+
+
+def test_exp_extends_linearly_above_clip() -> None:
+    # One row, one column: f(b) = mu(b) - y*b. Past the guard, mu must be linear with slope
+    # exp(M), so the objective and analytic gradient agree there.
+    x = sparse.csr_matrix(np.ones((1, 1)))
+    y = np.array([1.0])
+    off = np.zeros(1)
+    mask = np.zeros(1, dtype=bool)
+    hi = glm.ETA_MAX + 5.0
+    f0, g0 = glm.objective_and_grad(np.array([hi]), x, y, off, mask, 0.0)
+    f1, _ = glm.objective_and_grad(np.array([hi + 1.0]), x, y, off, mask, 0.0)
+    slope = np.exp(glm.ETA_MAX)
+    assert np.isfinite(f0)
+    assert (f1 - f0) == pytest.approx(slope - 1.0, rel=1e-9)
+    assert g0[0] == pytest.approx(slope - 1.0, rel=1e-12)
+
+
+def test_phi_nan_when_no_residual_dof() -> None:
+    x = sparse.csr_matrix(np.array([[1.0, 0.0, 1.0], [1.0, 1.0, 0.0]]))
+    fit = glm.fit_poisson(x, np.array([2.0, 3.0]), np.zeros(2), np.zeros(3, dtype=bool), 0.0)
+    assert np.isnan(fit.pearson_phi)
