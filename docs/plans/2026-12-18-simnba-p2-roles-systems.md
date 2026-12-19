@@ -123,6 +123,8 @@ The cost is that absolute magnitudes are lost, so centroids are reported in **ra
 
 Why: exact ties (zero 3PA, censored play types) otherwise form point masses that a mixture component can collapse onto, which inflates the likelihood. Then `reg_covar`, a numerical constant, would decide K. That would be a hand-set value deciding the model.
 
+**M1 caveat (2026-12-19, T2 re-review).** Making each marginal N(0, 1) keeps only the dependence between features. A cluster separated on one feature alone, or on features that are independent of each other, is erased: planted 5 sd apart on one axis gives k = 1, ARI 0. Basketball roles are mostly joint across features. On pooled 2013-14…2023-24 data, rank-normal and within-season z-score agree with roster position equally well (AMI 0.30 against 0.31, full tier), so M1 stays. The report states this caveat, and raw-unit centroids show any one-feature structure.
+
 ### M2. Weighted Gaussian mixture
 
 Within a cluster:
