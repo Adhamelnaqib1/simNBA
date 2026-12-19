@@ -23,6 +23,7 @@ Training seasons only: `build_design` raises for any held-out season (`phase2.HE
 from __future__ import annotations
 
 import re
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -53,10 +54,12 @@ _EXCLUSION_ORDER = (
     "missing_role",
     "missing_axes",
     "missing_age",
+    "all_zero_player",
 )
 _ROLE_RE = re.compile(r"^modern_p_(\d+)$")
 _AXIS_RE = re.compile(r"^axis_(\d+)$")
 _UNIT_KEY = ["season", "player_id", "team_id"]
+_COACH_TIER = "box"
 
 
 def side_for(stat: str) -> str:
@@ -92,6 +95,8 @@ class Design:
     age_scale: float
     n_excluded: dict[str, int]
     units: pd.DataFrame
+    all_zero_players: list[int]
+    axis_columns: list[str]
 
     @property
     def term_start(self) -> int:
@@ -114,6 +119,7 @@ class FactorFit:
     lam_at_edge: bool
     boot: FloatArray
     n_boot_failed: int
+    cv_nonconverged_at_best: int
     pearson_phi: float
     seed: int
     B: int
@@ -160,6 +166,14 @@ def _unique_index(frame: pd.DataFrame, keys: list[str], what: str) -> pd.DataFra
     return frame.set_index(keys)
 
 
+def _axis_number(column: str) -> int:
+    """The j of an `axis_<j>` column."""
+    match = _AXIS_RE.match(column)
+    if match is None:
+        raise ValueError(f"not an axis column: {column!r}")
+    return int(match.group(1))
+
+
 def _role_table(roles_assign: pd.DataFrame) -> pd.DataFrame:
     """Modern role probabilities p_0..p_{K-1} per (season, player_id): the best-tier row."""
     found = _numbered(roles_assign.columns, _ROLE_RE)
@@ -188,10 +202,15 @@ def _axis_table(systems_assign: pd.DataFrame, side: str, system_tier: str) -> pd
     return table[cols]
 
 
-def _team_season_coach(systems_assign: pd.DataFrame, system_tier: str) -> pd.Series:
-    """Head coach of each team-season: the coach of its first segment."""
+def _team_season_coach(systems_assign: pd.DataFrame) -> pd.Series:
+    """Head coach of each team-season: the coach of its first box-tier segment.
+
+    The coach belongs to the team-season, not to a system tier, and the real systems_assign has
+    segment rows only for the box and pbp tiers, so the box tier serves every `system_tier`.
+    The two sides carry the same coach, so side is ignored.
+    """
     seg = systems_assign[
-        (systems_assign["tier"] == system_tier) & (systems_assign["unit"] == "segment")
+        (systems_assign["tier"] == _COACH_TIER) & (systems_assign["unit"] == "segment")
     ]
     first = seg.sort_values(["season", "team_id", "segment"]).drop_duplicates(["season", "team_id"])
     return first.set_index(["season", "team_id"])["coach"]
@@ -211,6 +230,11 @@ def build_design(
     Each unit is excluded for its first failing reason, in the order of `n_excluded`:
     poss <= 0, missing stat, missing role (no best-tier row or any NaN modern_p_*), missing
     axis scores (no team-season row on the stat's side or any NaN axis), missing age.
+    Finally, players whose stat is 0 in every kept unit are excluded (`all_zero_player`, counted
+    in units, ids in `all_zero_players`). This is exact, not a filter: such a player's
+    unpenalized alpha has MLE -infinity, so their units fit perfectly at any beta, delta and
+    a2 and carry no information about them; dropping the units leaves those estimates unchanged
+    and the player's own alpha is undefined (T7 must handle these players).
     """
     if stat not in COUNT_STATS:
         raise ValueError(f"unknown stat {stat!r}; expected one of {COUNT_STATS}")
@@ -233,10 +257,17 @@ def build_design(
         "missing_role": u[p_cols].isna().any(axis=1),
         "missing_axes": u[a_cols].isna().any(axis=1),
         "missing_age": u["age"].isna(),
+        "all_zero_player": pd.Series(False, index=u.index),  # needs the kept units, see below
     }
     taken = pd.Series(False, index=u.index)
     n_excluded: dict[str, int] = {}
+    all_zero_players: list[int] = []
     for reason in _EXCLUSION_ORDER:
+        if reason == "all_zero_player":
+            total = u[stat].where(~taken).groupby(u["player_id"]).sum(min_count=1)
+            all_zero = total.index[total == 0]
+            fail[reason] = u["player_id"].isin(all_zero)
+            all_zero_players = sorted(int(p) for p in all_zero)
         hit = fail[reason] & ~taken
         n_excluded[reason] = int(hit.sum())
         taken |= hit
@@ -265,10 +296,15 @@ def build_design(
     )
     agez2 = ((u["age"].to_numpy(dtype=float) - age_center) / age_scale) ** 2
     blocks.append(sparse.csr_matrix(agez2.reshape(-1, 1)))
-    terms = [(r, j) for r in range(len(p_cols)) for j in range(1, len(a_cols) + 1)]
+    axis_numbers = [_axis_number(c) for c in a_cols]
+    terms = [(r, j) for r in range(len(p_cols)) for j in axis_numbers]
     p = u[p_cols].to_numpy(dtype=float)
     ax = u[a_cols].to_numpy(dtype=float)
-    blocks.append(sparse.csr_matrix(np.column_stack([p[:, r] * ax[:, j - 1] for r, j in terms])))
+    blocks.append(
+        sparse.csr_matrix(
+            np.column_stack([p[:, r] * ax[:, axis_numbers.index(j)] for r, j in terms])
+        )
+    )
     x = sparse.hstack(blocks, format="csr")
 
     columns = [
@@ -297,6 +333,8 @@ def build_design(
         age_scale=age_scale,
         n_excluded=n_excluded,
         units=u[[*_UNIT_KEY, "poss"]].copy(),
+        all_zero_players=all_zero_players,
+        axis_columns=a_cols,
     )
 
 
@@ -342,6 +380,14 @@ def fit_system_factors(
         cols=cols,
         full_fit=fit,
     )
+    at_best = int(table.loc[table["lam"] == best, "n_nonconverged"].iloc[0])
+    if at_best:
+        warnings.warn(
+            f"{at_best} CV fold fits did not converge at the selected lambda={best:.4g} "
+            f"({design.stat}); the selection used them",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return FactorFit(
         design=design,
         fit=fit,
@@ -350,6 +396,7 @@ def fit_system_factors(
         lam_at_edge=bool(table["at_edge"].any()),
         boot=boot,
         n_boot_failed=int(np.isnan(boot).any(axis=1).sum()),
+        cv_nonconverged_at_best=at_best,
         pearson_phi=fit.pearson_phi,
         seed=seed,
         B=B,
@@ -379,8 +426,9 @@ def identification(
     """Report how well each role x axis cell is identified, for both sides.
 
     A mover for role r is a player with >= 2 training units with p_r >= 0.5 that differ in
-    team_id or in head coach (the first-segment coach of the team-season; an unknown coach is
-    not a difference). `axis_shift_sd` is the poss-weighted SD of axis_j over those units about
+    team_id or in head coach (the first box-tier segment's coach of the team-season, for any
+    `system_tier`; an unknown coach is not a difference). `axis_shift_sd` is the poss-weighted
+    SD of axis_j over those units about
     each mover's own poss-weighted mean: how far the movers' systems actually differ.
     `exposure_mass` is sum(poss * p_r) as a share of training exposure with a role. The 0.5
     cut-off and `flagged = n_movers < min_movers` (plan: 20) are reporting thresholds only;
@@ -390,8 +438,18 @@ def identification(
     _check_not_heldout(train)
     role = _role_table(roles_assign)
     p_cols = list(role.columns)
-    coach = _team_season_coach(systems_assign, system_tier).rename("coach")
+    coach = _team_season_coach(systems_assign).rename("coach")
     u = exposure[exposure["season"].isin(list(train)) & (exposure["poss"] > 0)]
+    team_seasons = u[["season", "team_id"]].drop_duplicates()
+    known = team_seasons.merge(coach.reset_index(), on=["season", "team_id"], how="left")
+    n_no_coach = int(known["coach"].isna().sum())
+    if n_no_coach:
+        warnings.warn(
+            f"{n_no_coach} training team-seasons have no coach information (no box-tier "
+            "segment rows); coach changes there cannot create movers",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     u = u[[*_UNIT_KEY, "poss"]].merge(role.reset_index(), on=["season", "player_id"])
     u = u.dropna(subset=p_cols).merge(coach.reset_index(), on=["season", "team_id"], how="left")
     total = float(u["poss"].sum())
@@ -411,11 +469,11 @@ def identification(
             moved = (g["team_id"].nunique() > 1) | (g["coach"].nunique() > 1)
             movers = moved.index[(g.size() >= 2) & moved]
             qm = q[q["player_id"].isin(movers)]
-            for j, a_col in enumerate(a_cols, start=1):
+            for a_col in a_cols:
                 rows.append(
                     {
                         "r": r,
-                        "j": j,
+                        "j": _axis_number(a_col),
                         "side": side,
                         "n_movers": len(movers),
                         "axis_shift_sd": _weighted_sd_about_player_means(qm, a_col),
@@ -424,7 +482,8 @@ def identification(
                     }
                 )
     out = pd.DataFrame(rows)
-    out.attrs["system_tier"] = system_tier
+    out["system_tier"] = system_tier
+    out.attrs["n_team_seasons_no_coach"] = n_no_coach
     return out
 
 
@@ -448,9 +507,11 @@ def factor_table(fits: Sequence[FactorFit], ident: pd.DataFrame) -> pd.DataFrame
     frames = []
     for fit in fits:
         d = fit.design
-        tier = ident.attrs.get("system_tier", d.system_tier)
-        if tier != d.system_tier:
-            raise ValueError(f"identification is for tier {tier!r}, fit is {d.system_tier!r}")
+        if "system_tier" in ident.columns and set(ident["system_tier"]) != {d.system_tier}:
+            raise ValueError(
+                f"identification is for tier {sorted(set(ident['system_tier']))}, "
+                f"fit is {d.system_tier!r}"
+            )
         beta = fit.beta()
         on_side = ident[ident["side"] == d.side]
         main = _main_roles(on_side.groupby("r")["exposure_mass"].first())
