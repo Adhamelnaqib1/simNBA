@@ -1,0 +1,334 @@
+# simNBA Phase 3: System factors (C), usage–efficiency curve (D), RAPM (E)
+
+**Status:** draft 2026-12-19. User instruction 2026-12-18: "do not stop for any decisions, make them and record them. finish this phase and start the next". Under it the orchestrator approves this plan and records that in the ledger.
+**Feature branch:** feat/simnba-p3, branched from feat/simnba-p2 once Phase 2 has finished.
+**Task branches:** feat/simnba-p3-t<ID>
+
+## Goal
+
+Estimate three things, each with intervals, identification counts and comparisons against named baselines:
+
+1. **System factors** `w(r, j, s) = exp(β_{r,j,s})`: how much a +1 SD shift of team style axis j changes the per-100 rate of stat s for a player in role r (Phase 2 M5 amendment C: no discrete systems, so style axes replace system clusters). They are fitted, and shrunk toward 1.0.
+2. **The usage–efficiency curve:** how a player's scoring efficiency moves when their usage moves.
+3. **Single-season and multi-season RAPM:** offensive and defensive.
+
+**Success criteria (CLAUDE.md §15, Phase 3):**
+- the system-factor table for the main role × style-axis terms;
+- identification counts for every role × style-axis term (CLAUDE.md §14's system × role cells; Phase 2 found no discrete systems, so axes replace cells);
+- every model passes a synthetic recovery test;
+- the held-out comparisons below, reported plainly even where a model loses.
+
+## Non-goals
+
+- Team projection, benchmarks and the simulator. Those are Phase 4.
+- Era translation. That is Phase 5.
+- The trade and signing ablation (CLAUDE.md §14's "same model without system features"). It needs Phase 4's team projection. Phase 3 delivers the parts that ablation will use.
+- New fetching. This phase uses the approved backfill only. RAPM for seasons without cached rotation data is "pending data".
+
+## Constraints
+
+- **Toolchain:** Python 3.12, uv, mypy strict, ruff, pytest. **No new dependencies.** Use scipy (`optimize`, `sparse`), scikit-learn (`Ridge`, `GroupKFold`), numpy and pandas only.
+- **Held-out seasons: 2024-25 and 2025-26** (fixed in Phase 2). Nothing from them enters any fit, λ choice or bootstrap.
+- **Phase 2 assignments are inputs.** Use the modern role probabilities (`modern_p_*`) and the team style-axis scores (`axis_*`), so every era shares one design space.
+  - The role for player-season t comes from `roles_assign` at the player's `best_tier`.
+  - The system is the team-season's **box-tier** style-axis scores (`axis_*` of `systems_assign`, tier `box`) for each side. Axes are tier-specific PCA bases, so mixing tiers across eras would mix coordinate systems; the box tier is the one space defined from 1985-86 to 2025-26. A sensitivity fit on 2013-14+ with the full-tier axes is reported beside it.
+  - Where a prediction needs a role or system, it uses the **previous** season's assignment (see M3), because season-t assignments are built from season-t stats.
+- **Data tiers:**
+
+  | Model | Tiers |
+  |---|---|
+  | System factors | box game logs for counts and exposure; Phase 2 roles and box-tier style axes (1985-86+, the first season with defined box team-seasons) for the design; full-tier axes (2013-14+) for the sensitivity fit |
+  | Usage curve | box + advanced `usg_pct` (1996-97+); PBP free-throw trips (2007-08+) for the attempt coefficient |
+  | RAPM | PBP + GameRotation (2007-08+), and only for seasons where both are cached |
+
+  Every output declares its tiers.
+- **Seed:** 42, recorded in every model.
+- **Storage (new):**
+  - `models/phase3/*.json`;
+  - `outputs/phase3/*.parquet`;
+  - `reports/generated/phase3.md`;
+  - stints at `data/processed/derived/stints/season=<s>/data.parquet`.
+
+  `derived/` is a new directory beside `raw/`. The store only scans `raw/`, so no existing table, view or layout changes.
+
+## Skills read during planning
+- `data:statistical-analysis`: overdispersed counts, ranges rather than point claims, grouped cross-validation to avoid leakage.
+- `superpowers:writing-plans`: plan structure.
+
+## Model specification
+
+### M1. Exposure (possessions)
+- Team possessions per game: `poss_g = fga + c·fta − oreb + tov`, with `c` from `team_features.fit_possession_coef` on training seasons 1996-97…2023-24.
+- A player's on-court possessions in a game: `poss_ig = poss_g · min_ig / (team_min_g / 5)`, so the five on-court shares sum to the team's possessions. Overtime is handled through `team_min_g`.
+- A player-season's exposure is `Σ_g poss_ig`. Only played games count (T15's predicate).
+
+### M2. System-factor GLM (one fit per stat s)
+- **Stats:** `fga, fg3a, fta, ast, oreb, dreb, tov, stl, blk, pf, pts` from game log P.
+- **Unit:** player-team-season (a traded player's stints are separate units), with exposure from M1.
+- **Model:**
+
+  log E[y_u] = log(poss_u / 100) + α_{i(u)} + δ_{t(u)} + a₁·age_u + a₂·age_u² + Σ_{r,j} x_{u,r,j} · β_{r,j}
+
+  - α_i: a player effect, unpenalized; it is the player's talent across seasons.
+  - δ_t: a league-season effect.
+  - Age comes from `leaguedashplayerstats__base.age` (1996-97+). Before then it is the season start year minus the birth year from `commonteamroster`; rows with no age are excluded and counted.
+  - `x_{u,r,j} = p_r(player-season) · axis_j(team-season, side)`: the player's modern-role probability times the team's score on style axis j (Phase 2, M5 amendment C: BIC found no discrete team systems, so systems are continuous PCA style axes; j = 1…pa_axes of the full system tier where it exists, else the box tier, recorded per stat).
+  - So w_{r,j} = exp(β_{r,j}) is the multiplicative factor on stat s for a role-r player per +1 SD of team style axis j. A team at the league-average style (all axes 0) has factor 1.0 for every role.
+  - **Side:** `dreb, stl, blk, pf` use the team's D system; everything else uses the O system.
+- **Likelihood:** Poisson pseudo-likelihood, which gives consistent means under overdispersion.
+  - Overdispersion is estimated as φ = Pearson χ² / (n − p) and reported.
+  - Intervals: a player-cluster bootstrap, B = 200, seed 42. Resample players, refit at the selected λ, and take the 2.5–97.5% percentiles of w = exp(β). The width therefore reflects overdispersion and within-player correlation.
+- **Shrinkage:** an L2 penalty `λ·Σβ²` on β only. β = 0 means w = 1.0.
+  - λ comes from a grid of 10 log-spaced values, 1e-2…1e3 times n_units/1000. The grid only brackets the choice; λ itself is chosen by 5-fold GroupKFold by player on training seasons, minimizing mean Poisson deviance.
+  - If the selected λ is at a grid edge, the report says so.
+- **Solver:** scipy L-BFGS-B on the exact penalized negative log-likelihood, with a sparse design and an analytic gradient. Convergence is checked.
+- **Identification (CLAUDE.md §14):**
+  - For each term (r, j), `n_movers` = the number of players with role-r probability ≥ 0.5 in at least two training player-team-seasons on different teams or under different head coaches. Also `axis_shift_sd` = the exposure-weighted SD of their within-player change in axis_j, which is the variation that identifies β_{r,j} separately from α_i.
+  - Also report the soft exposure mass of role r.
+  - Terms with `n_movers < 20` are **flagged** in the report. This is a reporting threshold only, never a model weight. Shrinkage already keeps sparse terms near 1.0.
+- **Main terms:** the roles covering at least 80% of training exposure, sorted by mass, × every axis. The report prints these as w at axis = −1 and +1 with intervals, and the full table goes to parquet.
+
+### M3. System-factor validation (CLAUDE.md §14 table)
+- **Targets:** held-out movers. These are players in 2024-25 (one season ahead) or 2025-26 (two seasons ahead) whose team, or whose team's head coach, differs from their last training season (2023-24). The target is the per-100 rate of each stat, weighted by possessions.
+- **Model prediction:** exp(α_i + δ_{2023-24} + age terms at the target age + Σ x·β).
+  - The role is the player's 2023-24 role.
+  - The system is the new head coach's most recent training-season axis scores for that side, on any team. If the coach has no training season, it is the new team's 2023-24 axis scores.
+  - Coach identity comes from Basketball-Reference segments (the first segment's coach). It is known before the season starts.
+- **Baselines:**
+  - (B1) carry over the 2023-24 per-100 rate;
+  - (B2) B1 × (new team's 2023-24 pace / old team's 2023-24 pace).
+- **Metrics:** possession-weighted RMSE of per-100 rates and mean Poisson deviance (predicted count = rate × actual possessions), per stat and pooled.
+- **Ablation:** the same GLM with β ≡ 0, which shows what the system features add.
+- Players without a 2023-24 row are excluded and counted.
+
+### M4. Usage–efficiency curve
+- **Efficiency:** `eff = pts / (2·(fga + k·fta))`.
+  - k is the free-throw trips coefficient: a least-squares fit, on training seasons 2007-08…2023-24, of PBP-counted scoring trips against FTA, per player-season.
+  - It replaces the conventional 0.44 with a fitted value. Fitting it once over the PBP era and applying it to every season is disclosed.
+- **Unit:** player-season (1996-97+, where `usg_pct` exists), weighted by attempts `fga + k·fta`.
+- **Model:** `eff_it = α_i + δ_t + g(usg_it) + a₁·age + a₂·age²`, so the curve is identified within player.
+  - g is chosen from {linear, quadratic, natural cubic spline with 3 interior knots at weighted usage quantiles 25/50/75} by GroupKFold (by player) weighted MSE.
+  - Fitted by weighted least squares with player and season fixed effects (sparse lsqr).
+- **Interval:** a player-cluster bootstrap (B = 200) band for g, and the slope at the median usage.
+- **Caveat stated in the report:** the usage–efficiency relationship is endogenous (coaches give usage to hot shooters), so the curve is descriptive within a player, not causal.
+- **Validation:**
+  - Targets: held-out 2024-25 player-seasons with a 2023-24 season.
+  - Model: Δeff = g(usg_2024-25) − g(usg_2023-24).
+  - Baseline: Δeff = 0 (carry over).
+  - Metric: attempt-weighted RMSE of eff_2024-25.
+  - This is a conditional test of the curve's shape: it uses actual held-out usage, which Phase 4's 5-man rescaling will supply.
+
+### M5. Stints
+- **Source:** GameRotation `in_time_real` and `out_time_real` (tenths of a second of elapsed game time) for both teams give the 10 players on court as a step function of elapsed time.
+- PBP V3 events are placed at elapsed time from (period, clock). Elapsed time is 4×720 s for regulation, then 300 s per overtime period.
+- **Points** come from changes in `score_home`/`score_away`, attributed to the stint whose interval contains the event. Ties at a boundary go to the earlier stint for events at exactly the substitution time, except free throws, which go to the stint on court when the foul was committed. If that cannot be determined, the event goes to the earlier stint and the case is counted.
+- **Possessions per team per stint:** possession-ending events. These are:
+  - a made FG not followed by an and-one FT;
+  - the last FT of a trip, when made;
+  - a defensive rebound;
+  - a turnover;
+  - end of period.
+
+  Team rebounds and dead-ball events follow PBP V3 `action_type` and `sub_type`.
+- **Checks** (tests and report): stint points sum to the final score for every game, exactly. Per-game possessions equal the M1 formula's within a reported tolerance (a diagnostic, not a model parameter).
+
+### M6. RAPM
+- **Stint rows** (both directions): y = 100 · pts_off / poss_off for each stint and offence, with weight poss_off.
+- **Design:** +1 for the 5 offensive players (O columns), +1 for the 5 defensive players (D columns), and a home-offence indicator. Fit with `sklearn.linear_model.Ridge` (sparse, sample_weight) with an intercept.
+  - O-RAPM = the O coefficient.
+  - D-RAPM = −(the D coefficient), so positive means good.
+- **λ:** one per fit, by 5-fold GroupKFold by game, over a log grid that only brackets the choice (it reports a grid-edge hit).
+- **Fits:**
+  - one per season (each cached season with rotations, 2007-08+);
+  - one pooled fit over all training seasons, with a player effect per player.
+- **Recovery test:** synthetic stints with planted player effects; correlation with the truth ≥ 0.9 and correct sign of the home effect.
+- **Validation:** fit on the training seasons that have rotations; predict 2024-25 stint efficiency margins.
+  - Baselines: (B1) intercept only (league average); (B2) each team's 2023-24 net rating, split equally over the lineup.
+  - Metric: possession-weighted RMSE of the stint margin. RAPM is expected to beat B1 only narrowly at stint level; whatever happens is reported.
+- **Intervals:** for the pooled fit, a bootstrap by game (B = 100, seed 42), giving percentile intervals per player. Players under 500 training possessions are flagged as low-information. That is a reporting label; shrinkage does the modelling.
+
+## Tasks
+
+### T1 — Possession exposure per player-team-season
+- **Files:** `src/simnba/exposure.py` (new), `tests/test_exposure.py` (new)
+- **Shared resources:** none
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `player_exposure(con, seasons, coef) -> DataFrame`: one row per (season, player_id, team_id), with `poss`, `minutes`, `games` and the M2 stat counts (`fga, fg3a, fta, ast, oreb, dreb, tov, stl, blk, pf, pts`). Played games only (`games.PLAYED_PREDICATE`).
+  - [ ] `team_game_poss(con, seasons, coef) -> DataFrame` (season, game_id, team_id, poss, team_min).
+  - [ ] `player_age(con, seasons) -> DataFrame` (season, player_id, age), from `leaguedashplayerstats__base.age` where present, else roster birth date. If neither exists, the row is absent.
+  - [ ] Tests:
+    - synthetic: the five on-court shares sum to team possessions, and overtime is handled;
+    - real 2023-24: the sum over players of poss/5 equals the team's possessions within 1e-6.
+- **Tests:** `uv run pytest -q tests/test_exposure.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries
+
+### T2 — Penalized Poisson GLM solver with grouped CV and cluster bootstrap
+- **Files:** `src/simnba/glm.py` (new), `tests/test_glm.py` (new)
+- **Shared resources:** none
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `fit_poisson(X: scipy.sparse.csr_matrix, y, offset, penalized: np.ndarray[bool], lam) -> PoissonFit`, giving `coef`, `converged`, `n_iter`, `deviance` and `pearson_phi`. L-BFGS-B with an analytic gradient; the intercept or unpenalized columns stay free.
+  - [ ] `cv_lambda(X, y, offset, penalized, groups, lams, n_splits=5, seed=42) -> (best_lam, table)`: GroupKFold, mean Poisson deviance on held-out folds, and an edge flag.
+  - [ ] `cluster_bootstrap(X, y, offset, penalized, groups, lam, B=200, seed=42, cols=None) -> np.ndarray` (B × len(cols)).
+  - [ ] Tests:
+    - agrees with `sklearn.linear_model.PoissonRegressor` when unpenalized (dense, small), to 1e-5;
+    - recovers planted coefficients (n = 20,000; tolerance stated);
+    - a sparse term shrinks toward 0 as λ rises;
+    - CV picks a smaller λ on planted signal than on pure noise;
+    - the bootstrap is deterministic under the seed.
+- **Tests:** `uv run pytest -q tests/test_glm.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, engineering:testing-strategy
+
+### T3 — Usage–efficiency curve
+- **Files:** `src/simnba/usage_curve.py` (new), `tests/test_usage_curve.py` (new)
+- **Shared resources:** none
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `fit_ft_trip_coef(con, seasons) -> float`, from PBP free-throw sub_types ("Free Throw 1 of 2", "1 of 1", "1 of 3" and so on): the number of trips started, against FTA, by least squares over player-seasons.
+  - [ ] `usage_frame(con, seasons, k) -> DataFrame` (season, player_id, usg, eff, attempts, age).
+  - [ ] `fit_usage_curve(frame, *, train, seed=42) -> UsageCurve`, with the M4 model, a basis chosen by GroupKFold, a bootstrap band, `predict(usg)`, `slope_at(usg)` and `save`/`load`.
+  - [ ] `validate_usage_curve(curve, frame, heldout_pairs) -> DataFrame`: model against the carry-over baseline (M4).
+  - [ ] Tests: synthetic players with planted α_i and a planted quadratic g with negative slope, where usage correlates with α (players are confounded). Within-player recovery of g's slope at the median is within 10%, and a naive pooled regression is shown to be biased.
+- **Tests:** `uv run pytest -q tests/test_usage_curve.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T4 — Stint builder (GameRotation + PBP V3)
+- **Files:** `src/simnba/stints.py` (new), `tests/test_stints.py` (new), `tests/fixtures/stints/` (new: a trimmed real 2023-24 game's rotation and PBP rows)
+- **Shared resources:** `data/processed/derived/stints/` (new layout)
+- **Depends on:** none
+- **Acceptance criteria:**
+  - [ ] `build_stints(rotation_home, rotation_away, pbp) -> DataFrame` per game: `game_id, stint, start, end, home_ids (5), away_ids (5), home_pts, away_pts, home_poss, away_poss`, with M5 rules.
+  - [ ] `build_season_stints(con, season) -> DataFrame` and `write_stints(df, processed_dir, season)`. Games lacking rotation or PBP are skipped and listed in the return. Lineups that are not exactly 5 per side are counted and excluded, never padded.
+  - [ ] Tests:
+    - the fixture game's stint points sum to its final score;
+    - possessions per team equal hand-counted values on the fixture;
+    - real 2023-24 (skipped without the DB): every game's points match the final score, and the median |possessions − M1 possessions| per game is reported.
+- **Tests:** `uv run pytest -q tests/test_stints.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: new derived storage layout, and correctness drives RAPM
+- **Skills for the brief:** superpowers:test-driven-development, data:explore-data
+
+### T5 — System-factor model, identification and table
+- **Files:** `src/simnba/system_factors.py` (new), `tests/test_system_factors.py` (new)
+- **Shared resources:** none
+- **Depends on:** T1, T2
+- **Acceptance criteria:**
+  - [ ] `build_design(exposure, ages, roles_assign, systems_assign, stat) -> Design`: sparse X (player, season, age, age², role × axis terms), y, offset, penalized mask, groups. The side for each stat is as in M2. Units missing a role or axis scores are excluded and counted.
+  - [ ] `fit_system_factors(design, *, lams, seed) -> FactorFit`: λ by CV, the fit, bootstrap intervals for w, and φ.
+  - [ ] `identification(roles_assign, systems_assign, train) -> DataFrame` (r, j, side, n_movers, axis_shift_sd, exposure_mass, flagged).
+  - [ ] `factor_table(fits) -> DataFrame` (stat, side, r, j, beta, w_per_sd, w_lo, w_hi, w_at_minus1, w_at_plus1, n_movers, mass, flagged, main_term).
+  - [ ] **Recovery test:** synthetic players moving between teams with 3 continuous style axes in 4 roles, with planted β ∈ {log 0.8, 0, log 1.25} on 6 (r, j) terms and 0 elsewhere. Planted terms recovered within ±0.05 on log scale with enough movers; a term with no movers (role never changes team) stays within 0.02 of 0; the planted terms' intervals cover the truth.
+- **Tests:** `uv run pytest -q tests/test_system_factors.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method, leakage
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T6 — RAPM
+- **Files:** `src/simnba/rapm.py` (new), `tests/test_rapm.py` (new)
+- **Shared resources:** none
+- **Depends on:** T4
+- **Acceptance criteria:**
+  - [ ] `rapm_design(stints) -> (X, y, w, groups, players)`, per M6.
+  - [ ] `fit_rapm(stints, *, lams, seed) -> RapmFit` (O, D and net per player, possessions, λ, edge flag). `bootstrap_rapm(...)` by game.
+  - [ ] `validate_rapm(fit, heldout_stints, team_prev_net) -> DataFrame`: RMSE against B1 and B2.
+  - [ ] Recovery test as in M6. A low-possession player shrinks toward 0.
+- **Tests:** `uv run pytest -q tests/test_rapm.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T7 — System-factor validation against baselines
+- **Files:** `src/simnba/factor_validation.py` (new), `tests/test_factor_validation.py` (new)
+- **Shared resources:** none
+- **Depends on:** T5
+- **Acceptance criteria:**
+  - [ ] `movers(exposure, segments, train_last="2023-24", targets=("2024-25","2025-26")) -> DataFrame`: team or coach changed, per M3.
+  - [ ] `validate_factors(fits, ablation_fits, movers, ...) -> DataFrame`: per stat and pooled, the model, B1, B2 and the ablation, with RMSE and deviance, n and possessions.
+  - [ ] A leakage test: no held-out row reaches `fit_poisson` or `cv_lambda` (spy).
+  - [ ] Synthetic test: with planted system effects, the model beats B1 on movers; with no effects, the model and the ablation tie within noise.
+- **Tests:** `uv run pytest -q tests/test_factor_validation.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: leakage
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T8 — Phase 3 runner and report
+- **Files:** `src/simnba/phase3.py` (new), `tests/test_phase3.py` (new)
+- **Shared resources:** `reports/generated/phase3.md`, `models/phase3/`, `outputs/phase3/`
+- **Depends on:** T3, T5, T6, T7
+- **Acceptance criteria:**
+  - [ ] `python -m simnba.phase3 [--seed 42] [--parts factors,usage,rapm] [--report-only]`. A part whose data is not cached (for example, rotations) is shown as "pending data", with the missing seasons listed.
+  - [ ] The report has the following sections. Every number is computed and tiers are declared everywhere.
+    - **System factors:** the main-term table with w and its interval, n_movers and flags for every stat; the full identification table; φ, λ and edge flags; validation against B1, B2 and the ablation, with the first line saying plainly whether the model wins.
+    - **Usage curve:** k, the basis choice, a band table at usage deciles, and the validation.
+    - **RAPM:** per-season and pooled top and bottom 15 with intervals and possessions, low-information flags, the validation, and stint checks (the point-sum mismatch count, and the possession difference distribution).
+  - [ ] Tests run on synthetic inputs with fast settings injected.
+- **Tests:** `uv run pytest -q tests/test_phase3.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine`
+- **Skills for the brief:** superpowers:test-driven-development
+
+### T9 — Run Phase 3: system factors and usage curve, plus RAPM on cached seasons
+- **Files:** none
+- **Shared resources:** `data/processed/derived/stints/`, `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
+- **Depends on:** T8
+- **Acceptance criteria:**
+  - [ ] `uv run python -m simnba.phase3` finishes. RAPM covers the seasons whose rotations are cached; the rest are listed as pending.
+  - [ ] Row counts, wall time and every validation headline are recorded in the ledger. A loss to a baseline is recorded as a finding.
+- **Tests:** the command above; `uv run pytest -q`
+- **Model:** orchestrator (opus)
+- **Reviewer:** `reviewer` (`data:validate-data`)
+- **Skills for the brief:** data:validate-data
+
+### T10 — RAPM on the full rotation backfill
+- **Files:** none
+- **Shared resources:** `data/processed/derived/stints/`, `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
+- **Depends on:** T9
+- **Acceptance criteria:**
+  - [ ] Runs after GameRotation is cached for 2007-08…2025-26.
+  - [ ] The store is rebuilt, stints are built for every season, and `phase3 --parts rapm` finishes.
+  - [ ] The pooled RAPM and the validation are in the report.
+- **Tests:** the command; `uv run pytest -q`
+- **Model:** orchestrator (opus)
+- **Reviewer:** `reviewer`
+- **Skills for the brief:** data:validate-data
+
+## Dependency analysis
+- T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
+- T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
+- T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
+- T8 depends on T3, T5, T6 and T7. T9 depends on T8. T10 depends on T9 and on the rotation backfill.
+- Codependent pairs: none.
+
+## Execution waves
+| Wave | Tasks (run simultaneously) | Waits for |
+|---|---|---|
+| 1 | T1 Possession exposure per player-team-season, T2 Penalized Poisson GLM solver with grouped CV and cluster bootstrap, T3 Usage–efficiency curve, T4 Stint builder (GameRotation + PBP V3) | — |
+| 2 | T5 System-factor model, identification and table, T6 RAPM | W1 |
+| 3 | T7 System-factor validation against baselines | W2 |
+| 4 | T8 Phase 3 runner and report | W3 |
+| 5 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W4 |
+| 6 | T10 RAPM on the full rotation backfill | W5 |
+
+## Live API budget
+None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.
+
+## Risks and open questions
+1. **Phase 2 K may be large** (about 12 components per tier on pooled data). Cells are K_S × K_r per side, roughly 100–150. Many will be flagged as sparse. Shrinkage handles that, and the report makes it visible. If T10 groups components into named roles, Phase 3 is rerun on the grouped probabilities, summed over the components of each group.
+2. **Collinearity between α_i and the system terms:** a player who never moves identifies nothing about system terms (apart from within-team axis drift across seasons), and that is correct. The identification table shows how many players do move.
+3. **Age before 1996-97** depends on roster birth dates. If they are missing, those rows are excluded and counted, never imputed.
+4. **Possession matching in stints:** PBP V3 event semantics (and-ones, technical free throws, team rebounds) are subtle. The exact point check is the hard gate; the possession difference is a reported diagnostic.
+
+## Verification plan
+```
+uv run pytest -q
+uv run ruff check . && uv run ruff format --check .
+uv run mypy src
+uv run python -m simnba.phase3          # T9; T10 after the rotations finish
+```
