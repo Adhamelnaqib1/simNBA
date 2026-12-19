@@ -291,7 +291,8 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
 
 ### T8 — Phase 3 runner and report
-- **Files:** `src/simnba/phase3.py` (new), `tests/test_phase3.py` (new)
+- **Files:** `src/simnba/phase3.py` (new), `tests/test_phase3.py` (new), `src/simnba/usage_curve.py`, `tests/test_usage_curve.py`
+- **Amended 2026-12-20:** usage_curve.py gains `band["slope_median"]` and `band["slope_by_basis"]` (T3 reporting Decision: report bootstrap median and per-basis slopes); every model JSON records `git_commit` (parked T3 M9). Reviewer upgraded to `reviewer` (opus) because the task touches a statistical module.
 - **Shared resources:** `reports/generated/phase3.md`, `models/phase3/`, `outputs/phase3/`
 - **Depends on:** T3, T5, T6, T7, T11
 - **Acceptance criteria:**
