@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simnba.exposure import player_age, player_exposure, team_game_poss
+from simnba.exposure import excluded_team_games, player_age, player_exposure, team_game_poss
 from simnba.team_features import fit_possession_coef
 
 REAL_DB = os.environ.get("SIMNBA_DUCKDB")
@@ -212,6 +212,8 @@ def test_real_2023_24_shares_and_uniqueness(real_con):
     assert ex.poss.sum() / 5 == pytest.approx(tg.poss.sum(), abs=1e-6)
     per_team = ex.groupby("team_id").poss.sum() / 5
     assert per_team.sum() == pytest.approx(tg.groupby("team_id").poss.sum().sum(), abs=1e-6)
+    assert ex.n_games_no_player_rows.sum() == 0
+    assert excluded_team_games(real_con, [SEASON]).empty
 
 
 @real
@@ -228,3 +230,34 @@ def test_real_1990_91_age_from_roster(real_con):
     age = player_age(real_con, ["1990-91"])
     assert len(age) > 200
     assert age.age.between(18, 45).all()
+
+
+def test_played_game_without_player_rows_is_counted():
+    teams = [_team_row("A", 1), _team_row("B", 1), _team_row("C", 1, fga=None)]
+    players = [_player_row("A", 1, pid, 48) for pid in range(1, 6)]
+    players += [_player_row("B", 1, 1, 0)]  # only a 0-minute row: no usable player rows
+    con = _con(teams, players)
+    ex = player_exposure(con, [SEASON], COEF)
+    assert (ex.n_games_no_player_rows == 1).all()
+    assert (ex.n_games_excluded == 1).all()
+    counts = excluded_team_games(con, [SEASON])
+    assert counts.n_games_no_player_rows.tolist() == [1]
+    assert counts.n_games_excluded.tolist() == [1]
+
+
+def test_team_with_only_no_player_row_games_still_listed():
+    con = _con([_team_row("A", 1)], [_player_row("Z", 9, 1, 48)])
+    counts = excluded_team_games(con, [SEASON])
+    assert counts.n_games_no_player_rows.tolist() == [1]
+    assert counts.n_games_excluded.tolist() == [0]
+
+
+def test_null_stat_player_share_is_lost_from_team_total():
+    teams = [_team_row("A", 1)]
+    players = [_player_row("A", 1, pid, 48) for pid in range(1, 6)]
+    players[0]["ast"] = np.nan  # player 1 dropped, but his minutes stay in team_min
+    con = _con(teams, players)
+    ex = player_exposure(con, [SEASON], COEF)
+    assert team_game_poss(con, [SEASON], COEF).team_min.iloc[0] == 240
+    assert ex.poss.sum() == pytest.approx(5 * _poss() - 5 * _poss() * 48 / 240)
+    assert ex.poss.sum() < 5 * _poss()

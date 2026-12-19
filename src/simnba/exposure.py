@@ -87,17 +87,27 @@ def team_game_poss(
 
 
 def excluded_team_games(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.DataFrame:
-    """Return ``season, team_id, n_games_excluded``: played team-games with NULL team stats.
+    """Return per-team counts of played team-games that cannot contribute exposure.
 
-    Their possessions are undefined, so they are excluded from every player's exposure and
-    counts. Only teams with at least one such game appear.
+    Columns: ``season, team_id, n_games_excluded, n_games_no_player_rows``. The first counts
+    played games with NULL team stats (possessions undefined). The second counts played games
+    with defined team stats but no player-log row with ``min > 0``, which the exposure join
+    would otherwise drop silently. Only teams with at least one such game appear.
     """
     wanted = _validate(seasons)
     return con.execute(
         f"""
-        SELECT season, team_id, count(*) AS n_games_excluded FROM {_TEAM_LOG}
-        WHERE season = any(?) AND {PLAYED_PREDICATE} AND NOT ({_TEAM_NOT_NULL})
-        GROUP BY season, team_id ORDER BY season, team_id
+        SELECT season, team_id,
+               count(*) FILTER (WHERE NOT ({_TEAM_NOT_NULL})) AS n_games_excluded,
+               count(*) FILTER (WHERE ({_TEAM_NOT_NULL}) AND NOT EXISTS (
+                   SELECT 1 FROM {_PLAYER_LOG} p WHERE p.season = t.season
+                   AND p.team_id = t.team_id AND p.game_id = t.game_id AND p."min" > 0
+               )) AS n_games_no_player_rows
+        FROM {_TEAM_LOG} t
+        WHERE season = any(?) AND {PLAYED_PREDICATE}
+        GROUP BY season, team_id
+        HAVING n_games_excluded > 0 OR n_games_no_player_rows > 0
+        ORDER BY season, team_id
         """,
         [wanted],
     ).df()
@@ -115,8 +125,13 @@ def player_exposure(
     with ``min > 0``. A player-game with a NULL in any of :data:`COUNT_STATS` is excluded
     entirely (from ``poss``, ``minutes``, ``games`` and every count) and counted in
     ``n_games_null_stat``, so numerators and exposure cover the same games. ``n_games_excluded``
-    is the team's count of played games dropped for NULL team stats (see
-    :func:`excluded_team_games`); a traded player gets one row per team.
+    and ``n_games_no_player_rows`` are the team's counts of played games dropped for NULL team
+    stats and for having no player rows with ``min > 0`` (see :func:`excluded_team_games`); a
+    traded player gets one row per team.
+
+    ``team_min`` (the share denominator) includes player-games later dropped for NULL stats, so
+    each kept player's on-court share is still correct, but in such a game the kept players'
+    ``poss`` sum to less than ``5 * poss_g`` by exactly the dropped players' shares.
 
     Raises ValueError for empty or malformed seasons, or a season with no played games.
     """
@@ -148,7 +163,8 @@ def player_exposure(
     _require_all(out, wanted, "played team-games")
     excluded = excluded_team_games(con, wanted)
     out = out.merge(excluded, on=["season", "team_id"], how="left")
-    out["n_games_excluded"] = out["n_games_excluded"].fillna(0).astype("int64")
+    for column in ("n_games_excluded", "n_games_no_player_rows"):
+        out[column] = out[column].fillna(0).astype("int64")
     return out
 
 
@@ -168,6 +184,7 @@ def player_age(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.Dat
     wanted = _validate(seasons)
     dash = con.execute(
         f"""
+        -- min(age): a traded player's per-team rows should agree; take one deterministically
         SELECT season, player_id, min(age) AS age FROM {_DASH_BASE}
         WHERE season = any(?) AND age IS NOT NULL GROUP BY season, player_id
         """,
