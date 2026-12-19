@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from numpy.typing import NDArray
+from scipy.stats import multivariate_normal
+from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score
 from synthetic import planted_gaussians
 
@@ -219,6 +221,14 @@ def test_write_outputs_round_trip(
         assert meta["tier"] == tier and meta["side"] == side
         assert meta["train_seasons"] == TRAIN and meta["heldout_seasons"] == HELDOUT
         assert str(meta["created_at"]).endswith("+00:00")
+        d = len(fitted.features)
+        q = fitted.pca.n_components_
+        assert meta["pca_q"] == q == fitted.model.means_.shape[1]
+        assert len(meta["pca_explained_variance_ratio"]) == q
+        assert meta["pca_noise_variance"] == pytest.approx(fitted.pca.noise_variance_)
+        assert np.allclose(meta["pca_mean"], fitted.pca.mean_) and len(meta["pca_mean"]) == d
+        comps = np.asarray(meta["pca_components"])
+        assert comps.shape == (q, d) and np.allclose(comps, fitted.pca.components_)
     assign = pd.read_parquet(outputs_dir / "systems_assign.parquet")
     assert len(assign) == len(result.assignments)
     assert {"tier", "side"} <= set(pd.read_parquet(outputs_dir / "systems_bic.parquet").columns)
@@ -242,7 +252,9 @@ def test_write_outputs_round_trip(
         assert len(entry["top3"]) >= 1 and "split_half_ari" in entry["top3"][0]
         held = {r["season"]: r for r in entry["heldout_loglik"]}
         assert set(held) == {*HELDOUT, "pooled"}
-        assert {"model", "baseline", "diff"} <= set(held["pooled"])
+        assert {"model", "baseline", "pca_baseline", "diff", "diff_pca"} <= set(held["pooled"])
+        assert entry["pca_q"] >= 1 and entry["pca_noise_variance"] > 0
+        assert 0 < entry["pca_explained_variance_ratio_sum"] <= 1.0
     assert not (outputs_dir / "phase2_summary.json").exists()
 
 
@@ -284,6 +296,15 @@ def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> No
         seen.setdefault("WeightedGMM.fit", []).append(float(np.abs(x).max()))
         return orig_fit(self, x, w, init_means)
 
+    pca_rows: list[int] = []
+    orig_pca_fit = PCA.fit
+
+    def pca_fit_spy(self: PCA, x: Any, y: Any = None) -> PCA:
+        seen.setdefault("PCA.fit", []).append(float(np.abs(x).max()))
+        pca_rows.append(len(x))
+        return orig_pca_fit(self, x, y)
+
+    monkeypatch.setattr(PCA, "fit", pca_fit_spy)
     monkeypatch.setattr(systems, "SeasonRankNormal", Marked)
     monkeypatch.setattr(systems, "select_model", spy("select_model", systems.select_model))
     monkeypatch.setattr(systems, "split_half_ari", spy("split_half_ari", systems.split_half_ari))
@@ -305,7 +326,9 @@ def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> No
     )
     # one call per side, each on the training team-seasons defined in both tiers only
     assert map_rows == [len(TRAIN) * TEAMS] * 2
-    for name in ("select_model", "WeightedGMM.fit", "split_half_ari"):
+    # the PCA sees the training team-seasons of each (tier, side) and nothing else
+    assert pca_rows == [len(TRAIN) * TEAMS] * 4
+    for name in ("select_model", "WeightedGMM.fit", "split_half_ari", "PCA.fit"):
         assert seen[name], f"{name} was never called"
         assert max(seen[name]) < 100.0, f"held-out rows reached {name}"
     # positive control: the marker is real, held-out rows are scored (hugely badly) afterwards
@@ -597,14 +620,30 @@ def test_warns_only_when_model_loses_to_baseline() -> None:
             assert lost[0].startswith(f"{fitted.side}/{fitted.tier}: chosen model loses")
 
 
+def test_warns_only_when_model_loses_to_pca_baseline() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        held = fitted.heldout_loglik
+        assert np.allclose(held["diff_pca"], held["model"] - held["pca_baseline"])
+        lost = [w for w in fitted.warnings if "loses to the PCA-Gaussian baseline" in w]
+        assert bool((held["diff_pca"] < 0).any()) == bool(lost)
+        if lost:
+            assert lost[0].startswith(f"{fitted.side}/{fitted.tier}: chosen model loses")
+
+
 def test_warning_text_when_baseline_wins() -> None:
-    # K=1 diag cannot beat the K=1 full baseline on correlated data: force a loss
+    # One shared factor plus noise of very different size per feature: the PCA's isotropic
+    # residual (and K=1 diag on scores) cannot beat K=1 full on the raw features: force a loss
     rng = np.random.default_rng(0)
     frames, _ = planted_frames(("box",))
     f = frames[("box", "O")]
     cols = list(SYSTEM_FEATURES[("box", "O")])
     base = rng.normal(size=(len(f), 1))
-    f[cols] = 50.0 + 5.0 * (base + 0.05 * rng.normal(size=(len(f), len(cols))))
+    noise_scale = np.array([0.02, 0.05, 0.1, 0.2, 0.4, 0.8])
+    f[cols] = 50.0 + 5.0 * (base + noise_scale * rng.normal(size=(len(f), len(cols))))
     cfg = FitConfig(ks=(1,), cov_types=("diag",), n_init=2, max_iter=100)
     result = fit_systems_from_frames(
         frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
@@ -630,3 +669,100 @@ def test_segment_modern_posteriors_sum_to_one_when_full_is_fitted() -> None:
     assert len(segs) == 6
     modern = segs[p_cols(segs, "modern_p_")].to_numpy(dtype=float)
     assert np.allclose(np.nansum(modern, axis=1), 1.0)
+
+
+# ------------------------------------------------------------------ reduced space (M5 amendment A)
+
+
+def _fitted_pca(x: NDArray[np.float64], q: int) -> PCA:
+    return PCA(n_components=q, svd_solver="full").fit(x)
+
+
+def test_residual_loglik_matches_direct_generative_density() -> None:
+    """log p_GMM(s) + residual term equals the Gaussian density of x = m + W s + e."""
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(60, 5)) @ rng.normal(size=(5, 5))
+    pca = _fitted_pca(x, 2)
+    s = pca.transform(x)
+    gmm = WeightedGMM(1, "full", seed=42, n_init=2).fit(s, np.ones(len(s)))
+    w = pca.components_.T
+    cov = w @ gmm.covariances_[0] @ w.T + pca.noise_variance_ * (np.eye(5) - w @ w.T)
+    direct = multivariate_normal(pca.mean_ + w @ gmm.means_[0], cov).logpdf(x)
+    ours = gmm.score_samples(s) + systems._residual_loglik(x, pca)
+    assert np.allclose(ours, direct, atol=1e-8)
+
+
+def test_residual_term_is_zero_when_no_dimension_is_dropped() -> None:
+    rng = np.random.default_rng(4)
+    x = rng.normal(size=(50, 4)) @ rng.normal(size=(4, 4))
+    pca = _fitted_pca(x, 4)
+    assert np.array_equal(systems._residual_loglik(x, pca), np.zeros(50))
+    s = pca.transform(x)
+    on_scores = WeightedGMM(1, "full", seed=42, n_init=2).fit(s, np.ones(50))
+    on_x = WeightedGMM(1, "full", seed=42, n_init=2).fit(x, np.ones(50))
+    # an orthonormal rotation has Jacobian 1, so the unreduced log-likelihood is unchanged
+    assert np.allclose(on_scores.score_samples(s), on_x.score_samples(x), atol=1e-6)
+
+
+def subspace_frames(
+    side: Side,
+) -> tuple[dict[tuple[SystemTier, Side], pd.DataFrame], NDArray[np.int64]]:
+    """Full-tier frame, d close to n: 3 systems differ only in a 2-dim subspace, noise correlated.
+
+    d = 27 (O) or 22 (D) features against 7 x 30 = 210 training rows, so every full and tied
+    configuration has p >= n_eff in the raw space.
+    """
+    d = len(SYSTEM_FEATURES[("full", side)])
+    rng = np.random.default_rng(11 + len(side))
+    basis, _ = np.linalg.qr(rng.normal(size=(d, 2)))
+    centres2 = 8.0 * np.array([[1.0, 0.0], [-0.5, 0.87], [-0.5, -0.87]])
+    labels = rng.integers(0, 3, size=len(SEASONS) * TEAMS)
+    loadings = rng.normal(size=(d, 4))
+    noise = rng.normal(size=(len(labels), 4)) @ loadings.T + 0.5 * rng.normal(size=(len(labels), d))
+    x = centres2[labels] @ basis.T + noise
+    return {("full", side): unit_frame("full", side, x, SEASONS)}, labels.astype(np.int64)
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_reduced_space_makes_full_covariances_selectable_when_d_is_close_to_n(side: Side) -> None:
+    frames, labels = subspace_frames(side)
+    cfg = FitConfig(ks=(1, 2, 3, 4), cov_types=("full", "tied", "diag"), n_init=3, max_iter=200)
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+    )
+    fitted = result.models[("full", side)]
+    d = len(fitted.features)
+    q = fitted.pca.n_components_
+    grid = fitted.grid
+    finite_rich = grid[grid["cov_type"].isin(["full", "tied"]) & np.isfinite(grid["bic"])]
+    ari = adjusted_rand_score(labels, team_season_rows(result, "full", side)["cluster"])
+    print(f"\n{side}: d={d} q={q} K={fitted.model.k} {fitted.model.cov_type} ARI={ari:.3f}")
+    assert q < d
+    assert len(finite_rich) > 0
+    assert ari >= 0.9
+
+
+def test_assignment_projects_with_training_pca() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    fitted = result.models[("box", "O")]
+    rows = team_season_rows(result, "box", "O")
+    f = frames[("box", "O")].sort_values(["season", "team_id"]).reset_index(drop=True)
+    feats = list(fitted.features)
+    rank = SeasonRankNormal(42).fit(f.assign(_w=1.0), feats, "_w")
+    x = rank.transform(f)[feats].to_numpy(dtype=float)
+    expected = fitted.model.predict_proba(fitted.pca.transform(x))
+    got = rows[[f"p_{j}" for j in range(fitted.model.k)]].to_numpy(dtype=float)
+    assert np.allclose(got, expected, atol=1e-8)
+
+
+def test_pca_failure_names_the_tier_and_side() -> None:
+    """Minka's MLE needs at least as many training rows as features; the error says which model."""
+    frames, _ = planted_frames(("full",))
+    few = {key: f[(f["season"] != TRAIN[0]) | (f["team_id"] <= 20)] for key, f in frames.items()}
+    with pytest.raises(ValueError, match=r"PCA\(mle\) failed for \(full, [OD]\)"):
+        fit_systems_from_frames(
+            few, train=[TRAIN[0]], heldout=HELDOUT, possession_coef=0.44, config=FAST
+        )
