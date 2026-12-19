@@ -24,7 +24,7 @@ import numpy.typing as npt
 import pandas as pd
 from scipy import sparse
 from scipy.optimize import minimize
-from scipy.sparse.linalg import LinearOperator, cg
+from scipy.sparse.linalg import LinearOperator, minres
 from sklearn.model_selection import GroupKFold
 
 FloatArray = npt.NDArray[np.float64]
@@ -46,7 +46,10 @@ _MU_FLOOR = float(np.finfo(float).tiny)
 
 @dataclass(frozen=True)
 class PoissonFit:
-    """Result of one penalized Poisson fit. `converged` must be checked by the caller."""
+    """Result of one penalized Poisson fit. `converged` must be checked by the caller.
+
+    `n_iter` counts L-BFGS iterations plus Newton polish steps.
+    """
 
     coef: FloatArray
     converged: bool
@@ -144,12 +147,16 @@ def _newton_polish(
     penalized: BoolArray,
     lam: float,
 ) -> tuple[FloatArray, int]:
-    """Full Newton steps (CG on the scaled Hessian), accepted only while |scaled grad| falls."""
+    """Full Newton steps (MINRES on the scaled Hessian), accepted only while the fit improves.
+
+    MINRES, unlike CG, handles the singular symmetric system that a rank-deficient unpenalized
+    block (e.g. player effects plus a column for every season) produces.
+    """
     p = gamma.size
     steps = 0
     for _ in range(_POLISH_STEPS):
         beta = gamma * scale
-        _, grad = objective_and_grad(beta, x, y, offset, penalized, lam)
+        f_old, grad = objective_and_grad(beta, x, y, offset, penalized, lam)
         g = grad * scale
         if np.max(np.abs(g), initial=0.0) < _SCALED_GRAD_TOL:
             break
@@ -159,10 +166,11 @@ def _newton_polish(
         def hess_vec(v: FloatArray, w: FloatArray = w, pen2: FloatArray = pen2) -> FloatArray:
             return np.asarray(scale * (x.T @ (w * (x @ (scale * v)))) + pen2 * v)
 
-        delta, _ = cg(LinearOperator((p, p), matvec=hess_vec), g, rtol=1e-12, maxiter=1000)
+        delta, _ = minres(LinearOperator((p, p), matvec=hess_vec), g, rtol=1e-12, maxiter=1000)
         trial = gamma - delta
-        _, g_new = objective_and_grad(trial * scale, x, y, offset, penalized, lam)
-        if np.max(np.abs(g_new * scale)) >= np.max(np.abs(g)):
+        f_new, g_new = objective_and_grad(trial * scale, x, y, offset, penalized, lam)
+        # Numerical guard: refuse a step that raises f beyond float rounding (1e-12 relative).
+        if f_new > f_old + 1e-12 * abs(f_old) or np.max(np.abs(g_new * scale)) >= np.max(np.abs(g)):
             break
         gamma = trial
         steps += 1
@@ -259,9 +267,15 @@ def cv_lambda(
         x_tr, x_te = x[tr], x[te]
         keep = np.ones(te.size, dtype=bool)
         if drop_unseen:
-            unseen = np.flatnonzero(x_tr.getnnz(axis=0) == 0)
+            # Only unpenalized columns matter: an empty penalized column predicts its prior 0.
+            # Stored zeros must not count as data, so test a pruned copy.
+            pruned = x_tr.copy()
+            pruned.eliminate_zeros()
+            unseen = np.flatnonzero((pruned.getnnz(axis=0) == 0) & ~penalized)
             if unseen.size:
-                keep = x_te[:, unseen].getnnz(axis=1) == 0
+                held = x_te.copy()
+                held.eliminate_zeros()
+                keep = held[:, unseen].getnnz(axis=1) == 0
         excluded_by_fold.append(int((~keep).sum()))
         if not keep.any():
             raise ValueError(f"fold {k}: every held-out row has an unseen column")
@@ -329,6 +343,8 @@ def cluster_bootstrap(
     use = np.flatnonzero(penalized) if cols is None else np.asarray(cols, dtype=int)
     if np.any(use < 0) or np.any(use >= x.shape[1]):
         raise ValueError(f"cols must lie in [0, {x.shape[1]})")
+    if full_fit is not None and full_fit.lam != lam:
+        raise ValueError(f"full_fit.lam ({full_fit.lam}) != lam ({lam})")
     full = full_fit or fit_poisson(x, y, offset, penalized, lam, maxiter=maxiter)
     if not full.converged:
         warnings.warn("bootstrap full fit did not converge", RuntimeWarning, stacklevel=2)

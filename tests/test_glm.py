@@ -285,3 +285,63 @@ def test_phi_nan_when_no_residual_dof() -> None:
     x = sparse.csr_matrix(np.array([[1.0, 0.0, 1.0], [1.0, 1.0, 0.0]]))
     fit = glm.fit_poisson(x, np.array([2.0, 3.0]), np.zeros(2), np.zeros(3, dtype=bool), 0.0)
     assert np.isnan(fit.pearson_phi)
+
+
+def test_rank_deficient_unpenalized_block_converges() -> None:
+    # Player FE plus a column for *every* season is collinear (both sum to the intercept space).
+    rng = np.random.default_rng(5)
+    n, n_players, n_seasons = 6_000, 200, 20
+    player = rng.integers(0, n_players, n)
+    season = rng.integers(0, n_seasons, n)
+    rows = np.arange(n)
+    fe = sparse.csr_matrix((np.ones(n), (rows, player)), shape=(n, n_players))
+    seas = sparse.csr_matrix((np.ones(n), (rows, season)), shape=(n, n_seasons))
+    pen = sparse.csr_matrix(rng.normal(size=(n, 3)))
+    offset = np.log(np.exp(rng.uniform(np.log(50), np.log(6000), n)) / 100)  # >100x exposure
+    beta_pen = np.array([0.2, -0.15, 0.0])
+    eta = offset + np.log(10) + 0.02 * season + pen @ beta_pen
+    y = rng.poisson(np.exp(eta)).astype(float)
+    lam = 3.0
+    full = sparse.hstack([fe, seas, pen]).tocsr()
+    mask = np.r_[np.zeros(n_players + n_seasons, dtype=bool), np.ones(3, dtype=bool)]
+    fit = glm.fit_poisson(full, y, offset, mask, lam)
+    assert fit.converged
+    reduced = sparse.hstack([fe, seas[:, 1:], pen]).tocsr()
+    rmask = np.r_[np.zeros(n_players + n_seasons - 1, dtype=bool), np.ones(3, dtype=bool)]
+    ref = glm.fit_poisson(reduced, y, offset, rmask, lam)
+    assert ref.converged
+    np.testing.assert_allclose(fit.coef[mask], ref.coef[rmask], atol=1e-6)
+
+
+def test_cv_drop_unseen_ignores_penalized_and_stored_zero_columns() -> None:
+    rng = np.random.default_rng(13)
+    n = 600
+    groups = np.repeat(np.arange(60), 10)
+    in0 = groups == 0
+    # col 1 (penalized) is nonzero only in group 0: an empty penalized column predicts its prior
+    # value 0, so it must not cause exclusions.
+    x_pen = sparse.csr_matrix(np.column_stack([np.ones(n), in0.astype(float), rng.normal(size=n)]))
+    y = rng.poisson(np.exp(0.2 + 0.3 * x_pen[:, 2].toarray().ravel())).astype(float)
+    off = np.zeros(n)
+    _, tab = glm.cv_lambda(x_pen, y, off, np.array([False, True, True]), groups, [1.0, 10.0])
+    assert (tab["n_excluded_unseen"] == 0).all()
+    # col 1 (unpenalized) is nonzero only in group 0 but carries explicit stored zeros elsewhere;
+    # those stored zeros must not make the column look seen.
+    r = np.r_[np.flatnonzero(in0), np.flatnonzero(groups == 5)]
+    v = np.r_[np.ones(10), np.zeros(10)]
+    other = np.setdiff1d(np.arange(n), r)
+    rr = np.r_[np.arange(n), r, other]
+    cc = np.r_[np.zeros(n, dtype=int), np.ones(r.size, dtype=int), np.full(other.size, 2)]
+    vv = np.r_[np.ones(n), v, rng.normal(size=other.size)]
+    x_zero = sparse.csr_matrix((vv, (rr, cc)), shape=(n, 3))
+    assert x_zero.nnz > (x_zero.data != 0).sum()
+    _, tab2 = glm.cv_lambda(x_zero, y, off, np.array([False, False, True]), groups, [1.0, 10.0])
+    assert tab2["n_excluded_unseen"].iloc[0] == 10
+
+
+def test_bootstrap_rejects_full_fit_with_different_lambda() -> None:
+    x, y, offset, groups = _problem(300, np.array([0.1, 0.3, -0.2]))
+    mask = _mask(3)
+    full = glm.fit_poisson(x, y, offset, mask, 1.0)
+    with pytest.raises(ValueError, match="lam"):
+        glm.cluster_bootstrap(x, y, offset, mask, groups, 2.0, B=2, full_fit=full)
