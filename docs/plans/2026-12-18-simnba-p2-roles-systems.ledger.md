@@ -111,3 +111,8 @@ Decision: early-era missing game-log stats — players use available-case rates 
 Decision: rejected rebuilding team stats from summed player logs — team rebounds/turnovers are not credited to players, creating a source break at the era boundary — cost if wrong: lose 1983-85 team-seasons from the box system tier
 Decision: system mixtures in a learned PCA subspace (Minka MLE q, training rows only; generative density x = m + Ws + e with isotropic residual; held-out log-lik in original space vs K=1 full and PCA-Gaussian baselines) — full/tied covariance otherwise infeasible at ~300 team-seasons in 22–27 dims and diag loses to the baseline — cost if wrong: q too small merges real systems (visible in centroids and held-out comparison); roles unchanged (n ≫ p)
 Plan amended (M5 amendments A and B; T16, T17 added; T8 → T17; T9 → T16; T16 → T3, T15); plan_waves re-run, exit 0: W4 T16 ∥ T17, W5 T8, W6 T9, W7 T10, W8 T14
+Wave 3 (partial): merged T6 (c950669) and T15 (4bd3198) into feat/simnba-p2; integration gate green with real DB + BR cache (686 passed, ruff, format, mypy clean); T7 in scoped re-review
+Task T7: fix round 1 committed 48f59c6 (669 passed, 1 skipped; 4 red before fix; I1 mutation now red); scoped re-review dispatched (same opus reviewer)
+Task T7: complete (branch feat/simnba-p2-t7, commits 987acc3..48f59c6, scoped re-review approved after 1 fix round, 1 parked; reviewer corrected its own mutation: real two-sided mapping leak now caught)
+Wave 3: complete — T6 (c950669), T15 (4bd3198), T7 (0ba6b98) merged into feat/simnba-p2; integration gate green with real DB + BR cache (704 passed, ruff, format, mypy clean)
+Wave 4: dispatched T16, T17 (parallel worktrees; briefs scratchpad/brief_T16.md, brief_T17.md)
