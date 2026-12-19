@@ -1,0 +1,480 @@
+"""Tests for simnba.stints: elapsed time, possession rules, stint building and storage."""
+
+import os
+from pathlib import Path
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+
+from simnba.stints import (
+    StintError,
+    build_season_stints,
+    build_stints,
+    elapsed_tenths,
+    game_events,
+    possession_diagnostic,
+    write_stints,
+)
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "stints"
+HOME, AWAY = 100, 200
+GAME = "0022300999"
+PBP_COLUMNS = [
+    "game_id",
+    "action_id",
+    "action_number",
+    "clock",
+    "period",
+    "team_id",
+    "person_id",
+    "score_home",
+    "score_away",
+    "action_type",
+    "sub_type",
+]
+
+
+def _clock(seconds_left: float) -> str:
+    minutes, seconds = divmod(seconds_left, 60)
+    return f"PT{int(minutes):02d}M{seconds:05.2f}S"
+
+
+class Pbp:
+    """Build a synthetic V3 play-by-play table row by row, tracking the running score."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict[str, object]] = []
+        self.home = 0
+        self.away = 0
+
+    def add(
+        self,
+        left: float,
+        team: int,
+        action_type: str,
+        sub_type: str = "",
+        pts: int = 0,
+        period: int = 1,
+        person: int | None = None,
+    ) -> "Pbp":
+        """Append an event ``left`` seconds before the end of ``period``; ``pts`` scores."""
+        if pts:
+            self.home += pts if team == HOME else 0
+            self.away += pts if team == AWAY else 0
+        scored = pts > 0 or action_type == "period"
+        self.rows.append(
+            {
+                "game_id": GAME,
+                "action_id": len(self.rows) + 1,
+                "action_number": len(self.rows) + 1,
+                "clock": _clock(left),
+                "period": period,
+                "team_id": 0 if person is not None else team,
+                "person_id": team if person is not None else 1,
+                "score_home": str(self.home) if scored else "",
+                "score_away": str(self.away) if scored else "",
+                "action_type": action_type,
+                "sub_type": sub_type,
+            }
+        )
+        return self
+
+    def frame(self) -> pd.DataFrame:
+        """Return the rows as a DataFrame with the raw V3 column names."""
+        return pd.DataFrame(self.rows, columns=PBP_COLUMNS)
+
+
+def _events(pbp: Pbp) -> pd.DataFrame:
+    return game_events(pbp.frame(), HOME)
+
+
+def _poss(events: pd.DataFrame) -> tuple[int, int]:
+    return int(events["home_poss"].sum()), int(events["away_poss"].sum())
+
+
+def _rotation(team: int, first_id: int, intervals: list[tuple[int, int, int]]) -> pd.DataFrame:
+    """Rows (player offset, in, out) in tenths for ``team``; ids are ``first_id + offset``."""
+    return pd.DataFrame(
+        {
+            "game_id": GAME,
+            "team_id": team,
+            "person_id": [first_id + p for p, _, _ in intervals],
+            "in_time_real": [float(i) for _, i, _ in intervals],
+            "out_time_real": [float(o) for _, _, o in intervals],
+        }
+    )
+
+
+def _full_rotation() -> tuple[pd.DataFrame, pd.DataFrame]:
+    home = _rotation(HOME, 10, [(p, 0, 1000) for p in range(5)])
+    away = _rotation(AWAY, 20, [(p, 0, 1000) for p in range(5)])
+    return home, away
+
+
+# ---------------------------------------------------------------- elapsed time
+
+
+def test_elapsed_regulation_periods() -> None:
+    assert elapsed_tenths(1, "PT12M00.00S") == 0
+    assert elapsed_tenths(1, "PT11M41.00S") == 190
+    assert elapsed_tenths(2, "PT12M00.00S") == 7200
+    assert elapsed_tenths(4, "PT00M00.00S") == 28800
+
+
+def test_elapsed_overtime_periods_are_five_minutes() -> None:
+    assert elapsed_tenths(5, "PT05M00.00S") == 28800
+    assert elapsed_tenths(5, "PT00M00.00S") == 31800
+    assert elapsed_tenths(6, "PT00M00.00S") == 34800  # double OT: the 58-minute maximum
+    assert elapsed_tenths(6, "PT04M59.90S") == 31801
+
+
+def test_elapsed_rejects_bad_input() -> None:
+    with pytest.raises(StintError):
+        elapsed_tenths(0, "PT12M00.00S")
+    with pytest.raises(StintError):
+        elapsed_tenths(5, "PT06M00.00S")  # longer than an overtime period
+    with pytest.raises(StintError):
+        elapsed_tenths(1, "12:00")
+
+
+# ---------------------------------------------------------------- possession rules
+
+
+def test_made_fg_credits_the_scoring_team_and_points() -> None:
+    ev = _events(Pbp().add(600, HOME, "Made Shot", pts=2).add(580, AWAY, "Made Shot", pts=3))
+    assert _poss(ev) == (1, 1)
+    assert (ev["home_pts"].sum(), ev["away_pts"].sum()) == (2, 3)
+
+
+def test_and_one_counts_one_possession_at_the_free_throw() -> None:
+    p = Pbp().add(600, HOME, "Made Shot", pts=2).add(600, AWAY, "Foul", "Shooting")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 1", pts=1)
+    ev = _events(p)
+    assert _poss(ev) == (1, 0)
+    assert ev["home_pts"].sum() == 3
+
+
+def test_missed_and_one_free_throw_ends_on_defensive_rebound() -> None:
+    p = Pbp().add(600, HOME, "Made Shot", pts=2).add(600, AWAY, "Foul", "Shooting")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 1")
+    p.add(598, AWAY, "Rebound", "Unknown")
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_defensive_rebound_credits_the_shooting_team_offensive_does_not() -> None:
+    p = Pbp().add(600, HOME, "Missed Shot").add(598, AWAY, "Rebound", "Unknown")
+    assert _poss(_events(p)) == (1, 0)
+    p = Pbp().add(600, HOME, "Missed Shot").add(598, HOME, "Rebound", "Unknown")
+    assert _poss(_events(p)) == (0, 0)
+    p.add(590, HOME, "Made Shot", pts=2)
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_team_rebound_uses_person_id_when_team_id_is_zero() -> None:
+    p = Pbp().add(600, HOME, "Missed Shot").add(598, AWAY, "Rebound", "Unknown", person=AWAY)
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_free_throw_trip_ends_only_at_the_last_made_free_throw() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Shooting")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 2", pts=1)
+    p.add(600, HOME, "Free Throw", "Free Throw 2 of 2", pts=1)
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_dead_ball_rebound_after_missed_first_free_throw_is_ignored() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Shooting")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 2")
+    p.add(600, HOME, "Rebound", "Normal Rebound", person=HOME)
+    p.add(600, HOME, "Free Throw", "Free Throw 2 of 2", pts=1)
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_missed_last_free_throw_with_defensive_rebound_ends_the_trip_once() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Shooting")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 2", pts=1)
+    p.add(600, HOME, "Free Throw", "Free Throw 2 of 2")
+    p.add(597, AWAY, "Rebound", "Unknown")
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_missed_shot_with_shooting_foul_is_not_a_possession_until_the_trip_ends() -> None:
+    p = Pbp().add(600, HOME, "Missed Shot").add(600, AWAY, "Foul", "Shooting")
+    p.add(600, HOME, "Free Throw", "Free Throw 1 of 2", pts=1)
+    p.add(600, HOME, "Free Throw", "Free Throw 2 of 2", pts=1)
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_technical_free_throw_scores_but_does_not_end_a_possession() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Technical")
+    p.add(600, HOME, "Free Throw", "Free Throw Technical", pts=1)
+    ev = _events(p)
+    assert _poss(ev) == (0, 0)
+    assert ev["home_pts"].sum() == 1
+
+
+def test_turnover_credits_the_turning_over_team() -> None:
+    p = Pbp().add(600, HOME, "Turnover", "Bad Pass").add(590, AWAY, "Turnover", "Traveling")
+    p.add(590, AWAY, "", "")  # steal / block rows carry no action_type
+    assert _poss(_events(p)) == (1, 1)
+
+
+def test_miss_without_rebound_at_period_end_ends_the_possession() -> None:
+    p = Pbp().add(2, HOME, "Missed Shot").add(0, 0, "period", "end")
+    assert _poss(_events(p)) == (1, 0)
+
+
+def test_made_shot_after_unrecorded_defensive_rebound_credits_the_missing_team() -> None:
+    p = Pbp().add(600, HOME, "Missed Shot").add(590, AWAY, "Made Shot", pts=2)
+    assert _poss(_events(p)) == (1, 1)
+
+
+def test_free_throw_is_placed_at_the_time_of_its_foul() -> None:
+    p = Pbp().add(600, AWAY, "Foul", "Shooting")
+    p.add(598, HOME, "Free Throw", "Free Throw 1 of 2", pts=1)
+    ev = _events(p)
+    assert int(ev["time"].iloc[0]) == elapsed_tenths(1, _clock(600))
+    assert int(ev["ft_undetermined"].sum()) == 0
+
+
+def test_free_throw_without_a_foul_is_counted_and_keeps_its_own_time() -> None:
+    p = Pbp().add(598, HOME, "Free Throw", "Free Throw 1 of 1", pts=1)
+    ev = _events(p)
+    assert int(ev["ft_undetermined"].sum()) == 1
+    assert int(ev["time"].iloc[0]) == elapsed_tenths(1, _clock(598))
+
+
+def test_a_team_score_going_down_is_an_error() -> None:
+    frame = Pbp().add(600, HOME, "Made Shot", pts=2).add(590, AWAY, "Made Shot", pts=3).frame()
+    frame.loc[1, "score_home"] = "1"  # home 1, away 3 after home 2, away 0: home lost a point
+    with pytest.raises(StintError):
+        game_events(frame, HOME)
+
+
+def test_rows_filed_out_of_order_are_ordered_by_total_points() -> None:
+    # A technical free throw (score 2-1) filed after the free throw (2-2) it preceded.
+    frame = Pbp().add(600, HOME, "Made Shot", pts=2).frame()
+    row = frame.iloc[0].to_dict()
+    shared = {**row, "team_id": AWAY, "action_type": "Free Throw", "score_home": "2"}
+    frame.loc[1] = {**shared, "action_id": 2, "sub_type": "Free Throw 2 of 2", "score_away": "2"}
+    frame.loc[2] = {**shared, "action_id": 3, "sub_type": "Free Throw Technical", "score_away": "1"}
+    ev = game_events(frame, HOME)
+    assert (ev["home_pts"].sum(), ev["away_pts"].sum()) == (2, 2)
+
+
+# ---------------------------------------------------------------- stint building
+
+
+def test_stint_points_split_at_substitutions_and_ties_go_to_the_earlier_stint() -> None:
+    home = _rotation(HOME, 10, [(p, 0, 1000) for p in range(4)] + [(4, 0, 500), (5, 500, 1000)])
+    away = _rotation(AWAY, 20, [(p, 0, 1000) for p in range(5)])
+    # 50 s elapsed is exactly the substitution (500 tenths): the score belongs to the earlier stint.
+    p = Pbp().add(670, HOME, "Made Shot", pts=2).add(650, AWAY, "Made Shot", pts=3)
+    st = build_stints(home, away, p.frame())
+    assert list(st["stint"]) == [0, 1]
+    assert list(st["home_pts"]) == [2, 0]
+    assert list(st["away_pts"]) == [0, 3]
+    assert list(st[["start", "end"]].iloc[1]) == [50.0, 100.0]
+    assert sorted(st.loc[0, [f"home_p{i}" for i in range(1, 6)]]) == [10, 11, 12, 13, 14]
+    assert sorted(st.loc[1, [f"home_p{i}" for i in range(1, 6)]]) == [10, 11, 12, 13, 15]
+
+
+def test_four_player_gap_stint_is_excluded_and_counted_never_padded() -> None:
+    home = _rotation(
+        HOME, 10, [(p, 0, 1000) for p in range(4)] + [(4, 0, 300), (5, 600, 1000)]
+    )  # only 4 home players on court from 30 s to 60 s
+    away = _rotation(AWAY, 20, [(p, 0, 1000) for p in range(5)])
+    st = build_stints(home, away, _gap_pbp().frame())
+    assert list(st["stint"]) == [0, 2]  # stint 1 (30 s to 60 s) is gone, indices are not reused
+    assert int(st["n_excluded_stints"].iloc[0]) == 1
+    assert int(st["excluded_home_pts"].iloc[0]) == 2
+    assert int(st["excluded_away_pts"].iloc[0]) == 3
+    # nothing is lost: kept + excluded points equal the final score
+    assert st["home_pts"].sum() + st["excluded_home_pts"].iloc[0] == 4
+    assert st["away_pts"].sum() + st["excluded_away_pts"].iloc[0] == 3
+
+
+def _gap_pbp() -> Pbp:
+    """Home 2 at 10 s and 2 at 40 s (in the gap), away 3 at 45 s (in the gap)."""
+    p = Pbp().add(710, HOME, "Made Shot", pts=2)
+    p.add(680, HOME, "Made Shot", pts=2)
+    p.add(675, AWAY, "Made Shot", pts=3)
+    return p
+
+
+def test_zero_length_rotation_intervals_do_not_create_stints() -> None:
+    home, away = _full_rotation()
+    home = pd.concat([home, _rotation(HOME, 10, [(7, 400, 400)])], ignore_index=True)
+    st = build_stints(home, away, Pbp().add(600, HOME, "Made Shot", pts=2).frame())
+    assert len(st) == 1
+
+
+def test_game_with_no_valid_stint_returns_empty_frame_with_counters() -> None:
+    home = _rotation(HOME, 10, [(p, 0, 1000) for p in range(4)])
+    away = _rotation(AWAY, 20, [(p, 0, 1000) for p in range(5)])
+    st = build_stints(home, away, Pbp().add(600, HOME, "Made Shot", pts=2).frame())
+    assert st.empty
+    assert "n_excluded_stints" in st.columns
+
+
+def test_build_stints_rejects_mixed_games_and_missing_columns() -> None:
+    home, away = _full_rotation()
+    pbp = Pbp().add(600, HOME, "Made Shot", pts=2).frame()
+    with pytest.raises(StintError):
+        build_stints(home, away, pbp.assign(game_id="other"))
+    with pytest.raises(StintError):
+        build_stints(home.drop(columns=["in_time_real"]), away, pbp)
+
+
+# ---------------------------------------------------------------- real captured game (2023-24 OT)
+
+
+def _load_fixture() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    home = pd.read_csv(FIXTURE_DIR / "rotation_home.csv", dtype={"game_id": str})
+    away = pd.read_csv(FIXTURE_DIR / "rotation_away.csv", dtype={"game_id": str})
+    pbp = pd.read_csv(FIXTURE_DIR / "pbp.csv", dtype=str, keep_default_na=False)
+    for col in ("action_id", "action_number", "period", "team_id", "person_id"):
+        pbp[col] = pbp[col].astype("int64")
+    teams = pd.read_csv(FIXTURE_DIR / "team_games.csv", dtype={"game_id": str})
+    return home, away, pbp, teams
+
+
+def test_fixture_stint_points_sum_to_the_final_score() -> None:
+    home, away, pbp, teams = _load_fixture()
+    st = build_stints(home, away, pbp)
+    final = teams.set_index("team_id")["pts"]
+    home_id, away_id = int(home["team_id"].iloc[0]), int(away["team_id"].iloc[0])
+    assert (final[home_id], final[away_id]) == (131, 137)
+    assert st["home_pts"].sum() + st["excluded_home_pts"].iloc[0] == final[home_id]
+    assert st["away_pts"].sum() + st["excluded_away_pts"].iloc[0] == final[away_id]
+    assert int(st["n_excluded_stints"].iloc[0]) == 0
+    assert st["end"].max() == 3180.0  # 4 x 720 s + 300 s of overtime = 3180 s
+    for side in ("home", "away"):
+        ids = st[[f"{side}_p{i}" for i in range(1, 6)]].to_numpy()
+        assert (np.diff(ids, axis=1) > 0).all()  # five distinct players, sorted
+
+
+def test_fixture_possessions_match_a_hand_count_of_the_first_period_and_overtime() -> None:
+    # Hand count of PBP rows (Q1 of game 0022300623, HOU home v POR away), one credit per
+    # possession-ending event: made FG without and-one, last FT made, defensive rebound by the
+    # other team after a missed FG or last FT, turnover. Offensive rebounds, dead-ball team
+    # rebounds after a missed first FT and technical FTs credit nothing. Q1: 24 each, 31-30
+    # (a HOU free-throw trip at 4:52 was cut short by a double-lane violation and jump ball
+    # after its first FT, so a human would give HOU 25; the rules credit nothing for it).
+    # Overtime: 9 each, 7 and 13 points.
+    home, _, pbp, _ = _load_fixture()
+    ev = game_events(pbp, int(home["team_id"].iloc[0]))
+    q1 = ev[ev["time"] <= elapsed_tenths(2, "PT12M00.00S")]
+    ot = ev[ev["time"] > elapsed_tenths(5, "PT05M00.00S")]
+    assert (q1["home_poss"].sum(), q1["away_poss"].sum()) == (24, 24)
+    assert (q1["home_pts"].sum(), q1["away_pts"].sum()) == (31, 30)
+    assert (ot["home_poss"].sum(), ot["away_poss"].sum()) == (9, 9)
+    assert (ot["home_pts"].sum(), ot["away_pts"].sum()) == (7, 13)
+
+
+# ---------------------------------------------------------------- storage and season runner
+
+
+def _store_with_fixture(tmp_path: Path) -> duckdb.DuckDBPyConnection:
+    """In-memory DuckDB with the raw views the season runner reads, filled from the fixture."""
+    home, away, pbp, teams = _load_fixture()
+    con = duckdb.connect(":memory:")
+    for name, frame in (
+        ("raw_gamerotation__hometeam", home),
+        ("raw_gamerotation__awayteam", away),
+    ):
+        con.register("_f", frame.assign(season="2023-24"))
+        con.execute(f"CREATE TABLE {name} AS SELECT * FROM _f")
+    con.register("_p", pbp.assign(season="2023-24"))
+    con.execute("CREATE TABLE raw_playbyplayv3__playbyplay AS SELECT * FROM _p")
+    # a second game with rotation but no PBP is skipped with a reason
+    orphan = home.assign(game_id="0022300000", season="2023-24")
+    con.register("_o", orphan)
+    con.execute("INSERT INTO raw_gamerotation__hometeam SELECT * FROM _o")
+    con.register("_oa", away.assign(game_id="0022300000", season="2023-24"))
+    con.execute("INSERT INTO raw_gamerotation__awayteam SELECT * FROM _oa")
+    gl = teams.assign(season="2023-24", wl="W")
+    gl["min"] = gl["min"].astype(float)
+    con.register("_g", gl)
+    con.execute("CREATE TABLE raw_leaguegamelog__t AS SELECT * FROM _g")
+    return con
+
+
+def test_build_season_stints_returns_stints_and_skipped_games(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    stints, skipped = build_season_stints(con, "2023-24")
+    assert set(stints["game_id"]) == {"0022300623"}
+    assert list(skipped["game_id"]) == ["0022300000"]
+    assert "play-by-play" in skipped["reason"].iloc[0]
+    assert (stints["season"] == "2023-24").all()
+
+
+def test_build_season_stints_validates_the_season(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        build_season_stints(_store_with_fixture(tmp_path), "2023")
+
+
+def test_write_stints_uses_the_derived_layout(tmp_path: Path) -> None:
+    home, away, pbp, _ = _load_fixture()
+    st = build_stints(home, away, pbp).assign(season="2023-24")
+    path = write_stints(st, tmp_path, "2023-24")
+    assert path == tmp_path / "derived" / "stints" / "season=2023-24" / "data.parquet"
+    back = pd.read_parquet(path)
+    assert len(back) == len(st)
+    assert back["home_pts"].sum() == st["home_pts"].sum()
+
+
+def test_write_stints_rejects_other_seasons_and_empty_frames(tmp_path: Path) -> None:
+    home, away, pbp, _ = _load_fixture()
+    st = build_stints(home, away, pbp).assign(season="2022-23")
+    with pytest.raises(ValueError):
+        write_stints(st, tmp_path, "2023-24")
+    with pytest.raises(ValueError):
+        write_stints(st.iloc[0:0], tmp_path, "2022-23")
+
+
+def test_possession_diagnostic_compares_with_the_m1_formula(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    stints, _ = build_season_stints(con, "2023-24")
+    diag = possession_diagnostic(con, stints, coef=0.44)
+    assert len(diag) == 2
+    assert set(diag.columns) >= {"game_id", "team_id", "stint_poss", "m1_poss", "abs_diff"}
+    # HOU: 94 + 0.44 * 22 - 8 + 8 = 103.68
+    hou = diag[diag["team_id"] == 1610612745].iloc[0]
+    assert hou["m1_poss"] == pytest.approx(103.68)
+    assert (diag["abs_diff"] >= 0).all()
+
+
+# ---------------------------------------------------------------- real 2023-24 (needs the store)
+
+DB_PATH = os.environ.get("SIMNBA_DUCKDB")
+
+
+@pytest.mark.skipif(not DB_PATH or not Path(DB_PATH).exists(), reason="needs SIMNBA_DUCKDB")
+def test_real_2023_24_points_equal_the_final_score_for_every_game() -> None:
+    assert DB_PATH is not None
+    con = duckdb.connect(DB_PATH, read_only=True)
+    stints, skipped = build_season_stints(con, "2023-24")
+    games = con.execute(
+        "SELECT game_id, team_id, pts FROM raw_leaguegamelog__t WHERE season = '2023-24' "
+        'AND "min" > 0 AND wl IS NOT NULL'
+    ).df()
+    per_game = stints.groupby("game_id").agg(
+        home_id=("home_team_id", "first"),
+        away_id=("away_team_id", "first"),
+        home=("home_pts", "sum"),
+        away=("away_pts", "sum"),
+        xh=("excluded_home_pts", "first"),
+        xa=("excluded_away_pts", "first"),
+    )
+    pts = games.set_index(["game_id", "team_id"])["pts"]
+    bad = 0
+    for game_id, row in per_game.iterrows():
+        bad += int(pts[(game_id, row["home_id"])] != row["home"] + row["xh"])
+        bad += int(pts[(game_id, row["away_id"])] != row["away"] + row["xa"])
+    assert bad == 0
+    assert len(per_game) + len(skipped) == games["game_id"].nunique()
+    # every skipped game is a rotation-data defect (no minute with 5 + 5 players), not a parse error
+    assert set(skipped["reason"]) <= {"no stint with 5 + 5 players"}
