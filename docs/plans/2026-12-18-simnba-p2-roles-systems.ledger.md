@@ -210,3 +210,4 @@ Wave 7: T10 complete (a93fc6b, names; M7 edit 2026-12-19)
 Wave 8: T14 folded into T9 (no separate run)
 Wave 9: T19 merged (2ad230c), gate green
 Wave 10: T20 dispatched (consolidated final-review fix; implementer in a worktree)
+Task T20: implementer report accepted (branch feat/simnba-p2-t20, commit 781c5b6; 801 passed, 3 skipped with DB; real check: (0,0) share 25.4/25.2/24.8% in 2007-10, 0 in 2010-17, ~2.7% in 2020-26; full-tier undefined = 2.5% of minutes; c=0.379 rendered); scoped re-review dispatched (final reviewer, opus) covering T20 and the orchestrator's doc fixes
