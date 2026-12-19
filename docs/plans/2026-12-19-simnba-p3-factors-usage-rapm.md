@@ -67,7 +67,9 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Unit:** player-team-season (a traded player's stints are separate units), with exposure from M1.
 - **Model:**
 
-  log E[y_u] = log(poss_u / 100) + α_{i(u)} + δ_{t(u)} + a₁·age_u + a₂·age_u² + Σ_{r,j} x_{u,r,j} · β_{r,j}
+  log E[y_u] = log(poss_u / 100) + α_{i(u)} + δ_{t(u)} + a₂·age_u² + Σ_{r,j} x_{u,r,j} · β_{r,j}
+
+  (Amended 2026-12-19 after the T2 review: linear age is dropped. age = season − birth year is an exact linear combination of the player and season effects, the age–period–cohort identity, exactly before 1996-97 and nearly after, so a₁ is not identified. The ageing curvature a₂ is identified and kept; the linear ageing trend is absorbed by α and δ.)
 
   - α_i: a player effect, unpenalized; it is the player's talent across seasons.
   - δ_t: a league-season effect.
@@ -79,7 +81,8 @@ Estimate three things, each with intervals, identification counts and comparison
   - Overdispersion is estimated as φ = Pearson χ² / (n − p) and reported.
   - Intervals: a player-cluster bootstrap, B = 200, seed 42. Resample players, refit at the selected λ, and take the 2.5–97.5% percentiles of w = exp(β). The width therefore reflects overdispersion and within-player correlation.
 - **Shrinkage:** an L2 penalty `λ·Σβ²` on β only. β = 0 means w = 1.0.
-  - λ comes from a grid of 10 log-spaced values, 1e-2…1e3 times n_units/1000. The grid only brackets the choice; λ itself is chosen by 5-fold GroupKFold by player on training seasons, minimizing mean Poisson deviance.
+  - λ comes from a grid of 10 log-spaced values, 1e-2…1e3 times n_units/1000. The grid only brackets the choice; λ itself is chosen by 5-fold GroupKFold **by player-team-season unit** on training seasons, minimizing mean held-out Poisson deviance. (Amended after the T2 review: grouping by player would hold out a player's α, so held-out deviance would score between-player talent, not the within-player system terms β that M3 validates. With unit grouping each held-out unit's α is estimated from the player's other units. Held-out rows touching a column that is empty in the training fold are excluded from that fold's score and counted.)
+  - The penalty is on the summed negative log-likelihood, so λ is a fixed prior precision and carries over unchanged between fold sizes, the full fit and bootstrap samples.
   - If the selected λ is at a grid edge, the report says so.
 - **Solver:** scipy L-BFGS-B on the exact penalized negative log-likelihood, with a sparse design and an analytic gradient. Convergence is checked.
 - **Identification (CLAUDE.md §14):**
