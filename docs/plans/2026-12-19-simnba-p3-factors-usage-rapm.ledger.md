@@ -53,3 +53,4 @@ Decision: the usage-curve headline trains on 1996-97…2023-24, the M4 unit as s
 Task T3: fix round 2 sent to same implementer (C1 group copies by original id + regression test; both real windows; docstring minors). A further failure goes to a fresh implementer per §1.
 Merge: feat/simnba-p3-t2 into feat/simnba-p3 (5fffa37); gate green (820 passed, 1 skipped with DB; ruff, format, mypy clean)
 Task T4: fix round 1 committed f3537cf (47 tests; buzzer crediting, retained trips, m1–m4; 2023-24 stint − NBA POSS mean −0.09/team-game, median |diff| 0.07 (was −1.93); stint − M1 mean −0.56, p95 4.38; undetermined FTs 93); scoped re-review dispatched (same opus reviewer)
+Task T3: fix round 2 committed 1c8dfbb (CV groups by original id; 47 tests; headline 1996-97…2023-24 slope −0.100 [−0.148, −0.028], basis_freq lin/quad/spline 0.35/0.36/0.29; sensitivity 2007-08+ −0.135 [−0.200, −0.020]); scoped re-review 2 dispatched
