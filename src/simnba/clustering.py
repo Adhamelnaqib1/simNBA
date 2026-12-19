@@ -70,9 +70,11 @@ class SeasonRankNormal:
         self._season = "season"
         self._tables: dict[tuple[str, str], _ColumnTable] = {}
 
-    def _rng(self, season: str, feature_index: int, stage: int) -> np.random.Generator:
-        # crc32, not hash(): Python string hashing is salted per process.
-        return np.random.default_rng([self.seed, zlib.crc32(season.encode()), feature_index, stage])
+    def _rng(self, season: str, feature: str, stage: int) -> np.random.Generator:
+        # crc32, not hash(): Python string hashing is salted per process. Keyed by feature name,
+        # not column position, so a feature gets the same draws in every tier.
+        key = [self.seed, zlib.crc32(season.encode()), zlib.crc32(feature.encode()), stage]
+        return np.random.default_rng(key)
 
     def fit(
         self, df: pd.DataFrame, cols: Sequence[str], weight: str, season: str = "season"
@@ -87,7 +89,7 @@ class SeasonRankNormal:
         if not np.all(np.isfinite(w_all)) or np.any(w_all <= 0):
             raise ValueError("rank-normal weights must be finite and > 0")
         for s, idx in df.groupby(season).indices.items():
-            for fi, col in enumerate(self._cols):
+            for col in self._cols:
                 x = df[col].to_numpy(dtype=float)[idx]
                 if np.isinf(x).any():
                     raise ValueError(f"column {col!r} contains inf in season {s!r}")
@@ -96,7 +98,7 @@ class SeasonRankNormal:
                     raise ValueError(f"no non-NaN values of {col!r} in season {s!r}")
                 labels = df.index[idx][keep]
                 self._tables[(str(s), col)] = self._build_table(
-                    x[keep], w_all[idx][keep], labels, self._rng(str(s), fi, 0)
+                    x[keep], w_all[idx][keep], labels, self._rng(str(s), col, 0)
                 )
         return self
 
@@ -131,13 +133,13 @@ class SeasonRankNormal:
         if unseen:
             raise ValueError(f"seasons not seen in fit: {unseen}")
         out = df.copy()
-        for fi, col in enumerate(self._cols):
+        for col in self._cols:
             pos = np.full(len(df), np.nan)
             x_all = df[col].to_numpy(dtype=float)
             for s in seasons.unique():
                 mask = (seasons == s).to_numpy()
                 pos[mask] = self._positions(
-                    self._tables[(s, col)], x_all[mask], df.index[mask], self._rng(s, fi, 1)
+                    self._tables[(s, col)], x_all[mask], df.index[mask], self._rng(s, col, 1)
                 )
             out[col] = norm.ppf(pos)
         return out
@@ -404,6 +406,18 @@ class WeightedGMM:
         n_eff = kish_n_eff(w)
         return -2.0 * (n_eff / n) * self._loglik(x, w) + self.n_params() * float(np.log(n_eff))
 
+    def icl(self, x: FloatArr, w: FloatArr) -> float:
+        """Integrated completed likelihood: BIC plus the weighted entropy of the assignments.
+
+        ``bic + 2 (n_eff / n) sum_i w~_i H(gamma_i)`` with ``w~ = w n / sum w`` and
+        ``H(gamma_i) = -sum_k gamma_ik log gamma_ik``. Never below BIC; equal for k = 1. It
+        penalises overlapping components, so it favours fewer of them than BIC does.
+        """
+        x, wt = _check_xw(x, w)
+        gamma = self.predict_proba(x)
+        entropy = -np.sum(gamma * np.log(np.where(gamma > 0, gamma, 1.0)), axis=1)
+        return self.bic(x, w) + 2.0 * (kish_n_eff(w) / len(x)) * float(np.sum(wt * entropy))
+
 
 def select_model(
     x: FloatArr,
@@ -418,8 +432,12 @@ def select_model(
 
     Configurations with ``n_params >= n_eff`` cannot be estimated, and fitted configurations
     flagged ``degenerate_`` (a component on too few effective members) are not trustworthy: both
-    stay in the grid with ``bic = inf``. The selected model is never degenerate. Raises
-    ValueError if nothing is selectable.
+    stay in the grid with ``bic = inf`` (and ``icl = inf``). The selected model is never
+    degenerate. Raises ValueError if nothing is selectable.
+
+    The ``loglik`` column is the unscaled weighted log-likelihood l (weights normalised so that
+    sum w~ = n), and ``bic = -2 (n_eff / n) l + p ln(n_eff)``. ``icl`` is :meth:`WeightedGMM.icl`.
+    Selection is the minimum BIC; ICL is a diagnostic for reports.
     """
     x, _ = _check_xw(x, w)
     n_eff = kish_n_eff(w)
@@ -443,6 +461,7 @@ def select_model(
                         min_eff_members=np.nan,
                         min_var_ratio=np.nan,
                         n_failed_starts=0,
+                        icl=np.inf,
                     )
                 )
                 continue
@@ -462,6 +481,7 @@ def select_model(
                     min_eff_members=m.min_eff_members_,
                     min_var_ratio=m.min_var_ratio_,
                     n_failed_starts=m.n_failed_starts_,
+                    icl=np.inf if m.degenerate_ else m.icl(x, w),
                 )
             )
     if not models:

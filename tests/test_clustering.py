@@ -277,6 +277,7 @@ def test_select_model_recovers_planted_k3() -> None:
         "min_eff_members",
         "min_var_ratio",
         "n_failed_starts",
+        "icl",
     ]
     assert grid["bic"].is_monotonic_increasing
 
@@ -553,3 +554,67 @@ def test_probe_a_with_tied_in_grid_selects_k1_and_flags_tied_k2() -> None:
     row = grid[(grid["cov_type"] == "tied") & (grid["k"] == 2)].iloc[0]
     assert bool(row["degenerate"])
     assert np.isinf(row["bic"])
+
+
+# ---------------------------------------------------------------- N1, N2, M1 -> M2 pipeline
+
+
+def test_rank_normal_tie_draws_keyed_by_feature_name_not_position() -> None:
+    df = _zero_inflated(500).assign(y=lambda d: d["x"] * 2.0)
+    a = SeasonRankNormal().fit(df, ["x", "y"], "w").transform(df)
+    b = SeasonRankNormal().fit(df, ["y", "x"], "w").transform(df)
+    np.testing.assert_array_equal(a["x"], b["x"])
+    np.testing.assert_array_equal(a["y"], b["y"])
+
+
+def _icl_fixture() -> tuple[np.ndarray, np.ndarray, WeightedGMM]:
+    x, _ = planted_gaussians(600, _centers(3, 4, 2.5), 1.5)
+    w = np.linspace(0.5, 3.0, 600)
+    return x, w, WeightedGMM(3, "full", n_init=2).fit(x, w)
+
+
+def test_icl_matches_hand_computation_and_is_at_least_bic() -> None:
+    x, w, m = _icl_fixture()
+    gamma = m.predict_proba(x)
+    ent = -np.sum(gamma * np.log(np.where(gamma > 0, gamma, 1.0)), axis=1)
+    wt = w * len(w) / w.sum()
+    expected = m.bic(x, w) + 2.0 * (kish_n_eff(w) / len(w)) * float(np.sum(wt * ent))
+    assert m.icl(x, w) == pytest.approx(expected)
+    assert m.icl(x, w) >= m.bic(x, w)
+
+
+def test_icl_equals_bic_for_k1_and_is_scale_invariant() -> None:
+    x, w, m = _icl_fixture()
+    k1 = WeightedGMM(1, "full", n_init=1).fit(x, w)
+    assert k1.icl(x, w) == pytest.approx(k1.bic(x, w))
+    assert m.icl(x, 17.0 * w) == pytest.approx(m.icl(x, w), rel=1e-12)
+
+
+def test_select_model_grid_has_icl_column() -> None:
+    x, w = _probe_a()
+    _, grid = select_model(x, w, ks=range(1, 3), cov_types=("full",), n_init=2)
+    assert "icl" in grid.columns
+    ok = grid[~grid["degenerate"]]
+    assert (ok["icl"] >= ok["bic"] - 1e-9).all()
+    assert np.isinf(grid[grid["degenerate"]]["icl"]).all()
+
+
+def test_rank_normal_then_select_model_recovers_planted_k2() -> None:
+    n, d = 3000, 6
+    centers = np.zeros((2, d))
+    # Euclidean distance 5 along the diagonal. Separating on one axis only is erased by the
+    # rank-normal (a bimodal marginal becomes Gaussian); the structure must be joint.
+    centers[1] = 5.0 / np.sqrt(d)
+    x, y = planted_gaussians(n, centers, 1.0, seed=42)
+    rng = np.random.default_rng(42)
+    df = pd.DataFrame(x, columns=[f"f{i}" for i in range(d)])
+    df["season"] = "2022-23"
+    df["w"] = rng.gamma(0.8, 800.0, size=n) + 1.0
+    cols = [f"f{i}" for i in range(d)]
+    z = SeasonRankNormal().fit(df, cols, "w").transform(df)[cols].to_numpy()
+    best, _ = select_model(
+        z, df["w"].to_numpy(), ks=range(1, 7), cov_types=("full", "diag"), n_init=2
+    )
+    ari = adjusted_rand_score(y, best.predict_proba(z).argmax(1))
+    assert best.k == 2
+    assert ari >= 0.9
