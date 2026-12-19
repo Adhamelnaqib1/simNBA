@@ -233,6 +233,7 @@ def test_write_outputs_round_trip(
         assert meta["pa_axes"] == fitted.pa_axes
         assert meta["pa_permutations"] == 200
         assert len(meta["pa_eigenvalues"]) == d and len(meta["pa_null_mean"]) == d
+        assert np.allclose(meta["pa_null_q95"], fitted.pa_null_q95)
         assert np.allclose(meta["pa_eigenvalues"], fitted.pa_eigenvalues)
     assign = pd.read_parquet(outputs_dir / "systems_assign.parquet")
     assert len(assign) == len(result.assignments)
@@ -785,7 +786,10 @@ def test_pca_failure_names_the_tier_and_side() -> None:
 
 def test_pca_with_no_components_is_rejected() -> None:
     """sklearn's MLE returns q = 0 when the spectrum is all zeros: not a usable model."""
-    with pytest.raises(ValueError, match=r"\(box, O\).*no components"):
+    with (
+        pytest.warns(RuntimeWarning, match="invalid value"),  # sklearn divides 0 by 0 variance
+        pytest.raises(ValueError, match=r"\(box, O\).*no components"),
+    ):
         systems._fit_pca(np.zeros((40, 5)), "box", "O")
 
 
@@ -795,6 +799,41 @@ def test_pca_with_zero_noise_variance_is_rejected() -> None:
     x = np.hstack([rng.normal(size=(40, 2)) @ rng.normal(size=(2, 2)), np.zeros((40, 3))])
     with pytest.raises(ValueError, match=r"\(pbp, D\).*noise variance"):
         systems._fit_pca(x, "pbp", "D")
+
+
+def test_pca_with_numerically_zero_noise_variance_is_rejected() -> None:
+    """Exact low-rank data gives sigma^2 ~ 1e-32, below the float rank tolerance of the spectrum."""
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(40, 2)) @ rng.normal(size=(2, 5))
+    with pytest.raises(ValueError, match=r"\(box, D\).*noise variance"):
+        systems._fit_pca(x, "box", "D")
+
+
+def test_fit_pca_restores_the_sign_convention(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The explicit flip pins the convention even if sklearn's own svd_flip changes."""
+    orig_fit = PCA.fit
+
+    def negated(self: PCA, x: Any, y: Any = None) -> PCA:
+        fitted = orig_fit(self, x, y)
+        fitted.components_ = -fitted.components_
+        return fitted
+
+    monkeypatch.setattr(PCA, "fit", negated)
+    rng = np.random.default_rng(9)
+    pca = systems._fit_pca(rng.normal(size=(80, 6)) @ rng.normal(size=(6, 6)), "box", "O")
+    comps = pca.components_
+    assert (comps[np.arange(len(comps)), np.abs(comps).argmax(axis=1)] > 0).all()
+
+
+def test_permutation_count_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="n_permutations"):
+        systems._parallel_analysis(_latent_data(2), "O/box", 42, 0)
+    frames, _ = planted_frames(("box",))
+    cfg = FitConfig(ks=(1,), cov_types=("diag",), n_init=1, n_permutations=0)
+    with pytest.raises(ValueError, match="n_permutations"):
+        fit_systems_from_frames(
+            frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+        )
 
 
 # ------------------------------------------------------------------ review fixes
@@ -910,18 +949,25 @@ def _latent_data(n_factors: int, seed: int = 0) -> NDArray[np.float64]:
 
 
 def test_parallel_analysis_finds_planted_axes_and_is_deterministic() -> None:
-    eig, null_mean, pa = systems._parallel_analysis(_latent_data(2), "O/box", 42, 200)
+    eig, null_mean, null_q95, pa = systems._parallel_analysis(_latent_data(2), "O/box", 42, 200)
     assert pa == 2
-    assert len(eig) == len(null_mean) == 10 and (np.diff(eig) <= 0).all()
+    assert len(eig) == len(null_mean) == len(null_q95) == 10 and (np.diff(eig) <= 0).all()
+    assert (null_q95 >= null_mean).all()
     again = systems._parallel_analysis(_latent_data(2), "O/box", 42, 200)
     assert np.array_equal(eig, again[0]) and np.array_equal(null_mean, again[1])
+    assert np.array_equal(null_q95, again[2])
     other = systems._parallel_analysis(_latent_data(2), "D/full", 42, 200)
     assert not np.array_equal(null_mean, other[1])  # the null is distinct per side x tier
 
 
-def test_parallel_analysis_on_pure_noise_keeps_no_axis() -> None:
-    _, _, pa = systems._parallel_analysis(_latent_data(0), "O/box", 42, 200)
-    assert pa == 0  # deterministic at seed 42
+def test_parallel_analysis_false_positive_rate_on_pure_noise_is_small() -> None:
+    """The 95th-percentile null gives a first axis on about 5% of noise draws: allow up to 4/20."""
+    hits = [
+        systems._parallel_analysis(_latent_data(0, seed), "O/box", 42, 200)[3] >= 1
+        for seed in range(20)
+    ]
+    print(f"\npure-noise draws with pa_axes >= 1: {sum(hits)} of 20")
+    assert sum(hits) <= 4
 
 
 def test_axis_scores_are_assigned_to_units_and_segments() -> None:
@@ -964,8 +1010,8 @@ def test_parallel_analysis_above_q_is_capped_with_a_warning(
     real = systems._parallel_analysis
 
     def too_many(x: Any, label: str, seed: int, n_perm: int) -> Any:
-        eig, null_mean, _ = real(x, label, seed, n_perm)
-        return eig, null_mean, 99
+        eig, null_mean, null_q95, _ = real(x, label, seed, n_perm)
+        return eig, null_mean, null_q95, 99
 
     monkeypatch.setattr(systems, "_parallel_analysis", too_many)
     frames, _ = planted_frames(("box",))
@@ -981,8 +1027,8 @@ def test_no_axes_means_no_axis_columns_and_a_warning(monkeypatch: pytest.MonkeyP
     real = systems._parallel_analysis
 
     def none(x: Any, label: str, seed: int, n_perm: int) -> Any:
-        eig, null_mean, _ = real(x, label, seed, n_perm)
-        return eig, null_mean, 0
+        eig, null_mean, null_q95, _ = real(x, label, seed, n_perm)
+        return eig, null_mean, null_q95, 0
 
     monkeypatch.setattr(systems, "_parallel_analysis", none)
     frames, _ = planted_frames(("box",))

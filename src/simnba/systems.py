@@ -96,8 +96,9 @@ class SideTierSystems:
     the original space. When K=1 the model is the PCA Gaussian by construction (the scores'
     sample covariance is diagonal), so ``diff_pca`` is set to 0.
     ``pa_axes`` is the number of style axes kept by Horn's parallel analysis (at most the PCA's q):
-    the leading eigenvalues of the training covariance that exceed the mean same-rank eigenvalue
-    over column-permuted copies (``pa_eigenvalues``, ``pa_null_mean``).
+    the leading eigenvalues of the training covariance that exceed the 95th percentile of the
+    same-rank eigenvalue over column-permuted copies (``pa_eigenvalues``, ``pa_null_q95``;
+    ``pa_null_mean`` is for reporting).
     ``mapping`` (source cluster x full-tier cluster) is set only for tiers below ``full`` when
     ``full`` is fitted. ``centroids.n_units`` is the hard-assigned training count.
     """
@@ -114,6 +115,7 @@ class SideTierSystems:
     pa_axes: int
     pa_eigenvalues: NDArray[np.float64]
     pa_null_mean: NDArray[np.float64]
+    pa_null_q95: NDArray[np.float64]
     grid: pd.DataFrame
     top3: pd.DataFrame
     heldout_loglik: pd.DataFrame
@@ -181,11 +183,16 @@ def _fit_pca(x_train: FloatArr, tier: SystemTier, side: Side) -> PCA:
             f"PCA(mle) for ({tier}, {side}) kept no components: "
             "the training features have no variance"
         )
-    if q < x_train.shape[1] and pca.noise_variance_ <= 0:
+    # The tolerance is numpy.linalg.matrix_rank's floating-point rank tolerance, not a modelling
+    # threshold: below it the dropped eigenvalues are round-off, so sigma^2 is numerically zero.
+    rank_tol = pca.explained_variance_[0] * max(x_train.shape) * np.finfo(float).eps
+    if q < x_train.shape[1] and pca.noise_variance_ <= rank_tol:
         raise ValueError(
             f"PCA(mle) for ({tier}, {side}) has zero noise variance: the training features lie "
-            f"exactly in a {q}-dimensional subspace, so the residual density is undefined"
+            f"in a {q}-dimensional subspace to numerical precision, so the residual density is "
+            "undefined"
         )
+    # sklearn's svd_flip already uses this convention; the explicit flip pins it across versions
     comps = pca.components_
     pca.components_ = comps * np.sign(comps[np.arange(q), np.abs(comps).argmax(axis=1)])[:, None]
     return pca
@@ -193,22 +200,29 @@ def _fit_pca(x_train: FloatArr, tier: SystemTier, side: Side) -> PCA:
 
 def _parallel_analysis(
     x: FloatArr, label: str, seed: int, n_perm: int
-) -> tuple[FloatArr, FloatArr, int]:
-    """Horn's parallel analysis: eigenvalues, permutation-null mean and the axes that beat it.
+) -> tuple[FloatArr, FloatArr, FloatArr, int]:
+    """Horn's parallel analysis with Glorfeld's 95th-percentile null.
+
+    Returns the eigenvalues, the null mean (reporting), the null 95th percentile and the axes
+    that beat the percentile.
 
     ``x`` has independent column permutations as its null. The count is of leading eigenvalues,
-    consecutively from the first, exceeding the null mean of the same rank. The generator is
-    seeded from ``seed`` and ``label`` (side/tier), so it is deterministic and distinct per model.
+    consecutively from the first, exceeding the null 95th percentile of the same rank. The
+    generator is seeded from ``seed`` and ``label`` (side/tier), so it is deterministic and
+    distinct per model.
     """
 
     def eigenvalues(a: FloatArr) -> FloatArr:
         return np.asarray(np.linalg.eigvalsh(np.atleast_2d(np.cov(a, rowvar=False)))[::-1])
 
+    if n_perm < 1:
+        raise ValueError(f"n_permutations must be >= 1, got {n_perm}")
     rng = np.random.default_rng((seed, zlib.crc32(label.encode())))
     null = np.stack([eigenvalues(rng.permuted(x, axis=0)) for _ in range(n_perm)])
     eig, null_mean = eigenvalues(x), null.mean(axis=0)
-    beaten = eig > null_mean
-    return eig, null_mean, int(len(beaten) if beaten.all() else np.argmin(beaten))
+    null_q95 = np.quantile(null, 0.95, axis=0)
+    beaten = eig > null_q95
+    return eig, null_mean, null_q95, int(len(beaten) if beaten.all() else np.argmin(beaten))
 
 
 def _residual_loglik(x: FloatArr, pca: PCA) -> FloatArr:
@@ -372,7 +386,7 @@ def _fit_side_tier(
     # Minka's MLE picks q from the training rows only; held-out rows are only projected.
     pca = _fit_pca(x_train, tier, side)
     q = int(pca.n_components_)
-    pa_eig, pa_null, pa_raw = _parallel_analysis(
+    pa_eig, pa_null, pa_q95, pa_raw = _parallel_analysis(
         x_train, f"{side}/{tier}", config.seed, config.n_permutations
     )
     pa_axes = min(pa_raw, q)
@@ -443,6 +457,7 @@ def _fit_side_tier(
         pa_axes=pa_axes,
         pa_eigenvalues=pa_eig,
         pa_null_mean=pa_null,
+        pa_null_q95=pa_q95,
         grid=grid,
         top3=top3,
         heldout_loglik=heldout_loglik,
@@ -799,6 +814,7 @@ def write_outputs(result: SystemResult, models_dir: Path, outputs_dir: Path) -> 
             "pa_axes": fitted.pa_axes,
             "pa_eigenvalues": fitted.pa_eigenvalues.tolist(),
             "pa_null_mean": fitted.pa_null_mean.tolist(),
+            "pa_null_q95": fitted.pa_null_q95.tolist(),
             "pa_permutations": result.config.n_permutations,
             "git_commit": commit,
             "created_at": created,
