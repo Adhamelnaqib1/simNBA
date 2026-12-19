@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import duckdb
 import numpy as np
@@ -134,6 +135,10 @@ def _validate_inputs(
         missing = [c for c in (*_FRAME_COLUMNS, *ROLE_FEATURES[tier]) if c not in frame.columns]
         if missing:
             raise ValueError(f"{tier} frame is missing columns: {missing}")
+        if frame.duplicated(_KEY).any():
+            raise ValueError(
+                f"{tier} frame has duplicate (season, player_id) rows; keys must be unique"
+            )
 
 
 def _eligible(seasons: Sequence[str], tier: Tier) -> tuple[str, ...]:
@@ -162,19 +167,22 @@ def _heldout_table(
 
 
 def _top3(
-    grid: pd.DataFrame, x: FloatArr, w: FloatArr, seasons: np.ndarray, seed: int
+    tier: Tier, grid: pd.DataFrame, x: FloatArr, w: FloatArr, seasons: np.ndarray, seed: int
 ) -> tuple[pd.DataFrame, list[str]]:
-    """Best three finite-BIC configurations with their BIC gap, ICL and split-half ARI."""
-    best = grid[np.isfinite(grid["bic"])].head(3)
-    parity = {int(str(s)[:4]) % 2 for s in seasons}
-    notes: list[str] = []
+    """Best three finite-BIC configurations with their BIC gap, ICL and split-half ARI.
+
+    At k=1 "tied" and "full" are the same model, so "tied" is dropped there when "full" is
+    present. The split-half ARI of a k=1 fit is trivially 1.0 (one cluster on both halves).
+    """
+    finite = grid[np.isfinite(grid["bic"])]
+    if ((finite["k"] == 1) & (finite["cov_type"] == "full")).any():
+        finite = finite[~((finite["k"] == 1) & (finite["cov_type"] == "tied"))]
+    best = finite.head(3)
+    has_both_halves = len({season_start_year(str(s)) % 2 for s in seasons}) == 2
     rows: list[dict[str, object]] = []
     for _, r in best.iterrows():
-        k, cov = int(r["k"]), str(r["cov_type"])
-        if len(parity) == 2:
-            ari = split_half_ari(x, w, list(seasons), k, cov, seed=seed)  # type: ignore[arg-type]
-        else:
-            ari = float("nan")
+        k, cov = int(r["k"]), cast(CovType, str(r["cov_type"]))
+        ari = split_half_ari(x, w, list(seasons), k, cov, seed=seed) if has_both_halves else np.nan
         rows.append(
             {
                 "k": k,
@@ -185,8 +193,11 @@ def _top3(
                 "split_half_ari": ari,
             }
         )
-    if len(parity) < 2:
-        notes.append("split-half ARI undefined: training seasons lack odd and even start years")
+    notes = (
+        []
+        if has_both_halves
+        else [f"{tier}: split-half ARI undefined: training seasons lack odd and even start years"]
+    )
     return pd.DataFrame(rows, columns=_TOP3_COLUMNS), notes
 
 
@@ -253,11 +264,21 @@ def _prepare_tier(
     baseline = WeightedGMM(
         1, "full", seed=config.seed, n_init=config.n_init, max_iter=config.max_iter
     ).fit(x_tr, w_tr)
-    top3, warnings = _top3(grid, x_tr, w_tr, d["season"].to_numpy()[train_mask], config.seed)
+    top3, warnings = _top3(tier, grid, x_tr, w_tr, d["season"].to_numpy()[train_mask], config.seed)
+    for season in (*train_seasons, *heldout_seasons):
+        if not (d["season"] == season).any():
+            warnings.append(f"{tier}: season {season} has no defined rows; excluded")
     if not model.converged_:
         warnings.append(f"{tier}: chosen model did not converge within max_iter={config.max_iter}")
     if model.n_failed_starts_ > 0:
         warnings.append(f"{tier}: {model.n_failed_starts_} failed starts in the chosen model")
+    heldout_loglik = _heldout_table(model, baseline, d[~train_mask], z[~train_mask])
+    for _, row in heldout_loglik.iterrows():
+        if row["diff"] < 0:
+            warnings.append(
+                f"{tier}: chosen model loses to the 1-Gaussian baseline on held-out "
+                f"{row['season']} (diff {row['diff']:.3f})"
+            )
     gamma = model.predict_proba(z)
     raw = d[list(features)].to_numpy(dtype=float)
     result = TierRoles(
@@ -269,7 +290,7 @@ def _prepare_tier(
         baseline=baseline,
         grid=grid,
         top3=top3,
-        heldout_loglik=_heldout_table(model, baseline, d[~train_mask], z[~train_mask]),
+        heldout_loglik=heldout_loglik,
         split_half_ari=float(top3["split_half_ari"].iloc[0]),
         mapping=None,
         source_mass=None,

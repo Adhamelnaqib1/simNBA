@@ -294,6 +294,82 @@ def test_tier_seasons_respect_first_season() -> None:
     )
     assert res.tiers["full"].train_seasons == ("2013-14",)
     assert res.tiers["box"].train_seasons == ("2011-12", "2012-13", "2013-14")
+    full = res.tiers["full"]
+    assert np.isnan(full.split_half_ari)
+    assert full.top3["split_half_ari"].isna().all()
+    assert any(w.startswith("full: split-half ARI undefined") for w in full.warnings)
+    assert not any("split-half" in w for w in res.tiers["box"].warnings)
+
+
+def test_tier_without_eligible_training_season_raises() -> None:
+    frames, _ = make_frames(("full",), ["2011-12", "2012-13", "2013-14"], 50)
+    with pytest.raises(ValueError, match="first season"):
+        fit_roles_from_frames(frames, train=["2011-12", "2012-13"], heldout=["2013-14"])
+
+
+def test_non_convergence_warning() -> None:
+    frames, _ = make_frames(("box",), SMALL_SEASONS, 100)
+    cfg = FitConfig(ks=(1, 2), cov_types=("diag",), n_init=1, max_iter=1)
+    res = fit_roles_from_frames(frames, train=SMALL_SEASONS[:3], heldout=[], config=cfg)
+    assert any("did not converge" in w for w in res.tiers["box"].warnings)
+
+
+def test_no_shared_training_units_warns_and_skips_mapping() -> None:
+    frames, _ = make_frames(("box", "full"), SMALL_SEASONS, 300)
+    frames["full"]["player_id"] += 10_000  # no (season, player_id) shared with box
+    res = fit_roles_from_frames(
+        frames, train=SMALL_SEASONS[:3], heldout=SMALL_SEASONS[3:], config=FAST
+    )
+    assert res.tiers["box"].mapping is None
+    assert any(
+        "no training unit is defined in the full tier" in w for w in res.tiers["box"].warnings
+    )
+    assert res.assignments.loc[res.assignments["tier"] == "box", "modern_p_0"].isna().all()
+
+
+def test_losing_to_baseline_is_warned() -> None:
+    # Too few units for 34 features: the mixture overfits and loses to the 1-Gaussian baseline.
+    frames, _ = make_frames(("box", "shots", "full"), SMALL_SEASONS, 120, undefined_every=7)
+    res = fit_roles_from_frames(
+        frames, train=SMALL_SEASONS[:3], heldout=SMALL_SEASONS[3:], config=FAST
+    )
+    losing = [t for t, r in res.tiers.items() if (r.heldout_loglik["diff"] < 0).any()]
+    assert "full" in losing
+    for tier, r in res.tiers.items():
+        warned = any("loses to the 1-Gaussian baseline on held-out" in w for w in r.warnings)
+        assert warned == (tier in losing)
+
+
+def test_season_without_defined_rows_is_warned() -> None:
+    frames, _ = make_frames(("box",), SMALL_SEASONS, 100)
+    f = frames["box"]
+    f.loc[f["season"] == SMALL_SEASONS[3], "defined"] = False
+    f.loc[f["season"] == SMALL_SEASONS[3], "fga_pm"] = np.nan
+    cfg = FitConfig(ks=(1, 2), cov_types=("diag",), n_init=1)
+    res = fit_roles_from_frames(
+        frames, train=SMALL_SEASONS[:3], heldout=SMALL_SEASONS[3:], config=cfg
+    )
+    t = res.tiers["box"]
+    assert f"box: season {SMALL_SEASONS[3]} has no defined rows; excluded" in t.warnings
+    assert t.heldout_loglik.empty
+    assert t.n_undefined == 100
+
+
+def test_top3_has_no_duplicate_models() -> None:
+    cfg = FitConfig(ks=(1,), cov_types=("full", "tied", "diag"), n_init=1)
+    frames, _ = make_frames(("box",), SMALL_SEASONS, 100)
+    res = fit_roles_from_frames(frames, train=SMALL_SEASONS[:3], heldout=[], config=cfg)
+    top = res.tiers["box"].top3
+    assert len(top) == 2  # k=1 full and tied are the same model; diag differs
+    assert list(top["cov_type"]).count("tied") == 0
+    assert (top["split_half_ari"][top["k"] == 1] == 1.0).all()
+
+
+def test_duplicate_unit_keys_rejected() -> None:
+    frames, _ = make_frames(("box",), SMALL_SEASONS, 50)
+    dup = pd.concat([frames["box"], frames["box"].iloc[:1]], ignore_index=True)
+    with pytest.raises(ValueError, match="unique"):
+        fit_roles_from_frames({"box": dup}, train=SMALL_SEASONS[:2], heldout=[])
 
 
 def test_input_validation() -> None:
