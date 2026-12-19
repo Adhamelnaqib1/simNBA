@@ -101,3 +101,8 @@ Parked (Minor): T5 docstring line wrap system_factors.py:430-432. Follow-up for 
 Task T5: second failed review → fresh implementer per §1 (fix round 2: test comment + bootstrap-vs-MC SD test; tests file only), in the existing T5 worktree
 Decision: T8 files amended to include usage_curve.py + its test for band["slope_median"] and band["slope_by_basis"] (needed for the T3 reporting Decision; UsageCurve stores neither) — why: phase3.py cannot reach private basis fits — cost if wrong: an additive JSON key in models/phase3/usage_curve.json (gitignored, not yet written). Reviewer for T8 upgraded to `reviewer` (opus). plan_waves exit 0, waves unchanged.
 Task T5: fix round 2 committed b9fc5f6 (fresh implementer; tests only: corrected coverage comment, bootstrap-vs-MC SD test ratio 1.026, forced failure at (1.3,2.0) shown; 952 passed, 1 skipped with DB; ruff, format, mypy clean); scoped re-review 2 sent to the same opus reviewer
+Task T5: complete (branch feat/simnba-p3-t5, commits 00ba5ce..b9fc5f6, scoped re-review 2 approved after 2 fix rounds (round 2 by a fresh implementer per §1); 1 parked)
+Parked (Minor): T5 docstring line wrap system_factors.py:430-432
+Merge: feat/simnba-p3-t5 into feat/simnba-p3 (b9c1d75)
+Wave 2: complete — T6 (b7cb0c4), T5 (b9c1d75) merged; integration gate green (989 passed, 1 skipped with DB; ruff, format, mypy clean)
+Wave 3: dispatched T7, T11 (parallel worktrees from feat/simnba-p3; briefs scratchpad/p3/brief_T7.md, brief_T11.md of session 415074291258)
