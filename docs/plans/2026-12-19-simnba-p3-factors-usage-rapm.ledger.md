@@ -81,3 +81,11 @@ Task T5: review 1 changes required (reviewer, opus).
   - Minors m1–m6.
 Decision: all-zero players are excluded and counted as an exact limiting-MLE reduction (not a filter); T7 predicts them via the stored ids — cost if wrong: none for β; T7 must handle those players explicitly
 Task T5: fix round 1 sent to same implementer (I1–I4; I4 adds a multi-world coverage check and an MC-vs-bootstrap SD diagnostic; m1–m5)
+Task T6: complete (branch feat/simnba-p3-t6, commit c5f2710, review approved first pass (reviewer, opus))
+  - Solver matches an exact dense solve to 7e-9.
+  - Bootstrap coverage 92.7% (O) / 93.3% (D) at B=100. The shortfall is ridge shrinkage (estimate-on-truth slope 0.86); the earlier 88–90% figure came from B=30.
+  - Zero-poss rows: 505 pts of 279,625 (0.18%), negligible bias; keep dropping and report.
+  - Split-half iid paired SE is adequate (clustered SE within 10%).
+Finding (T6 review, plan-level Important): in a pooled multi-season fit with one intercept, league ORtg drift (104.7 in 2007-08 to 112.5 in 2023-24) leaks into the O/D split, about ±0.4–0.5 per 100 by era. Home advantage drift also leaks into the single home_off term.
+Decision: pooled RAPM adds unpenalized season-level columns (offence intercept per season) and season×home columns. It is fitted by an exact penalized normal-equations solve (Cholesky), with λ on player columns only. Per-season fits are unchanged in substance. This is new task T11 (rapm.py), which also covers T6 Minors 1–5. Why: the O/D split must not carry era scoring levels; an exact solve also removes sparse_cg's silent non-convergence. Cost if wrong: about 34 extra unpenalized columns, negligible.
+Parked (Minor): T6 m6 commit trailer names Sonnet (cosmetic)
