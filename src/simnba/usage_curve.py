@@ -7,6 +7,9 @@ Model, per player-season, weighted by attempts ``fga + k*fta``::
 
     eff_it = alpha_i + delta_t + g(usg_it) + a1*age + a2*age^2,   eff = pts / (2*(fga + k*fta))
 
+Age is season minus birth year, so alpha_i + delta_t already absorb the linear term a1*age; only
+the standardised age^2 column is fitted (a test shows g is unchanged by adding linear age).
+
 Caveat: usage is endogenous (coaches give usage to players who are hot or well matched), so
 the curve is descriptive within a player, not causal.
 
@@ -18,14 +21,23 @@ Solving: the full fixed-effects WLS is solved exactly by absorbing the player ef
 (Frisch-Waugh: demean every column and the response within player, using the attempt weights,
 then solve the small dense system for the curve, season and age terms). This equals the sparse
 player + season dummy design solved by ``lsqr`` (a test checks it) but is exact and fast enough
-to bootstrap 200 times. Linear age is collinear with the player and season effects when ages
-are whole numbers; the minimum-norm solution is used, which leaves g untouched.
+to bootstrap 200 times. ``rcond`` in the least-squares call is only a numerical guard.
 
 Basis choice: 5-fold GroupKFold by player on the within-player regression. Held-out players
 have no known alpha, so each fold fits the demeaned regression on the training players and
 scores the held-out rows after demeaning them within player too (attempt-weighted MSE of the
 demeaned eff). Players with a single row carry no within-player information and are not scored.
 Knots, centre, scale and age standardisation are recomputed from each fold's training rows.
+The per-fold MSEs and the paired SE of each basis's fold-wise difference from the chosen basis
+are kept on the curve; the bases are close to a statistical tie on real data.
+
+Band: the player-cluster bootstrap repeats the whole selection in every draw (the basis CV is
+re-run on the drawn sample, each drawn player being its own group) and fits the winning basis
+with the point fit's centre, scale and knots. So the band carries basis-selection uncertainty;
+``band["basis_freq"]`` records how often each basis won.
+
+k counts flagrant and clear-path "1 of N" free throws as trips even though the possession is
+retained. They are about 0.5% of free throws, so the effect on k is negligible.
 """
 
 import json
@@ -102,6 +114,7 @@ def fit_ft_trip_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> 
     conventional 0.44. Fitted once over the PBP era and applied to every season (disclosed).
     """
     _check_seasons(seasons, FIRST_PBP_YEAR, "play-by-play")
+    _check_not_heldout(seasons)
     marks = ", ".join("?" for _ in seasons)
     pbp = con.execute(
         "SELECT season, person_id, action_type, sub_type FROM raw_playbyplayv3__playbyplay "
@@ -114,6 +127,12 @@ def fit_ft_trip_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> 
     fta = counts["fta"].to_numpy(dtype="float64")
     trips = counts["trips"].to_numpy(dtype="float64")
     return float(np.sum(trips * fta) / np.sum(fta**2))
+
+
+def _check_not_heldout(seasons: Sequence[str]) -> None:
+    for season in seasons:
+        if season_start_year(season) >= FIRST_HELDOUT_YEAR:
+            raise ValueError(f"season {season} is held-out and cannot be a training season")
 
 
 def _check_seasons(seasons: Sequence[str], first_year: int, tier: str) -> None:
@@ -134,8 +153,9 @@ def usage_frame(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], k: float
 
     usg comes from the advanced view, the rest from the base view; each must hold one row per
     (season, player_id). Rows with zero attempts or a missing usg/age are dropped and counted
-    in ``frame.attrs`` (``n_dropped_zero_attempts``, ``n_dropped_missing``); ``ft_trip_coef``
-    records k.
+    in ``frame.attrs`` (``n_dropped_zero_attempts``, ``n_dropped_missing``), as are the rows
+    of either view without a partner in the inner merge (``n_dropped_unmerged``);
+    ``ft_trip_coef`` records k.
     """
     _check_seasons(seasons, FIRST_BOX_YEAR, "box")
     marks = ", ".join("?" for _ in seasons)
@@ -154,6 +174,7 @@ def usage_frame(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], k: float
         if df.duplicated(["season", "player_id"]).any():
             raise ValueError(f"{name} view has more than one row per (season, player_id)")
     frame = base.merge(adv, on=["season", "player_id"], how="inner", validate="one_to_one")
+    n_unmerged = len(base) + len(adv) - 2 * len(frame)
     for col in ("age", "pts", "fga", "fta", "usg"):
         frame[col] = frame[col].astype("float64")
     n_missing = int(frame[["age", "pts", "fga", "fta", "usg"]].isna().any(axis=1).sum())
@@ -164,7 +185,10 @@ def usage_frame(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], k: float
     frame["eff"] = frame["pts"] / (2.0 * frame["attempts"])
     frame = frame[list(_FRAME_COLUMNS)].sort_values(["season", "player_id"]).reset_index(drop=True)
     frame.attrs.update(
-        ft_trip_coef=float(k), n_dropped_zero_attempts=n_zero, n_dropped_missing=n_missing
+        ft_trip_coef=float(k),
+        n_dropped_zero_attempts=n_zero,
+        n_dropped_missing=n_missing,
+        n_dropped_unmerged=n_unmerged,
     )
     return frame
 
@@ -262,12 +286,15 @@ def _design(
     age: FloatArray,
     season: npt.NDArray[Any],
 ) -> FloatArray:
-    """Columns: anchored g basis, standardised age, age^2, season dummies (first level dropped)."""
+    """Columns: anchored g basis, standardised age^2, season dummies (first level dropped).
+
+    Linear age is left out: alpha_i + delta_t absorb it exactly (age = season - birth year).
+    """
     z = (usg - spec.center) / spec.scale
     anchored = _basis_columns(basis, z, spec.knots) - _basis_columns(basis, np.zeros(1), spec.knots)
     a = (age - spec.age_mean) / spec.age_sd
     dummies = np.column_stack([(season == s).astype("float64") for s in spec.seasons[1:]])
-    return np.column_stack([anchored, a, a**2, dummies])
+    return np.column_stack([anchored, a**2, dummies])
 
 
 # ---------------------------------------------------------------- within-player WLS
@@ -341,28 +368,45 @@ def _n_basis(basis: str, spec: _Spec) -> int:
     return int(_basis_columns(basis, np.zeros(1), spec.knots).shape[1])
 
 
-def _cv_mse(a: _Arrays) -> dict[str, float]:
-    """Held-out attempt-weighted within-player MSE per basis, 5-fold GroupKFold by player."""
-    sse = dict.fromkeys(BASES, 0.0)
-    weight = 0.0
+def _cv_folds(a: _Arrays) -> tuple[dict[str, FloatArray], FloatArray]:
+    """Per-fold held-out within-player SSE per basis, and per-fold weight (5-fold GroupKFold)."""
+    sse: dict[str, list[float]] = {basis: [] for basis in BASES}
+    weights: list[float] = []
     splitter = GroupKFold(n_splits=N_FOLDS)
     for tr, te in splitter.split(a.usg, groups=a.codes):
         train, test = _subset(a, tr), _subset(a, te)
         spec = _make_spec(train.usg, train.age, train.season, train.w)
-        seasons = set(spec.seasons)
-        keep = np.isin(test.season, list(seasons))
+        keep = np.isin(test.season, list(spec.seasons))
         counts = np.bincount(test.codes, minlength=test.n_groups)
         keep &= counts[test.codes] >= 2  # single-row players have no within-player signal
         test = _subset(test, np.flatnonzero(keep))
-        weight += float(test.w.sum())
+        weights.append(float(test.w.sum()))
         y_dm = _within(test.eff, test.w, test.codes, test.n_groups)
         for basis in BASES:
             beta = _fit_basis(train, basis, spec)
             x_dm = _within(_design(spec, basis, test.usg, test.age, test.season),
                            test.w, test.codes, test.n_groups)  # fmt: skip
             resid = y_dm - x_dm @ beta
-            sse[basis] += float(np.sum(test.w * resid**2))
-    return {basis: sse[basis] / weight for basis in BASES}
+            sse[basis].append(float(np.sum(test.w * resid**2)))
+    return {b: np.array(v) for b, v in sse.items()}, np.array(weights)
+
+
+def _choose_basis(sse: dict[str, FloatArray], weights: FloatArray) -> tuple[str, dict[str, float]]:
+    """Return the basis with the lowest pooled held-out MSE, and every basis's pooled MSE."""
+    mse = {basis: float(sse[basis].sum() / weights.sum()) for basis in BASES}
+    return min(BASES, key=lambda b: mse[b]), mse
+
+
+def _paired_diff_se(
+    sse: dict[str, FloatArray], weights: FloatArray, chosen: str
+) -> dict[str, float]:
+    """SE of each basis's fold-wise MSE difference from ``chosen`` (0.0 for the chosen one)."""
+    fold_mse = {b: sse[b] / weights for b in BASES}
+    out = {}
+    for basis in BASES:
+        diff = fold_mse[basis] - fold_mse[chosen]
+        out[basis] = 0.0 if basis == chosen else float(np.std(diff, ddof=1) / np.sqrt(len(diff)))
+    return out
 
 
 # ---------------------------------------------------------------- the curve
@@ -374,7 +418,10 @@ class UsageCurve:
 
     ``coef`` multiplies the anchored basis columns of z = (usg - center) / scale. ``band``
     holds the 2.5/97.5% cluster-bootstrap band of g on ``grid`` (g_lo, g_hi) and of the slope at
-    the anchor (slope_lo, slope_hi, slope_se). Data tiers: box (``TIERS``).
+    the anchor (slope_lo, slope_hi, slope_se), plus ``basis_freq``, the share of bootstrap draws
+    in which each basis won the CV. ``cv_fold_mse`` holds the per-fold held-out MSE per basis and
+    ``cv_diff_se`` the paired SE of each basis's fold-wise difference from the chosen basis.
+    Data tiers: box (``TIERS``); k is estimated from play-by-play (``k_tier``).
     """
 
     basis: str
@@ -388,9 +435,12 @@ class UsageCurve:
     n_boot: int
     train_seasons: tuple[str, ...]
     cv_mse: dict[str, float]
+    cv_fold_mse: dict[str, list[float]]
+    cv_diff_se: dict[str, float]
     n_rows: int
     n_players: int
     tiers: tuple[str, ...] = TIERS
+    k_tier: str = "pbp"  # k comes from play-by-play, whatever tier the frame itself uses
 
     @property
     def anchor_usg(self) -> float:
@@ -446,15 +496,21 @@ def _g_and_slope(
 
 
 def _bootstrap(
-    a: _Arrays, basis: str, spec: _Spec, z_grid: FloatArray, seed: int, n_boot: int
-) -> tuple[FloatArray, FloatArray]:
-    """Player-cluster bootstrap with the basis, knots and transform held at the full fit."""
+    a: _Arrays, spec: _Spec, z_grid: FloatArray, seed: int, n_boot: int
+) -> tuple[FloatArray, FloatArray, dict[str, float]]:
+    """Player-cluster bootstrap that re-runs the basis selection in every draw.
+
+    Each draw picks its CV-best basis on the drawn sample and fits it with the point fit's
+    ``spec`` (centre, scale, knots), so g is always on the same anchor. Returns the g draws, the
+    slope draws and how often each basis was selected.
+    """
     rng = np.random.default_rng(seed)
     order = np.argsort(a.codes, kind="stable")
     sizes = np.bincount(a.codes, minlength=a.n_groups)
     starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
     g_draws = np.empty((n_boot, len(z_grid)))
     slopes = np.empty(n_boot)
+    wins = dict.fromkeys(BASES, 0)
     for b in range(n_boot):
         draw = rng.integers(0, a.n_groups, size=a.n_groups)
         rows = np.concatenate([order[starts[p] : starts[p] + sizes[p]] for p in draw])
@@ -462,9 +518,11 @@ def _bootstrap(
         codes = np.repeat(np.arange(a.n_groups), sizes[draw]).astype("int64")
         boot = _Arrays(a.usg[rows], a.age[rows], a.season[rows], a.eff[rows], a.w[rows],
                        codes, a.n_groups)  # fmt: skip
+        basis, _ = _choose_basis(*_cv_folds(boot))
+        wins[basis] += 1
         beta = _fit_basis(boot, basis, spec)
         g_draws[b], slopes[b] = _g_and_slope(basis, spec, beta, z_grid)
-    return g_draws, slopes
+    return g_draws, slopes, {basis: wins[basis] / n_boot for basis in BASES}
 
 
 def fit_usage_curve(
@@ -483,9 +541,7 @@ def fit_usage_curve(
     """
     if not train:
         raise ValueError("train must not be empty")
-    for season in train:
-        if season_start_year(season) >= FIRST_HELDOUT_YEAR:
-            raise ValueError(f"season {season} is held-out and cannot be a training season")
+    _check_not_heldout(train)
     if k is None:
         k = frame.attrs.get("ft_trip_coef")
     if k is None:
@@ -498,13 +554,13 @@ def fit_usage_curve(
     if absent:
         raise ValueError(f"no rows for training seasons {absent}")
     a = _arrays(rows)
-    cv = _cv_mse(a)
-    basis = min(BASES, key=lambda b: cv[b])
+    fold_sse, fold_w = _cv_folds(a)
+    basis, cv = _choose_basis(fold_sse, fold_w)
     spec = _make_spec(a.usg, a.age, a.season, a.w)
     beta = _fit_basis(a, basis, spec)
     nb = _n_basis(basis, spec)
     grid, z_grid = _grid_and_curve(a, spec)
-    g_draws, slopes = _bootstrap(a, basis, spec, z_grid, seed, n_boot)
+    g_draws, slopes, basis_freq = _bootstrap(a, spec, z_grid, seed, n_boot)
     g_lo, g_hi = np.percentile(g_draws, BAND_PERCENTILES, axis=0)
     slope_lo, slope_hi = np.percentile(slopes, BAND_PERCENTILES)
     band = {
@@ -515,6 +571,7 @@ def fit_usage_curve(
         "slope_hi": float(slope_hi),
         "slope_se": float(np.std(slopes, ddof=1)),
         "percentiles": list(BAND_PERCENTILES),
+        "basis_freq": basis_freq,
     }
     return UsageCurve(
         basis=basis,
@@ -528,6 +585,8 @@ def fit_usage_curve(
         n_boot=n_boot,
         train_seasons=tuple(train),
         cv_mse=cv,
+        cv_fold_mse={b: (fold_sse[b] / fold_w).tolist() for b in BASES},
+        cv_diff_se=_paired_diff_se(fold_sse, fold_w, basis),
         n_rows=len(rows),
         n_players=a.n_groups,
     )
@@ -553,7 +612,9 @@ def validate_usage_curve(
     trained = set(curve.train_seasons)
     parts = []
     for prior, target in heldout_pairs:
-        if target in trained or prior == target:
+        if prior == target:
+            raise ValueError(f"prior and target seasons must differ, got {prior!r} twice")
+        if target in trained:
             raise ValueError(f"target season {target} was in the curve's training seasons")
         p = frame[frame["season"] == prior]
         t = frame[frame["season"] == target]

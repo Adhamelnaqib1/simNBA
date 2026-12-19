@@ -1,5 +1,7 @@
 """Tests for simnba.usage_curve: FT trip coefficient, usage frame, curve fit and validation."""
 
+import json
+import math
 import os
 from pathlib import Path
 
@@ -9,9 +11,16 @@ import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix, hstack
 from scipy.sparse.linalg import lsqr
+
+from simnba.config import DUCKDB_PATH
 from simnba.usage_curve import (
+    BASES,
     UsageCurve,
+    _arrays,
     _basis_columns,
+    _design,
+    _make_spec,
+    _solve_within,
     classify_ft_sub_type,
     count_ft_trips,
     fit_ft_trip_coef,
@@ -19,8 +28,6 @@ from simnba.usage_curve import (
     usage_frame,
     validate_usage_curve,
 )
-
-from simnba.config import DUCKDB_PATH
 
 # ---------------------------------------------------------------- synthetic data
 
@@ -102,22 +109,22 @@ def weighted_slope(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
 @pytest.mark.parametrize(
     ("sub_type", "expected"),
     [
-        ("Free Throw 1 of 2", (True, 1)),
-        ("Free Throw 2 of 2", (False, 1)),
-        ("Free Throw 1 of 3", (True, 1)),
-        ("Free Throw 3 of 3", (False, 1)),
-        ("Free Throw 1 of 1", (False, 1)),
-        ("Free Throw Technical", (False, 1)),
-        ("Free Throw Technical 1 of 2", (False, 1)),
-        ("Free Throw Flagrant 1 of 2", (True, 1)),
-        ("Free Throw Flagrant 2 of 3", (False, 1)),
-        ("Free Throw Flagrant 1 of 1", (False, 1)),
-        ("Free Throw Clear Path 1 of 2", (True, 1)),
-        ("Free Throw Clear Path 2 of 2", (False, 1)),
+        ("Free Throw 1 of 2", True),
+        ("Free Throw 2 of 2", False),
+        ("Free Throw 1 of 3", True),
+        ("Free Throw 3 of 3", False),
+        ("Free Throw 1 of 1", False),
+        ("Free Throw Technical", False),
+        ("Free Throw Technical 1 of 2", False),
+        ("Free Throw Flagrant 1 of 2", True),
+        ("Free Throw Flagrant 2 of 3", False),
+        ("Free Throw Flagrant 1 of 1", False),
+        ("Free Throw Clear Path 1 of 2", True),
+        ("Free Throw Clear Path 2 of 2", False),
     ],
 )
-def test_classify_ft_sub_type(sub_type: str, expected: tuple[bool, int]) -> None:
-    assert (classify_ft_sub_type(sub_type), 1) == expected
+def test_classify_ft_sub_type(sub_type: str, expected: bool) -> None:
+    assert classify_ft_sub_type(sub_type) is expected
 
 
 @pytest.mark.parametrize(
@@ -174,6 +181,14 @@ def test_fit_ft_trip_coef_rejects_pre_pbp_era_and_empty() -> None:
         fit_ft_trip_coef(con, [])
 
 
+def test_fit_ft_trip_coef_rejects_heldout_seasons() -> None:
+    con = duckdb.connect(":memory:")
+    with pytest.raises(ValueError, match="held-out"):
+        fit_ft_trip_coef(con, ["2024-25"])
+    with pytest.raises(ValueError, match="held-out"):
+        fit_ft_trip_coef(con, ["2022-23", "2025-26"])
+
+
 # ---------------------------------------------------------------- usage_frame
 
 
@@ -200,6 +215,16 @@ def test_usage_frame_formula_and_zero_attempt_drop() -> None:
     assert row["eff"] == pytest.approx(1000 / (2 * 880.0))
     assert frame.attrs["n_dropped_zero_attempts"] == 1
     assert frame.attrs["ft_trip_coef"] == 0.4
+
+
+def test_usage_frame_counts_rows_dropped_by_merge() -> None:
+    con = make_store(
+        [("2023-24", 1, 25.0, 10, 8, 2), ("2023-24", 3, 25.0, 10, 8, 2)],
+        [("2023-24", 1, 0.2), ("2023-24", 4, 0.2)],
+    )
+    frame = usage_frame(con, ["2023-24"], 0.4)
+    assert len(frame) == 1
+    assert frame.attrs["n_dropped_unmerged"] == 2  # base-only player 3 and advanced-only player 4
 
 
 def test_usage_frame_duplicates_and_early_seasons_raise() -> None:
@@ -282,14 +307,66 @@ def test_bootstrap_deterministic_and_band_covers_truth(
     quad_curve: tuple[UsageCurve, pd.DataFrame],
 ) -> None:
     curve, frame = quad_curve
-    again = fit_usage_curve(frame, train=TRAIN, seed=42)
-    assert again.band == curve.band
     assert curve.seed == 42 and curve.n_boot == 200
-    other = fit_usage_curve(frame, train=TRAIN, seed=43, n_boot=30)
-    assert other.band != curve.band
+    first = fit_usage_curve(frame, train=TRAIN, seed=42, n_boot=20)
+    again = fit_usage_curve(frame, train=TRAIN, seed=42, n_boot=20)
+    assert again.band == first.band
+    other = fit_usage_curve(frame, train=TRAIN, seed=43, n_boot=20)
+    assert other.band != first.band
     lo, hi = curve.band["slope_lo"], curve.band["slope_hi"]
     assert lo < true_slope(curve.anchor_usg) < hi
     assert lo < curve.slope_at(curve.anchor_usg) < hi
+
+
+def test_band_includes_selection_uncertainty(quad_curve: tuple[UsageCurve, pd.DataFrame]) -> None:
+    curve, _ = quad_curve
+    freq = curve.band["basis_freq"]
+    assert set(freq) == set(BASES)
+    assert sum(freq.values()) == pytest.approx(1.0)
+    # The true curve is quadratic. The spline nests a near-quadratic shape, so those two are a
+    # near tie and split the draws; the (wrong) linear basis is almost never selected.
+    assert freq["linear"] < 0.05
+    assert freq["quadratic"] > 0.25
+    assert freq["quadratic"] + freq["spline"] > 0.95
+    assert curve.basis == "quadratic"
+
+
+def test_cv_fold_mse_and_paired_se(quad_curve: tuple[UsageCurve, pd.DataFrame]) -> None:
+    curve, _ = quad_curve
+    assert set(curve.cv_fold_mse) == set(BASES) == set(curve.cv_diff_se)
+    assert all(len(v) == 5 for v in curve.cv_fold_mse.values())
+    chosen = np.array(curve.cv_fold_mse[curve.basis])
+    assert curve.cv_diff_se[curve.basis] == 0.0
+    for basis in BASES:
+        if basis == curve.basis:
+            continue
+        diff = np.array(curve.cv_fold_mse[basis]) - chosen
+        assert curve.cv_diff_se[basis] == pytest.approx(np.std(diff, ddof=1) / np.sqrt(5))
+        assert curve.cv_diff_se[basis] > 0
+    # linear is clearly worse on quadratic data: its mean fold difference is many SEs
+    diff_lin = np.mean(np.array(curve.cv_fold_mse["linear"]) - chosen)
+    assert diff_lin > 3 * curve.cv_diff_se["linear"]
+
+
+def test_design_has_no_linear_age_column() -> None:
+    frame = make_panel(n_players=120)
+    a = _arrays(frame)
+    spec = _make_spec(a.usg, a.age, a.season, a.w)
+    x = _design(spec, "quadratic", a.usg, a.age, a.season)
+    # 2 basis columns + age^2 + one dummy per season after the first
+    assert x.shape[1] == 2 + 1 + (len(spec.seasons) - 1)
+
+
+def test_g_unchanged_by_adding_linear_age(quad_curve: tuple[UsageCurve, pd.DataFrame]) -> None:
+    """Age is exactly season - birth year here, so alpha_i + delta_t already absorb linear age."""
+    curve, frame = quad_curve
+    a = _arrays(frame[frame["season"].isin(TRAIN)].reset_index(drop=True))
+    spec = _make_spec(a.usg, a.age, a.season, a.w)
+    x = _design(spec, curve.basis, a.usg, a.age, a.season)
+    nb = len(curve.coef)
+    with_age = np.column_stack([x, (a.age - spec.age_mean) / spec.age_sd])
+    beta = _solve_within(with_age, a.eff, a.w, a.codes, a.n_groups)
+    assert np.allclose(beta[:nb], curve.coef, atol=1e-6)
 
 
 def test_exact_within_solve_matches_sparse_lsqr(
@@ -354,6 +431,9 @@ def test_save_load_roundtrip(quad_curve: tuple[UsageCurve, pd.DataFrame], tmp_pa
     grid = np.linspace(0.1, 0.35, 7)
     assert np.allclose(loaded.predict(grid), curve.predict(grid))
     assert loaded.k == 0.44 and loaded.seed == 42 and loaded.train_seasons == tuple(TRAIN)
+    assert loaded.k_tier == "pbp"
+    assert loaded.cv_fold_mse == curve.cv_fold_mse and loaded.cv_diff_se == curve.cv_diff_se
+    assert json.loads(path.read_text())["k_tier"] == "pbp"
 
 
 # ---------------------------------------------------------------- validation
@@ -409,6 +489,48 @@ def test_validate_rejects_pair_whose_target_was_trained_on(
     curve, frame = quad_curve
     with pytest.raises(ValueError, match="training"):
         validate_usage_curve(curve, frame, [(TRAIN[0], TRAIN[1])])
+
+
+def test_validate_rejects_same_prior_and_target(
+    quad_curve: tuple[UsageCurve, pd.DataFrame],
+) -> None:
+    curve, frame = quad_curve
+    with pytest.raises(ValueError, match="must differ"):
+        validate_usage_curve(curve, frame, [("2023-24", "2023-24")])
+
+
+def test_validate_paired_se_matches_hand_computation() -> None:
+    # g(u) = u - 0.2 exactly: linear basis, coef 0.1 on z = (u - 0.2) / 0.1.
+    curve = UsageCurve(
+        basis="linear", knots=(), center=0.2, scale=0.1, coef=(0.1,), band={}, k=0.44,
+        seed=42, n_boot=0, train_seasons=("2000-01",), cv_mse={}, cv_fold_mse={},
+        cv_diff_se={}, n_rows=0, n_players=0,
+    )  # fmt: skip
+    rows = [  # player, eff_prior, eff_target, usg_prior, usg_target, weight
+        (1, 0.50, 0.52, 0.20, 0.22, 1.0),
+        (2, 0.60, 0.58, 0.20, 0.20, 2.0),
+        (3, 0.55, 0.60, 0.25, 0.20, 1.0),
+    ]
+    frame = pd.DataFrame(
+        [
+            {"season": s, "player_id": p, "usg": u, "eff": e, "attempts": w}
+            for p, ep, et, up, ut, w in rows
+            for s, u, e in (("2023-24", up, ep), ("2024-25", ut, et))
+        ]
+    )
+    out = validate_usage_curve(curve, frame, [("2023-24", "2024-25")]).set_index("model")
+    # squared errors: model (0, 0.0004, 0.01), carry-over (0.0004, 0.0004, 0.0025); weights 1,2,1
+    mse_model = (0.0 + 2 * 0.0004 + 0.01) / 4
+    mse_base = (0.0004 + 2 * 0.0004 + 0.0025) / 4
+    d = [0.0004 - 0.0, 0.0, 0.0025 - 0.01]
+    d_mean = (1 * d[0] + 2 * d[1] + 1 * d[2]) / 4
+    se_mse = math.sqrt(sum(w**2 * (x - d_mean) ** 2 for w, x in zip([1, 2, 1], d, strict=True))) / 4
+    assert out.loc["usage_curve", "rmse"] == pytest.approx(math.sqrt(mse_model))
+    assert out.loc["carry_over", "rmse"] == pytest.approx(math.sqrt(mse_base))
+    assert out.loc["difference", "se"] == pytest.approx(
+        se_mse / (math.sqrt(mse_base) + math.sqrt(mse_model))
+    )
+    assert out.loc["difference", "n"] == 3
 
 
 # ---------------------------------------------------------------- real data
