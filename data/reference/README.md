@@ -33,3 +33,14 @@ Segments whose `source` is `roster` are therefore unverified.
 ### Changes
 
 - The 2023-24 BKN row (Vaughn to Ollie, interim) was added after the final review found BKN's mid-season change missing.
+
+## cluster_names.csv
+
+Names for the Phase 2 role clusters and style axes. Columns: `model, cluster, name, confidence, evidence`.
+
+- **Model keys:** `roles_<tier>`, `systems_<side>_<tier>`, and `axes_<side>_<tier>`. For axes, `cluster` is the 1-based axis number.
+- **Source:** written by the orchestrator (Claude Opus) on 2026-12-19, from the centroids, loadings and the roster-position cross-tab in `reports/generated/phase2.md`.
+- **Status:** names are hypotheses (CLAUDE.md §14).
+- **Confidence:** `high`, `medium` or `low`, based on how distinctive the centroid or loadings are, the split-half ARI, and the mapping entropy. The last kept axis of every model is `low`.
+- **Defensive scheme words** (switch, drop, paint denial) are only partly visible in this data, so they are capped at `low`.
+- **Review:** the user did not review these names before Phase 3. The user instruction of 2026-12-18 waived that stop.
