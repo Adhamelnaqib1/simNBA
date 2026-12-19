@@ -278,6 +278,25 @@ Offence (O) and defence (D) are separate models in every tier.
 
 These scheme hints are partial. Names for D clusters must carry a confidence (CLAUDE.md §14).
 
+**M5 amendment A — reduced space for system mixtures (2026-12-19, Opus ruling after the T7 review).**
+- **Problem.** A production-shaped probe of the full tier (d ≈ 22–27, about 300 training team-seasons, 2013-14…2023-24) puts every full and tied configuration at p ≥ n_eff, so their BIC is inf. Only diag K ≤ 5 can be selected. The chosen diag models lose clearly on held-out data to the K = 1 full Gaussian (O −35.85 vs −29.11, D −29.30 vs −22.29), and split-half ARI is 0.28 and 0.39. Diagonal covariances cannot represent the strong correlations among team style features, so team-season counts are too small for M2 in the raw transformed space.
+- **Model.** Use M2 on a learned low-dimensional subspace. For each side × tier:
+  1. After M1, fit PCA on the **training** rows only, with every team-season weighted 1. Use `sklearn.decomposition.PCA(n_components="mle", svd_solver="full")`. Minka's MLE chooses q from the data; q is not set by hand.
+  2. The scores s = Wᵀ(x − m) ∈ ℝ^q, where W = `components_.T` (d × q, orthonormal), go into M2's selection grid unchanged (K 1–15 × full, tied, diag).
+  3. Generative density in the original transformed space: x = m + W s + e, where s ~ the selected mixture and e lies in the orthogonal complement of W with e ~ N(0, σ² I_{d−q}), σ² = `noise_variance_`. So
+     log p(x) = log p_GMM(s) − ((d−q)/2)·log(2πσ²) − ‖r‖² / (2σ²), with r = (x − m) − W s.
+     The residual term is the same for every K and covariance type, so BIC over the grid can be computed on s alone. Held-out log-likelihoods are reported in the original space, using the formula above.
+  4. If q = d, the residual term is 0 and the model reduces to M2.
+- **Baselines (held-out, same rows, original space).** (i) The named baseline: K = 1 full Gaussian on x, as in M2. (ii) Diagnostic: K = 1 full on s plus the residual term ("PCA Gaussian, no systems"). Losing to either is reported as a finding.
+- **Recorded per model:** q, the explained-variance ratios, σ², m and W (in the model JSON), and the PCA's training seasons.
+- **Not changed:** M1, centroids (still computed on the M5 features), mapping (M3 uses posteriors), assignment of held-out seasons and coach segments (transform → project with the training PCA → posterior). Roles (M4) are unchanged: player-seasons outnumber their parameters by more than 10×.
+
+**M5 amendment B — incomplete early-era game logs (2026-12-19, Opus ruling after the T7 review).**
+- **Finding.** Team game logs have NULL stats in every 1979-80 row and in 17–23 of the 23 team-seasons in each season 1980-81…1984-85; they are complete from 1985-86. Player game logs have NULL oreb/dreb (16–36% of rows), stl/tov, blk and fg3a in 1979-80…1982-83; they are complete from 1983-84. Missingness is partly whole-game and mostly mixed within a game.
+- **Players (M4 box and shots).** Available-case rates per statistic: for each statistic, the numerator and its minutes (or FGA) denominator are summed only over the player's games where that statistic is recorded. Ratios of two statistics (`fg3a_share`, `fta_per_fga`) use games where both are recorded. Nothing is filled in. The unit weight stays total minutes. A new column `box_coverage` = min over the box features of (denominator over games where the statistic is recorded) / (total denominator) discloses coverage. It is 1.0 from 1983-84 onward. This replaces the current SQL `sum()`, which skipped NULL stats while keeping those games' minutes, an implicit zero-imputation.
+- **Teams (M5).** A team-game is complete iff both rows of the game have `min` and every game-log stat that M5 uses non-NULL. A unit (team-season or segment) with any incomplete played game is **undefined**: its features are NaN, and it gets a new count column `n_games_incomplete`. It is excluded from fitting and counted, as M4 does for missing tiers. `team_features` no longer raises on NULL stats. In practice the box system tier is defined from 1985-86, plus the few complete team-seasons in 1980-81…1982-83.
+- **Rejected alternative.** Rebuilding team stats from summed player logs, which are complete from 1983-84. Team rebounds and team turnovers are not credited to players, so the totals would differ from team-log totals and introduce a source break at the era boundary.
+
 ## Tasks
 
 ### T1 — Add scikit-learn and scipy, ignore generated outputs
@@ -427,7 +446,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 ### T8 — Phase 2 runner and report
 - **Files:** `src/simnba/phase2.py` (new), `tests/test_phase2.py` (new)
 - **Shared resources:** `reports/generated/phase2.md`
-- **Depends on:** T6, T7, T13, T15
+- **Depends on:** T6, T7, T13, T15, T17
 - **Acceptance criteria:**
   - [ ] `python -m simnba.phase2 [--seed 42] [--system-tiers box,pbp,full] [--report-only]` runs. A tier left out is shown as "pending data" in the report.
   - [ ] The runner `fit_roles` and `fit_systems`, writes the outputs, and writes `reports/generated/phase2.md`.
@@ -455,7 +474,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 ### T9 — Build the store and run Phase 2 on season-level data (PBP tier pending)
 - **Files:** none
 - **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
-- **Depends on:** T8, T12
+- **Depends on:** T8, T12, T16
 - **Acceptance criteria:**
   - [ ] Runs after the season-level backfill has finished (user option 1, 2026-12-18). PBP is not required.
   - [ ] Pre-flight check: BR team_ids equal game-log team_ids for every season 1979-80…2025-26.
@@ -511,6 +530,40 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Model:** sonnet (`implementer`)
 - **Reviewer:** `reviewer-routine`
 - **Skills for the brief:** superpowers:test-driven-development, data:sql-queries
+
+### T16 — Available-case early-era box stats; undefined incomplete team units
+- **Why (added 2026-12-19, T7 review F1):** see M5 amendment B.
+- **Files:** `src/simnba/player_features.py`, `src/simnba/team_features.py`, `tests/test_player_features.py`, `tests/test_team_features.py`
+- **Shared resources:** none (function return frames gain one column each; no stored table or view changes)
+- **Depends on:** T3, T15
+- **Acceptance criteria:**
+  - [ ] `player_features` computes each box and shots ratio from games where its statistic(s) are recorded (M5 amendment B), and adds `box_coverage`. No SQL `sum()` over a column with NULLs feeds a ratio whose denominator includes those games.
+  - [ ] `team_features` marks units with any incomplete played game as undefined (NaN features), adds `n_games_incomplete`, and no longer raises on NULL stats. The check for exactly 2 team rows per game still raises.
+  - [ ] Synthetic tests written first: a player with oreb NULL in one of two games gets `oreb_pm` from the other game only, and `box_coverage` < 1; a team-season with one incomplete game has NaN features and `n_games_incomplete == 1`; complete data gives results identical to before.
+  - [ ] Real-data tests (read-only, skipped without the DB): 1979-80 `team_features` box O returns 22 rows, all undefined, without raising; 1985-86 has no undefined team-seasons; 2023-24 player box features are identical to the current code's.
+- **Tests:** `uv run pytest -q tests/test_player_features.py tests/test_team_features.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: model inputs and a missing-data rule.
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries, data:statistical-analysis
+
+### T17 — System mixtures in a learned PCA subspace
+- **Why (added 2026-12-19, T7 review F2):** see M5 amendment A.
+- **Files:** `src/simnba/systems.py`, `tests/test_systems.py`
+- **Shared resources:** none
+- **Depends on:** T7
+- **Acceptance criteria:**
+  - [ ] Each side × tier fits PCA(n_components="mle", svd_solver="full") on training rows only and runs the M2 grid on the scores. Held-out log-likelihoods are reported in the original space with the residual term, against both baselines of M5 amendment A.
+  - [ ] Model JSON stores q, the explained-variance ratios, σ², m and W. `systems_summary.json` reports q and both baselines per side × tier.
+  - [ ] Held-out seasons and coach segments are projected with the training PCA. The leakage test covers the PCA fit (its input rows are training rows only).
+  - [ ] Tests written first:
+    - the planted recovery test still passes (ARI ≥ 0.9);
+    - a new test with d close to n (e.g. 24 features, 8 seasons × 30 teams, 3 planted clusters in a 2-dim subspace) shows at least one full or tied configuration with finite BIC, and recovers the planted clusters with ARI ≥ 0.9;
+    - the original-space log-likelihood equals a direct evaluation of the generative density on a small example (to 1e-8);
+    - q = d reduces exactly to the unreduced log-likelihood.
+- **Tests:** `uv run pytest -q tests/test_systems.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`: statistical method.
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, engineering:testing-strategy
 
 ### T11 — Basketball-Reference coaches fetcher and parser
 - **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
@@ -686,6 +739,8 @@ Under `outputs/phase2/`:
 - T13 ∥ T5 (independent): T5 receives segments as a parameter.
 - T11 ∥ T1, T3, T4 (independent): disjoint files. The BR fetch never runs in parallel with itself and does not touch stats.nba.com.
 - T15 ∥ T6, T7 (independent): T15 edits team_features.py and pbp_features.py, which T7 imports but does not edit. T8 → T15 (it uses `played_team_games`).
+- T16 → T15 (conflicting: both edit team_features.py; T15 first). T16 ∥ T17 (independent: disjoint files; T17 consumes team_features' frame, whose feature columns T16 does not change). T9 → T16 (the run needs the early-era fix).
+- T17 → T7 (sequential and conflicting: same files). T8 → T17 (the runner renders T17's summary fields).
 - Codependent pairs: none. `tests/synthetic.py` is owned by T2 only. T6 and T7 import it and never edit it.
 
 ## Execution waves
@@ -695,10 +750,13 @@ Under `outputs/phase2/`:
 | 1 | T1 Add scikit-learn and scipy, ignore generated outputs, T3 Player-season role features per tier, T4 PBP shot-zone counts per team-game, T11 Basketball-Reference coaches fetcher and parser | — |
 | 2 | T2 Weighted GMM, rank-normal transform, model selection, mapping, stability, T5 Team system features per tier, team-seasons and coach segments, T12 Fetch Basketball-Reference coaches 1979-80…2025-26, T13 Coach segments from Basketball-Reference, reconciled with the CSV | W1 |
 | 3 | T6 Role models: fit, select, map, assign, T7 System models: fit, select, map, assign (offence and defence), T15 Exclude unplayed games from team-game inputs | W2 |
-| 4 | T8 Phase 2 runner and report | W3 |
-| 5 | T9 Build the store and run Phase 2 on season-level data (PBP tier pending) | W4 |
-| 6 | T10 Propose cluster names with confidence | W5 |
-| 7 | T14 Fit the PBP system tier once PBP is backfilled | W6 |
+| 4 | T16 Available-case early-era box stats; undefined incomplete team units, T17 System mixtures in a learned PCA subspace | W3 |
+| 5 | T8 Phase 2 runner and report | W4 |
+| 6 | T9 Build the store and run Phase 2 on season-level data (PBP tier pending) | W5 |
+| 7 | T10 Propose cluster names with confidence | W6 |
+| 8 | T14 Fit the PBP system tier once PBP is backfilled | W7 |
+
+Re-planned 2026-12-19 after the wave 3 reviews: T16 and T17 added (M5 amendments A and B); T8 now waits for T17 and T9 for T16.
 
 ## Live API budget
 
