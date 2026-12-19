@@ -197,10 +197,12 @@ def test_recovery_intervals_have_the_right_shape(recovered: sf.FactorFit) -> Non
         assert lo < math.exp(_beta_of(fit, t)) < hi, t
 
 
-# A test tolerance, not a model parameter. A 95% percentile interval from B=40 player-cluster
-# draws covered the planted terms only ~81% of the time across worlds (B=200: ~85%), so a
-# single-world "all cover" assertion would pass or fail on the seed. This coarse bound only
-# catches gross breakage; the measured rate is reported in the task report.
+# A test tolerance, not a model parameter. Over 50 independent worlds (seeds 8-57) the 95%
+# percentile interval covered the planted terms 90.7% of the time at B=40 (a B=40 percentile
+# interval sits near the 2nd order statistic, so ~90% is its ceiling) and 92.3% at B=200;
+# bootstrap SD matched the Monte Carlo SD (ratio 1.00) and shrinkage bias was ~0.17 SD.
+# Seeds 0-7, used here, are an unlucky draw (36/48 = 0.75). This bound only catches gross
+# breakage (a halved bootstrap SD gives ~0.63).
 MIN_COVERAGE_RATE = 0.70
 N_COVERAGE_WORLDS = 8
 
@@ -219,6 +221,31 @@ def test_recovery_interval_coverage_rate_across_worlds(
     with capsys.disabled():
         print(f"  coverage {hits}/{total} = {hits / total:.3f} over {N_COVERAGE_WORLDS} worlds")
     assert hits / total >= MIN_COVERAGE_RATE
+
+
+# Test tolerance, not a model parameter: measured ratios 1.00-1.15 across worlds 0, 3, 7.
+BOOT_SD_RATIO_BOUNDS = (0.8, 1.25)
+
+
+def test_bootstrap_sd_matches_monte_carlo_sd() -> None:
+    # Fresh Poisson noise on the fitted means with the design fixed gives the true sampling SD
+    # of beta-hat at the selected lambda; the player-cluster bootstrap must match it.
+    d = _design(make_world(seed=7))
+    fit = sf.fit_system_factors(d, B=40)
+    mu = np.exp(d.offset + d.x @ fit.fit.coef)
+    rng = np.random.default_rng(0)
+    k = [d.terms.index(t) for t in PLANTED]
+    draws = []
+    for _ in range(30):
+        g = glm.fit_poisson(
+            d.x, rng.poisson(mu).astype(float), d.offset, d.penalized, fit.lam, x0=fit.fit.coef
+        )
+        assert g.converged
+        draws.append(g.coef[d.term_start :][k])
+    mc_sd = np.std(np.array(draws), axis=0, ddof=1).mean()
+    boot_sd = np.nanstd(fit.boot[:, k], axis=0, ddof=1).mean()
+    lo, hi = BOOT_SD_RATIO_BOUNDS
+    assert lo < boot_sd / mc_sd < hi
 
 
 def test_fit_records_seed_lambda_and_overdispersion(recovered: sf.FactorFit) -> None:
@@ -414,7 +441,7 @@ def test_all_zero_players_are_excluded_exactly_and_counted(world: World) -> None
     assert without.n_excluded["all_zero_player"] == 0
     assert not set(zero) & set(with_zero.players)
     assert with_zero.age_center == without.age_center
-    # Exact: the dropped players' MLE alpha is -inf and their units carry no information.
+    # Excluding by the all-zero rule is the same as removing the players from the input.
     fits = [glm.fit_poisson(d.x, d.y, d.offset, d.penalized, 50.0) for d in (with_zero, without)]
     assert all(f.converged for f in fits)
     np.testing.assert_allclose(fits[0].coef, fits[1].coef, atol=1e-6)
