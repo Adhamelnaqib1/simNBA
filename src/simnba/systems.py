@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -75,6 +76,7 @@ class FitConfig:
     n_init: int = 10
     max_iter: int = 500
     seed: int = 42
+    n_permutations: int = 200  # Horn's parallel analysis
 
 
 @dataclass
@@ -86,7 +88,16 @@ class SideTierSystems:
     ``heldout_loglik`` has one row per held-out season plus ``pooled`` (columns season, n_units,
     model, baseline, pca_baseline, diff, diff_pca: mean log density in the original space of the
     selected model, the K=1 full baseline and the K=1 full PCA Gaussian; diffs are model minus
-    each baseline).
+    each baseline; ``se_diff`` and ``se_diff_pca`` are paired standard errors of the per-unit
+    differences, which treat units as independent. That is approximate here: within-season
+    ranking couples teams and teams play each other).
+    ``grid``, ``top3``, BIC and ICL are on the PCA scores and exclude the constant residual term
+    and the PCA's own parameters, so they cannot be compared with ``heldout_loglik``, which is in
+    the original space. When K=1 the model is the PCA Gaussian by construction (the scores'
+    sample covariance is diagonal), so ``diff_pca`` is set to 0.
+    ``pa_axes`` is the number of style axes kept by Horn's parallel analysis (at most the PCA's q):
+    the leading eigenvalues of the training covariance that exceed the mean same-rank eigenvalue
+    over column-permuted copies (``pa_eigenvalues``, ``pa_null_mean``).
     ``mapping`` (source cluster x full-tier cluster) is set only for tiers below ``full`` when
     ``full`` is fitted. ``centroids.n_units`` is the hard-assigned training count.
     """
@@ -100,6 +111,9 @@ class SideTierSystems:
     baseline: WeightedGMM
     pca: PCA
     pca_baseline: WeightedGMM
+    pa_axes: int
+    pa_eigenvalues: NDArray[np.float64]
+    pa_null_mean: NDArray[np.float64]
     grid: pd.DataFrame
     top3: pd.DataFrame
     heldout_loglik: pd.DataFrame
@@ -131,6 +145,7 @@ class _SideFit:
     rank: SeasonRankNormal
     units: pd.DataFrame  # defined team-season rows, RangeIndex
     gamma: FloatArr  # posteriors of every unit
+    scores: FloatArr  # PCA scores of every unit
     is_train: NDArray[np.bool_]
 
 
@@ -147,6 +162,53 @@ def _check_frame(frame: pd.DataFrame, tier: SystemTier, side: Side, what: str) -
 def _project(pca: PCA, x: FloatArr) -> FloatArr:
     """Scores s = (x - m) W with the fitted (training) PCA."""
     return np.asarray(pca.transform(x), dtype=float)
+
+
+def _fit_pca(x_train: FloatArr, tier: SystemTier, side: Side) -> PCA:
+    """Minka-MLE PCA on training rows, validated and sign-fixed.
+
+    Each component is flipped so its largest-|loading| feature is positive (determinism only:
+    every likelihood is invariant to the flip). A model with no components, or with zero noise
+    variance while dropping dimensions, has no defined residual density and is rejected.
+    """
+    try:
+        pca = PCA(n_components="mle", svd_solver="full").fit(x_train)
+    except ValueError as exc:  # e.g. fewer training rows than features
+        raise ValueError(f"PCA(mle) failed for ({tier}, {side}): {exc}") from exc
+    q = int(pca.n_components_)
+    if q == 0:
+        raise ValueError(
+            f"PCA(mle) for ({tier}, {side}) kept no components: "
+            "the training features have no variance"
+        )
+    if q < x_train.shape[1] and pca.noise_variance_ <= 0:
+        raise ValueError(
+            f"PCA(mle) for ({tier}, {side}) has zero noise variance: the training features lie "
+            f"exactly in a {q}-dimensional subspace, so the residual density is undefined"
+        )
+    comps = pca.components_
+    pca.components_ = comps * np.sign(comps[np.arange(q), np.abs(comps).argmax(axis=1)])[:, None]
+    return pca
+
+
+def _parallel_analysis(
+    x: FloatArr, label: str, seed: int, n_perm: int
+) -> tuple[FloatArr, FloatArr, int]:
+    """Horn's parallel analysis: eigenvalues, permutation-null mean and the axes that beat it.
+
+    ``x`` has independent column permutations as its null. The count is of leading eigenvalues,
+    consecutively from the first, exceeding the null mean of the same rank. The generator is
+    seeded from ``seed`` and ``label`` (side/tier), so it is deterministic and distinct per model.
+    """
+
+    def eigenvalues(a: FloatArr) -> FloatArr:
+        return np.asarray(np.linalg.eigvalsh(np.atleast_2d(np.cov(a, rowvar=False)))[::-1])
+
+    rng = np.random.default_rng((seed, zlib.crc32(label.encode())))
+    null = np.stack([eigenvalues(rng.permuted(x, axis=0)) for _ in range(n_perm)])
+    eig, null_mean = eigenvalues(x), null.mean(axis=0)
+    beaten = eig > null_mean
+    return eig, null_mean, int(len(beaten) if beaten.all() else np.argmin(beaten))
 
 
 def _residual_loglik(x: FloatArr, pca: PCA) -> FloatArr:
@@ -189,6 +251,12 @@ def _top3(
     return top[[*cols, "split_half_ari"]].reset_index(drop=True), notes
 
 
+def _paired_se(per_unit: FloatArr) -> float:
+    """Standard error of the mean of per-unit differences; NaN below two units."""
+    n = len(per_unit)
+    return float(np.std(per_unit, ddof=1) / np.sqrt(n)) if n >= 2 else float("nan")
+
+
 def _heldout_table(
     model: WeightedGMM,
     baseline: WeightedGMM,
@@ -201,13 +269,17 @@ def _heldout_table(
     """Mean original-space log density per held-out season and pooled, all weights 1.
 
     The mixtures live on the scores, so their density in the original space adds the residual
-    term; the K=1 full baseline on ``x`` already is a density in that space.
+    term; the K=1 full baseline on ``x`` already is a density in that space. ``se_diff`` and
+    ``se_diff_pca`` are std(per-unit difference, ddof=1) / sqrt(n). They treat units as
+    independent, which is approximate: within-season ranking couples teams, and teams play each
+    other. A K=1 model is the PCA Gaussian by construction, so ``diff_pca`` and its SE are 0.
     """
     s = _project(pca, x)
     resid = _residual_loglik(x, pca)
     log_model = model.score_samples(s) + resid
     log_pca = pca_baseline.score_samples(s) + resid
     log_base = baseline.score_samples(x)
+    by_construction = model.k == 1
     rows: list[dict[str, object]] = []
     held = units["season"].isin(seasons).to_numpy()
     groups = [(season, (units["season"] == season).to_numpy()) for season in seasons]
@@ -215,6 +287,7 @@ def _heldout_table(
     for name, mask in groups:
         if not mask.any():
             continue
+        unit_diff_pca = np.zeros(int(mask.sum())) if by_construction else None
         rows.append(
             {
                 "season": name,
@@ -222,12 +295,17 @@ def _heldout_table(
                 "model": float(log_model[mask].mean()),
                 "baseline": float(log_base[mask].mean()),
                 "pca_baseline": float(log_pca[mask].mean()),
+                "se_diff": _paired_se(log_model[mask] - log_base[mask]),
+                "se_diff_pca": _paired_se(
+                    unit_diff_pca if unit_diff_pca is not None else log_model[mask] - log_pca[mask]
+                ),
             }
         )
-    table = pd.DataFrame(rows, columns=["season", "n_units", "model", "baseline", "pca_baseline"])
+    cols = ["season", "n_units", "model", "baseline", "pca_baseline", "se_diff", "se_diff_pca"]
+    table = pd.DataFrame(rows, columns=cols)
     table["diff"] = table["model"] - table["baseline"]
-    table["diff_pca"] = table["model"] - table["pca_baseline"]
-    return table
+    table["diff_pca"] = 0.0 if by_construction else table["model"] - table["pca_baseline"]
+    return table[[*cols[:5], "diff", "diff_pca", "se_diff", "se_diff_pca"]]
 
 
 def _centroids(
@@ -239,6 +317,12 @@ def _centroids(
     raw: FloatArr,
     gamma: FloatArr,
 ) -> pd.DataFrame:
+    """Per-cluster feature means. ``raw_mean`` is the posterior-weighted mean of the M5 features.
+
+    ``z_mean`` is the model's component mean in the transformed feature space, m + W mu_c, not
+    an empirical mean of the transformed values as in roles.py: the mixture lives on the PCA
+    scores, so its parameter is mu_c and the feature-space mean follows from the subspace model.
+    """
     mass = gamma.sum(axis=0)
     hard = np.bincount(gamma.argmax(axis=1), minlength=model.k)
     raw_means = (gamma.T @ raw) / mass[:, None]
@@ -286,10 +370,12 @@ def _fit_side_tier(
     x_train, w_train = x[is_train], np.ones(int(is_train.sum()))
 
     # Minka's MLE picks q from the training rows only; held-out rows are only projected.
-    try:
-        pca = PCA(n_components="mle", svd_solver="full").fit(x_train)
-    except ValueError as exc:  # e.g. fewer training rows than features
-        raise ValueError(f"PCA(mle) failed for ({tier}, {side}): {exc}") from exc
+    pca = _fit_pca(x_train, tier, side)
+    q = int(pca.n_components_)
+    pa_eig, pa_null, pa_raw = _parallel_analysis(
+        x_train, f"{side}/{tier}", config.seed, config.n_permutations
+    )
+    pa_axes = min(pa_raw, q)
     s_all = _project(pca, x)
     s_train = s_all[is_train]
 
@@ -305,6 +391,15 @@ def _fit_side_tier(
     top3, notes = _top3(grid, s_train, w_train, units["season"][is_train].tolist(), config.seed)
 
     warnings = list(notes)
+    if pa_raw > q:
+        warnings.append(
+            f"{side}/{tier}: parallel analysis keeps {pa_raw} axes, more than the PCA's q={q}; "
+            f"using {q}"
+        )
+    if pa_axes == 0:
+        warnings.append(
+            f"{side}/{tier}: parallel analysis finds no style axis above the permutation null"
+        )
     for name, m in (
         ("selected model", model),
         ("baseline", baseline),
@@ -319,13 +414,18 @@ def _fit_side_tier(
     for _, row in heldout_loglik[heldout_loglik["diff"] < 0].iterrows():
         warnings.append(
             f"{side}/{tier}: chosen model loses to the 1-Gaussian baseline on held-out "
-            f"{row['season']} (diff {row['diff']:.3f})"
+            f"{row['season']} (diff {row['diff']:.3g}, se {row['se_diff']:.3g})"
         )
-    for _, row in heldout_loglik[heldout_loglik["diff_pca"] < 0].iterrows():
+    if model.k == 1:
         warnings.append(
-            f"{side}/{tier}: chosen model loses to the PCA-Gaussian baseline on held-out "
-            f"{row['season']} (diff {row['diff_pca']:.3f})"
+            f"{side}/{tier}: chosen model is the PCA Gaussian (K=1); diff_pca is 0 by construction"
         )
+    else:
+        for _, row in heldout_loglik[heldout_loglik["diff_pca"] < 0].iterrows():
+            warnings.append(
+                f"{side}/{tier}: chosen model loses to the PCA-Gaussian baseline on held-out "
+                f"{row['season']} (diff {row['diff_pca']:.3g}, se {row['se_diff_pca']:.3g})"
+            )
 
     gamma = model.predict_proba(s_all)
     seasons_used = units["season"]
@@ -340,6 +440,9 @@ def _fit_side_tier(
         baseline=baseline,
         pca=pca,
         pca_baseline=pca_baseline,
+        pa_axes=pa_axes,
+        pa_eigenvalues=pa_eig,
+        pa_null_mean=pa_null,
         grid=grid,
         top3=top3,
         heldout_loglik=heldout_loglik,
@@ -360,7 +463,7 @@ def _fit_side_tier(
         n_undefined=n_undefined,
         warnings=warnings,
     )
-    return _SideFit(fitted, rank, units, gamma, is_train)
+    return _SideFit(fitted, rank, units, gamma, s_all, is_train)
 
 
 def _map_to_full(low: _SideFit, full: _SideFit) -> None:
@@ -386,7 +489,12 @@ def _map_to_full(low: _SideFit, full: _SideFit) -> None:
 
 
 def _assignment_rows(
-    meta: pd.DataFrame, gamma: FloatArr, tier: SystemTier, side: Side, unit: str
+    meta: pd.DataFrame,
+    gamma: FloatArr,
+    axes: FloatArr,
+    tier: SystemTier,
+    side: Side,
+    unit: str,
 ) -> pd.DataFrame:
     out = meta[[c for c in _META_COLUMNS if c in meta.columns]].reset_index(drop=True)
     out.insert(3, "side", side)
@@ -395,7 +503,9 @@ def _assignment_rows(
     out["cluster"] = gamma.argmax(axis=1)
     out["max_post"] = gamma.max(axis=1)
     p = pd.DataFrame(gamma, columns=[f"p_{j}" for j in range(gamma.shape[1])])
-    return pd.concat([out, p], axis=1)
+    # axis columns beyond this model's pa_axes are NaN once rows of other models are stacked
+    a = pd.DataFrame(axes, columns=[f"axis_{j + 1}" for j in range(axes.shape[1])])
+    return pd.concat([out, p, a], axis=1)
 
 
 def _modern(gamma: FloatArr, fit: _SideFit, full: _SideFit | None) -> pd.DataFrame | None:
@@ -432,8 +542,9 @@ def _segment_assignments(
     kept.index = pd.RangeIndex(len(kept)) + len(fit.units)
     features = list(fit.systems.features)
     x = fit.rank.transform(kept)[features].to_numpy(dtype=float)
-    gamma = fit.systems.model.predict_proba(_project(fit.systems.pca, x))
-    rows = _assignment_rows(kept, gamma, tier, side, "segment")
+    scores = _project(fit.systems.pca, x)
+    gamma = fit.systems.model.predict_proba(scores)
+    rows = _assignment_rows(kept, gamma, scores[:, : fit.systems.pa_axes], tier, side, "segment")
     modern = _modern(gamma, fit, full)
     if modern is not None:
         rows = pd.concat([rows, modern], axis=1)
@@ -453,7 +564,8 @@ def _assemble(
     parts = []
     for (tier, side), fit in fits.items():
         full = fits.get(("full", side))
-        rows = _assignment_rows(fit.units, fit.gamma, tier, side, "team_season")
+        axes = fit.scores[:, : fit.systems.pa_axes]
+        rows = _assignment_rows(fit.units, fit.gamma, axes, tier, side, "team_season")
         modern = _modern(fit.gamma, fit, full)
         parts.append(rows if modern is None else pd.concat([rows, modern], axis=1))
     parts.extend(segment_rows)
@@ -637,6 +749,14 @@ def _summary(result: SystemResult) -> dict[str, Any]:
                     np.sum(fitted.pca.explained_variance_ratio_)
                 ),
                 "pca_noise_variance": float(fitted.pca.noise_variance_),
+                "pa_axes": fitted.pa_axes,
+                "axis_variance_share": fitted.pca.explained_variance_ratio_[
+                    : fitted.pa_axes
+                ].tolist(),
+                "axis_loadings": {
+                    f: fitted.pca.components_[: fitted.pa_axes, j].tolist()
+                    for j, f in enumerate(fitted.features)
+                },
                 "train_seasons": list(fitted.train_seasons),
                 "heldout_seasons": list(fitted.heldout_seasons),
                 "top3": fitted.top3.to_dict("records"),
@@ -676,6 +796,10 @@ def write_outputs(result: SystemResult, models_dir: Path, outputs_dir: Path) -> 
             "pca_noise_variance": float(fitted.pca.noise_variance_),
             "pca_mean": fitted.pca.mean_.tolist(),
             "pca_components": fitted.pca.components_.tolist(),
+            "pa_axes": fitted.pa_axes,
+            "pa_eigenvalues": fitted.pa_eigenvalues.tolist(),
+            "pa_null_mean": fitted.pa_null_mean.tolist(),
+            "pa_permutations": result.config.n_permutations,
             "git_commit": commit,
             "created_at": created,
         }
