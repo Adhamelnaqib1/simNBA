@@ -488,6 +488,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Skills for the brief:** superpowers:test-driven-development
 
 ### T9 — Build the store and run Phase 2 on season-level data (PBP tier pending)
+- **Amended 2026-12-19:** PBP finished before the run, so T9 ran every tier (`--system-tiers box,pbp,full`) and absorbed T14. The "pending data" criterion no longer applies. Ledger Decision: "T14 folds into T9".
 - **Files:** none
 - **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
 - **Depends on:** T8, T12, T16, T18
@@ -517,6 +518,7 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Skills for the brief:** n/a
 
 ### T14 — Fit the PBP system tier once PBP is backfilled
+- **Folded into T9 (2026-12-19):** PBP was complete before T9 ran, so T9 fitted the PBP tier. No separate run. The criteria below were met by T9's run and its validation.
 - **Files:** none
 - **Shared resources:** `data/processed/`, `data/simnba.duckdb`, `models/phase2/`, `outputs/phase2/`, `reports/generated/phase2.md`
 - **Depends on:** T10
@@ -594,6 +596,40 @@ These scheme hints are partial. Names for D clusters must carry a confidence (CL
 - **Model:** sonnet (`implementer`)
 - **Reviewer:** `reviewer-routine`. This is an input-validation path; no method changes.
 - **Skills for the brief:** superpowers:test-driven-development
+
+### T19 — Report fixes after the T9 output validation
+- **Why (added 2026-12-19, T9 validation I1, I2, M6, M7):**
+  - The system-change lists were dominated by short segments.
+  - 1980-81…1982-83 box units are rank-normalised against 3–5 teams.
+  - Some report wording was unclear.
+- **Files:** `src/simnba/phase2.py`, `tests/test_phase2.py`
+- **Shared resources:** `reports/generated/phase2.md` (regenerated with `--report-only`; no refit)
+- **Depends on:** T9, T10, T14
+- **Acceptance criteria:**
+  - [ ] `system_changes` returns `from_n_games`, `to_n_games` and `shift_z = distance/√(1/n₁+1/n₂)`. The top 20 are ranked by `shift_z`, with a caveat.
+  - [ ] A table of box seasons with undefined team-seasons, and a † marker on their changes.
+  - [ ] A note on inf-BIC rows. "minutes-weighted" in the roles held-out sentence. "(seasons with defined units)". Small differences shown to 3 significant figures.
+  - [ ] `--report-only` works on the existing T9 outputs.
+- **Tests:** `uv run pytest -q tests/test_phase2.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine` (renderer only)
+- **Skills for the brief:** superpowers:test-driven-development
+
+### T20 — Consolidated fix after the final whole-branch review
+- **Why (added 2026-12-19, final review I1, I2, M1, M5, M8):**
+  - The report omitted disclosures the ledger assigned to it: Synergy censoring for traded players, shares of exactly 1.0, the reason for full-tier undefined units, and c.
+  - The PBP table said 0% unusable coordinates while about 25% of 2007-10 FGA sit at (0,0).
+- **Files:** `src/simnba/phase2.py`, `tests/test_phase2.py`
+- **Shared resources:** `outputs/phase2/pbp_unknown.parquet` (recomputed from the read-only DB by `--refresh-pbp-unknown`; no refit), `reports/generated/phase2.md`
+- **Depends on:** T19
+- **Acceptance criteria:**
+  - [ ] The method notes carry the corrected Synergy bound, the share-1.0 count, the full-tier undefined reason with its minutes share, and c with its caveat.
+  - [ ] The PBP table has `origin_fga` and `origin_share` per season, plus the (0,0) sentence. Old parquets render without the columns.
+  - [ ] A K=1 note on trivial ARI and max-posterior. A test is renamed. The cross-tab seasons are stated.
+- **Tests:** `uv run pytest -q tests/test_phase2.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer-routine` (renderer plus a read-only diagnostic query)
+- **Skills for the brief:** superpowers:test-driven-development, data:sql-queries
 
 ### T11 — Basketball-Reference coaches fetcher and parser
 - **Files:** `src/simnba/bref_coaches.py` (new), `tests/test_bref_coaches.py` (new), `tests/fixtures/bref/NBA_2024_coaches.html` (new, trimmed), `data/reference/bref_team_codes.csv` (new)
@@ -772,6 +808,7 @@ Under `outputs/phase2/`:
 - T16 → T15 (conflicting: both edit team_features.py; T15 first). T16 ∥ T17 (independent: disjoint files; T17 consumes team_features' frame, whose feature columns T16 does not change). T9 → T16 (the run needs the early-era fix).
 - T17 → T7 (sequential and conflicting: same files). T8 → T17 (the runner renders T17's summary fields).
 - T18 → T17 (same files). T18 ∥ T8 (disjoint files). T9 → T18 (the real run needs it).
+- T19 → T9, T10, T14 (it renders the T9 outputs, with names; T14 is folded into T9). T20 → T19 (conflicting: same files).
 - Codependent pairs: none. `tests/synthetic.py` is owned by T2 only. T6 and T7 import it and never edit it.
 
 ## Execution waves
@@ -786,8 +823,10 @@ Under `outputs/phase2/`:
 | 6 | T9 Build the store and run Phase 2 on season-level data (PBP tier pending) | W5 |
 | 7 | T10 Propose cluster names with confidence | W6 |
 | 8 | T14 Fit the PBP system tier once PBP is backfilled | W7 |
+| 9 | T19 Report fixes after the T9 output validation | W8 |
+| 10 | T20 Consolidated fix after the final whole-branch review | W9 |
 
-Re-planned 2026-12-19 after the wave 3 reviews (T16, T17 added) and the T8 review (T18 added, joining wave 5).
+Re-planned 2026-12-19 after the wave 3 reviews (T16, T17 added) and the T8 review (T18 added, joining wave 5). Re-planned again on 2026-12-19 for the close-out: T19 was added after the T9 output validation and T20 after the final review; T14 is folded into T9.
 
 ## Live API budget
 

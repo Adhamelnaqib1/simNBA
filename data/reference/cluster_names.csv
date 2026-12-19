@@ -7,7 +7,7 @@ roles_box,0,Low-usage reserve (foul-prone),low,"fga_pm 0.287 (z -0.72), pf_pm 0.
 roles_box,1,Balanced role player,low,"no feature beyond |z| 0.37 (tov low, ast low); 20.6% of minutes; maps diffusely (row entropy 1.93 bits)"
 roles_box,2,Perimeter shooter,medium,"fg3a_share 0.366 (z +0.75), oreb_pm 0.032, tov low; maps 41% wing / 40% ball handler"
 roles_box,3,Scoring guard / creator,medium,"fga_pm 0.432 (z +0.86), ast_pm 0.129 (z +0.62), dreb low; maps 77% to full role 3 (primary ball handler)"
-roles_box,4,Interior big (rebounder),high,"oreb_pm 0.091 (z +1.11), dreb_pm 0.182, fg3a_share 0.03 (z -1.07), blk 0.039, fta_per_fga 0.40; maps 72% to full role 0"
+roles_box,4,Interior big (rebounder),medium,"oreb_pm 0.091 (z +1.11), dreb_pm 0.182, fg3a_share 0.03 (z -1.07), blk 0.039, fta_per_fga 0.40; maps 72% to full role 0"
 roles_box,5,Pass-first point guard,medium,"ast_pm 0.186 (z +1.26), oreb and blk lowest; maps 49% wing / 49% ball handler (box stats cannot separate on-ball from off-ball guards)"
 roles_box,6,Scoring big,medium,"dreb_pm 0.183, blk_pm 0.039, fga_pm 0.402, fg3a_share 0.085; maps 71% to full role 2 (frontcourt forward)"
 roles_shots,0,Three-point specialist,medium,"fg3a_share 0.446 (z +1.02), corner3_share 0.13 (z +0.90), rim_share 0.19 (z -0.99)"
