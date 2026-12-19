@@ -1,0 +1,546 @@
+"""Tests for simnba.systems: fit, select, map and assign team offence/defence systems."""
+
+import json
+import os
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+from numpy.typing import NDArray
+from sklearn.metrics import adjusted_rand_score
+from synthetic import planted_gaussians
+
+from simnba import systems
+from simnba.clustering import SeasonRankNormal, WeightedGMM, load_model
+from simnba.config import DUCKDB_PATH, season_start_year, season_str
+from simnba.systems import (
+    FitConfig,
+    SystemResult,
+    fit_systems,
+    fit_systems_from_frames,
+    write_outputs,
+)
+from simnba.team_features import SYSTEM_FEATURES, Side, SystemTier
+
+FAST = FitConfig(ks=(1, 2, 3, 4), cov_types=("diag", "full"), n_init=3, max_iter=200)
+SEASONS = [season_str(y) for y in range(2016, 2024)]  # 8 seasons, the last is held out
+TRAIN, HELDOUT = SEASONS[:7], SEASONS[7:]
+TEAMS = 30
+SIDES: tuple[Side, ...] = ("O", "D")
+ALL_FEATURES = {f for feats in SYSTEM_FEATURES.values() for f in feats}
+
+
+def planted_centers(d: int, amplitude: float = 1.6) -> NDArray[np.float64]:
+    """Three centres over d features. Every feature separates every pair of centres.
+
+    Feature j of centre k is ``amplitude * ((k + j) % 3 - 1)``, so any 3 consecutive features add
+    6 * amplitude**2 to every squared pairwise distance.
+    """
+    j = np.arange(d)
+    k = np.arange(3)[:, None]
+    return amplitude * (((k + j) % 3) - 1).astype(float)
+
+
+def unit_frame(
+    tier: SystemTier, side: Side, x: NDArray[np.float64], seasons: Sequence[str]
+) -> pd.DataFrame:
+    """Team-season frame in team_features layout; ``x`` has the full tier's columns."""
+    feats = SYSTEM_FEATURES[(tier, side)]
+    full = SYSTEM_FEATURES[("full", side)]
+    assert full[: len(feats)] == feats  # lower tiers are column prefixes of the full tier
+    n = len(x)
+    per = n // len(seasons)
+    frame = pd.DataFrame(
+        {
+            "season": np.repeat(list(seasons), per),
+            "team_id": np.tile(np.arange(1, per + 1), len(seasons)),
+        }
+    )
+    frame["team_abbreviation"] = "T" + frame["team_id"].astype(str)
+    frame["segment"] = 0
+    frame["coach"] = None
+    frame["n_games"] = 82
+    frame["defined"] = True
+    # Raw scale differs from the normal scores so raw_mean and z_mean are distinguishable.
+    raw = pd.DataFrame(50.0 + 5.0 * x[:, : len(feats)], columns=list(feats))
+    return pd.concat([frame, raw], axis=1)
+
+
+def planted_frames(
+    tiers: Sequence[SystemTier],
+) -> tuple[dict[tuple[SystemTier, Side], pd.DataFrame], dict[Side, NDArray[np.int64]]]:
+    """Planted systems over 8 seasons x 30 teams; labels per side in frame row order."""
+    frames: dict[tuple[SystemTier, Side], pd.DataFrame] = {}
+    labels: dict[Side, NDArray[np.int64]] = {}
+    for i, side in enumerate(SIDES):
+        d = len(SYSTEM_FEATURES[("full", side)])
+        x, labels[side] = planted_gaussians(
+            len(SEASONS) * TEAMS, planted_centers(d), 1.0, seed=42 + i
+        )
+        for tier in tiers:
+            frames[(tier, side)] = unit_frame(tier, side, x, SEASONS)
+    return frames, labels
+
+
+@pytest.fixture(scope="module")
+def recovery() -> tuple[SystemResult, dict[Side, NDArray[np.int64]]]:
+    frames, labels = planted_frames(("box", "full"))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    return result, labels
+
+
+def team_season_rows(result: SystemResult, tier: SystemTier, side: Side) -> pd.DataFrame:
+    a = result.assignments
+    rows = a[(a["tier"] == tier) & (a["side"] == side) & (a["unit"] == "team_season")]
+    return rows.sort_values(["season", "team_id"]).reset_index(drop=True)
+
+
+def p_cols(df: pd.DataFrame, prefix: str = "p_") -> list[str]:
+    return [c for c in df.columns if c.startswith(prefix) and c[len(prefix) :].isdigit()]
+
+
+# ------------------------------------------------------------------ recovery
+
+
+def test_planted_centres_are_far_and_spread() -> None:
+    for side in SIDES:
+        c = planted_centers(len(SYSTEM_FEATURES[("full", side)]))
+        dist = [np.linalg.norm(c[i] - c[j]) for i in range(3) for j in range(i + 1, 3)]
+        assert min(dist) >= 5.0
+        assert (np.abs(c[0] - c[1]) > 0).all()  # every feature separates the pair
+
+
+def test_recovery_full_tier_and_mapping(
+    recovery: tuple[SystemResult, dict[Side, NDArray[np.int64]]],
+) -> None:
+    result, labels = recovery
+    for side in SIDES:
+        rows = team_season_rows(result, "full", side)
+        fitted = result.models[("full", side)]
+        ari = adjusted_rand_score(labels[side], rows["cluster"])
+        print(f"\nfull {side}: K={fitted.model.k} cov={fitted.model.cov_type} ARI={ari:.3f}")
+        assert ari >= 0.9
+        m = result.models[("box", side)].mapping
+        assert m is not None
+        print(f"box->full {side} dominant probabilities: {np.round(m.max(axis=1), 3)}")
+        assert (m.max(axis=1) >= 0.8).all()
+        assert np.allclose(m.sum(axis=1), 1.0)
+    assert result.models[("full", "O")].mapping is None
+
+
+def test_model_reports_baseline_and_top3(
+    recovery: tuple[SystemResult, dict[Side, NDArray[np.int64]]],
+) -> None:
+    result, _ = recovery
+    for fitted in result.models.values():
+        assert fitted.n_units == TEAMS * len(SEASONS)
+        assert fitted.n_undefined == 0
+        assert fitted.baseline.k == 1
+        assert list(fitted.heldout_loglik["season"]) == [*HELDOUT, "pooled"]
+        assert len(fitted.top3) <= 3
+        assert fitted.top3["delta_bic"].iloc[0] == 0.0
+        assert {"icl", "split_half_ari", "bic"} <= set(fitted.top3.columns)
+        assert fitted.split_half_ari == fitted.top3["split_half_ari"].iloc[0]
+
+
+# ------------------------------------------------------------------ shapes and outputs
+
+
+def test_posteriors_sum_to_one_and_cluster_is_argmax(
+    recovery: tuple[SystemResult, dict[Side, NDArray[np.int64]]],
+) -> None:
+    result, _ = recovery
+    a = result.assignments
+    p = a[p_cols(a)].to_numpy(dtype=float)
+    assert np.allclose(np.nansum(p, axis=1), 1.0)
+    modern = a[p_cols(a, "modern_p_")].to_numpy(dtype=float)
+    assert np.allclose(np.nansum(modern, axis=1), 1.0)
+    assert (a["max_post"] <= 1.0 + 1e-9).all()
+    box = team_season_rows(result, "box", "O")
+    k = result.models[("box", "O")].model.k
+    assert (box["cluster"] == box[[f"p_{j}" for j in range(k)]].to_numpy().argmax(axis=1)).all()
+
+
+def test_centroids_shape_and_shares(
+    recovery: tuple[SystemResult, dict[Side, NDArray[np.int64]]],
+) -> None:
+    result, _ = recovery
+    for (tier, side), fitted in result.models.items():
+        c = fitted.centroids
+        assert set(c.columns) >= {
+            "tier",
+            "side",
+            "cluster",
+            "feature",
+            "raw_mean",
+            "z_mean",
+            "share",
+            "n_units",
+        }
+        assert len(c) == fitted.model.k * len(fitted.features)
+        shares = c.drop_duplicates("cluster")["share"]
+        assert shares.sum() == pytest.approx(1.0)
+        assert (c["tier"] == tier).all() and (c["side"] == side).all()
+        # raw features are 50 + 5 * x, so raw means stay near 50 and z means are in score units
+        assert 30 < c["raw_mean"].mean() < 70
+        assert c["z_mean"].abs().max() < 5
+
+
+def test_write_outputs_round_trip(
+    recovery: tuple[SystemResult, dict[Side, NDArray[np.int64]]], tmp_path: Path
+) -> None:
+    result, _ = recovery
+    models_dir, outputs_dir = tmp_path / "models", tmp_path / "outputs"
+    write_outputs(result, models_dir, outputs_dir)
+    for (tier, side), fitted in result.models.items():
+        model, meta = load_model(models_dir / f"systems_{side}_{tier}.json")
+        assert np.allclose(model.means_, fitted.model.means_)
+        for key in (
+            "seed",
+            "tier",
+            "side",
+            "features",
+            "train_seasons",
+            "heldout_seasons",
+            "possession_coef",
+            "transform",
+            "git_commit",
+            "created_at",
+        ):
+            assert key in meta, key
+        assert meta["possession_coef"] == 0.44
+        assert meta["seed"] == 42
+        assert meta["tier"] == tier and meta["side"] == side
+        assert meta["train_seasons"] == TRAIN and meta["heldout_seasons"] == HELDOUT
+        assert str(meta["created_at"]).endswith("+00:00")
+    assign = pd.read_parquet(outputs_dir / "systems_assign.parquet")
+    assert len(assign) == len(result.assignments)
+    assert {"tier", "side"} <= set(pd.read_parquet(outputs_dir / "systems_bic.parquet").columns)
+    assert not pd.read_parquet(outputs_dir / "systems_centroids.parquet").empty
+    mapping = pd.read_parquet(outputs_dir / "systems_mapping.parquet")
+    assert list(mapping.columns) == [
+        "tier",
+        "side",
+        "src_cluster",
+        "tgt_cluster",
+        "prob",
+        "source_mass",
+        "row_entropy_bits",
+    ]
+    assert set(mapping["tier"]) == {"box"}
+    assert mapping.groupby(["side", "src_cluster"])["prob"].sum().round(8).eq(1.0).all()
+    summary = json.loads((outputs_dir / "systems_summary.json").read_text())
+    assert summary["possession_coef"] == 0.44
+    assert not (outputs_dir / "phase2_summary.json").exists()
+
+
+# ------------------------------------------------------------------ leakage
+
+
+def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Held-out rows are marked after the rank-normal transform with a +1000 offset.
+
+    Rank-normal scores lie within about +-4, so any array handed to a fitting function that
+    contains a value above 100 holds a held-out row. The marker is added inside a
+    SeasonRankNormal subclass, so it reaches exactly the rows the pipeline treats as held out.
+    """
+    heldout_seasons = set(HELDOUT)
+
+    class Marked(SeasonRankNormal):
+        def transform(self, df: pd.DataFrame) -> pd.DataFrame:
+            out = super().transform(df)
+            held = out["season"].isin(heldout_seasons)
+            cols = [c for c in out.columns if c in ALL_FEATURES]
+            out.loc[held, cols] = out.loc[held, cols] + 1000.0
+            return out
+
+    seen: dict[str, list[float]] = {}
+
+    def spy(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            arrays = [np.asarray(a) for a in args if isinstance(a, np.ndarray) and a.ndim == 2]
+            arrays += [np.asarray(v) for v in kwargs.values() if isinstance(v, np.ndarray)]
+            peak = max((float(np.abs(a).max()) for a in arrays if a.size), default=0.0)
+            seen.setdefault(name, []).append(peak)
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    orig_fit = WeightedGMM.fit
+
+    def fit_spy(self: WeightedGMM, x: Any, w: Any, init_means: Any = None) -> WeightedGMM:
+        seen.setdefault("WeightedGMM.fit", []).append(float(np.abs(x).max()))
+        return orig_fit(self, x, w, init_means)
+
+    monkeypatch.setattr(systems, "SeasonRankNormal", Marked)
+    monkeypatch.setattr(systems, "select_model", spy("select_model", systems.select_model))
+    monkeypatch.setattr(systems, "split_half_ari", spy("split_half_ari", systems.split_half_ari))
+    monkeypatch.setattr(systems, "map_clusters", spy("map_clusters", systems.map_clusters))
+    monkeypatch.setattr(WeightedGMM, "fit", fit_spy)
+
+    frames, _ = planted_frames(("box", "full"))
+    cfg = FitConfig(ks=(1, 2), cov_types=("diag",), n_init=1, max_iter=50)
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+    )
+    for name in ("select_model", "WeightedGMM.fit", "split_half_ari", "map_clusters"):
+        assert seen[name], f"{name} was never called"
+        assert max(seen[name]) < 100.0, f"held-out rows reached {name}"
+    # positive control: the marker is real, held-out rows are scored (hugely badly) afterwards
+    pooled = result.models[("box", "O")].heldout_loglik.query("season == 'pooled'")
+    assert float(pooled["model"].iloc[0]) < -1e3
+
+
+def _fake_team_features(calls: list[dict[str, Any]]) -> Callable[..., pd.DataFrame]:
+    """A team_features stand-in: planted frames per season, 2 segments per team on request."""
+
+    def fake(
+        con: Any,
+        seasons: Sequence[str],
+        tier: SystemTier,
+        side: Side,
+        coef: float,
+        units: str = "team_season",
+        segments: pd.DataFrame | None = None,
+    ) -> pd.DataFrame:
+        calls.append(
+            {"tier": tier, "side": side, "seasons": list(seasons), "units": units, "coef": coef}
+        )
+        parts = []
+        for season in seasons:
+            d = len(SYSTEM_FEATURES[("full", side)])
+            x, _ = planted_gaussians(
+                TEAMS, planted_centers(d), 1.0, seed=season_start_year(season) + len(side)
+            )
+            part = unit_frame(tier, side, x, [season])
+            if units == "segment":
+                part = pd.concat([part.assign(segment=0), part.assign(segment=1)])
+                part["coach"] = np.where(part["segment"] == 0, "A", "B")
+            parts.append(part)
+        return pd.concat(parts, ignore_index=True)
+
+    return fake
+
+
+def test_fit_systems_requests_only_tiers_and_training_coef(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    coef_calls: list[list[str]] = []
+
+    def fake_coef(con: Any, seasons: Sequence[str]) -> float:
+        coef_calls.append(list(seasons))
+        return 0.41
+
+    monkeypatch.setattr(systems, "team_features", _fake_team_features(calls))
+    monkeypatch.setattr(systems, "fit_possession_coef", fake_coef)
+    cfg = FitConfig(ks=(1, 2), cov_types=("diag",), n_init=2, max_iter=100)
+    train = ["1995-96", "1996-97", "2013-14", "2014-15"]
+    heldout = ["2015-16"]
+    segs = pd.DataFrame({"season": ["2013-14", "2014-15", "2015-16", "1995-96"]})
+
+    result = fit_systems(
+        None,  # type: ignore[arg-type]
+        train=train,
+        heldout=heldout,
+        tiers=("box", "full"),
+        segments=segs,
+        config=cfg,
+    )
+
+    assert coef_calls == [["1996-97", "2013-14", "2014-15"]]  # no held-out, none before 1996-97
+    assert result.possession_coef == 0.41
+    assert {c["tier"] for c in calls} == {"box", "full"}  # pbp never requested
+    box_units = [c for c in calls if c["tier"] == "box" and c["units"] == "team_season"]
+    assert box_units[0]["seasons"] == [*train, *heldout]
+    full_units = [c for c in calls if c["tier"] == "full"]
+    assert all(c["units"] == "team_season" for c in full_units)
+    assert full_units[0]["seasons"] == ["2013-14", "2014-15", "2015-16"]
+    assert all(c["coef"] == 0.41 for c in calls)
+    seg_calls = [c for c in calls if c["units"] == "segment"]
+    assert {c["tier"] for c in seg_calls} == {"box"}
+    assert result.models[("box", "O")].mapping is not None
+    assert result.models[("full", "O")].mapping is None
+    assert set(result.assignments["unit"]) == {"team_season", "segment"}
+
+    calls.clear()
+    only_box = fit_systems(
+        None,  # type: ignore[arg-type]
+        train=train,
+        heldout=heldout,
+        tiers=("box",),
+        segments=segs,
+        config=cfg,
+    )
+    assert {c["tier"] for c in calls} == {"box"}
+    assert set(only_box.models) == {("box", "O"), ("box", "D")}
+    assert only_box.models[("box", "O")].mapping is None
+    assert not p_cols(only_box.assignments, "modern_p_")
+
+
+def test_fit_systems_rejects_bad_inputs() -> None:
+    with pytest.raises(ValueError, match="1996-97"):
+        fit_systems(None, train=["1990-91"], heldout=[])  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="tiers"):
+        fit_systems(None, train=["2020-21"], heldout=[], tiers=())  # type: ignore[arg-type]
+
+
+# ------------------------------------------------------------------ segments
+
+
+def segment_frame(frames: dict[tuple[SystemTier, Side], pd.DataFrame]) -> pd.DataFrame:
+    """Two-segment team-seasons in the held-out season (and one in a training season).
+
+    Team 1: segment 0 sits on system 0's centre, segment 1 on system 2's (a system change).
+    Team 2: both segments sit on system 1's centre (no change).
+    Team 3 (training season): changes, so segments sit in a season the model was fitted on.
+    The index deliberately collides with the team-season frame's index.
+    """
+    base = frames[("box", "O")]
+    feats = list(SYSTEM_FEATURES[("box", "O")])
+    c = planted_centers(len(SYSTEM_FEATURES[("full", "O")]))[:, : len(feats)]
+    spec = [
+        (HELDOUT[0], 1, 0, 0),
+        (HELDOUT[0], 1, 1, 2),
+        (HELDOUT[0], 2, 0, 1),
+        (HELDOUT[0], 2, 1, 1),
+        (TRAIN[0], 3, 0, 0),
+        (TRAIN[0], 3, 1, 2),
+    ]
+    rows = []
+    for season, team, seg, system in spec:
+        row = base[(base["season"] == season) & (base["team_id"] == team)].iloc[0].copy()
+        row["segment"] = seg
+        row["coach"] = f"coach{seg}"
+        row["n_games"] = 41
+        row[feats] = 50.0 + 5.0 * c[system]
+        rows.append(row)
+    return pd.DataFrame(rows).reset_index(drop=True)  # index 0..5 collides with base labels
+
+
+def test_segments_are_assigned_never_fitted() -> None:
+    frames, _ = planted_frames(("box",))
+    seg = {("box", "O"): segment_frame(frames)}
+    plain = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    with_seg = fit_systems_from_frames(
+        frames,
+        train=TRAIN,
+        heldout=HELDOUT,
+        possession_coef=0.44,
+        segment_frames=seg,
+        config=FAST,
+    )
+    a, b = plain.models[("box", "O")], with_seg.models[("box", "O")]
+    assert np.array_equal(a.model.means_, b.model.means_)
+    assert np.array_equal(a.model.covariances_, b.model.covariances_)
+    assert np.array_equal(a.model.weights_, b.model.weights_)
+    ts_plain = team_season_rows(plain, "box", "O")
+    ts_with = team_season_rows(with_seg, "box", "O")
+    assert (ts_plain["cluster"].to_numpy() == ts_with["cluster"].to_numpy()).all()
+
+    rows = with_seg.assignments
+    segs = rows[(rows["unit"] == "segment") & (rows["side"] == "O")]
+    assert len(segs) == 6
+    by_team = segs.groupby("team_id")["system_change"].all()
+    assert bool(by_team[1]) is True
+    assert bool(by_team[2]) is False
+    assert bool(by_team[3]) is True
+    labels = segs[segs["season"] == HELDOUT[0]].set_index(["team_id", "segment"])["cluster"]
+    assert labels[(1, 0)] != labels[(1, 1)]
+    assert labels[(2, 0)] == labels[(2, 1)]
+    # the flag is on the team-season row too, and false for teams without segments
+    ts = team_season_rows(with_seg, "box", "O")
+    flag = ts[ts["season"] == HELDOUT[0]].set_index("team_id")["system_change"]
+    assert bool(flag[1]) is True and bool(flag[2]) is False and bool(flag[4]) is False
+    # defence has no segment frame, so it has only team-season rows
+    d_rows = rows[rows["side"] == "D"]
+    assert set(d_rows["unit"]) == {"team_season"}
+    assert not d_rows["system_change"].any()
+    p = segs[p_cols(segs)].to_numpy(dtype=float)
+    assert np.allclose(np.nansum(p, axis=1), 1.0)
+
+
+def test_segment_season_not_in_fit_is_rejected() -> None:
+    frames, _ = planted_frames(("box",))
+    seg = segment_frame(frames)
+    seg.loc[0, "season"] = "2001-02"
+    with pytest.raises(ValueError, match="2001-02"):
+        fit_systems_from_frames(
+            frames,
+            train=TRAIN,
+            heldout=HELDOUT,
+            possession_coef=0.44,
+            segment_frames={("box", "O"): seg},
+            config=FAST,
+        )
+
+
+def test_undefined_rows_are_excluded_and_counted() -> None:
+    frames, _ = planted_frames(("box",))
+    f = frames[("box", "O")]
+    bad = f.index[[3, 40]]
+    f.loc[bad, "defined"] = False
+    f.loc[bad, "pace"] = np.nan
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    fitted = result.models[("box", "O")]
+    assert fitted.n_undefined == 2
+    assert fitted.n_units == len(f) - 2
+    assert len(team_season_rows(result, "box", "O")) == len(f) - 2
+
+
+def test_input_validation() -> None:
+    frames, _ = planted_frames(("box",))
+    with pytest.raises(ValueError, match="overlap"):
+        fit_systems_from_frames(
+            frames, train=TRAIN, heldout=[TRAIN[0]], possession_coef=0.44, config=FAST
+        )
+    with pytest.raises(ValueError, match="train"):
+        fit_systems_from_frames(frames, train=[], heldout=HELDOUT, possession_coef=0.44)
+    broken = {**frames, ("box", "O"): frames[("box", "O")].drop(columns="pace")}
+    with pytest.raises(ValueError, match="pace"):
+        fit_systems_from_frames(
+            broken, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+        )
+
+
+# ------------------------------------------------------------------ real data
+
+
+def _real_duckdb() -> Path | None:
+    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
+    return path if path.exists() else None
+
+
+@pytest.mark.skipif(_real_duckdb() is None, reason="no DuckDB store")
+def test_real_data_smoke_box_tier() -> None:
+    path = _real_duckdb()
+    assert path is not None
+    con = duckdb.connect(str(path), read_only=True)
+    result = fit_systems(
+        con,
+        train=["2021-22", "2022-23"],
+        heldout=["2023-24"],
+        tiers=("box",),
+        config=FitConfig(ks=(1, 2), cov_types=("diag",), n_init=1),
+    )
+    print(f"\npossession_coef = {result.possession_coef:.4f}")
+    assert 0.3 < result.possession_coef < 0.5
+    for side in SIDES:
+        rows = team_season_rows(result, "box", side)
+        fitted = result.models[("box", side)]
+        print(
+            f"box {side}: {len(rows)} team-seasons, K={fitted.model.k}, "
+            f"heldout={fitted.heldout_loglik.to_dict('records')}"
+        )
+        assert len(rows) == 3 * 30
+        assert rows["cluster"].notna().all()
