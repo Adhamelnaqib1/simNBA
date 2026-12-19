@@ -646,8 +646,9 @@ def test_system_changes_sorted_by_distance(run: Run) -> None:
     sec = section(run.text(), "### System changes: O side, box tier")
     rows = [ln for ln in sec.splitlines() if ln.startswith("| ") and "coach0" in ln]
     assert len(rows) == 3
-    distances = [float(ln.strip("| ").split("|")[-1]) for ln in rows]
-    assert distances == sorted(distances, reverse=True)
+    distances = [float(ln.strip("| ").split("|")[-2]) for ln in rows]  # ..., distance, shift_z
+    shift_z = [float(ln.strip("| ").split("|")[-1]) for ln in rows]
+    assert shift_z == sorted(shift_z, reverse=True)
     assert sorted(distances) == pytest.approx(sorted(round(e, 3) for e in expected), abs=1e-3)
     assert "system_change" in sec
     assert f"axis_{n_ax}" in sec
@@ -874,7 +875,9 @@ def test_system_changes_capped_at_20_and_full_list_saved(run: Run, tmp_path: Pat
     full = pd.read_parquet(out / "system_changes.parquet")
     mask = (full["side"] == "O") & (full["tier"] == "box")
     template = full[mask].iloc[[0]]
-    big = pd.concat([template.assign(team=f"X{i}", distance=float(i)) for i in range(25)])
+    big = pd.concat(
+        [template.assign(team=f"X{i}", distance=float(i), shift_z=float(i)) for i in range(25)]
+    )
     pd.concat([full[~mask], big], ignore_index=True).to_parquet(
         out / "system_changes.parquet", index=False
     )
@@ -1038,6 +1041,162 @@ def test_roster_positions_query() -> None:
 
 def test_git_commit_is_a_string() -> None:
     assert isinstance(phase2.git_commit(), str)
+
+
+# ------------------------------------------------------------------ T19 report fixes
+
+
+def segment_rows(n_from: int, n_to: int, season: str = "2020-21") -> pd.DataFrame:
+    base = {
+        "side": "O",
+        "tier": "box",
+        "unit": "segment",
+        "season": season,
+        "team_id": 1,
+        "team_abbreviation": "AAA",
+        "system_change": True,
+    }
+    return pd.DataFrame(
+        [
+            {**base, "segment": 0, "coach": "a", "n_games": n_from, "cluster": 0}
+            | {"axis_1": 0.0, "axis_2": 0.0},
+            {**base, "segment": 1, "coach": "b", "n_games": n_to, "cluster": 1}
+            | {"axis_1": 3.0, "axis_2": 4.0},
+        ]
+    )
+
+
+def test_system_changes_adds_sampling_columns() -> None:
+    out = phase2.system_changes(segment_rows(4, 12), {("box", "O"): 2})
+    row = out.iloc[0]
+    assert (row["from_n_games"], row["to_n_games"]) == (4, 12)
+    assert row["distance"] == pytest.approx(5.0)
+    assert row["shift_z"] == pytest.approx(5.0 / math.sqrt(1 / 4 + 1 / 12))
+    assert phase2.system_changes.__doc__ is not None and "sampling" in phase2.system_changes.__doc__
+
+
+def with_changes(run: Run, tmp_path: Path, edit: Callable[[pd.DataFrame], pd.DataFrame]) -> str:
+    out = tmp_path / "outputs"
+    shutil.copytree(run.outputs, out)
+    path = out / "system_changes.parquet"
+    edit(pd.read_parquet(path)).to_parquet(path, index=False)
+    report = tmp_path / "r.md"
+    argv = ["--report-only", "--outputs-dir", str(out), "--report", str(report)]
+    assert phase2.main([*argv, "--names", str(run.names)]) == 0
+    return report.read_text()
+
+
+def test_report_ranks_changes_by_shift_z(run: Run, tmp_path: Path) -> None:
+    def edit(full: pd.DataFrame) -> pd.DataFrame:
+        mask = (full["side"] == "O") & (full["tier"] == "box")
+        mine = full[mask].iloc[[0, 1]].copy()
+        mine["team"] = ["LOWZ", "HIGHZ"]
+        mine["distance"] = [5.0, 1.0]
+        mine["shift_z"] = [1.0, 9.0]
+        mine["from_n_games"] = [2, 40]
+        mine["to_n_games"] = [3, 41]
+        return pd.concat([full[~mask], mine], ignore_index=True)
+
+    sec = section(with_changes(run, tmp_path, edit), "### System changes: O side, box tier")
+    header = next(ln for ln in sec.splitlines() if ln.startswith("| season |"))
+    cols = [c.strip() for c in header.strip("|").split("|")]
+    assert cols[-4:] == ["from_n_games", "to_n_games", "distance", "shift_z"]
+    rows = [ln for ln in sec.splitlines() if "HIGHZ" in ln or "LOWZ" in ln]
+    assert ["HIGHZ" in r for r in rows] == [True, False]
+    assert rows[0].strip("| ").split("|")[-1].strip() == "9.000"
+    assert "Shifts between short segments are noisy" in sec
+    assert "distance / √(1/n₁ + 1/n₂)" in sec
+
+
+def test_report_only_recomputes_missing_sampling_columns(run: Run, tmp_path: Path) -> None:
+    def edit(full: pd.DataFrame) -> pd.DataFrame:
+        return full.drop(columns=["from_n_games", "to_n_games", "shift_z"])
+
+    assert with_changes(run, tmp_path, edit) == run.text()
+
+
+def with_coverage(run: Run, tmp_path: Path, n_incomplete: Sequence[int]) -> str:
+    """Re-render with early_coverage over the run's change seasons and chosen incomplete counts."""
+    out = tmp_path / "outputs"
+    shutil.copytree(run.outputs, out)
+    cov = fake_coverage().iloc[: len(n_incomplete)].copy()
+    cov["season"] = [SYS_HELDOUT[0], SYS_TRAIN[0], "1999-00"][: len(n_incomplete)]
+    cov["n_incomplete"] = list(n_incomplete)
+    cov.to_parquet(out / "early_coverage.parquet", index=False)
+    report = tmp_path / "r.md"
+    argv = ["--report-only", "--outputs-dir", str(out), "--report", str(report)]
+    assert phase2.main([*argv, "--names", str(run.names)]) == 0
+    return report.read_text()
+
+
+def test_partial_box_seasons_table_and_marker(run: Run, tmp_path: Path) -> None:
+    text = with_coverage(run, tmp_path, [20, 0, 3])
+    axes = section(text, "## Style axes")
+    assert "| season | defined | total |" in axes
+    assert f"| {SYS_HELDOUT[0]} | 3 | 23 |" in axes
+    assert "| 1999-00 | 20 | 23 |" in axes
+    assert SYS_TRAIN[0] not in axes.split("| season | defined | total |")[1]  # fully defined
+    assert "not comparable with other seasons" in axes
+    changes = section(text, "### System changes: O side, box tier")
+    assert f"| {SYS_HELDOUT[0]}† |" in changes
+    assert f"| {SYS_TRAIN[0]} |" in changes and f"| {SYS_TRAIN[0]}† |" not in changes
+    assert "† " in changes.splitlines()[-1]  # footnote
+
+
+def test_no_partial_table_when_every_team_is_defined(run: Run, tmp_path: Path) -> None:
+    text = with_coverage(run, tmp_path, [0, 0, 0])
+    assert "| season | defined | total |" not in text
+    assert "†" not in text
+
+
+def test_inf_bic_note_only_with_an_inf_row() -> None:
+    def grid(bics: Sequence[float], degenerate: bool = False) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "k": range(1, len(bics) + 1),
+                "cov_type": "diag",
+                "bic": list(bics),
+                "icl": list(bics),
+                "converged": False,
+                "degenerate": degenerate,
+            }
+        )
+
+    note = "bic = inf: skipped, the number of parameters is not below n_eff."
+    assert note in phase2._bic_sections(grid([1.0, 2.0, math.inf]), [])
+    assert "bic = inf" not in phase2._bic_sections(grid([1.0, 2.0, 3.0]), [])
+    degenerate = phase2._bic_sections(grid([1.0, math.inf], degenerate=True), [])
+    assert note not in degenerate and "degenerate fit" in degenerate
+
+
+def test_roles_pooling_is_labelled_minutes_weighted(run: Run) -> None:
+    roles = section(run.text(), "## Roles: box tier")
+    assert "Pooled (minutes-weighted) over" in roles
+    systems = section(run.text(), "## Systems: O side, box tier")
+    assert "Pooled over" in systems and "minutes-weighted" not in systems
+
+
+def test_systems_train_seasons_are_labelled(run: Run) -> None:
+    sec = section(run.text(), "## Systems: O side, box tier")
+    assert "(7 seasons with defined units)" in sec
+
+
+def test_tiny_held_out_differences_keep_significant_digits(run: Run, tmp_path: Path) -> None:
+    assert phase2.verdict(8.88e-05, "baseline", 1.2e-05) == (
+        "beats baseline by 8.88e-05 nats/unit (SE 1.2e-05, 7.4 SE)"
+    )
+    assert phase2.verdict(-8.88e-05, "baseline").startswith("**loses to baseline** by 8.88e-05")
+
+    def mutate(s: dict[str, Any]) -> None:
+        for rec in model_of(s, "D", "box")["heldout_loglik"]:
+            rec["diff"] = 8.88e-05
+            rec["se_diff"] = 2.5e-05
+
+    sec = section(rerender(run, tmp_path, mutate), "## Systems: D side, box tier")
+    held = section(sec, "### Held-out mean log-likelihood")
+    assert "8.88e-05 nats/unit (SE 2.5e-05" in held
+    assert "| 8.88e-05 | 2.5e-05 |" in held
+    assert "0.000 nats/unit" not in held
 
 
 # ------------------------------------------------------------------ real data (slow)

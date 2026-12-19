@@ -21,7 +21,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 import numpy as np
@@ -205,6 +205,12 @@ def system_changes(
     ``axes`` maps (tier, side) to ``pa_axes``. A pair of segments counts only if their segment
     numbers are consecutive (so an undefined segment in between hides the change). Columns
     ``delta_1..delta_N`` are NaN beyond a model's own ``pa_axes``.
+
+    ``from_n_games`` / ``to_n_games`` are the two segments' game counts. ``shift_z`` is
+    ``distance / sqrt(1/from_n_games + 1/to_n_games)``: a segment's mean axis score has a sampling
+    variance roughly proportional to 1/n_games, so this is the shift scaled by its sampling SD up
+    to a common factor (a standard scaling, not a hand-set weight). Short segments produce large
+    raw distances by noise; ``shift_z`` ranks them down.
     """
     n_max = max(axes.values(), default=0)
     rows: list[dict[str, Any]] = []
@@ -223,6 +229,8 @@ def system_changes(
                 if int(b["segment"]) - int(a["segment"]) != 1:
                     continue
                 delta = np.array([b[c] - a[c] for c in cols], dtype=float)
+                n_from, n_to = int(a["n_games"]), int(b["n_games"])
+                distance = float(np.sqrt(np.sum(delta**2)))
                 row: dict[str, Any] = {
                     "side": side,
                     "tier": tier,
@@ -234,7 +242,10 @@ def system_changes(
                     "from_cluster": int(a["cluster"]),
                     "to_cluster": int(b["cluster"]),
                     "system_change": bool(b["system_change"]),
-                    "distance": float(np.sqrt(np.sum(delta**2))),
+                    "from_n_games": n_from,
+                    "to_n_games": n_to,
+                    "distance": distance,
+                    "shift_z": distance / float(np.sqrt(1.0 / n_from + 1.0 / n_to)),
                 }
                 row.update({f"delta_{j + 1}": float(d) for j, d in enumerate(delta)})
                 rows.append(row)
@@ -249,7 +260,10 @@ def system_changes(
         "from_cluster",
         "to_cluster",
         "system_change",
+        "from_n_games",
+        "to_n_games",
         "distance",
+        "shift_z",
         *(f"delta_{j + 1}" for j in range(n_max)),
     ]
     return pd.DataFrame(rows, columns=columns)
@@ -405,6 +419,20 @@ def _fmt(value: object, spec: str = ".3f") -> str:
     return format(value, spec)
 
 
+def _fmt_small(value: float) -> str:
+    """3 decimals, but 3 significant figures for a nonzero value below 0.001 (not '0.000')."""
+    if value != 0 and abs(value) < 0.001:
+        return format(value, ".3g")
+    return format(value, ".3f")
+
+
+def _fmt_diff(value: object) -> str:
+    """``_fmt`` for held-out differences and SEs, keeping tiny nonzero values readable."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return "n/a"
+    return _fmt_small(float(cast(float, value)))
+
+
 def _md_table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
     out = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
     for row in rows:
@@ -418,15 +446,15 @@ def verdict(diff: float, baseline: str, se: float | None = None) -> str:
     With a usable standard error (finite and positive) it adds the SE and the difference in SEs.
     """
     noise = (
-        f" (SE {se:.3f}, {abs(diff) / se:.1f} SE)"
+        f" (SE {_fmt_small(se)}, {abs(diff) / se:.1f} SE)"
         if se is not None and np.isfinite(se) and se > 0
         else ""
     )
     if diff > 0:
-        return f"beats {baseline} by {diff:.3f} nats/unit{noise}"
+        return f"beats {baseline} by {_fmt_small(diff)} nats/unit{noise}"
     if diff < 0:
-        return f"**loses to {baseline}** by {-diff:.3f} nats/unit{noise}"
-    return f"equals {baseline} ({diff:.3f} nats/unit)"
+        return f"**loses to {baseline}** by {_fmt_small(-diff)} nats/unit{noise}"
+    return f"equals {baseline} ({_fmt_small(diff)} nats/unit)"
 
 
 def load_names(path: Path) -> dict[tuple[str, int], tuple[str, str]]:
@@ -485,10 +513,19 @@ def _bic_sections(grid: pd.DataFrame, top3: Sequence[Mapping[str, Any]]) -> str:
         )
         for t in top3
     ]
+    # clustering.bic_grid sets bic = inf for p >= n_eff ("skipped") and for degenerate fits
+    inf = ordered[~np.isfinite(ordered["bic"])]
+    notes = []
+    if (~inf["degenerate"].astype(bool)).any():
+        notes.append("bic = inf: skipped, the number of parameters is not below n_eff.")
+    if inf["degenerate"].astype(bool).any():
+        notes.append("bic = inf with degenerate True: degenerate fit, not selectable.")
+    note = ("\n\n" + " ".join(notes)) if notes else ""
     return "\n\n".join(
         [
             "### Top 10 BIC configurations\n\n"
-            + _md_table(["k", "cov_type", "bic", "Δbic", "icl", "converged", "degenerate"], rows),
+            + _md_table(["k", "cov_type", "bic", "Δbic", "icl", "converged", "degenerate"], rows)
+            + note,
             "### Top 3 configurations\n\n"
             + _md_table(["k", "cov_type", "ΔBIC", "icl", "split-half ARI"], top),
         ]
@@ -548,30 +585,32 @@ def _heldout_rows(records: Sequence[Mapping[str, Any]], with_pca: bool) -> str:
             r["n_units"],
             _fmt(r["model"]),
             _fmt(r["baseline"]),
-            _fmt(r["diff"]),
+            _fmt_diff(r["diff"]),
         ]
         if with_pca:
-            row.append(_fmt(r.get("se_diff")))
+            row.append(_fmt_diff(r.get("se_diff")))
         row.append(_vs(r["diff"]))
         if with_pca:
             row += [
                 _fmt(r["pca_baseline"]),
-                _fmt(r["diff_pca"]),
-                _fmt(r.get("se_diff_pca")),
+                _fmt_diff(r["diff_pca"]),
+                _fmt_diff(r.get("se_diff_pca")),
                 _vs(r["diff_pca"]),
             ]
         rows.append(row)
     return _md_table(headers, rows)
 
 
-def _heldout_section(records: Sequence[Mapping[str, Any]], k: int, with_pca: bool) -> str:
+def _heldout_section(
+    records: Sequence[Mapping[str, Any]], k: int, with_pca: bool, pooled_label: str = "Pooled"
+) -> str:
     out = "### Held-out mean log-likelihood (nats/unit, original space)\n\n"
     pooled = next((r for r in records if r["season"] == "pooled"), None)
     if pooled is None:
         return out + "No held-out units."
     # the verdict comes first (CLAUDE.md section 12), the table backs it up
     out += (
-        f"Pooled over {pooled['n_units']} held-out units, the chosen model "
+        f"{pooled_label} over {pooled['n_units']} held-out units, the chosen model "
         f"{verdict(pooled['diff'], 'baseline', pooled.get('se_diff'))} "
         "(the baseline is the K=1 Gaussian)."
     )
@@ -647,7 +686,9 @@ def _roles_section(tier: str, t: Mapping[str, Any], out: Path, names: Names) -> 
         _model_header(info, t["warnings"]),
         _bic_sections(grid, t["top3"]),
         _centroid_sections(cent, "minutes_share", "minutes share", model, names),
-        _heldout_section(t["heldout_loglik"], t["k"], with_pca=False),
+        _heldout_section(
+            t["heldout_loglik"], t["k"], with_pca=False, pooled_label="Pooled (minutes-weighted)"
+        ),
     ]
     mapping = _read_optional(out / "roles_mapping.parquet")
     if mapping is not None and (mapping["tier"] == tier).any():
@@ -669,7 +710,7 @@ def _systems_section(m: Mapping[str, Any], out: Path, names: Names) -> str:
     train, held = m["train_seasons"], m["heldout_seasons"]
     info = [
         f"Tier: {tier}, side: {side}",
-        f"Seasons: train {train[0]} to {train[-1]} ({len(train)}), "
+        f"Seasons: train {train[0]} to {train[-1]} ({len(train)} seasons with defined units), "
         f"held-out {', '.join(held) if held else 'none'}",
         f"Units: {m['n_units']} (undefined: {m['n_undefined']}, excluded)",
         f"Chosen: K={m['k']}, {m['cov_type']}",
@@ -697,8 +738,44 @@ def _systems_section(m: Mapping[str, Any], out: Path, names: Names) -> str:
 # ------------------------------------------------------------------ report: further sections
 
 
-def _style_axes_section(models: Sequence[Mapping[str, Any]], names: Names) -> str:
+def partial_box_seasons(coverage: pd.DataFrame | None) -> pd.DataFrame:
+    """Seasons whose box system tier has fewer defined team-seasons than the league has teams.
+
+    Read from ``early_coverage``: a team-season with any incomplete game is undefined, so
+    ``defined = n_team_seasons - n_incomplete``. This equals the per-season count of
+    ``systems_assign`` box team-season rows on the T9 outputs. No threshold: every such season
+    is listed.
+    """
+    columns = ["season", "defined", "total"]
+    if coverage is None:
+        return pd.DataFrame(columns=columns)
+    out = pd.DataFrame(
+        {
+            "season": coverage["season"],
+            "defined": coverage["n_team_seasons"] - coverage["n_incomplete"],
+            "total": coverage["n_team_seasons"],
+        }
+    )
+    return out[out["defined"] < out["total"]].reset_index(drop=True)
+
+
+def _partial_seasons_block(partial: pd.DataFrame) -> str:
+    rows = [(r["season"], int(r["defined"]), int(r["total"])) for r in partial.to_dict("records")]
+    return (
+        "### Box-tier seasons with undefined team-seasons\n\n"
+        "In these seasons some box team-seasons are undefined (incomplete game logs), and the "
+        "season's axis scores are rank-normalised among the defined ones only. Axis scores of "
+        "these seasons are ranked within the few defined teams and are not comparable with "
+        "other seasons.\n\n" + _md_table(["season", "defined", "total"], rows)
+    )
+
+
+def _style_axes_section(
+    models: Sequence[Mapping[str, Any]], names: Names, partial: pd.DataFrame
+) -> str:
     parts = ["## Style axes"]
+    if any(m["tier"] == "box" for m in models) and len(partial):
+        parts.append(_partial_seasons_block(partial))
     for m in models:
         side, tier, n_axes = m["side"], m["tier"], m["pa_axes"]
         key = f"axes_{side}_{tier}"
@@ -745,14 +822,17 @@ def _style_axes_section(models: Sequence[Mapping[str, Any]], names: Names) -> st
 
 
 def _system_changes_section(
-    models: Sequence[Mapping[str, Any]], changes: pd.DataFrame, hidden: Mapping[str, int]
+    models: Sequence[Mapping[str, Any]],
+    changes: pd.DataFrame,
+    hidden: Mapping[str, int],
+    partial_seasons: frozenset[str],
 ) -> str:
     parts = [
         "## System changes",
         "Each row is a coach change: two consecutive coach segments of one team-season. The "
         "shift is the difference in style-axis scores (later minus earlier segment) and the "
-        f"distance is its Euclidean length over the interpretable axes. The {TOP_CHANGES} "
-        "largest per side and tier are shown, largest first.",
+        "distance is its Euclidean length over the interpretable axes. The "
+        f"{TOP_CHANGES} largest per side and tier by `shift_z` are shown, largest first.",
     ]
     for m in models:
         side, tier, n_axes = m["side"], m["tier"], m["pa_axes"]
@@ -770,12 +850,15 @@ def _system_changes_section(
             parts.append(f"{head}\n\nNo coach changes with style-axis scores. {hidden_line}")
             continue
         top = mine.sort_values(
-            ["distance", "season", "team"], ascending=[False, True, True], kind="stable"
+            ["shift_z", "season", "team"], ascending=[False, True, True], kind="stable"
         ).head(TOP_CHANGES)
         constant = m["k"] == 1  # one cluster: the label columns carry no information
+        marked = tier == "box" and bool(top["season"].isin(partial_seasons).any())
         rows = [
             (
-                r["season"],
+                f"{r['season']}†"
+                if tier == "box" and r["season"] in partial_seasons
+                else r["season"],
                 r["team"],
                 f"{r['from_coach']} → {r['to_coach']}",
                 *(
@@ -784,7 +867,10 @@ def _system_changes_section(
                     else [f"{r['from_cluster']} → {r['to_cluster']}", r["system_change"]]
                 ),
                 *(f"{r[f'delta_{j + 1}']:+.2f}" for j in range(n_axes)),
+                int(r["from_n_games"]),
+                int(r["to_n_games"]),
                 f"{r['distance']:.3f}",
+                f"{r['shift_z']:.3f}",
             )
             for r in top.to_dict("records")
         ]
@@ -794,11 +880,23 @@ def _system_changes_section(
             "coach change",
             *([] if constant else ["cluster", "system_change"]),
             *(f"Δaxis_{j + 1}" for j in range(n_axes)),
+            "from_n_games",
+            "to_n_games",
             "distance",
+            "shift_z",
         ]
+        footnote = (
+            "\n\n† Season with fewer defined box team-seasons than teams: its axis scores are "
+            "ranked within the few defined teams and are not comparable with other seasons."
+            if marked
+            else ""
+        )
         parts.append(
             f"{head}\n\n{len(mine)} changes in total; full list in outputs/phase2/{CHANGES_FILE}. "
-            f"{hidden_line}\n\n" + _md_table(headers, rows)
+            f"{hidden_line} Shifts between short segments are noisy; the list is ranked by the "
+            "shift scaled by its sampling error (distance / √(1/n₁ + 1/n₂)).\n\n"
+            + _md_table(headers, rows)
+            + footnote
         )
     return "\n\n".join(parts)
 
@@ -965,16 +1063,28 @@ def render_report(outputs_dir: Path, names_path: Path | None = None) -> str:
     xtab = optional(XTAB_FILE)
     if xtab is not None:
         parts.append(_xtab_section(xtab, names))
-    parts.append(_style_axes_section(models, names))
+    coverage = optional(COVERAGE_FILE)
+    partial = partial_box_seasons(coverage)
+    parts.append(_style_axes_section(models, names, partial))
     changes = optional(CHANGES_FILE)
     if changes is not None:
-        parts.append(_system_changes_section(models, changes, s.get("hidden_coach_changes", {})))
+        if not {"from_n_games", "to_n_games", "shift_z"} <= set(changes.columns):
+            # a file written before these columns existed: recompute from the segment scores
+            axes = {(m["tier"], m["side"]): m["pa_axes"] for m in models}
+            changes = system_changes(pd.read_parquet(outputs_dir / "systems_assign.parquet"), axes)
+        parts.append(
+            _system_changes_section(
+                models,
+                changes,
+                s.get("hidden_coach_changes", {}),
+                frozenset(partial["season"]),
+            )
+        )
     problems = json.loads((outputs_dir / PROBLEMS_FILE).read_text())
     parts.append(_coach_section(problems))
     pbp = optional(PBP_UNKNOWN_FILE)
     if pbp is not None:
         parts.append(_pbp_section(pbp))
-    coverage = optional(COVERAGE_FILE)
     if coverage is not None:
         parts.append(_coverage_section(coverage))
     return "\n\n".join(parts) + "\n"
