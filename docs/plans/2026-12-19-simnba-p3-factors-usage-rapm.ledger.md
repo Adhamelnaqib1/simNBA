@@ -43,3 +43,5 @@ Task T4: review 1 changes required (reviewer, opus).
   I3: the hand-count test pins rule output.
   Minors: m1 (period-start rows carry a score), m2 (FT skippable rows), m3 (away_id), m4 (count).
   Fix round 1 sent to the same implementer.
+Task T2: fix round 2 committed e87be49 (MINRES polish, N1–N3; 19 tests; 3 red before)
+Task T2: complete (branch feat/simnba-p3-t2, commits 376a40f..e87be49, scoped re-review 2 approved after 2 fix rounds; 25k×4k cold fit 0.83 s converged; B=200 × 11 stats ≈ 25 min; parked N4 trailer)
