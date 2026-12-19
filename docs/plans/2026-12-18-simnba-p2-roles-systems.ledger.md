@@ -149,3 +149,10 @@ Task T8: fix round 1 sent to same implementer (I1–I4, M1–M3, M5, M7, M8, top
 Wave 5: dispatched T18 (parallel with T8 fix round)
 Task T18: implementer report accepted (branch feat/simnba-p2-t18, commit ca63129; 736 passed with DB + BR cache; real box fit with 1498 BR segments completes, 139 undefined, 0 unassigned-no-reference); review dispatched (reviewer-routine)
 Task T8: fix round 1 committed cf8ffb2 (783 passed, 1 skipped; 18 red before); scoped re-review dispatched (same opus reviewer)
+Task T18: complete (branch feat/simnba-p2-t18, commits 85589e4..ca63129, review clean (reviewer-routine), 2 parked)
+Parked (Minor): T18 segment undefined count only in warning text; empty `kept` path (all defined segments in no-reference seasons) untested
+Wave 5 (partial): merged T18 into feat/simnba-p2; T8 in scoped re-review
+Task T8: complete (branch feat/simnba-p2-t8, commits 3309218..cf8ffb2, scoped re-review approved after 1 fix round; reviewer ran SIMNBA_SLOW smoke on a scratch T8+T18 merge: passed in 169 s, --report-only byte-identical, 574 lines; 2 parked)
+Parked (Minor): T8 N1 verdict prints "0.000 nats/unit (SE 0.000)" for |diff| < 0.001 (use .3g); N2 models with pa_axes == 0 count every coach change as hidden with the wrong reason
+Wave 5: complete — T18 (6c2214b), T8 (f4f1e9a) merged; integration gate green (784 passed, 1 skipped [SIMNBA_SLOW smoke], ruff, format, mypy clean)
+Task T9: started full run `uv run python -m simnba.phase2 --system-tiers box,pbp,full` at 2026-12-19T09:12:19Z (git f4f1e9a)
