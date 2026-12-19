@@ -89,3 +89,6 @@ Task T2: complete (branch feat/simnba-p2-t2, commits f5108ef..7d41c62, approved 
 Parked (Minor): T2 icl hand-computation test mirrors the implementation (other icl tests carry the check); N3 .tmp left on failed save_model
 Decision: plan amendments T6/T7 write roles_summary.json / systems_summary.json, and T8 combines them into phase2_summary.json — two parallel tasks cannot share one output file — cost if wrong: none
 Decision: wave-3 briefs carry the CLAUDE.md §6/§7/§14 excerpt as a file (scratchpad rules_excerpt.md) that the brief tells the implementer to read, instead of pasting it — same text, smaller prompts — cost if wrong: an implementer skips reading it; reviewers check compliance
+Wave 2: merged into feat/simnba-p2 (T5 def6df5, T13 0579b7e, T2 49b447b), integration gate green (652 passed, ruff clean, mypy clean); worktrees and task branches removed
+Wave 3: dispatched T6, T7, T15 (one message, worktree isolation; briefs scratchpad/brief_T6.md, brief_T7.md, brief_T15.md)
+Decision: Phase 3 plan + ledger drafted and parked in scratchpad/p3draft/ (not docs/plans) until Phase 2 closes, so the session-start hook keeps loading the Phase 2 ledger — cost if wrong: scratchpad cleared → redraft
