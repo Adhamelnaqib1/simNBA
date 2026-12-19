@@ -59,7 +59,7 @@ Estimate three things, each with intervals, identification counts and comparison
 
 ### M1. Exposure (possessions)
 - Team possessions per game: `poss_g = fga + c·fta − oreb + tov`, with `c` from `team_features.fit_possession_coef` on training seasons 1996-97…2023-24.
-- A player's on-court possessions in a game: `poss_ig = poss_g · min_ig / (team_min_g / 5)`, so the five on-court shares sum to the team's possessions. Overtime is handled through `team_min_g`.
+- A player's on-court possessions in a game: `poss_ig = poss_g · 5 · min_ig / Σ_j min_jg`, where the sum is over the team's players in that game, so the on-court shares sum exactly to the team's possessions and overtime is handled. (Amended 2026-12-19: game log P stores whole minutes, so Σ_j min_jg is 238–242 for regulation games in 2023-24, not the team row's 240; dividing by the team row's minutes would make the shares miss the team total.)
 - A player-season's exposure is `Σ_g poss_ig`. Only played games count (T15's predicate).
 
 ### M2. System-factor GLM (one fit per stat s)
