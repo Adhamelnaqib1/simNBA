@@ -167,3 +167,24 @@ Finding: O/box system model (the PCA-Gaussian on 2 axes) loses to the full-covar
 Task T10: complete (a93fc6b). The orchestrator wrote data/reference/cluster_names.csv with 43 names, each with a confidence and evidence, covering role clusters for all tiers, the K=1 system models and every style axis. Report regenerated with --report-only; 0 "unnamed" left.
 Decision: T10 names were not reviewed by the user. CLAUDE.md §15 asks Phase 2 to stop for name review, but the user's 2026-12-18 instruction waived it. The names stay hypotheses with a confidence attached, and defensive-scheme words are capped at low. Cost if wrong: a misleading label in reports and the app; renaming means editing the CSV and regenerating.
 Task T14: folded into T9 (PBP complete before the run; pbp and full system tiers fitted in the same run)
+Task T9: output validation (reviewer, opus, data:validate-data) changes required, no refit needed.
+  Checks that pass:
+  - No leakage.
+  - BIC/ICL reproduce exactly. Pooled held-out reproduces (minutes-weighted for roles).
+  - Assignment invariants hold. Early coverage matches.
+  - Phase 3 inputs are complete: 17,477/17,477 player-seasons 1985-86…2023-24 have modern_p at their best_tier, and 1,117 box team-seasons per side have axes.
+  Important:
+  - I1: system-change top-20 lists are dominated by short segments (median 2–7 games).
+  - I2: 1980-81…1982-83 box system units are rank-normalised against only 3–5 defined teams, so their scores are not comparable across seasons.
+  - I3: the O/box Finding below is wrong.
+  Minors 4–8.
+Finding (CORRECTS the O/box Finding above):
+  - O/box is a PCA-Gaussian with q=4 (pa_axes=2 is only the named/Phase 3 count). The residual's in-sample cost is 0.0005 nats/unit.
+  - The 0.015 held-out loss comes from covariance drift in 2024-26 along the 5th eigendirection (fg3a_share +0.44, fta_per_fga −0.61, tov +0.57). Variance there was 0.66 in training and 1.20 held-out, rising steadily since 2005 (0.46 → 1.43), and corr(fg3a_share, fta_per_fga) fell from −0.03 to −0.40.
+  - This is an emerging 3PA-vs-FTA trade-off outside the 4-dimensional subspace, not overfitting or missed clusters. Phase 3 and Phase 5 should watch it.
+  - D/box's loss (−8.9e-5) is an n/(n−1) σ² artifact; −9.0e-5 is predicted. A tie, not a finding.
+Finding: Box O axis 1 is not an era artifact (per-season mean ≤ 1.9e-4, corr with year 0.000)
+Finding: (Minor 4) 2007-08…2009-10 have 25% of FGA at exactly (0,0), classed as rim (mostly layups/dunks/tips, but 2007-08 has 62 jumpers and 125 hooks). Paint share steps 0.128 → 0.152 at 2010-11; the within-season transform neutralises the level. Disclosed in the phase report.
+Finding: (Minor 5) three_contest_share duplicates opp_fg3a_share (r=0.99998) and double-weights 3PA share in D/full axes; rim_contest_share is mostly location frequency (r=0.82). This is a spec-level redundancy, left for a later feature revision. The T10 name for axes_D_full 2 is changed to "Concedes rim attempts and second chances".
+Finding: (Minor 8) the 9 play-type shares sum to 1 in the full tiers, so they are near-dependent after rank-normal (O/full keeps q=d−1). Informational.
+Decision: close-out fix for T9 I1, I2 and Minors 6–7 is a renderer-only task (phase2.py report plus system_changes columns), with no refit. 1980-83 box system units are disclosed and flagged in the report, not excluded. Why: K=1 regardless, Phase 3 uses 1985-86+, and they are about 1% of rows. Cost if wrong: early-era axis scores for 12 team-seasons stay incomparable, but they are flagged.
