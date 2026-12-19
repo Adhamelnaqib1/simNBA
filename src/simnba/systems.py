@@ -1,0 +1,636 @@
+"""Offensive and defensive team-system models: fit, select, map across tiers, assign segments.
+
+Each (tier, side) is its own Gaussian mixture over within-season rank-normal team features, fitted
+on training team-seasons only (weight 1 each). Held-out seasons are scored and assigned, never
+fitted. Coach segments are assigned with the fitted model of their tier, never used to fit it.
+When the ``full`` tier is fitted, each lower tier is mapped onto it by soft co-assignment on
+training team-seasons defined in both, so older seasons can be read in modern cluster terms.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+
+from simnba.clustering import (
+    CovType,
+    FloatArr,
+    SeasonRankNormal,
+    WeightedGMM,
+    heldout_mean_loglik,
+    map_clusters,
+    row_entropy_bits,
+    save_model,
+    select_model,
+    split_half_ari,
+)
+from simnba.config import FIRST_SEASON, season_start_year
+from simnba.team_features import (
+    SYSTEM_FEATURES,
+    SYSTEM_TIER_FIRST_SEASON,
+    Side,
+    SystemTier,
+    fit_possession_coef,
+    team_features,
+)
+
+_SIDES: tuple[Side, ...] = ("O", "D")
+_TIER_ORDER: tuple[SystemTier, ...] = ("box", "pbp", "full")
+_META_COLUMNS = (
+    "season",
+    "team_id",
+    "team_abbreviation",
+    "segment",
+    "coach",
+    "n_games",
+    "n_games_no_pbp",
+)
+_UNIT_KEY = ["season", "team_id", "side", "tier"]
+_WEIGHT = "_w"
+_TRANSFORM_NOTE = (
+    "SeasonRankNormal per season, fitted on all defined team-season rows of the tier "
+    "(held-out seasons are their own reference); coach segments are placed on that ECDF"
+)
+
+
+@dataclass(frozen=True)
+class FitConfig:
+    """Model-selection grid and EM settings; the seed is recorded with every fitted model."""
+
+    ks: tuple[int, ...] = tuple(range(1, 16))
+    cov_types: tuple[CovType, ...] = ("full", "tied", "diag")
+    n_init: int = 10
+    max_iter: int = 500
+    seed: int = 42
+
+
+@dataclass
+class SideTierSystems:
+    """One fitted (tier, side) model with its diagnostics, held-out scores and centroids.
+
+    ``heldout_loglik`` has one row per held-out season plus ``pooled`` (columns season, n_units,
+    model, baseline: weighted mean log density under the selected model and under K=1 full).
+    ``mapping`` (source cluster x full-tier cluster) is set only for tiers below ``full`` when
+    ``full`` is fitted. ``centroids.n_units`` is the hard-assigned training count.
+    """
+
+    tier: SystemTier
+    side: Side
+    features: tuple[str, ...]
+    train_seasons: tuple[str, ...]
+    heldout_seasons: tuple[str, ...]
+    model: WeightedGMM
+    baseline: WeightedGMM
+    grid: pd.DataFrame
+    top3: pd.DataFrame
+    heldout_loglik: pd.DataFrame
+    split_half_ari: float
+    mapping: NDArray[np.float64] | None
+    source_mass: NDArray[np.float64] | None
+    mapping_entropy_bits: NDArray[np.float64] | None
+    centroids: pd.DataFrame
+    n_units: int
+    n_undefined: int
+    warnings: list[str]
+
+
+@dataclass
+class SystemResult:
+    """All fitted models plus one assignment table (team-seasons and coach segments)."""
+
+    models: dict[tuple[SystemTier, Side], SideTierSystems]
+    assignments: pd.DataFrame
+    possession_coef: float
+    config: FitConfig
+
+
+@dataclass
+class _SideFit:
+    """A fitted model with what is needed afterwards to assign and map."""
+
+    systems: SideTierSystems
+    rank: SeasonRankNormal
+    units: pd.DataFrame  # defined team-season rows, RangeIndex
+    gamma: FloatArr  # posteriors of every unit
+    is_train: NDArray[np.bool_]
+
+
+# ------------------------------------------------------------------ fitting
+
+
+def _check_frame(frame: pd.DataFrame, tier: SystemTier, side: Side, what: str) -> None:
+    features = SYSTEM_FEATURES[(tier, side)]
+    missing = [c for c in ("season", "team_id", "defined", *features) if c not in frame.columns]
+    if missing:
+        raise ValueError(f"{what} for ({tier}, {side}) is missing columns {missing}")
+
+
+def _top3(
+    grid: pd.DataFrame, x: FloatArr, w: FloatArr, seasons: Sequence[str], seed: int
+) -> tuple[pd.DataFrame, list[str]]:
+    """Best three configurations by BIC with delta BIC, ICL and split-half ARI."""
+    top = grid[np.isfinite(grid["bic"])].head(3).copy()
+    top["delta_bic"] = top["bic"] - top["bic"].iloc[0]
+    notes: list[str] = []
+    aris: list[float] = []
+    for k, cov in zip(top["k"], top["cov_type"], strict=True):
+        try:
+            aris.append(split_half_ari(x, w, seasons, int(k), cov, seed))
+        except ValueError as exc:  # one parity half empty, or every start singular
+            aris.append(float("nan"))
+            notes.append(f"split-half ARI unavailable for k={k} {cov}: {exc}")
+    top["split_half_ari"] = aris
+    cols = ["k", "cov_type", "bic", "delta_bic", "icl", "loglik", "n_params", "converged"]
+    return top[[*cols, "split_half_ari"]].reset_index(drop=True), notes
+
+
+def _heldout_table(
+    model: WeightedGMM,
+    baseline: WeightedGMM,
+    units: pd.DataFrame,
+    x: FloatArr,
+    seasons: Sequence[str],
+) -> pd.DataFrame:
+    rows: list[dict[str, object]] = []
+    held = units["season"].isin(seasons).to_numpy()
+    groups = [(s, (units["season"] == s).to_numpy()) for s in seasons]
+    groups.append(("pooled", held))
+    for name, mask in groups:
+        if not mask.any():
+            continue
+        ones = np.ones(int(mask.sum()))
+        rows.append(
+            {
+                "season": name,
+                "n_units": int(mask.sum()),
+                "model": heldout_mean_loglik(model, x[mask], ones),
+                "baseline": heldout_mean_loglik(baseline, x[mask], ones),
+            }
+        )
+    table = pd.DataFrame(rows, columns=["season", "n_units", "model", "baseline"])
+    table["diff"] = table["model"] - table["baseline"]
+    return table
+
+
+def _centroids(
+    tier: SystemTier,
+    side: Side,
+    features: Sequence[str],
+    model: WeightedGMM,
+    raw: FloatArr,
+    gamma: FloatArr,
+) -> pd.DataFrame:
+    mass = gamma.sum(axis=0)
+    hard = np.bincount(gamma.argmax(axis=1), minlength=model.k)
+    raw_means = (gamma.T @ raw) / mass[:, None]
+    rows = [
+        {
+            "tier": tier,
+            "side": side,
+            "cluster": c,
+            "feature": f,
+            "raw_mean": float(raw_means[c, j]),
+            "z_mean": float(model.means_[c, j]),
+            "share": float(mass[c] / len(gamma)),
+            "n_units": int(hard[c]),
+        }
+        for c in range(model.k)
+        for j, f in enumerate(features)
+    ]
+    return pd.DataFrame(rows)
+
+
+def _fit_side_tier(
+    frame: pd.DataFrame,
+    tier: SystemTier,
+    side: Side,
+    train: Sequence[str],
+    heldout: Sequence[str],
+    config: FitConfig,
+) -> _SideFit:
+    _check_frame(frame, tier, side, "frame")
+    features = SYSTEM_FEATURES[(tier, side)]
+    kept = frame[frame["season"].isin([*train, *heldout])]
+    n_undefined = int((~kept["defined"].astype(bool)).sum())
+    units = kept[kept["defined"].astype(bool)].reset_index(drop=True)
+    if units.duplicated(["season", "team_id"]).any():
+        raise ValueError(f"frame for ({tier}, {side}) has more than one row per team-season")
+    units[_WEIGHT] = 1.0
+    is_train = units["season"].isin(train).to_numpy()
+    if not is_train.any():
+        raise ValueError(f"no defined training team-seasons for ({tier}, {side})")
+
+    rank = SeasonRankNormal(config.seed).fit(units, list(features), _WEIGHT)
+    x = rank.transform(units)[list(features)].to_numpy(dtype=float)
+    x_train, w_train = x[is_train], np.ones(int(is_train.sum()))
+
+    model, grid = select_model(
+        x_train, w_train, config.ks, config.cov_types, config.seed, config.n_init, config.max_iter
+    )
+    baseline = WeightedGMM(
+        1, "full", seed=config.seed, n_init=config.n_init, max_iter=config.max_iter
+    ).fit(x_train, w_train)
+    top3, notes = _top3(grid, x_train, w_train, units["season"][is_train].tolist(), config.seed)
+
+    warnings = list(notes)
+    for name, m in (("selected model", model), ("baseline", baseline)):
+        if not m.converged_:
+            warnings.append(f"{name} did not converge in {m.max_iter} iterations")
+        if m.n_failed_starts_:
+            warnings.append(f"{name}: {m.n_failed_starts_} starts failed (singular covariance)")
+
+    heldout_loglik = _heldout_table(model, baseline, units, x, heldout)
+    for _, row in heldout_loglik[heldout_loglik["diff"] < 0].iterrows():
+        warnings.append(
+            f"{side}/{tier}: chosen model loses to the 1-Gaussian baseline on held-out "
+            f"{row['season']} (diff {row['diff']:.3f})"
+        )
+
+    gamma = model.predict_proba(x)
+    seasons_used = units["season"]
+    fitted = SideTierSystems(
+        tier=tier,
+        side=side,
+        features=features,
+        # only seasons with defined rows in this tier, not the caller's global lists
+        train_seasons=tuple(sorted(set(seasons_used[is_train]))),
+        heldout_seasons=tuple(sorted(set(seasons_used[~is_train]))),
+        model=model,
+        baseline=baseline,
+        grid=grid,
+        top3=top3,
+        heldout_loglik=heldout_loglik,
+        split_half_ari=float(top3["split_half_ari"].iloc[0]),
+        mapping=None,
+        source_mass=None,
+        mapping_entropy_bits=None,
+        centroids=_centroids(
+            tier,
+            side,
+            features,
+            model,
+            units[list(features)].to_numpy(dtype=float)[is_train],
+            gamma[is_train],
+        ),
+        n_units=len(units),
+        n_undefined=n_undefined,
+        warnings=warnings,
+    )
+    return _SideFit(fitted, rank, units, gamma, is_train)
+
+
+def _map_to_full(low: _SideFit, full: _SideFit) -> None:
+    """Fill ``low.systems`` mapping fields from training team-seasons defined in both tiers."""
+    keys = ["season", "team_id"]
+    a = low.units.loc[low.is_train, keys].assign(ia=np.flatnonzero(low.is_train))
+    b = full.units.loc[full.is_train, keys].assign(ib=np.flatnonzero(full.is_train))
+    both = a.merge(b, on=keys)
+    if both.empty:
+        raise ValueError(
+            f"no training team-seasons are defined in both {low.systems.tier!r} and 'full' "
+            f"({low.systems.side})"
+        )
+    m, mass = map_clusters(
+        low.gamma[both["ia"].to_numpy()], full.gamma[both["ib"].to_numpy()], np.ones(len(both))
+    )
+    low.systems.mapping = m
+    low.systems.source_mass = mass
+    low.systems.mapping_entropy_bits = row_entropy_bits(m)
+
+
+# ------------------------------------------------------------------ assignment
+
+
+def _assignment_rows(
+    meta: pd.DataFrame, gamma: FloatArr, tier: SystemTier, side: Side, unit: str
+) -> pd.DataFrame:
+    out = meta[[c for c in _META_COLUMNS if c in meta.columns]].reset_index(drop=True)
+    out.insert(3, "side", side)
+    out.insert(4, "tier", tier)
+    out.insert(5, "unit", unit)
+    out["cluster"] = gamma.argmax(axis=1)
+    out["max_post"] = gamma.max(axis=1)
+    p = pd.DataFrame(gamma, columns=[f"p_{j}" for j in range(gamma.shape[1])])
+    return pd.concat([out, p], axis=1)
+
+
+def _modern(gamma: FloatArr, fit: _SideFit, full: _SideFit | None) -> pd.DataFrame | None:
+    """Posteriors in full-tier cluster terms: identity for ``full``, ``gamma @ M`` below it."""
+    if full is None:
+        return None
+    mapped = gamma if fit.systems.tier == "full" else gamma @ _required(fit.systems.mapping)
+    return pd.DataFrame(mapped, columns=[f"modern_p_{j}" for j in range(mapped.shape[1])])
+
+
+def _required(m: NDArray[np.float64] | None) -> NDArray[np.float64]:
+    if m is None:
+        raise ValueError("mapping missing although the full tier is fitted")
+    return m
+
+
+def _segment_assignments(
+    fit: _SideFit, seg: pd.DataFrame, full: _SideFit | None
+) -> tuple[pd.DataFrame, int]:
+    """Assign coach-segment rows with the tier's fitted model; returns rows and undefined count."""
+    tier, side = fit.systems.tier, fit.systems.side
+    if tier == "full":
+        raise ValueError("segment units are not available for the 'full' tier")
+    _check_frame(seg, tier, side, "segment frame")
+    unseen = sorted(set(seg["season"]) - set(fit.units["season"]))
+    if unseen:
+        raise ValueError(
+            f"segment seasons {unseen} are not in the fitted seasons of ({tier}, {side})"
+        )
+    defined = seg["defined"].astype(bool)
+    kept = seg[defined].copy()
+    # Labels must not collide with the team-season frame's: the transform treats a row with a
+    # known label and equal value as a reference row.
+    kept.index = pd.RangeIndex(len(kept)) + len(fit.units)
+    features = list(fit.systems.features)
+    x = fit.rank.transform(kept)[features].to_numpy(dtype=float)
+    gamma = fit.systems.model.predict_proba(x)
+    rows = _assignment_rows(kept, gamma, tier, side, "segment")
+    modern = _modern(gamma, fit, full)
+    if modern is not None:
+        rows = pd.concat([rows, modern], axis=1)
+    return rows, int((~defined).sum())
+
+
+def _system_change(segment_rows: pd.DataFrame) -> pd.DataFrame:
+    """True per (season, team_id, side, tier) with 2+ segments whose hard labels differ."""
+    g = segment_rows.groupby(_UNIT_KEY)["cluster"]
+    flag = ((g.size() >= 2) & (g.nunique() > 1)).rename("system_change")
+    return flag.reset_index()
+
+
+def _assemble(
+    fits: dict[tuple[SystemTier, Side], _SideFit], segment_rows: list[pd.DataFrame]
+) -> pd.DataFrame:
+    parts = []
+    for (tier, side), fit in fits.items():
+        full = fits.get(("full", side))
+        rows = _assignment_rows(fit.units, fit.gamma, tier, side, "team_season")
+        modern = _modern(fit.gamma, fit, full)
+        parts.append(rows if modern is None else pd.concat([rows, modern], axis=1))
+    parts.extend(segment_rows)
+    out = pd.concat(parts, ignore_index=True)
+    if segment_rows:
+        change = _system_change(pd.concat(segment_rows, ignore_index=True))
+        out = out.merge(change, on=_UNIT_KEY, how="left")
+        out["system_change"] = out["system_change"].fillna(False).astype(bool)
+    else:
+        out["system_change"] = False
+    if "n_games_no_pbp" in out.columns:
+        out["n_games_no_pbp"] = out["n_games_no_pbp"].astype("Int64")
+    lead = [c for c in (*_META_COLUMNS[:3], "side", "tier", "unit", *_META_COLUMNS[3:]) if c in out]
+    rest = [c for c in out.columns if c not in lead]
+    return out[[*lead, *rest]]
+
+
+def fit_systems_from_frames(
+    frames: Mapping[tuple[SystemTier, Side], pd.DataFrame],
+    *,
+    train: Sequence[str],
+    heldout: Sequence[str],
+    possession_coef: float,
+    segment_frames: Mapping[tuple[SystemTier, Side], pd.DataFrame] | None = None,
+    config: FitConfig = FitConfig(),
+) -> SystemResult:
+    """Fit every (tier, side) in ``frames`` on ``train`` seasons only and assign all units.
+
+    ``frames`` hold team-season rows as :func:`team_features` returns them; rows with
+    ``defined == False`` are excluded and counted. ``segment_frames`` (box and pbp tiers only) are
+    assigned with the fitted models and never used to fit them. Mapping to ``full`` happens only
+    when ``full`` is among the frames.
+    """
+    if not train:
+        raise ValueError("train seasons must not be empty")
+    if set(train) & set(heldout):
+        raise ValueError("train and heldout seasons overlap")
+    if not frames:
+        raise ValueError("frames must not be empty")
+    fits = {
+        key: _fit_side_tier(frames[key], key[0], key[1], train, heldout, config)
+        for key in sorted(frames, key=lambda k: (_TIER_ORDER.index(k[0]), k[1]))
+    }
+    for side in _SIDES:
+        full = fits.get(("full", side))
+        if full is None:
+            continue
+        for tier in ("box", "pbp"):
+            low = fits.get((tier, side))
+            if low is not None:
+                _map_to_full(low, full)
+    segment_rows: list[pd.DataFrame] = []
+    for key, seg in (segment_frames or {}).items():
+        if key not in fits:
+            raise ValueError(f"segment frame for {key} has no fitted model")
+        rows, n_undefined = _segment_assignments(fits[key], seg, fits.get(("full", key[1])))
+        if n_undefined:
+            fits[key].systems.warnings.append(
+                f"{n_undefined} coach segments with undefined features were not assigned"
+            )
+        segment_rows.append(rows)
+    return SystemResult(
+        {key: fit.systems for key, fit in fits.items()},
+        _assemble(fits, segment_rows),
+        possession_coef,
+        config,
+    )
+
+
+def fit_systems(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    train: Sequence[str],
+    heldout: Sequence[str],
+    tiers: Sequence[SystemTier] = ("box", "pbp", "full"),
+    segments: pd.DataFrame | None = None,
+    config: FitConfig = FitConfig(),
+) -> SystemResult:
+    """Build features for the requested tiers from DuckDB and fit them (see the frames variant).
+
+    The possession coefficient is fitted once on the training seasons from the first box season
+    (1996-97) on. Each tier uses the seasons of ``train`` and ``heldout`` it exists for.
+    Segments (``coach_segments`` layout) are built for the box and pbp tiers among ``tiers``.
+    """
+    if not tiers:
+        raise ValueError("tiers must not be empty")
+    unknown = [t for t in tiers if t not in SYSTEM_TIER_FIRST_SEASON]
+    if unknown:
+        raise ValueError(f"unknown tiers {unknown}; expected {list(SYSTEM_TIER_FIRST_SEASON)}")
+    box_first = season_start_year(FIRST_SEASON["box"])
+    coef_seasons = [s for s in train if season_start_year(s) >= box_first]
+    if not coef_seasons:
+        raise ValueError(
+            f"no training season is {FIRST_SEASON['box']} or later: cannot fit the possession "
+            "coefficient"
+        )
+    coef = fit_possession_coef(con, coef_seasons)
+
+    frames: dict[tuple[SystemTier, Side], pd.DataFrame] = {}
+    segment_frames: dict[tuple[SystemTier, Side], pd.DataFrame] = {}
+    for tier in tiers:
+        first = season_start_year(SYSTEM_TIER_FIRST_SEASON[tier])
+        in_tier = [s for s in [*train, *heldout] if season_start_year(s) >= first]
+        for side in _SIDES:
+            frames[(tier, side)] = team_features(con, in_tier, tier, side, coef)
+            if segments is not None and tier in ("box", "pbp"):
+                wanted = [s for s in in_tier if s in set(segments["season"])]
+                if wanted:
+                    segment_frames[(tier, side)] = team_features(
+                        con,
+                        wanted,
+                        tier,
+                        side,
+                        coef,
+                        units="segment",
+                        segments=segments[segments["season"].isin(wanted)],
+                    )
+    return fit_systems_from_frames(
+        frames,
+        train=train,
+        heldout=heldout,
+        possession_coef=coef,
+        segment_frames=segment_frames or None,
+        config=config,
+    )
+
+
+# ------------------------------------------------------------------ outputs
+
+
+def _git_commit() -> str:
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return done.stdout.strip() or "unknown"
+
+
+def _jsonable(value: Any) -> Any:
+    """Make numpy scalars and non-finite floats JSON-safe (non-finite becomes null)."""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    return value
+
+
+def _summary(result: SystemResult) -> dict[str, Any]:
+    models = []
+    for fitted in result.models.values():
+        pooled = fitted.heldout_loglik[fitted.heldout_loglik["season"] == "pooled"]
+        models.append(
+            {
+                "tier": fitted.tier,
+                "side": fitted.side,
+                "k": fitted.model.k,
+                "cov_type": fitted.model.cov_type,
+                "n_units": fitted.n_units,
+                "n_undefined": fitted.n_undefined,
+                "split_half_ari": fitted.split_half_ari,
+                "heldout_loglik_model": float(pooled["model"].iloc[0]) if len(pooled) else None,
+                "heldout_loglik_baseline": float(pooled["baseline"].iloc[0])
+                if len(pooled)
+                else None,
+                "train_seasons": list(fitted.train_seasons),
+                "heldout_seasons": list(fitted.heldout_seasons),
+                "top3": fitted.top3.to_dict("records"),
+                "heldout_loglik": fitted.heldout_loglik.to_dict("records"),
+                "warnings": fitted.warnings,
+            }
+        )
+    return {
+        "seed": result.config.seed,
+        "config": asdict(result.config),
+        "possession_coef": result.possession_coef,
+        "models": models,
+    }
+
+
+def write_outputs(result: SystemResult, models_dir: Path, outputs_dir: Path) -> None:
+    """Write models (JSON), assignment, centroid, BIC and mapping tables and the summary.
+
+    The summary is ``systems_summary.json``; the roles task writes its own summary and the phase
+    report combines them.
+    """
+    models_dir.mkdir(parents=True, exist_ok=True)
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+    commit, created = _git_commit(), datetime.now(UTC).isoformat()
+    for (tier, side), fitted in result.models.items():
+        meta = {
+            "seed": result.config.seed,
+            "tier": tier,
+            "side": side,
+            "features": list(fitted.features),
+            "train_seasons": list(fitted.train_seasons),
+            "heldout_seasons": list(fitted.heldout_seasons),
+            "possession_coef": result.possession_coef,
+            "transform": _TRANSFORM_NOTE,
+            "git_commit": commit,
+            "created_at": created,
+        }
+        save_model(models_dir / f"systems_{side}_{tier}.json", fitted.model, meta)
+
+    result.assignments.to_parquet(outputs_dir / "systems_assign.parquet", index=False)
+    pd.concat([f.centroids for f in result.models.values()], ignore_index=True).to_parquet(
+        outputs_dir / "systems_centroids.parquet", index=False
+    )
+    pd.concat(
+        [f.grid.assign(tier=f.tier, side=f.side) for f in result.models.values()],
+        ignore_index=True,
+    ).to_parquet(outputs_dir / "systems_bic.parquet", index=False)
+    mapping_rows = [
+        {
+            "tier": f.tier,
+            "side": f.side,
+            "src_cluster": c,
+            "tgt_cluster": k,
+            "prob": float(f.mapping[c, k]),
+            "source_mass": float(f.source_mass[c]),
+            "row_entropy_bits": float(f.mapping_entropy_bits[c]),
+        }
+        for f in result.models.values()
+        if f.mapping is not None
+        and f.source_mass is not None
+        and f.mapping_entropy_bits is not None
+        for c in range(f.mapping.shape[0])
+        for k in range(f.mapping.shape[1])
+    ]
+    pd.DataFrame(
+        mapping_rows,
+        columns=[
+            "tier",
+            "side",
+            "src_cluster",
+            "tgt_cluster",
+            "prob",
+            "source_mass",
+            "row_entropy_bits",
+        ],
+    ).to_parquet(outputs_dir / "systems_mapping.parquet", index=False)
+    (outputs_dir / "systems_summary.json").write_text(
+        json.dumps(_jsonable(_summary(result)), indent=2)
+    )
