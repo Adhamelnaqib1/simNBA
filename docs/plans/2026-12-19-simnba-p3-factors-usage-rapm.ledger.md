@@ -34,3 +34,12 @@ Task T2: fix round 1 committed 8c5007a (16 tests in test_glm; 25k×4k cold fit 0
 Task T4: implementer report accepted (branch feat/simnba-p3-t4, commit 5832b58; 815 passed, 3 skipped with DB; 2023-24: 1,226/1,230 games, 35,875 stints, points reconcile exactly; stint poss − M1 = −2.40/team-game at c=0.379); review dispatched (reviewer, opus)
 Task T2: scoped re-review 1 changes required (reviewer, opus): I1–I4 and M1–M6 resolved (cold 25k×4k fit 0.58 s, converged; B=200 × 11 stats ≈ 16 min). New I-A: the Newton-polish CG fails on a rank-deficient unpenalized block, so converged=False at the optimum. Minors N1 (unseen check should cover only unpenalized columns), N2 (full_fit.lam check), N3 (f-guard on polish), N4 (trailer, cosmetic, parked).
 Task T2: fix round 2 sent to same implementer (MINRES + rank-deficient regression test, N1–N3); a further failure goes to a fresh implementer per §1
+Incident: 5-hour rate limit stopped the T2 and T3 implementers and the T4 reviewer around 13:xx EET; they were resumed with SendMessage after the reset (15:47 EET)
+Task T3: fix round 1 committed e9252e1 (826 passed, 3 skipped with DB; 8 red before). Real 2007-08…2023-24: k=0.4305, 8,491 rows, 1,881 players, slope at median −0.135 [−0.202, −0.039], basis_freq linear 0.03 / quad 0.14 / spline 0.83, fit 27.7 s. The slope moved from −0.100 in round 0, so the re-review was asked to explain the shift. Scoped re-review dispatched (same opus reviewer).
+Task T4: review 1 changes required (reviewer, opus).
+  C1: end-of-period possessions are credited only for a pending miss, so the final possession is lost in 95% of periods. Stints run −1.93 per team-game vs NBA POSS, uniform across teams, which withdraws the team-rebound hypothesis.
+  I1: Transition Take and Away From Play 1-of-1 FTs keep the ball but are counted as ending possessions.
+  I2: the real-data test doesn't compute the M1 diagnostic.
+  I3: the hand-count test pins rule output.
+  Minors: m1 (period-start rows carry a score), m2 (FT skippable rows), m3 (away_id), m4 (count).
+  Fix round 1 sent to the same implementer.
