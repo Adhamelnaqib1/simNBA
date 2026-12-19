@@ -74,7 +74,7 @@ Estimate three things, each with intervals, identification counts and comparison
   - α_i: a player effect, unpenalized; it is the player's talent across seasons.
   - δ_t: a league-season effect.
   - Age comes from `leaguedashplayerstats__base.age` (1996-97+). Before then it is the season start year minus the birth year from `commonteamroster`; rows with no age are excluded and counted.
-  - `x_{u,r,j} = p_r(player-season) · axis_j(team-season, side)`: the player's modern-role probability times the team's score on style axis j (Phase 2, M5 amendment C: BIC found no discrete team systems, so systems are continuous PCA style axes; j = 1…pa_axes of the full system tier where it exists, else the box tier, recorded per stat).
+  - `x_{u,r,j} = p_r(player-season) · axis_j(team-season, side)`: the player's modern-role probability times the team's score on style axis j (Phase 2, M5 amendment C: BIC found no discrete team systems, so systems are continuous PCA style axes; j = 1…pa_axes of the **box** system tier for every season, per the Constraints decision; the 2013-14+ sensitivity fit uses the full-tier axes instead).
   - So w_{r,j} = exp(β_{r,j}) is the multiplicative factor on stat s for a role-r player per +1 SD of team style axis j. A team at the league-average style (all axes 0) has factor 1.0 for every role.
   - **Side:** `dreb, stl, blk, pf` use the team's D system; everything else uses the O system.
 - **Likelihood:** Poisson pseudo-likelihood, which gives consistent means under overdispersion.
@@ -109,7 +109,7 @@ Estimate three things, each with intervals, identification counts and comparison
   - k is the free-throw trips coefficient: a least-squares fit, on training seasons 2007-08…2023-24, of PBP-counted scoring trips against FTA, per player-season.
   - It replaces the conventional 0.44 with a fitted value. Fitting it once over the PBP era and applying it to every season is disclosed.
 - **Unit:** player-season (1996-97+, where `usg_pct` exists), weighted by attempts `fga + k·fta`.
-- **Model:** `eff_it = α_i + δ_t + g(usg_it) + a₁·age + a₂·age²`, so the curve is identified within player.
+- **Model:** `eff_it = α_i + δ_t + g(usg_it) + a₂·age²`, so the curve is identified within player. (Amended 2026-12-19 after the T3 review: linear age is dropped for the same age–period–cohort reason as M2. The bootstrap re-runs basis selection in every draw, so the band includes basis uncertainty; the point estimate stays the CV argmin.)
   - g is chosen from {linear, quadratic, natural cubic spline with 3 interior knots at weighted usage quantiles 25/50/75} by GroupKFold (by player) weighted MSE.
   - Fitted by weighted least squares with player and season fixed effects (sparse lsqr).
 - **Interval:** a player-cluster bootstrap (B = 200) band for g, and the slope at the median usage.
