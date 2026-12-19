@@ -247,6 +247,35 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Reviewer:** `reviewer`: statistical method
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
 
+### T11 — Pooled RAPM: unpenalized season-level and season-home terms, exact solver
+- **Why (added 2026-12-19, T6 review):**
+  - A pooled fit with a single intercept lets league ORtg drift (104.7 in 2007-08 to 112.5 in 2023-24) leak into the O/D split, by about ±0.4–0.5 per 100 by era.
+  - Home advantage drift likewise leaks into the single `home_off` term.
+  - sklearn's `sparse_cg` with `max_iter` set can fail to converge without any warning.
+- **Files:** `src/simnba/rapm.py`, `tests/test_rapm.py`
+- **Shared resources:** none
+- **Depends on:** T6
+- **Acceptance criteria:**
+  - [ ] **Design.** One offence-level column per season (replacing the global intercept) and one `home_off` column per season, both unpenalized. A single-season fit has one level and one home column, so it is the T6 model.
+  - [ ] **Solver.** The exact penalized weighted normal equations (XᵀWX + λ·D)β = XᵀWy, where D is 1 on player columns and 0 on the season columns. Solve with a Cholesky factorization (`scipy.linalg.cho_factor`), and raise if the system is not positive definite.
+    - CV computes the fold's XᵀWX once and refactors for each λ.
+    - On single-season data, the result agrees with T6's sklearn Ridge fit (intercept plus home) to 1e-6.
+  - [ ] **Prediction.** `predict_offence` and `validate_rapm` use each season's own level and home terms.
+    - A season absent from the fit (held-out) uses the most recent training season's level and home coefficient. This is documented and counted.
+    - B1 and B2 are unchanged.
+  - [ ] **Recovery test.** Synthetic data over 3 seasons with planted season levels 8 per 100 apart, planted O/D effects, and players who span seasons.
+    - The pooled fit recovers O and D without era bias: the mean O of players seen only in the late season matches the planted mean, within a stated tolerance.
+    - A single-intercept fit is shown to be biased.
+  - [ ] **T6 minors.**
+    - Docstrings state that bootstrap intervals are percentile intervals of the shrunken estimator, with coverage ≈ 93% synthetic at B=100, and that the level terms are not the league average.
+    - `_require` checks `home_team_id`, `away_team_id` and `stint`.
+    - A duplicate `team_id` in `team_prev_net` raises `ValueError`.
+    - The always-true bootstrap assertion is replaced by a meaningful one.
+- **Tests:** `uv run pytest -q tests/test_rapm.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (statistical method)
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
 ### T7 — System-factor validation against baselines
 - **Files:** `src/simnba/factor_validation.py` (new), `tests/test_factor_validation.py` (new)
 - **Shared resources:** none
@@ -264,7 +293,7 @@ Estimate three things, each with intervals, identification counts and comparison
 ### T8 — Phase 3 runner and report
 - **Files:** `src/simnba/phase3.py` (new), `tests/test_phase3.py` (new)
 - **Shared resources:** `reports/generated/phase3.md`, `models/phase3/`, `outputs/phase3/`
-- **Depends on:** T3, T5, T6, T7
+- **Depends on:** T3, T5, T6, T7, T11
 - **Acceptance criteria:**
   - [ ] `python -m simnba.phase3 [--seed 42] [--parts factors,usage,rapm] [--report-only]`. A part whose data is not cached (for example, rotations) is shown as "pending data", with the missing seasons listed.
   - [ ] The report has the following sections. Every number is computed and tiers are declared everywhere.
@@ -306,7 +335,8 @@ Estimate three things, each with intervals, identification counts and comparison
 - T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
 - T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
 - T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
-- T8 depends on T3, T5, T6 and T7. T9 depends on T8. T10 depends on T9 and on the rotation backfill.
+- T11 depends on T6 (same files; season-level RAPM terms, added after the T6 review). T11 and T7 are independent: disjoint files.
+- T8 depends on T3, T5, T6, T7 and T11. T9 depends on T8. T10 depends on T9 and on the rotation backfill.
 - Codependent pairs: none.
 
 ## Execution waves
@@ -314,10 +344,12 @@ Estimate three things, each with intervals, identification counts and comparison
 |---|---|---|
 | 1 | T1 Possession exposure per player-team-season, T2 Penalized Poisson GLM solver with grouped CV and cluster bootstrap, T3 Usage–efficiency curve, T4 Stint builder (GameRotation + PBP V3) | — |
 | 2 | T5 System-factor model, identification and table, T6 RAPM | W1 |
-| 3 | T7 System-factor validation against baselines | W2 |
+| 3 | T11 Pooled RAPM: unpenalized season-level and season-home terms, exact solver, T7 System-factor validation against baselines | W2 |
 | 4 | T8 Phase 3 runner and report | W3 |
 | 5 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W4 |
 | 6 | T10 RAPM on the full rotation backfill | W5 |
+
+Re-planned 2026-12-19 after the T6 review: T11 added in wave 3.
 
 ## Live API budget
 None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.

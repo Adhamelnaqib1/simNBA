@@ -89,3 +89,5 @@ Task T6: complete (branch feat/simnba-p3-t6, commit c5f2710, review approved fir
 Finding (T6 review, plan-level Important): in a pooled multi-season fit with one intercept, league ORtg drift (104.7 in 2007-08 to 112.5 in 2023-24) leaks into the O/D split, about ±0.4–0.5 per 100 by era. Home advantage drift also leaks into the single home_off term.
 Decision: pooled RAPM adds unpenalized season-level columns (offence intercept per season) and season×home columns. It is fitted by an exact penalized normal-equations solve (Cholesky), with λ on player columns only. Per-season fits are unchanged in substance. This is new task T11 (rapm.py), which also covers T6 Minors 1–5. Why: the O/D split must not carry era scoring levels; an exact solve also removes sparse_cg's silent non-convergence. Cost if wrong: about 34 extra unpenalized columns, negligible.
 Parked (Minor): T6 m6 commit trailer names Sonnet (cosmetic)
+Merge: feat/simnba-p3-t6 into feat/simnba-p3 (b7cb0c4); gate green (934 passed, 1 skipped with DB; ruff, format, mypy clean)
+Plan amended: T11 (pooled RAPM season terms + exact solver) added; T8 depends on T11; plan_waves exit 0 → W3 = T7 ∥ T11
