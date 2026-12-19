@@ -45,3 +45,10 @@ Task T4: review 1 changes required (reviewer, opus).
   Fix round 1 sent to the same implementer.
 Task T2: fix round 2 committed e87be49 (MINRES polish, N1–N3; 19 tests; 3 red before)
 Task T2: complete (branch feat/simnba-p3-t2, commits 376a40f..e87be49, scoped re-review 2 approved after 2 fix rounds; 25k×4k cold fit 0.83 s converged; B=200 × 11 stats ≈ 25 min; parked N4 trailer)
+Task T3: scoped re-review 1 changes required (reviewer, opus).
+  I2, I3, M4–M8 resolved.
+  New C1: per-draw CV groups by per-copy codes, so duplicated players straddle folds (over 60 draws, spline wins 48 with copy codes vs 33 with ids).
+  Slope shift −0.100 → −0.135 is the training window (1996-97 → 2007-08 start), not the code: at 1996+ the spline gives −0.1002 again. Spline slope is 35% window-sensitive; linear and quadratic about 10%.
+Decision: the usage-curve headline trains on 1996-97…2023-24, the M4 unit as specified; 2007-08…2023-24 is reported as a sensitivity fit. Made without reference to the 2024-25 held-out result. Cost if wrong: none for the code; the report shows both.
+Task T3: fix round 2 sent to same implementer (C1 group copies by original id + regression test; both real windows; docstring minors). A further failure goes to a fresh implementer per §1.
+Merge: feat/simnba-p3-t2 into feat/simnba-p3 (5fffa37); gate green (820 passed, 1 skipped with DB; ruff, format, mypy clean)
