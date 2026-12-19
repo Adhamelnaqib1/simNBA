@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from numpy.typing import NDArray
+from scipy.stats import multivariate_normal
+from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score
 from synthetic import planted_gaussians
 
@@ -219,6 +222,19 @@ def test_write_outputs_round_trip(
         assert meta["tier"] == tier and meta["side"] == side
         assert meta["train_seasons"] == TRAIN and meta["heldout_seasons"] == HELDOUT
         assert str(meta["created_at"]).endswith("+00:00")
+        d = len(fitted.features)
+        q = fitted.pca.n_components_
+        assert meta["pca_q"] == q == fitted.model.means_.shape[1]
+        assert len(meta["pca_explained_variance_ratio"]) == q
+        assert meta["pca_noise_variance"] == pytest.approx(fitted.pca.noise_variance_)
+        assert np.allclose(meta["pca_mean"], fitted.pca.mean_) and len(meta["pca_mean"]) == d
+        comps = np.asarray(meta["pca_components"])
+        assert comps.shape == (q, d) and np.allclose(comps, fitted.pca.components_)
+        assert meta["pa_axes"] == fitted.pa_axes
+        assert meta["pa_permutations"] == 200
+        assert len(meta["pa_eigenvalues"]) == d and len(meta["pa_null_mean"]) == d
+        assert np.allclose(meta["pa_null_q95"], fitted.pa_null_q95)
+        assert np.allclose(meta["pa_eigenvalues"], fitted.pa_eigenvalues)
     assign = pd.read_parquet(outputs_dir / "systems_assign.parquet")
     assert len(assign) == len(result.assignments)
     assert {"tier", "side"} <= set(pd.read_parquet(outputs_dir / "systems_bic.parquet").columns)
@@ -242,7 +258,15 @@ def test_write_outputs_round_trip(
         assert len(entry["top3"]) >= 1 and "split_half_ari" in entry["top3"][0]
         held = {r["season"]: r for r in entry["heldout_loglik"]}
         assert set(held) == {*HELDOUT, "pooled"}
-        assert {"model", "baseline", "diff"} <= set(held["pooled"])
+        assert {"model", "baseline", "pca_baseline", "diff", "diff_pca"} <= set(held["pooled"])
+        assert entry["pca_q"] >= 1 and entry["pca_noise_variance"] > 0
+        assert 0 < entry["pca_explained_variance_ratio_sum"] <= 1.0
+        pa = entry["pa_axes"]
+        assert pa >= 1
+        assert len(entry["axis_variance_share"]) == pa
+        assert all(len(v) == pa for v in entry["axis_loadings"].values())
+        assert len(entry["axis_loadings"]) == len(SYSTEM_FEATURES[(entry["tier"], entry["side"])])
+        assert {"se_diff", "se_diff_pca"} <= set(held["pooled"])
     assert not (outputs_dir / "phase2_summary.json").exists()
 
 
@@ -284,6 +308,15 @@ def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> No
         seen.setdefault("WeightedGMM.fit", []).append(float(np.abs(x).max()))
         return orig_fit(self, x, w, init_means)
 
+    pca_rows: list[int] = []
+    orig_pca_fit = PCA.fit
+
+    def pca_fit_spy(self: PCA, x: Any, y: Any = None) -> PCA:
+        seen.setdefault("PCA.fit", []).append(float(np.abs(x).max()))
+        pca_rows.append(len(x))
+        return orig_pca_fit(self, x, y)
+
+    monkeypatch.setattr(PCA, "fit", pca_fit_spy)
     monkeypatch.setattr(systems, "SeasonRankNormal", Marked)
     monkeypatch.setattr(systems, "select_model", spy("select_model", systems.select_model))
     monkeypatch.setattr(systems, "split_half_ari", spy("split_half_ari", systems.split_half_ari))
@@ -305,7 +338,9 @@ def test_heldout_rows_never_reach_fitting(monkeypatch: pytest.MonkeyPatch) -> No
     )
     # one call per side, each on the training team-seasons defined in both tiers only
     assert map_rows == [len(TRAIN) * TEAMS] * 2
-    for name in ("select_model", "WeightedGMM.fit", "split_half_ari"):
+    # the PCA sees the training team-seasons of each (tier, side) and nothing else
+    assert pca_rows == [len(TRAIN) * TEAMS] * 4
+    for name in ("select_model", "WeightedGMM.fit", "split_half_ari", "PCA.fit"):
         assert seen[name], f"{name} was never called"
         assert max(seen[name]) < 100.0, f"held-out rows reached {name}"
     # positive control: the marker is real, held-out rows are scored (hugely badly) afterwards
@@ -597,14 +632,32 @@ def test_warns_only_when_model_loses_to_baseline() -> None:
             assert lost[0].startswith(f"{fitted.side}/{fitted.tier}: chosen model loses")
 
 
+def test_warns_only_when_model_loses_to_pca_baseline() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        held = fitted.heldout_loglik
+        assert fitted.model.k > 1  # planted systems: K=1 is covered by its own test
+        assert np.allclose(held["diff_pca"], held["model"] - held["pca_baseline"])
+        lost = [w for w in fitted.warnings if "loses to the PCA-Gaussian baseline" in w]
+        assert bool((held["diff_pca"] < 0).any()) == bool(lost)
+        if lost:
+            assert lost[0].startswith(f"{fitted.side}/{fitted.tier}: chosen model loses")
+            assert " se " in lost[0]
+
+
 def test_warning_text_when_baseline_wins() -> None:
-    # K=1 diag cannot beat the K=1 full baseline on correlated data: force a loss
+    # One shared factor plus noise of very different size per feature: the PCA's isotropic
+    # residual (and K=1 diag on scores) cannot beat K=1 full on the raw features: force a loss
     rng = np.random.default_rng(0)
     frames, _ = planted_frames(("box",))
     f = frames[("box", "O")]
     cols = list(SYSTEM_FEATURES[("box", "O")])
     base = rng.normal(size=(len(f), 1))
-    f[cols] = 50.0 + 5.0 * (base + 0.05 * rng.normal(size=(len(f), len(cols))))
+    noise_scale = np.array([0.02, 0.05, 0.1, 0.2, 0.4, 0.8])
+    f[cols] = 50.0 + 5.0 * (base + noise_scale * rng.normal(size=(len(f), len(cols))))
     cfg = FitConfig(ks=(1,), cov_types=("diag",), n_init=2, max_iter=100)
     result = fit_systems_from_frames(
         frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
@@ -613,6 +666,8 @@ def test_warning_text_when_baseline_wins() -> None:
     assert any(
         "O/box: chosen model loses to the 1-Gaussian baseline on held-out" in w for w in warnings
     )
+    # the loss is quoted with its paired standard error, both to 3 significant digits
+    assert any(re.search(r"\(diff -[\d.e+-]+, se [\d.e+-]+\)$", w) for w in warnings)
 
 
 def test_segment_modern_posteriors_sum_to_one_when_full_is_fitted() -> None:
@@ -630,3 +685,357 @@ def test_segment_modern_posteriors_sum_to_one_when_full_is_fitted() -> None:
     assert len(segs) == 6
     modern = segs[p_cols(segs, "modern_p_")].to_numpy(dtype=float)
     assert np.allclose(np.nansum(modern, axis=1), 1.0)
+
+
+# ------------------------------------------------------------------ reduced space (M5 amendment A)
+
+
+def _fitted_pca(x: NDArray[np.float64], q: int) -> PCA:
+    return PCA(n_components=q, svd_solver="full").fit(x)
+
+
+def test_residual_loglik_matches_direct_generative_density() -> None:
+    """log p_GMM(s) + residual term equals the Gaussian density of x = m + W s + e."""
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(60, 5)) @ rng.normal(size=(5, 5))
+    pca = _fitted_pca(x, 2)
+    s = pca.transform(x)
+    gmm = WeightedGMM(1, "full", seed=42, n_init=2).fit(s, np.ones(len(s)))
+    w = pca.components_.T
+    cov = w @ gmm.covariances_[0] @ w.T + pca.noise_variance_ * (np.eye(5) - w @ w.T)
+    direct = multivariate_normal(pca.mean_ + w @ gmm.means_[0], cov).logpdf(x)
+    ours = gmm.score_samples(s) + systems._residual_loglik(x, pca)
+    assert np.allclose(ours, direct, atol=1e-8)
+
+
+def test_residual_term_is_zero_when_no_dimension_is_dropped() -> None:
+    rng = np.random.default_rng(4)
+    x = rng.normal(size=(50, 4)) @ rng.normal(size=(4, 4))
+    pca = _fitted_pca(x, 4)
+    assert np.array_equal(systems._residual_loglik(x, pca), np.zeros(50))
+    s = pca.transform(x)
+    on_scores = WeightedGMM(1, "full", seed=42, n_init=2).fit(s, np.ones(50))
+    on_x = WeightedGMM(1, "full", seed=42, n_init=2).fit(x, np.ones(50))
+    # an orthonormal rotation has Jacobian 1, so the unreduced log-likelihood is unchanged
+    assert np.allclose(on_scores.score_samples(s), on_x.score_samples(x), atol=1e-6)
+
+
+def subspace_frames(
+    side: Side,
+) -> tuple[dict[tuple[SystemTier, Side], pd.DataFrame], NDArray[np.int64]]:
+    """Full-tier frame, d close to n: 3 systems differ only in a 2-dim subspace, noise correlated.
+
+    d = 27 (O) or 22 (D) features against 7 x 30 = 210 training rows, so every full and tied
+    configuration has p >= n_eff in the raw space.
+    """
+    d = len(SYSTEM_FEATURES[("full", side)])
+    rng = np.random.default_rng(11 + len(side))
+    basis, _ = np.linalg.qr(rng.normal(size=(d, 2)))
+    centres2 = 8.0 * np.array([[1.0, 0.0], [-0.5, 0.87], [-0.5, -0.87]])
+    labels = rng.integers(0, 3, size=len(SEASONS) * TEAMS)
+    loadings = rng.normal(size=(d, 4))
+    noise = rng.normal(size=(len(labels), 4)) @ loadings.T + 0.5 * rng.normal(size=(len(labels), d))
+    x = centres2[labels] @ basis.T + noise
+    return {("full", side): unit_frame("full", side, x, SEASONS)}, labels.astype(np.int64)
+
+
+@pytest.mark.parametrize("side", SIDES)
+def test_reduced_space_makes_full_covariances_selectable_when_d_is_close_to_n(side: Side) -> None:
+    frames, labels = subspace_frames(side)
+    cfg = FitConfig(ks=(1, 2, 3, 4), cov_types=("full", "tied", "diag"), n_init=3, max_iter=200)
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+    )
+    fitted = result.models[("full", side)]
+    d = len(fitted.features)
+    q = fitted.pca.n_components_
+    grid = fitted.grid
+    finite_rich = grid[grid["cov_type"].isin(["full", "tied"]) & np.isfinite(grid["bic"])]
+    ari = adjusted_rand_score(labels, team_season_rows(result, "full", side)["cluster"])
+    print(f"\n{side}: d={d} q={q} K={fitted.model.k} {fitted.model.cov_type} ARI={ari:.3f}")
+    assert q < d
+    assert len(finite_rich) > 0
+    assert ari >= 0.9
+
+
+def test_assignment_projects_with_training_pca() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    fitted = result.models[("box", "O")]
+    rows = team_season_rows(result, "box", "O")
+    f = frames[("box", "O")].sort_values(["season", "team_id"]).reset_index(drop=True)
+    feats = list(fitted.features)
+    rank = SeasonRankNormal(42).fit(f.assign(_w=1.0), feats, "_w")
+    x = rank.transform(f)[feats].to_numpy(dtype=float)
+    expected = fitted.model.predict_proba(fitted.pca.transform(x))
+    got = rows[[f"p_{j}" for j in range(fitted.model.k)]].to_numpy(dtype=float)
+    assert np.allclose(got, expected, atol=1e-8)
+
+
+def test_pca_failure_names_the_tier_and_side() -> None:
+    """Minka's MLE needs at least as many training rows as features; the error says which model."""
+    frames, _ = planted_frames(("full",))
+    few = {key: f[(f["season"] != TRAIN[0]) | (f["team_id"] <= 20)] for key, f in frames.items()}
+    with pytest.raises(ValueError, match=r"PCA\(mle\) failed for \(full, [OD]\)"):
+        fit_systems_from_frames(
+            few, train=[TRAIN[0]], heldout=HELDOUT, possession_coef=0.44, config=FAST
+        )
+
+
+def test_pca_with_no_components_is_rejected() -> None:
+    """sklearn's MLE returns q = 0 when the spectrum is all zeros: not a usable model."""
+    with (
+        pytest.warns(RuntimeWarning, match="invalid value"),  # sklearn divides 0 by 0 variance
+        pytest.raises(ValueError, match=r"\(box, O\).*no components"),
+    ):
+        systems._fit_pca(np.zeros((40, 5)), "box", "O")
+
+
+def test_pca_with_zero_noise_variance_is_rejected() -> None:
+    """Features with exactly zero spread give sigma^2 = 0: the residual density is undefined."""
+    rng = np.random.default_rng(5)
+    x = np.hstack([rng.normal(size=(40, 2)) @ rng.normal(size=(2, 2)), np.zeros((40, 3))])
+    with pytest.raises(ValueError, match=r"\(pbp, D\).*noise variance"):
+        systems._fit_pca(x, "pbp", "D")
+
+
+def test_pca_with_numerically_zero_noise_variance_is_rejected() -> None:
+    """Exact low-rank data gives sigma^2 ~ 1e-32, below the float rank tolerance of the spectrum."""
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(40, 2)) @ rng.normal(size=(2, 5))
+    with pytest.raises(ValueError, match=r"\(box, D\).*noise variance"):
+        systems._fit_pca(x, "box", "D")
+
+
+def test_fit_pca_restores_the_sign_convention(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The explicit flip pins the convention even if sklearn's own svd_flip changes."""
+    orig_fit = PCA.fit
+
+    def negated(self: PCA, x: Any, y: Any = None) -> PCA:
+        fitted = orig_fit(self, x, y)
+        fitted.components_ = -fitted.components_
+        return fitted
+
+    monkeypatch.setattr(PCA, "fit", negated)
+    rng = np.random.default_rng(9)
+    pca = systems._fit_pca(rng.normal(size=(80, 6)) @ rng.normal(size=(6, 6)), "box", "O")
+    comps = pca.components_
+    assert (comps[np.arange(len(comps)), np.abs(comps).argmax(axis=1)] > 0).all()
+
+
+def test_permutation_count_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="n_permutations"):
+        systems._parallel_analysis(_latent_data(2), "O/box", 42, 0)
+    frames, _ = planted_frames(("box",))
+    cfg = FitConfig(ks=(1,), cov_types=("diag",), n_init=1, n_permutations=0)
+    with pytest.raises(ValueError, match="n_permutations"):
+        fit_systems_from_frames(
+            frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+        )
+
+
+# ------------------------------------------------------------------ review fixes
+
+
+def _frame_x(
+    frames: dict[tuple[SystemTier, Side], pd.DataFrame], fitted: Any
+) -> tuple[pd.DataFrame, NDArray[np.float64]]:
+    """Sorted frame and its rank-normal features, rebuilt the way the fit does it."""
+    f = frames[(fitted.tier, fitted.side)].sort_values(["season", "team_id"]).reset_index(drop=True)
+    feats = list(fitted.features)
+    rank = SeasonRankNormal(42).fit(f.assign(_w=1.0), feats, "_w")
+    return f, rank.transform(f)[feats].to_numpy(dtype=float)
+
+
+def test_heldout_table_is_original_space_with_residual_term() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        f, x = _frame_x(frames, fitted)
+        held = f["season"].isin(HELDOUT).to_numpy()
+        s = fitted.pca.transform(x)
+        resid = systems._residual_loglik(x, fitted.pca)
+        assert fitted.pca.n_components_ < x.shape[1] and np.abs(resid[held]).max() > 0
+        per_unit = {
+            "model": fitted.model.score_samples(s) + resid,
+            "pca_baseline": fitted.pca_baseline.score_samples(s) + resid,
+            "baseline": fitted.baseline.score_samples(x),
+        }
+        table = fitted.heldout_loglik.set_index("season")
+        for season in [*HELDOUT, "pooled"]:
+            mask = held if season == "pooled" else (f["season"] == season).to_numpy()
+            for col, values in per_unit.items():
+                assert table.loc[season, col] == pytest.approx(values[mask].mean(), abs=1e-9)
+
+
+def test_k1_model_is_the_pca_gaussian_by_construction_and_se_is_paired() -> None:
+    frames, _ = planted_frames(("box",))
+    cfg = FitConfig(ks=(1,), cov_types=("full",), n_init=2, max_iter=100)
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=cfg
+    )
+    for fitted in result.models.values():
+        held = fitted.heldout_loglik
+        assert fitted.model.k == 1
+        assert (held["diff_pca"] == 0.0).all() and (held["se_diff_pca"] == 0.0).all()
+        assert not [w for w in fitted.warnings if "loses to the PCA-Gaussian" in w]
+        note = (
+            f"{fitted.side}/{fitted.tier}: chosen model is the PCA Gaussian (K=1); "
+            "diff_pca is 0 by construction"
+        )
+        assert note in fitted.warnings
+        f, x = _frame_x(frames, fitted)
+        mask = f["season"].isin(HELDOUT).to_numpy()
+        s = fitted.pca.transform(x)
+        unit_diff = (
+            fitted.model.score_samples(s) + systems._residual_loglik(x, fitted.pca)
+        ) - fitted.baseline.score_samples(x)
+        n = int(mask.sum())
+        expected = float(np.std(unit_diff[mask], ddof=1) / np.sqrt(n))
+        assert held.loc[held["season"] == "pooled", "se_diff"].iloc[0] == pytest.approx(expected)
+
+
+def test_standard_error_is_nan_for_a_single_heldout_unit() -> None:
+    frames, _ = planted_frames(("box",))
+    frames = {
+        key: f[(f["season"] != HELDOUT[0]) | (f["team_id"] == 1)] for key, f in frames.items()
+    }
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    held = result.models[("box", "O")].heldout_loglik
+    assert (held["n_units"] == 1).all()
+    assert held["se_diff"].isna().all() and held["se_diff_pca"].isna().all()
+
+
+def test_centroid_z_mean_is_the_model_component_mean_in_feature_space() -> None:
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        expected = fitted.pca.mean_ + fitted.model.means_ @ fitted.pca.components_
+        c = fitted.centroids.pivot(index="cluster", columns="feature", values="z_mean")
+        assert np.allclose(c[list(fitted.features)].to_numpy(), expected)
+
+
+def test_components_are_signed_so_the_largest_loading_is_positive() -> None:
+    frames, _ = planted_frames(("box", "full"))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        comps = fitted.pca.components_
+        biggest = comps[np.arange(len(comps)), np.abs(comps).argmax(axis=1)]
+        assert (biggest > 0).all()
+    rng = np.random.default_rng(8)
+    pca = systems._fit_pca(rng.normal(size=(80, 6)) @ rng.normal(size=(6, 6)), "box", "O")
+    biggest = pca.components_[np.arange(len(pca.components_)), np.abs(pca.components_).argmax(1)]
+    assert (biggest > 0).all()
+
+
+def _latent_data(n_factors: int, seed: int = 0) -> NDArray[np.float64]:
+    rng = np.random.default_rng(seed)
+    noise = rng.normal(size=(300, 10))
+    if n_factors == 0:
+        return noise
+    scores = rng.normal(size=(300, n_factors))
+    x = 3.0 * scores @ rng.normal(size=(n_factors, 10)) + noise
+    return (x - x.mean(axis=0)) / x.std(axis=0)  # unit variance, as after the M1 transform
+
+
+def test_parallel_analysis_finds_planted_axes_and_is_deterministic() -> None:
+    eig, null_mean, null_q95, pa = systems._parallel_analysis(_latent_data(2), "O/box", 42, 200)
+    assert pa == 2
+    assert len(eig) == len(null_mean) == len(null_q95) == 10 and (np.diff(eig) <= 0).all()
+    assert (null_q95 >= null_mean).all()
+    again = systems._parallel_analysis(_latent_data(2), "O/box", 42, 200)
+    assert np.array_equal(eig, again[0]) and np.array_equal(null_mean, again[1])
+    assert np.array_equal(null_q95, again[2])
+    other = systems._parallel_analysis(_latent_data(2), "D/full", 42, 200)
+    assert not np.array_equal(null_mean, other[1])  # the null is distinct per side x tier
+
+
+def test_parallel_analysis_false_positive_rate_on_pure_noise_is_small() -> None:
+    """The 95th-percentile null gives a first axis on about 5% of noise draws: allow up to 4/20."""
+    hits = [
+        systems._parallel_analysis(_latent_data(0, seed), "O/box", 42, 200)[3] >= 1
+        for seed in range(20)
+    ]
+    print(f"\npure-noise draws with pa_axes >= 1: {sum(hits)} of 20")
+    assert sum(hits) <= 4
+
+
+def test_axis_scores_are_assigned_to_units_and_segments() -> None:
+    frames, _ = planted_frames(("box", "full"))
+    seg = segment_frame(frames)
+    result = fit_systems_from_frames(
+        frames,
+        train=TRAIN,
+        heldout=HELDOUT,
+        possession_coef=0.44,
+        segment_frames={("box", "O"): seg},
+        config=FAST,
+    )
+    a = result.assignments
+    axis_cols = [c for c in a.columns if re.fullmatch(r"axis_\d+", c)]
+    assert len(axis_cols) == max(m.pa_axes for m in result.models.values())
+    for (tier, side), fitted in result.models.items():
+        assert fitted.pa_axes >= 1
+        rows = team_season_rows(result, tier, side)
+        f, x = _frame_x(frames, fitted)
+        expected = fitted.pca.transform(x)[:, : fitted.pa_axes]
+        got = rows[axis_cols[: fitted.pa_axes]].to_numpy(dtype=float)
+        assert np.allclose(got, expected)
+        assert rows[axis_cols[fitted.pa_axes :]].isna().all().all()
+    box = result.models[("box", "O")]
+    seg_rows = a[(a["unit"] == "segment") & (a["side"] == "O")]
+    f, _ = _frame_x(frames, box)
+    reference = SeasonRankNormal(42).fit(f.assign(_w=1.0), list(box.features), "_w")
+    kept = seg.copy()
+    kept.index = pd.RangeIndex(len(kept)) + len(f)
+    s = box.pca.transform(reference.transform(kept)[list(box.features)].to_numpy(dtype=float))
+    got = seg_rows[axis_cols[: box.pa_axes]].to_numpy(dtype=float)
+    assert np.allclose(got, s[:, : box.pa_axes])
+    assert seg_rows[axis_cols[box.pa_axes :]].isna().all().all()
+
+
+def test_parallel_analysis_above_q_is_capped_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = systems._parallel_analysis
+
+    def too_many(x: Any, label: str, seed: int, n_perm: int) -> Any:
+        eig, null_mean, null_q95, _ = real(x, label, seed, n_perm)
+        return eig, null_mean, null_q95, 99
+
+    monkeypatch.setattr(systems, "_parallel_analysis", too_many)
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    for fitted in result.models.values():
+        assert fitted.pa_axes == fitted.pca.n_components_
+        assert any("parallel analysis" in w for w in fitted.warnings)
+
+
+def test_no_axes_means_no_axis_columns_and_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = systems._parallel_analysis
+
+    def none(x: Any, label: str, seed: int, n_perm: int) -> Any:
+        eig, null_mean, null_q95, _ = real(x, label, seed, n_perm)
+        return eig, null_mean, null_q95, 0
+
+    monkeypatch.setattr(systems, "_parallel_analysis", none)
+    frames, _ = planted_frames(("box",))
+    result = fit_systems_from_frames(
+        frames, train=TRAIN, heldout=HELDOUT, possession_coef=0.44, config=FAST
+    )
+    assert not [c for c in result.assignments.columns if c.startswith("axis_")]
+    for fitted in result.models.values():
+        assert fitted.pa_axes == 0
+        assert any("no style axis" in w for w in fitted.warnings)
