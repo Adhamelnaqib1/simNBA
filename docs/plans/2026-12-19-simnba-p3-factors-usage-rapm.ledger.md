@@ -239,3 +239,5 @@ Decision: m1–m5 go into the Phase 3 final fix pass as computed method notes an
 Task T9: complete (run 3 exit 0, 492 s; outputs validated)
 Wave 9: complete (T9 run 3 validated)
 Wave 10: T10 started (RAPM, --parts rapm --rebuild-stints, feat/simnba-p3 @ HEAD, canonical paths, rotation_unavailable.csv)
+Wave 10: T10 run exit 0 (457 s, commit 9923b0e). Stints built for all 19 seasons 2007-08…2025-26, coverage 100% everywhere (2010-11 and 2014-15 with 1 unavailable at source each); **0 point mismatches** (hard gate met); 0–6 games skipped per season (mostly "no stint with 5 + 5 players"; 4 "event from team 0" in 2020-23; 2 "missing home rotation"). Possession diff vs M1: median |diff| 1.35–1.48 per team-game, mean drifts +0.18 (2007-08) to −0.6 (2018-26). Validation: RAPM beats B1 by 0.308 RMSE per 100 (SE 0.046, 6.8 SE) and B2 by 0.247 (SE 0.039, 6.3 SE) on held-out stint margin.
+T10 output validation dispatched (reviewer, opus, data:validate-data; brief scratchpad/p3/brief_T10_validate.md)
