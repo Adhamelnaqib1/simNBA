@@ -393,6 +393,21 @@ def validate_factors(
     ages: pd.DataFrame,
     team_pace: pd.Series,
 ) -> pd.DataFrame:
+    """The summary table of `validate_factors_detailed` (see there for the columns)."""
+    return validate_factors_detailed(
+        fits, ablations, movers, roles_assign, systems_assign, ages, team_pace
+    )[0]
+
+
+def validate_factors_detailed(
+    fits: Mapping[str, FactorFit],
+    ablations: Mapping[str, AblationFit],
+    movers: pd.DataFrame,
+    roles_assign: pd.DataFrame,
+    systems_assign: pd.DataFrame,
+    ages: pd.DataFrame,
+    team_pace: pd.Series,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Score the model, B1, B2 and the ablation on held-out movers, per stat and pooled.
 
     `team_pace` maps team_id to mean team possessions per game in `train_last`. Columns:
@@ -401,11 +416,14 @@ def validate_factors(
     `se_dev_diff` is the player-clustered SE of the mean paired deviance difference (a player's
     stats and seasons are correlated); `se_dev_diff_iid` is the independence SE, kept for
     comparison. `stat="pooled"` rows pool the stat-units (mean deviance over all of them; RMSE
-    is not pooled because the stat scales differ). `attrs`: `exclusions` and `system_source` per
-    stat, `stats_model_beats[target_season]` (number of stats whose mean deviance the model
-    beats, per baseline, plus `n_stats`), and `units`, the per-unit paired scores (columns
-    `stat, target_season, player_id, team_id, dev_model, dev_b1, dev_b2, dev_ablation`: Poisson
-    deviance of each predictor) for every scored stat-unit.
+    is not pooled because the stat scales differ). The table's `attrs`: `exclusions` and
+    `system_source` per stat, `stats_model_beats[target_season]` (number of stats whose mean
+    deviance the model beats, per baseline, plus `n_stats`).
+
+    Returns `(table, units)`. `units` holds the per-unit paired scores of every scored
+    stat-unit, one row each (columns `stat, target_season, player_id, team_id, dev_model,
+    dev_b1, dev_b2, dev_ablation`: the Poisson deviance of each predictor). They are returned,
+    not kept in `attrs`, because a DataFrame in `attrs` cannot be written to Parquet.
     Raises ValueError if a fit's design contains any target season (leakage).
     """
     if set(fits) != set(ablations):
@@ -464,9 +482,8 @@ def validate_factors(
         stats_model_beats=beats,
         train_last=train_last,
         targets=targets,
-        units=pd.concat(unit_scores, ignore_index=True),
     )
-    return table
+    return table, pd.concat(unit_scores, ignore_index=True)
 
 
 def _unit_scores(stat: str, units: pd.DataFrame, dev: Mapping[str, FloatArray]) -> pd.DataFrame:

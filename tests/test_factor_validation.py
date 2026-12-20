@@ -424,8 +424,16 @@ def test_validate_returns_per_unit_scores_that_reproduce_the_summary(
     planted_world: World, planted_fits: tuple[dict[str, sf.FactorFit], dict[str, fv.AblationFit]]
 ) -> None:
     fits, abls = planted_fits
-    table = _validate(planted_world, fits, abls)
-    units = table.attrs["units"]
+    table, units = fv.validate_factors_detailed(
+        fits,
+        abls,
+        _movers(planted_world),
+        planted_world.roles,
+        planted_world.systems,
+        planted_world.ages,
+        planted_world.pace,
+    )
+    assert table.equals(_validate(planted_world, fits, abls))
     assert list(units.columns) == [
         "stat", "target_season", "player_id", "team_id",
         "dev_model", "dev_b1", "dev_b2", "dev_ablation",
