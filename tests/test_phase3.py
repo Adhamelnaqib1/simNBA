@@ -23,6 +23,7 @@ from test_stints import _store_with_fixture
 from test_usage_curve import make_pbp
 
 from simnba import phase3
+from simnba import system_factors as sf
 from simnba.stints import write_stints
 
 HELD = ("2024-25", "2025-26")
@@ -523,6 +524,7 @@ def test_every_output_and_model_file_exists(run: Any) -> None:
     out, mod = out_dir(world), models_dir(world)
     for name in (
         "factor_table", "identification", "factor_validation", "movers", "usage_validation",
+        "factor_validation_units", "factor_tier_agreement",
         "rapm_pooled", "rapm_validation", "stint_checks", "rapm_2022-23", "rapm_2023-24",
     ):  # fmt: skip
         assert (out / f"{name}.parquet").exists(), name
@@ -631,7 +633,8 @@ def test_report_has_every_section_verdicts_and_fixed_text(run: Any) -> None:
         assert heading in text, heading
     verdict = next(ln for ln in lines if ln.startswith("The model "))
     assert "B1" in verdict and "B2" in verdict and "ablation" in verdict
-    assert "The pooled SE treats a player's stats and seasons as independent" in text
+    assert "SEs are clustered by player: a player's stats and seasons are correlated." in text
+    assert "optimistic" not in text
     assert "Across bases the slope at the median usage ranges from" in text
     assert "endogen" in text and "k is fitted once over" in text
     assert "Bootstrap intervals are percentile intervals of the shrunken estimator" in text
@@ -1081,3 +1084,246 @@ def test_a_listed_game_that_has_rotation_rows_raises(tmp_path: Path) -> None:
     con = _store_with_fixture(tmp_path)  # game 0022300623 is played and has rotation rows
     with pytest.raises(ValueError, match="0022300623"):
         phase3.load_season_stints(con, tmp_path / "proc", "2023-24", unavailable={"0022300623"})
+
+
+# ---------------------------------------------------------------- T15: clustered SEs, honesty
+
+
+def val_rows(
+    stat: str, label: str, diffs: dict[str, tuple[float, float]], rmse: dict[str, float]
+) -> list[dict[str, Any]]:
+    """Validation rows for one stat and target: diffs[name] = (diff, SE), rmse by predictor."""
+    rows = [
+        dict(
+            stat=stat,
+            target_season=label,
+            predictor="model",
+            dev_diff_vs_model=np.nan,
+            se_dev_diff=np.nan,
+            rmse=rmse["model"],
+        )  # fmt: skip
+    ]
+    for name, (diff, se) in diffs.items():
+        rows.append(
+            dict(
+                stat=stat,
+                target_season=label,
+                predictor=name,
+                dev_diff_vs_model=diff,
+                se_dev_diff=se,
+                rmse=rmse[name],
+            )  # fmt: skip
+        )
+    return rows
+
+
+FLAT = {"model": 1.0, "B1": 1.0, "B2": 1.0, "ablation": 1.0}
+
+
+def test_factor_verdict_counts_stats_that_win_on_their_own_and_same_sign() -> None:
+    rows = []
+    # B1 z = 3, 1, -0.5: one stat beats it alone, two share the model's sign.
+    # The ablation z is the mirror image, so the pooled ablation row loses.
+    for k, (d1, da) in enumerate([(3.0, -3.0), (1.0, -1.0), (-0.5, 0.5)]):
+        diffs = {"B1": (d1, 1.0), "B2": (1.0, 1.0), "ablation": (da, 1.0)}
+        rows += val_rows(f"s{k}", "both", diffs, FLAT)
+    pooled_diffs = {"B1": (1.0, 0.1), "B2": (1.0, 0.1), "ablation": (-1.0, 0.1)}
+    rows += val_rows("pooled", "both", pooled_diffs, FLAT)
+    line = phase3.factor_verdict(pd.DataFrame(rows))
+    beat = "(beats it on its own, clustered |z| ≥ 1.96, for 1 of 3 stats; same sign for 2 of 3)"
+    lose = "(loses to it on its own, clustered |z| ≥ 1.96, for 1 of 3 stats; same sign for 2 of 3)"
+    assert beat in line
+    assert lose in line
+
+
+def test_tie_rule_uses_the_stored_clustered_se() -> None:
+    frame = pooled({"B1": 0.05, "B2": 0.05, "ablation": -0.05}, se=0.05)
+    line = phase3.factor_verdict(frame)
+    assert "ties B1" in line and "ties the no-system ablation" in line
+
+
+def _rmse_frame(model: dict[str, float], b1: dict[str, float], b2: dict[str, float]) -> Any:
+    rows = []
+    for stat in model:
+        diffs = {"B1": (1.0, 1.0), "B2": (1.0, 1.0), "ablation": (1.0, 1.0)}
+        rmse = {"model": model[stat], "B1": b1[stat], "B2": b2[stat], "ablation": 0.0}
+        rows += val_rows(stat, "both", diffs, rmse)
+    return pd.DataFrame(rows)
+
+
+def test_rmse_sentence_names_every_stat_worse_than_a_baseline() -> None:
+    frame = _rmse_frame(
+        {"a": 1.0, "b": 2.0, "c": 3.0},
+        {"a": 0.9, "b": 3.0, "c": 4.0},
+        {"a": 2.0, "b": 1.0, "c": 4.0},
+    )
+    assert phase3.rmse_sentence(frame) == (
+        "On RMSE the model is worse than B1 for a and worse than B2 for b."
+    )
+
+
+def test_rmse_sentence_when_nothing_is_worse() -> None:
+    frame = _rmse_frame({"a": 1.0}, {"a": 2.0}, {"a": 1.0})
+    assert phase3.rmse_sentence(frame) == (
+        "On RMSE the model is not worse than B1 or B2 for any stat."
+    )
+
+
+def test_target_line_gives_a_verdict_and_signed_z_per_target() -> None:
+    rows = []
+    rows += val_rows(
+        "pooled", "2024-25", {"B1": (0.112, 0.1), "B2": (1.0, 0.1), "ablation": (-0.134, 0.1)}, FLAT
+    )
+    rows += val_rows(
+        "pooled", "2025-26", {"B1": (0.5, 0.1), "B2": (0.1, 0.1), "ablation": (-0.5, 0.1)}, FLAT
+    )
+    rows += val_rows("pooled", "both", {"B1": (0.3, 0.1)}, FLAT)
+    line = phase3.target_verdict_line(pd.DataFrame(rows))
+    assert line == (
+        "2024-25 alone: ties B1 (z 1.12), beats B2 (z 10.00), ties the no-system ablation "
+        "(z -1.34); 2025-26 alone: beats B1 (z 5.00), ties B2 (z 1.00), loses to the "
+        "no-system ablation (z -5.00)."
+    )
+
+
+def _agree(o: list[float], d: list[float]) -> Any:
+    rows = [
+        dict(stat=f"o{i}", side="O", n_units=10, r=r, sd_box=1.0, sd_full=1.0)
+        for i, r in enumerate(o)
+    ]
+    rows += [
+        dict(stat=f"d{i}", side="D", n_units=10, r=r, sd_box=1.0, sd_full=1.0)
+        for i, r in enumerate(d)
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_tier_agreement_sentence_claims_only_what_the_thresholds_support() -> None:
+    both = phase3.tier_agreement_sentence(_agree([0.03, 0.46], [0.62, 0.92]))
+    assert both.startswith(
+        "Box and full-tier style multipliers agree for D stats (r 0.62–0.92) but not for O "
+        "stats (r 0.03–0.46); "
+    )
+    assert "not stable system effects" in both
+    weak_d = phase3.tier_agreement_sentence(_agree([0.03, 0.46], [0.42, 0.92]))
+    assert "agree for D" not in weak_d and "r 0.42–0.92" in weak_d and "r 0.03–0.46" in weak_d
+    assert "do not agree for O stats" in weak_d
+    strong_o = phase3.tier_agreement_sentence(_agree([0.03, 0.66], [0.62, 0.92]))
+    assert "not for O" not in strong_o and "do not agree" not in strong_o
+    assert "agree for D stats (r 0.62–0.92)" in strong_o and "r 0.03–0.66" in strong_o
+
+
+def test_tier_agreement_matches_an_independent_correlation() -> None:
+    world = make_factor_world()
+    train = world["exposure"][world["exposure"]["season"].isin(F_TRAIN)]
+    box: dict[str, sf.FactorFit] = {}
+    full: dict[str, sf.FactorFit] = {}
+    for stat in STATS:
+        for tier, store, first in (("box", box, F_TRAIN[0]), ("full", full, "2021-22")):
+            exp = train[train["season"] >= first]
+            design = sf.build_design(
+                exp, world["ages"], world["roles"], world["systems"], stat, system_tier=tier
+            )
+            store[stat] = sf.fit_system_factors(design, seed=42, B=2)
+    table = phase3.tier_agreement(box, full, first="2021-22")
+    assert list(table.columns) == ["stat", "side", "n_units", "r", "sd_box", "sd_full"]
+    for stat in STATS:
+        parts = []
+        for fit in (box[stat], full[stat]):
+            d = fit.design
+            pen = np.flatnonzero(d.penalized)
+            m = d.x.toarray()[:, pen] @ fit.fit.coef[pen]
+            parts.append(d.units[["season", "player_id", "team_id"]].assign(m=m))
+        both = parts[0][parts[0]["season"] >= "2021-22"].merge(
+            parts[1], on=["season", "player_id", "team_id"], suffixes=("_b", "_f")
+        )
+        row = table[table["stat"] == stat].iloc[0]
+        assert row["n_units"] == len(both)
+        assert row["r"] == pytest.approx(np.corrcoef(both["m_b"], both["m_f"])[0, 1])
+        assert row["sd_box"] == pytest.approx(both["m_b"].std(ddof=1))
+        assert row["sd_full"] == pytest.approx(both["m_f"].std(ddof=1))
+        assert row["side"] == sf.side_for(stat)
+
+
+def test_run_writes_unit_scores_and_tier_agreement(run: Any) -> None:
+    world, _ = run
+    out = out_dir(world)
+    units = pd.read_parquet(out / "factor_validation_units.parquet")
+    assert list(units.columns) == [
+        "stat", "target_season", "player_id", "team_id",
+        "dev_model", "dev_b1", "dev_b2", "dev_ablation",
+    ]  # fmt: skip
+    val = pd.read_parquet(out / "factor_validation.parquet")
+    assert {"se_dev_diff_iid", "n_players"} <= set(val.columns)
+    pooled_row = val[(val["stat"] == "pooled") & (val["target_season"] == "both")].iloc[0]
+    assert pooled_row["n"] == len(units)
+    agree = pd.read_parquet(out / "factor_tier_agreement.parquet")
+    assert list(agree.columns) == ["stat", "side", "n_units", "r", "sd_box", "sd_full"]
+    assert set(agree["stat"]) == set(STATS) and (agree["n_units"] > 0).all()
+    assert agree["r"].between(-1, 1).all() and (agree[["sd_box", "sd_full"]] > 0).all().all()
+
+
+def test_report_carries_the_new_factor_sentences_and_columns(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "On RMSE the model is " in text
+    assert " alone: " in text and "(z " in text
+    assert "on its own, clustered |z| ≥ 1.96, for " in text
+    assert "Box and full-tier style multipliers" in text
+    assert "| n players |" in text and "(clustered SE)" in text
+    assert "reporting threshold" in text and "0.5" in text
+
+
+def test_main_term_table_uses_three_decimals_and_marks_intervals_excluding_one() -> None:
+    def row(stat: str, lo: float, hi: float) -> dict[str, Any]:
+        return dict(
+            system_tier="box", main_term=True, stat=stat, r=0, j=1, w_at_minus1=1.0,
+            w_at_plus1=1.0004, w_lo=lo, w_hi=hi, n_movers=50, flagged=False,
+        )  # fmt: skip
+
+    table = pd.DataFrame([row("straddles", 0.9996, 1.0004), row("excludes", 1.0004, 1.0123)])
+    text = phase3._main_term_table(table, "box")
+    lines = {ln.split("|")[1].strip(): ln for ln in text.splitlines()[2:]}
+    assert "[1.000, 1.012]" in lines["excludes"] and "excl. 1" in lines["excludes"]
+    assert "[1.000, 1.000]" in lines["straddles"] and "excl. 1" not in lines["straddles"]
+
+
+def test_usage_table_uses_scientific_notation_for_mse_columns(run: Any) -> None:
+    world, _ = run
+    lines = (world.root / "run" / "phase3.md").read_text().splitlines()
+    first = lines[next(i for i, ln in enumerate(lines) if ln.startswith("| basis |")) + 2]
+    cells = [c.strip() for c in first.split("|")[1:-1]]
+    for cell in cells[2:]:
+        assert "e" in cell, cells
+
+
+def test_usage_model_json_tiers_equal_the_report_tiers(run: Any) -> None:
+    world, _ = run
+    summary = json.loads((out_dir(world) / "phase3_summary.json").read_text())
+    for name in ("usage_curve", "usage_curve_2007"):
+        saved = json.loads((models_dir(world) / f"{name}.json").read_text())
+        assert saved["tiers"] == summary["parts"]["usage"]["tiers"] == ["box", "pbp"]
+
+
+def test_units_plus_exclusions_equal_the_training_unit_count(run: Any) -> None:
+    world, _ = run
+    summary = json.loads((out_dir(world) / "phase3_summary.json").read_text())
+    exposure = world.factor["exposure"]
+    for key, first in (
+        ("per_stat", phase3.EXPOSURE_FIRST),
+        ("sensitivity_per_stat", phase3.SENSITIVITY_FIRST),
+    ):
+        train = exposure[exposure["season"].isin(phase3._train_range(first))]
+        for stat, v in summary["parts"]["factors"][key].items():
+            assert v["n_units"] + sum(v["n_excluded"].values()) == len(train), (key, stat)
+
+
+def test_fit_table_lists_all_zero_player_units_among_the_exclusions(run: Any) -> None:
+    world, _ = run
+    summary = json.loads((out_dir(world) / "phase3_summary.json").read_text())
+    per_stat = json.loads(json.dumps(summary["parts"]["factors"]["per_stat"]))
+    per_stat["pts"]["n_excluded"]["all_zero_player"] = 7
+    cv = pd.read_parquet(out_dir(world) / "factor_cv.parquet").query("system_tier == 'box'")
+    text = phase3._fit_table(per_stat, phase3.cv_diagnostics(cv))
+    pts = next(ln for ln in text.splitlines() if ln.startswith("| pts |"))
+    assert "all_zero_player 7" in pts

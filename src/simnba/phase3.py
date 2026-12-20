@@ -52,7 +52,7 @@ from simnba.factor_validation import (
     AblationFit,
     fit_ablation,
     heldout_movers,
-    validate_factors,
+    validate_factors_detailed,
 )
 from simnba.games import PLAYED_PREDICATE
 from simnba.phase2 import (
@@ -130,6 +130,7 @@ _CV_COLUMNS = [
 ]  # fmt: skip
 TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95%)
 _BASELINES = ("B1", "B2", "ablation")
+AGREE_R = 0.5  # box/full agreement is claimed or denied against this r (a reporting threshold)
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
 _TOP = 15  # rows shown at each end of a RAPM table; the parquet has every player
 
@@ -535,6 +536,72 @@ def _fit_factor_tier(
     return fits, ablations, ident, table, per_stat, pd.concat(cv_tables, ignore_index=True)
 
 
+def _unit_multipliers(fit: FactorFit) -> pd.DataFrame:
+    """Unit system multiplier m_u = x_u[penalized] . beta, with the unit's keys, for one fit."""
+    d = fit.design
+    penalized = np.flatnonzero(d.penalized)
+    m = d.x[:, penalized] @ fit.fit.coef[penalized]
+    return d.units[["season", "player_id", "team_id"]].assign(m=np.asarray(m, dtype=float))
+
+
+def tier_agreement(
+    box_fits: Mapping[str, FactorFit], full_fits: Mapping[str, FactorFit], *, first: str
+) -> pd.DataFrame:
+    """Correlation of the box and full tiers' unit system multipliers, per stat.
+
+    Units are the training player-team-seasons from ``first`` on that appear in both tiers'
+    designs (matched on season, player_id and team_id). Columns: ``stat, side, n_units, r``
+    (Pearson), ``sd_box, sd_full`` (sample SDs of the multipliers on the log scale).
+    """
+    first_year = season_start_year(first)
+    rows: list[dict[str, Any]] = []
+    for stat, box in box_fits.items():
+        b = _unit_multipliers(box)
+        b = b[b["season"].map(season_start_year) >= first_year]
+        both = b.merge(
+            _unit_multipliers(full_fits[stat]),
+            on=["season", "player_id", "team_id"],
+            suffixes=("_box", "_full"),
+        )
+        rows.append(
+            {
+                "stat": stat,
+                "side": box.design.side,
+                "n_units": len(both),
+                "r": float(both["m_box"].corr(both["m_full"])),
+                "sd_box": float(both["m_box"].std(ddof=1)),
+                "sd_full": float(both["m_full"].std(ddof=1)),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _range(values: pd.Series) -> str:
+    return f"r {values.min():.2f}–{values.max():.2f}"
+
+
+def tier_agreement_sentence(agree: pd.DataFrame) -> str:
+    """Computed sentence on box/full agreement of the unit multipliers, by side.
+
+    Claims "agree" for D stats only if their minimum r is at least ``AGREE_R``, and "do not
+    agree" for O stats only if their maximum r is below it; otherwise it states the ranges.
+    """
+    d_r, o_r = agree[agree["side"] == "D"]["r"], agree[agree["side"] == "O"]["r"]
+    d_ok = bool(len(d_r)) and bool(d_r.min() >= AGREE_R)
+    o_bad = bool(len(o_r)) and bool(o_r.max() < AGREE_R)
+    d_text = f"agree for D stats ({_range(d_r)})" if d_ok else f"have {_range(d_r)} for D stats"
+    head = "Box and full-tier style multipliers "
+    if d_ok and o_bad:
+        return (
+            f"{head}{d_text} but not for O stats ({_range(o_r)}); the offensive style terms "
+            "depend on the axis basis and are not stable system effects."
+        )
+    o_text = (
+        f"do not agree for O stats ({_range(o_r)})" if o_bad else f"have {_range(o_r)} for O stats"
+    )
+    return f"{head}{d_text} and {o_text}."
+
+
 def run_factors(
     inputs: FactorInputs,
     roles: pd.DataFrame,
@@ -557,10 +624,10 @@ def run_factors(
     # Held-out rows are used only here, by the movers and the validation.
     last = inputs.exposure[inputs.exposure["season"].isin([TRAIN_LAST, *TARGETS])]
     movers = heldout_movers(last, systems, train_last=TRAIN_LAST, targets=TARGETS)
-    validation = validate_factors(
+    validation, unit_scores = validate_factors_detailed(
         fits, ablations, movers, roles, systems, inputs.ages, inputs.team_pace
     )
-    _, _, s_ident, s_table, s_per_stat, s_cv = _fit_factor_tier(
+    s_fits, _, s_ident, s_table, s_per_stat, s_cv = _fit_factor_tier(
         inputs, roles, systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
     )
     _write_parquet(
@@ -571,6 +638,11 @@ def run_factors(
     )
     _write_parquet(pd.concat([cv, s_cv], ignore_index=True), outputs_dir / "factor_cv.parquet")
     _write_parquet(validation, outputs_dir / "factor_validation.parquet")
+    _write_parquet(unit_scores, outputs_dir / "factor_validation_units.parquet")
+    _write_parquet(
+        tier_agreement(fits, s_fits, first=SENSITIVITY_FIRST),
+        outputs_dir / "factor_tier_agreement.parquet",
+    )
     _write_parquet(movers, outputs_dir / "movers.parquet")
     return {
         "tiers": TIERS_FACTORS_BOX,
@@ -629,7 +701,9 @@ def run_usage(
         timings: dict[str, float] = {}
         with _timed(timings, "fit"):
             curve = fit_usage_curve(train_frame, train=train, seed=seed, n_boot=B, k=k)
-        curve = dataclasses.replace(curve, git_commit=commit, wall_seconds=timings["fit"])
+        curve = dataclasses.replace(
+            curve, git_commit=commit, wall_seconds=timings["fit"], tiers=tuple(TIERS_USAGE)
+        )
         curve.save(models_dir / f"{name}.json")
         curves[name] = curve
         summary["curves"][name] = {"train_seasons": [train[0], train[-1]]}
@@ -876,12 +950,30 @@ def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
     return f"**loses to {name}** by {amount} ({noise})"
 
 
+def _on_its_own(per_stat: pd.DataFrame, direction: int) -> str:
+    """Count of stats where the model's side wins alone (clustered |z| >= 1.96) and by sign.
+
+    ``direction`` is +1 to count stats the model beats the baseline on, -1 for stats it loses.
+    """
+    diff = direction * per_stat["dev_diff_vs_model"].to_numpy(dtype=float)
+    se = per_stat["se_dev_diff"].to_numpy(dtype=float)
+    alone = sum(_beats(float(d), float(e)) for d, e in zip(diff, se, strict=True))
+    verb = "beats" if direction > 0 else "loses to"
+    return (
+        f"({verb} it on its own, clustered |z| ≥ {TIE_Z}, for {alone} of {len(per_stat)} stats; "
+        f"same sign for {int((diff > 0).sum())} of {len(per_stat)})"
+    )
+
+
 def factor_verdict(validation: pd.DataFrame) -> str:
     """One-line verdict per baseline on pooled held-out deviance (both target seasons).
 
     ``dev_diff_vs_model`` is baseline minus model mean Poisson deviance per unit, so positive
-    favours the model. The no-system ablation sentence fires when the model only ties or loses.
-    Raises ValueError if the validation table has no pooled row for a baseline.
+    favours the model; ``se_dev_diff`` is the player-clustered SE, which the tie rule uses. After
+    each clause, the number of stats that win on their own (clustered |z| >= 1.96) and that
+    share the sign, in the pooled row's direction. The no-system ablation sentence fires when
+    the model only ties or loses. Raises ValueError if the validation table has no pooled row
+    for a baseline.
     """
     both = validation[validation["target_season"] == "both"]
     parts: list[str] = []
@@ -893,10 +985,9 @@ def factor_verdict(validation: pd.DataFrame) -> str:
             raise ValueError(f"validation has no pooled row for {baseline!r} (target 'both')")
         pooled = found.iloc[0]
         per_stat = both[(both["stat"] != "pooled") & (both["predictor"] == baseline)]
-        wins = int((per_stat["dev_diff_vs_model"] > 0).sum())
         diff, se = float(pooled["dev_diff_vs_model"]), float(pooled["se_dev_diff"])
         clause = verdict_clause(diff, se, label, "mean Poisson deviance per unit")
-        parts.append(f"{clause} ({wins} of {len(per_stat)} stats)")
+        parts.append(f"{clause} {_on_its_own(per_stat, 1 if diff >= 0 else -1)}")
         if baseline == "ablation":
             ablation_beaten = _beats(diff, se)
     line = "The model " + "; ".join(parts) + "."
@@ -906,6 +997,44 @@ def factor_verdict(validation: pd.DataFrame) -> str:
             "measurable on held-out movers."
         )
     return line
+
+
+def rmse_sentence(validation: pd.DataFrame) -> str:
+    """Name each stat whose model RMSE (both targets) is above B1's or B2's."""
+    both = validation[(validation["target_season"] == "both") & (validation["stat"] != "pooled")]
+    model = both[both["predictor"] == "model"].set_index("stat")["rmse"]
+    clauses = []
+    for baseline in ("B1", "B2"):
+        base = both[both["predictor"] == baseline].set_index("stat")["rmse"]
+        worse = [str(stat) for stat in model.index if model[stat] > base[stat]]
+        if worse:
+            clauses.append(f"worse than {baseline} for {', '.join(worse)}")
+    if not clauses:
+        return "On RMSE the model is not worse than B1 or B2 for any stat."
+    return "On RMSE the model is " + " and ".join(clauses) + "."
+
+
+def target_verdict_line(validation: pd.DataFrame) -> str:
+    """Pooled verdict against each baseline for each target season alone, with signed z."""
+    targets = [t for t in validation["target_season"].unique() if t != "both"]
+    parts = []
+    for target in targets:
+        rows = validation[
+            (validation["target_season"] == target) & (validation["stat"] == "pooled")
+        ]
+        clauses = []
+        for baseline in _BASELINES:
+            label = "the no-system ablation" if baseline == "ablation" else baseline
+            r = rows[rows["predictor"] == baseline].iloc[0]
+            diff, se = float(r["dev_diff_vs_model"]), float(r["se_dev_diff"])
+            if _usable(se) and abs(diff) < TIE_Z * se:
+                verb = "ties"
+            else:
+                verb = "beats" if diff > 0 else "loses to"
+            z = f"z {diff / se:.2f}" if _usable(se) else "z n/a"
+            clauses.append(f"{verb} {label} ({z})")
+        parts.append(f"{target} alone: " + ", ".join(clauses))
+    return "; ".join(parts) + "."
 
 
 def rapm_verdict(validation: pd.DataFrame | None, pending_note: str | None = None) -> str:
@@ -1044,9 +1173,7 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) ->
     for stat, v in per_stat.items():
         d = by_stat.loc[stat]
         upper = d["upper_rejected_from"]
-        excl = ", ".join(
-            f"{k} {n}" for k, n in v["n_excluded"].items() if n and k != "all_zero_player"
-        )
+        excl = ", ".join(f"{k} {n}" for k, n in v["n_excluded"].items() if n)
         rows.append(
             [
                 stat,
@@ -1077,15 +1204,18 @@ def _main_term_table(table: pd.DataFrame, tier: str) -> str:
     sel = table[(table["system_tier"] == tier) & table["main_term"]]
     rows = []
     for r in sel.to_dict("records"):
-        flag = f"fewer than {MIN_MOVERS} movers" if r["flagged"] else ""
         w_lo, w_hi = r["w_lo"], r["w_hi"]
+        flags = [f"fewer than {MIN_MOVERS} movers"] if r["flagged"] else []
+        if w_lo > 1 or w_hi < 1:
+            flags.append("excl. 1")
+        flag = "; ".join(flags)
         rows.append(
             [
                 r["stat"],
                 f"R{r['r']}",
                 f"axis {r['j']}",
-                f"{_fmt(r['w_at_minus1'])} {_ci(1 / w_hi, 1 / w_lo)}",
-                f"{_fmt(r['w_at_plus1'])} {_ci(w_lo, w_hi)}",
+                f"{_fmt(r['w_at_minus1'])} {_ci(1 / w_hi, 1 / w_lo, '.3f')}",
+                f"{_fmt(r['w_at_plus1'])} {_ci(w_lo, w_hi, '.3f')}",
                 r["n_movers"],
                 flag,
             ]  # fmt: skip
@@ -1129,6 +1259,7 @@ def _validation_table(val: pd.DataFrame) -> str:
                 stat,
                 season,
                 int(by["model"]["n"]),
+                int(by["model"]["n_players"]),
                 _fmt(by["model"]["mean_dev"]),
                 d("B1"),
                 d("B2"),
@@ -1137,8 +1268,9 @@ def _validation_table(val: pd.DataFrame) -> str:
             ]  # fmt: skip
         )
     return _md_table(
-        ["stat", "target", "n units", "model mean dev", "B1 − model dev (SE)",
-         "B2 − model dev (SE)", "ablation − model dev (SE)", "RMSE model", "RMSE B1",
+        ["stat", "target", "n units", "n players", "model mean dev",
+         "B1 − model dev (clustered SE)", "B2 − model dev (clustered SE)",
+         "ablation − model dev (clustered SE)", "RMSE model", "RMSE B1",
          "RMSE B2", "RMSE ablation"],
         rows,
     )  # fmt: skip
@@ -1153,6 +1285,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         _read(out, "factor_table.parquet"),
         _read(out, "identification.parquet"),
     )
+    agree = _read(out, "factor_tier_agreement.parquet")
     diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'box'"))
     v = f["validation"]
     edge = lam_edge_sentence(f["per_stat"])
@@ -1166,23 +1299,27 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
     parts = [
         "## 1. System factors (box)",
         factor_verdict(val),
+        rmse_sentence(val),
+        target_verdict_line(val),
         f"Tiers: {', '.join(f['tiers'])}. Training seasons {f['train_seasons'][0]} to "
         f"{f['train_seasons'][-1]}; held-out movers in {', '.join(TARGETS)}; B = {f['B']}; "
         f"possession coefficient c = {_fmt(f['possession_coef'])}.",
         *([edge] if edge else []),
-        "The pooled SE treats a player's stats and seasons as independent, so it is optimistic.",
+        "SEs are clustered by player: a player's stats and seasons are correlated.",
+        tier_agreement_sentence(agree),
         "### Main terms\n\n"
         f"Roles covering at least 80% of training exposure, w = exp(beta) per SD of the team style "
         f"axis, with 95% player-cluster bootstrap intervals; terms with fewer than {MIN_MOVERS} "
-        "movers are flagged (a reporting threshold only).\n\n" + _main_term_table(table, "box"),
+        'movers are flagged (a reporting threshold only). "excl. 1" marks a term whose 95% '
+        "interval excludes 1.\n\n" + _main_term_table(table, "box"),
         "### Identification\n\n" + _ident_table(ident, "box"),
         "### Per-stat fit diagnostics\n\n"
         + _fit_table(f["per_stat"], diag)
         + "\n\n"
         + cv_sentence(diag),
         "### Held-out validation\n\nDifferences are baseline minus model mean Poisson deviance per "
-        "unit (positive favours the model), with the paired SE; RMSE is per 100 possessions.\n\n"
-        + _validation_table(val),
+        "unit (positive favours the model), with the player-clustered paired SE; RMSE is per 100 "
+        "possessions.\n\n" + _validation_table(val),
         "### Movers and system source\n\n"
         + _bullets(
             [
@@ -1210,6 +1347,7 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
         return f"{head}\n\nNot run in this invocation."
     f = s["parts"]["factors"]
     table, ident = _read(out, "factor_table.parquet"), _read(out, "identification.parquet")
+    agree = _read(out, "factor_tier_agreement.parquet")
     diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'full'"))
     return "\n\n".join(
         [
@@ -1221,7 +1359,27 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
             "the richer style axes change the picture.",
             "`three_contest_share` duplicates `opp_fg3a_share` (r = 0.99998) in the D/full "
             "axes, so 3PA share is counted twice there (Phase 2 final review M6).",
-            "### Main terms\n\n" + _main_term_table(table, "full"),
+            "### Box versus full multipliers\n\nCorrelation, over the training units in both "
+            "tiers' designs, of the unit system multiplier (the sum of the style terms, on the "
+            "log scale) from the box fit and from the full fit.\n\n"
+            + _md_table(
+                ["stat", "side", "n units", "r", "SD box", "SD full"],
+                [
+                    [
+                        r["stat"],
+                        r["side"],
+                        r["n_units"],
+                        _fmt(r["r"], ".2f"),
+                        _fmt(r["sd_box"]),
+                        _fmt(r["sd_full"]),
+                    ]
+                    for r in agree.to_dict("records")
+                ],
+            )  # fmt: skip
+            + "\n\n"
+            + tier_agreement_sentence(agree),
+            '### Main terms\n\n"excl. 1" marks a term whose 95% interval excludes 1.\n\n'
+            + _main_term_table(table, "full"),
             "### Identification\n\n" + _ident_table(ident, "full"),
             "### Per-stat fit diagnostics\n\n"
             + _fit_table(f["sensitivity_per_stat"], diag)
@@ -1256,8 +1414,8 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     band = curve.band
     anchor = curve.anchor_usg
     per_basis = [
-        [b, f"{band['slope_by_basis'][b] * _USAGE_POINT:.4f}", _fmt(curve.cv_mse[b], ".6f"),
-         _fmt(curve.cv_mse[b] - curve.cv_mse[curve.basis], ".6f"), _fmt(curve.cv_diff_se[b], ".6f")]
+        [b, f"{band['slope_by_basis'][b] * _USAGE_POINT:.4f}", _fmt(curve.cv_mse[b], ".2e"),
+         _fmt(curve.cv_mse[b] - curve.cv_mse[curve.basis], ".2e"), _fmt(curve.cv_diff_se[b], ".2e")]
         for b in BASES
     ]  # fmt: skip
     deciles = [i for i, q in enumerate(GRID_QUANTILES) if abs(q * 10 - round(q * 10)) < 1e-9]
@@ -1505,8 +1663,14 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "**Ageing.** Linear age is not in the GLM or the usage curve, because of the "
             "age–period–cohort identity. Only the curvature a₂ is fitted.",
             "**Verdict rule.** A verdict says 'ties' when the mean paired difference is within "
-            "1.96 SE of zero (two-sided 95%); otherwise it says 'beats' or 'loses'. Per-stat "
-            "win counts are plain sign counts.",
+            "1.96 SE of zero (two-sided 95%); otherwise it says 'beats' or 'loses'. SEs of the "
+            "factor validation are clustered by player (G/(G−1) small-sample factor); the "
+            "independence SE is kept as se_dev_diff_iid in factor_validation.parquet. A stat "
+            "wins 'on its own' when its clustered |z| is at least 1.96.",
+            f"**Box and full-tier agreement.** The sentence says the tiers 'agree' for D stats "
+            f"only if the smallest D-side r is at least {AGREE_R}, and 'do not agree' for O "
+            f"stats only if the largest O-side r is below {AGREE_R}. {AGREE_R} is a reporting "
+            "threshold, not a fitted quantity; otherwise the ranges are stated alone.",
             f"**Held-out seasons.** {', '.join(TARGETS)}. Nothing from them enters a fit, a CV "
             "or a bootstrap; they reach only the validation functions.",
         ]

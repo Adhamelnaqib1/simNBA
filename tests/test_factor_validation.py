@@ -336,7 +336,13 @@ def test_summarise_hand_computed_three_units() -> None:
     model_rate = np.array([5.0, 5.0, 4.0])  # mu = 5, 10, 4
     b1_rate = np.array([4.0, 6.0, 2.0])  # mu = 4, 12, 2
     rows, _ = fv._summarise(
-        "pts", "both", y, poss, {"model": model_rate, "B1": b1_rate}, with_rmse=True
+        "pts",
+        "both",
+        y,
+        poss,
+        {"model": model_rate, "B1": b1_rate},
+        np.array([1, 2, 3]),
+        with_rmse=True,
     )
     by = {r["predictor"]: r for r in rows}
 
@@ -351,11 +357,102 @@ def test_summarise_hand_computed_three_units() -> None:
     assert by["model"]["mean_dev"] == pytest.approx(sum(d_model) / 3)
     assert by["B1"]["mean_dev"] == pytest.approx(sum(d_b1) / 3)
     assert by["B1"]["dev_diff_vs_model"] == pytest.approx(mean_diff)
-    assert by["B1"]["se_dev_diff"] == pytest.approx(sd / math.sqrt(3))
+    assert by["B1"]["se_dev_diff_iid"] == pytest.approx(sd / math.sqrt(3))
+    assert by["B1"]["n_players"] == 3
     assert by["model"]["rmse"] == pytest.approx(math.sqrt((100 * 0 + 200 * 0 + 100 * 1) / 400))
     assert by["B1"]["rmse"] == pytest.approx(math.sqrt((100 + 200 + 100) / 400))
     assert by["model"]["n"] == 3 and by["model"]["poss"] == pytest.approx(400.0)
     assert math.isnan(by["model"]["dev_diff_vs_model"])
+
+
+def _dev(y_: float, mu: float) -> float:
+    return 2 * (y_ * math.log(y_ / mu) - (y_ - mu)) if y_ > 0 else 2 * mu
+
+
+def _five_unit_case() -> tuple[Any, ...]:
+    poss = np.array([100.0, 100.0, 200.0, 100.0, 100.0])
+    y = np.array([5.0, 6.0, 10.0, 3.0, 7.0])
+    model = np.array([5.0, 4.0, 5.5, 4.0, 6.0])
+    b1 = np.array([4.0, 6.0, 4.0, 2.0, 9.0])
+    return y, poss, model, b1
+
+
+def test_summarise_clustered_se_matches_a_hand_computation_with_repeated_units() -> None:
+    y, poss, model, b1 = _five_unit_case()
+    players = np.array([7, 7, 8, 8, 9])  # three players, two of them with two units
+    rows, _ = fv._summarise(
+        "pts", "both", y, poss, {"model": model, "B1": b1}, players, with_rmse=True
+    )
+    by = {r["predictor"]: r for r in rows}
+    d = [
+        _dev(yy, b * pp / 100) - _dev(yy, m * pp / 100)
+        for yy, pp, m, b in zip(y, poss, model, b1, strict=True)
+    ]
+    dbar = sum(d) / 5
+    sums = [d[0] + d[1] - 2 * dbar, d[2] + d[3] - 2 * dbar, d[4] - dbar]
+    expected = math.sqrt(3 / 2 * sum(t * t for t in sums)) / 5
+    assert by["B1"]["se_dev_diff"] == pytest.approx(expected)
+    assert by["B1"]["n_players"] == 3
+    iid = math.sqrt(sum((x - dbar) ** 2 for x in d) / 4) / math.sqrt(5)
+    assert by["B1"]["se_dev_diff_iid"] == pytest.approx(iid)
+    assert not math.isclose(expected, iid, rel_tol=1e-3)
+    assert math.isnan(by["model"]["se_dev_diff"]) and math.isnan(by["model"]["se_dev_diff_iid"])
+
+
+def test_summarise_clustered_se_equals_iid_when_every_player_has_one_unit() -> None:
+    # G/(G-1) = n/(n-1) when G = n, so the two formulas coincide exactly.
+    y, poss, model, b1 = _five_unit_case()
+    rows, _ = fv._summarise(
+        "pts", "both", y, poss, {"model": model, "B1": b1}, np.arange(5), with_rmse=False
+    )
+    b = next(r for r in rows if r["predictor"] == "B1")
+    assert b["n_players"] == 5
+    assert b["se_dev_diff"] == pytest.approx(b["se_dev_diff_iid"], rel=1e-12)
+
+
+def test_summarise_clustered_se_is_nan_with_fewer_than_two_players() -> None:
+    y, poss, model, b1 = _five_unit_case()
+    rows, _ = fv._summarise(
+        "pts", "both", y, poss, {"model": model, "B1": b1}, np.full(5, 7), with_rmse=False
+    )
+    b = next(r for r in rows if r["predictor"] == "B1")
+    assert math.isnan(b["se_dev_diff"]) and b["n_players"] == 1
+    assert np.isfinite(b["se_dev_diff_iid"])
+
+
+def test_validate_returns_per_unit_scores_that_reproduce_the_summary(
+    planted_world: World, planted_fits: tuple[dict[str, sf.FactorFit], dict[str, fv.AblationFit]]
+) -> None:
+    fits, abls = planted_fits
+    table, units = fv.validate_factors_detailed(
+        fits,
+        abls,
+        _movers(planted_world),
+        planted_world.roles,
+        planted_world.systems,
+        planted_world.ages,
+        planted_world.pace,
+    )
+    assert table.equals(_validate(planted_world, fits, abls))
+    assert list(units.columns) == [
+        "stat", "target_season", "player_id", "team_id",
+        "dev_model", "dev_b1", "dev_b2", "dev_ablation",
+    ]  # fmt: skip
+    for stat in STATS:
+        u = units[units["stat"] == stat]
+        both = _row(table, stat, "both", "B1")
+        assert len(u) == both["n"]
+        assert (u["dev_b1"] - u["dev_model"]).mean() == pytest.approx(both["dev_diff_vs_model"])
+        assert u["player_id"].nunique() == both["n_players"]
+    pooled = _row(table, "pooled", "both", "ablation")
+    assert pooled["n"] == len(units)
+    assert pooled["n_players"] == units["player_id"].nunique()
+    d = (units["dev_ablation"] - units["dev_model"]).to_numpy()
+    g = units["player_id"].nunique()
+    s = pd.Series(d - d.mean()).groupby(units["player_id"].to_numpy()).sum()
+    assert pooled["se_dev_diff"] == pytest.approx(
+        math.sqrt(g / (g - 1) * float((s**2).sum())) / len(d)
+    )
 
 
 # ---------------------------------------------------------------- ablation

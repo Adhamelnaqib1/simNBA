@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -292,24 +293,42 @@ def _weighted_rmse(actual: FloatArray, pred: FloatArray, poss: FloatArray) -> fl
     return float(np.sqrt(np.sum(poss * (pred - actual) ** 2) / np.sum(poss)))
 
 
+def _clustered_se(diff: FloatArray, players: npt.NDArray[Any]) -> float:
+    """Player-clustered SE of the mean of `diff` (CR1: G/(G-1) small-sample factor).
+
+    SE = sqrt(G/(G-1) * sum_g (sum_{u in g} (d_u - dbar))^2) / n. NaN with fewer than two
+    players. With one unit per player it equals the independence SE exactly.
+    """
+    n = len(diff)
+    g = len(np.unique(players))
+    if g < 2:
+        return float("nan")
+    per_player = pd.Series(diff - diff.mean()).groupby(players).sum().to_numpy()
+    return float(np.sqrt(g / (g - 1) * np.sum(per_player**2)) / n)
+
+
 def _summarise(
     stat: str,
     season: str,
     y: FloatArray,
     poss: FloatArray,
     rates: Mapping[str, FloatArray],
+    players: npt.NDArray[Any],
     *,
     with_rmse: bool,
 ) -> tuple[list[dict[str, object]], dict[str, FloatArray]]:
     """Score each predictor's per-100 `rates` on units with counts `y` and possessions `poss`.
 
-    Returns one row per predictor and the per-unit deviances. `dev_diff_vs_model` is the mean of
-    (predictor deviance - model deviance) per unit and `se_dev_diff` the standard error of that
-    mean (ddof=1); both are NaN for the model itself.
+    `players` gives each unit's player_id. Returns one row per predictor and the per-unit
+    deviances. `dev_diff_vs_model` is the mean of (predictor deviance - model deviance) per
+    unit. `se_dev_diff` is its player-clustered standard error (a player's stats and seasons are
+    correlated); `se_dev_diff_iid` treats units as independent (ddof=1). Both are NaN for the
+    model itself, `n_players` counts the clusters.
     """
     actual = 100.0 * y / poss
     dev = {k: glm.poisson_deviance(y, r * poss / 100.0) for k, r in rates.items()}
     n = len(y)
+    n_players = int(len(np.unique(players)))
     rows: list[dict[str, object]] = []
     for name, rate in rates.items():
         diff = dev[name] - dev["model"]
@@ -322,9 +341,13 @@ def _summarise(
                 "rmse": _weighted_rmse(actual, rate, poss) if with_rmse else np.nan,
                 "mean_dev": float(dev[name].mean()),
                 "n": n,
+                "n_players": n_players,
                 "poss": float(poss.sum()),
                 "dev_diff_vs_model": float(diff.mean()) if paired else np.nan,
-                "se_dev_diff": float(diff.std(ddof=1) / np.sqrt(n)) if paired and n > 1 else np.nan,
+                "se_dev_diff": _clustered_se(diff, players) if paired else np.nan,
+                "se_dev_diff_iid": (
+                    float(diff.std(ddof=1) / np.sqrt(n)) if paired and n > 1 else np.nan
+                ),
             }
         )
     return rows, dev
@@ -370,15 +393,37 @@ def validate_factors(
     ages: pd.DataFrame,
     team_pace: pd.Series,
 ) -> pd.DataFrame:
+    """The summary table of `validate_factors_detailed` (see there for the columns)."""
+    return validate_factors_detailed(
+        fits, ablations, movers, roles_assign, systems_assign, ages, team_pace
+    )[0]
+
+
+def validate_factors_detailed(
+    fits: Mapping[str, FactorFit],
+    ablations: Mapping[str, AblationFit],
+    movers: pd.DataFrame,
+    roles_assign: pd.DataFrame,
+    systems_assign: pd.DataFrame,
+    ages: pd.DataFrame,
+    team_pace: pd.Series,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Score the model, B1, B2 and the ablation on held-out movers, per stat and pooled.
 
     `team_pace` maps team_id to mean team possessions per game in `train_last`. Columns:
-    `stat, target_season, predictor, rmse, mean_dev, n, poss, dev_diff_vs_model, se_dev_diff`;
-    target_season is each target season and "both". `stat="pooled"` rows pool the stat-units
-    (mean deviance over all of them; RMSE is not pooled because the stat scales differ, and the
-    SE treats stat-units as independent although a player's stats are correlated). `attrs`:
-    `exclusions` and `system_source` per stat, `stats_model_beats[target_season]` (number of
-    stats whose mean deviance the model beats, per baseline, plus `n_stats`).
+    `stat, target_season, predictor, rmse, mean_dev, n, n_players, poss, dev_diff_vs_model,
+    se_dev_diff, se_dev_diff_iid`; target_season is each target season and "both".
+    `se_dev_diff` is the player-clustered SE of the mean paired deviance difference (a player's
+    stats and seasons are correlated); `se_dev_diff_iid` is the independence SE, kept for
+    comparison. `stat="pooled"` rows pool the stat-units (mean deviance over all of them; RMSE
+    is not pooled because the stat scales differ). The table's `attrs`: `exclusions` and
+    `system_source` per stat, `stats_model_beats[target_season]` (number of stats whose mean
+    deviance the model beats, per baseline, plus `n_stats`).
+
+    Returns `(table, units)`. `units` holds the per-unit paired scores of every scored
+    stat-unit, one row each (columns `stat, target_season, player_id, team_id, dev_model,
+    dev_b1, dev_b2, dev_ablation`: the Poisson deviance of each predictor). They are returned,
+    not kept in `attrs`, because a DataFrame in `attrs` cannot be written to Parquet.
     Raises ValueError if a fit's design contains any target season (leakage).
     """
     if set(fits) != set(ablations):
@@ -399,6 +444,7 @@ def validate_factors(
     exclusions: dict[str, dict[str, int]] = {}
     sources: dict[str, dict[str, int]] = {}
     beats: dict[str, dict[str, int]] = {}
+    unit_scores: list[pd.DataFrame] = []
     for stat in fits:
         u, exclusions[stat], sources[stat] = _stat_units(
             stat,
@@ -415,11 +461,14 @@ def validate_factors(
             part = u if label == "both" else u[u["season"] == label]
             if part.empty:
                 continue
-            rows.extend(_score(stat, label, part, with_rmse=True))
+            part_rows, dev = _score(stat, label, part, with_rmse=True)
+            rows.extend(part_rows)
+            if label == "both":
+                unit_scores.append(_unit_scores(stat, part, dev))
     for label in (*targets, "both"):
         parts = [p if label == "both" else p[p["season"] == label] for p in scored.values()]
         allu = pd.concat([p for p in parts if not p.empty], ignore_index=True)
-        rows.extend(_score("pooled", label, allu, with_rmse=False))
+        rows.extend(_score("pooled", label, allu, with_rmse=False)[0])
     table = pd.DataFrame(rows)
     for label in (*targets, "both"):
         sel = table[(table["target_season"] == label) & (table["stat"] != "pooled")]
@@ -434,12 +483,28 @@ def validate_factors(
         train_last=train_last,
         targets=targets,
     )
-    return table
+    return table, pd.concat(unit_scores, ignore_index=True)
+
+
+def _unit_scores(stat: str, units: pd.DataFrame, dev: Mapping[str, FloatArray]) -> pd.DataFrame:
+    """Per-unit Poisson deviances of every predictor for one stat (the paired scores)."""
+    return pd.DataFrame(
+        {
+            "stat": stat,
+            "target_season": units["season"].to_numpy(),
+            "player_id": units["player_id"].to_numpy(),
+            "team_id": units["team_id"].to_numpy(),
+            "dev_model": dev["model"],
+            "dev_b1": dev["B1"],
+            "dev_b2": dev["B2"],
+            "dev_ablation": dev["ablation"],
+        }
+    )
 
 
 def _score(
     stat: str, label: str, units: pd.DataFrame, *, with_rmse: bool
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], dict[str, FloatArray]]:
     rates = {k: units[k].to_numpy(dtype=float) for k in _PREDICTORS}
     return _summarise(
         stat,
@@ -447,5 +512,6 @@ def _score(
         units["y"].to_numpy(dtype=float),
         units["poss"].to_numpy(dtype=float),
         rates,
+        units["player_id"].to_numpy(),
         with_rmse=with_rmse,
-    )[0]
+    )
