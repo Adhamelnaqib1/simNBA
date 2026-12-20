@@ -11,10 +11,10 @@ axis_j the team-season style axis score on the stat's side (Phase 2 `systems_ass
 "box" by default, "full" for the 2013-14+ sensitivity fit). w_{r,j} = exp(beta_{r,j}) is the
 multiplicative factor on s for a role-r player per +1 unit of team style axis j (the Phase 2
 axes are raw PCA scores, not whitened); per +1 SD of the axis it is w**sd_j, with sd_j from
-`identification`. A league-average team (all axes 0) has w = 1 for every role. Only the beta terms are penalized (L2, toward 0,
-i.e. w = 1.0); lambda is chosen by 5-fold GroupKFold by unit, so each held-out unit's player
-effect comes from that player's other units and the CV score measures the within-player system
-terms. Linear age is not in the model: it is collinear with the player and season effects
+`identification`. A league-average team (all axes 0) has w = 1 for every role. Only the beta
+terms are penalized (L2, toward 0, i.e. w = 1.0); lambda is chosen by 5-fold GroupKFold by
+unit, so each held-out unit's player effect comes from that player's other units and the CV
+score measures the within-player system terms. Linear age is not in the model: it is collinear with the player and season effects
 (age-period-cohort identity). A unit missing a role, an axis score, an age or a stat, or with
 poss <= 0, is excluded and counted, never imputed.
 
@@ -486,14 +486,15 @@ def identification(
 
     A mover for role r is a player with >= 2 training units with p_r >= 0.5 that differ in
     team_id or in head coach (the first box-tier segment's coach of the team-season, for any
-    `system_tier`; an unknown coach is not a difference). `axis_shift_sd` is the poss-weighted
-    SD of axis_j over those units about
-    each mover's own poss-weighted mean: how far the movers' systems actually differ, in axis
-    units (`axis_shift_raw`) and in training SDs of the axis (`axis_shift_sd`). `axis_sd` is the
-    SD (ddof=1) of axis_j over the distinct training team-season rows (season, team) that carry
-    a role-bearing unit and all axes of the side: the system units the fits' designs use. Phase 2
-    axes are raw PCA scores, so one axis unit is not one SD. `exposure_mass` is sum(poss * p_r) as a share of training exposure with a role. The 0.5
-    cut-off and `flagged = n_movers < min_movers` (plan: 20) are reporting thresholds only;
+    `system_tier`; an unknown coach is not a difference). The shift is the poss-weighted SD of
+    axis_j over those units about each mover's own poss-weighted mean: how far the movers'
+    systems actually differ, in axis units (`axis_shift_raw`) and in training SDs of the axis
+    (`axis_shift_sd`). `axis_sd` is the SD (ddof=1) of axis_j over the distinct training
+    team-season rows (season, team) that carry a role-bearing unit and all axes of the side:
+    the system units the fits' designs use. Phase 2 axes are raw PCA scores, so one axis unit
+    is not one SD. `exposure_mass` is sum(poss * p_r) as a share of training exposure with a
+    role. The 0.5 cut-off and `flagged = n_movers < min_movers` (plan: 20) are reporting
+    thresholds only;
     nothing is fitted with them. Units need a role and all axes of the side to count; ages are
     not required here.
     """
