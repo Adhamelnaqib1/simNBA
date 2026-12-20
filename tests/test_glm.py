@@ -488,7 +488,7 @@ def test_paired_vs_best_on_a_hand_built_fold_table() -> None:
             [8.0, 5.0, 7.0],
         ]
     )
-    diff, se = glm._paired_vs_best(fold_dev)
+    diff, se = glm._paired_vs_best(fold_dev, 1)
     np.testing.assert_allclose(diff, [1.5, 0.0, 1.0])
     np.testing.assert_allclose(
         se, [np.sqrt(5.0 / 3.0) / 2.0, 0.0, np.sqrt(2.0 / 3.0) / 2.0], rtol=1e-12

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
 import re
 import time
 from collections.abc import Collection, Mapping, Sequence
@@ -121,6 +122,7 @@ UNAVAILABLE_REASON = "rotation unavailable at source"
 DEFAULT_ROTATION_UNAVAILABLE = REFERENCE_DIR / "rotation_unavailable.csv"
 _UNAVAILABLE_COLUMNS = ["season", "game_id", "evidence"]
 _SEASON_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_GAME_ID_RE = re.compile(r"^\d{10}$")
 CV_Z = 2.0  # a lambda is "rejected" against the best when its paired z is at least this
 _CV_COLUMNS = [
     "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
@@ -267,8 +269,18 @@ class SeasonStints:
     skipped: pd.DataFrame | None
     n_games: int = 0
     n_log_games: int = 0
-    n_unavailable: int = 0
-    n_unavailable_ignored: int = 0
+    unavailable_ids: tuple[str, ...] = ()
+    ignored_ids: tuple[str, ...] = ()
+
+    @property
+    def n_unavailable(self) -> int:
+        """Listed games removed from the coverage denominator."""
+        return len(self.unavailable_ids)
+
+    @property
+    def n_unavailable_ignored(self) -> int:
+        """Listed games that are not played game-log games of this season."""
+        return len(self.ignored_ids)
 
     @property
     def coverage(self) -> float:
@@ -305,7 +317,7 @@ def load_rotation_unavailable(path: Path) -> pd.DataFrame:
     """Games whose GameRotation is empty at the source: columns season, game_id, evidence.
 
     A missing file is an empty list. A malformed file raises ValueError (columns, season format
-    ``YYYY-YY`` with consecutive years, game_id a 10-character string).
+    ``YYYY-YY`` with consecutive years, game_id ten digits, evidence non-empty).
     """
     if not path.exists():
         return _empty_unavailable()
@@ -319,8 +331,11 @@ def load_rotation_unavailable(path: Path) -> pd.DataFrame:
         if m is None or (int(m[1]) + 1) % 100 != int(m[2]):
             raise ValueError(f"{path} line {row}: season {season!r} is not of the form YYYY-YY")
     for row, game_id in enumerate(frame["game_id"], start=2):
-        if len(game_id) != 10:
-            raise ValueError(f"{path} line {row}: game_id {game_id!r} is not 10 characters")
+        if not _GAME_ID_RE.match(game_id):
+            raise ValueError(f"{path} line {row}: game_id {game_id!r} is not 10 digits")
+    for row, evidence in enumerate(frame["evidence"], start=2):
+        if not evidence.strip():
+            raise ValueError(f"{path} line {row}: evidence is empty")
     return frame
 
 
@@ -347,7 +362,13 @@ def load_season_stints(
     full_log = _log_games(con, season)
     listed = {str(g) for g in unavailable}
     log = full_log - listed
-    n_un, n_ignored = len(full_log & listed), len(listed - full_log)
+    n_un, n_ignored = tuple(sorted(full_log & listed)), tuple(sorted(listed - full_log))
+    has_rotation = sorted(set(n_un) & _rotation_games(con, season)) if n_un else []
+    if has_rotation:
+        raise ValueError(
+            f"{season}: listed as rotation unavailable but rotation rows exist for "
+            f"{', '.join(has_rotation)}; fix data/reference/rotation_unavailable.csv"
+        )
     path = processed_dir / "derived" / "stints" / f"season={season}" / "data.parquet"
     if path.exists() and not rebuild:
         stints = pd.read_parquet(path)
@@ -700,13 +721,18 @@ def run_rapm(
     stints: dict[str, pd.DataFrame] = {}
     checks: list[dict[str, Any]] = []
     skipped: list[pd.DataFrame] = []
+    listed_rows: list[dict[str, str]] = []
+    listing = unavailable if unavailable is not None else _empty_unavailable()
+    evidence = {
+        (str(r["season"]), str(r["game_id"])): str(r["evidence"])
+        for r in listing.to_dict("records")
+    }
     prior_path = outputs_dir / "stint_skipped.parquet"
     prior = (
         pd.read_parquet(prior_path)
         if prior_path.exists()
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
-    listing = unavailable if unavailable is not None else _empty_unavailable()
     for season in seasons:
         # unavailable games are recomputed from the listing each run, never carried forward
         carried = prior[(prior["season"] == season) & (prior["reason"] != UNAVAILABLE_REASON)][
@@ -728,6 +754,11 @@ def run_rapm(
             kept, n_skipped = carried, float(carried["n_games"].sum())
         else:
             kept, n_skipped = None, float("nan")
+        listed_rows += [
+            {"season": season, "game_id": g, "evidence": evidence[(season, g)], "status": status}
+            for status, ids in (("excluded", got.unavailable_ids), ("ignored", got.ignored_ids))
+            for g in ids
+        ]
         if got.n_unavailable:
             kept = pd.concat(
                 [
@@ -754,6 +785,10 @@ def run_rapm(
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
     _write_parquet(skipped_table, outputs_dir / "stint_skipped.parquet")
+    _write_parquet(
+        pd.DataFrame(listed_rows, columns=["season", "game_id", "evidence", "status"]),
+        outputs_dir / "stint_unavailable.parquet",
+    )
 
     training = {s: df for s, df in stints.items() if season_start_year(s) <= last_train}
     summary: dict[str, Any] = {
@@ -977,7 +1012,11 @@ def cv_sentence(diag: pd.DataFrame) -> str:
             f"{head} λ is identified from above: strong shrinkage is rejected, "
             "near-unpenalized fits are not."
         )
-    return f"{head} Counts only: these do not show one pattern across most stats."
+    need = math.ceil(m / 2)
+    return (
+        f"{head} The 'identified from above' reading needs both counts to be at least {need}; "
+        "it is not stated here."
+    )
 
 
 # ------------------------------------------------------------------ report: sections
@@ -1318,6 +1357,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     r = s["parts"]["rapm"]
     checks = _read(out, "stint_checks.parquet")
     skipped = _read(out, "stint_skipped.parquet")
+    listed = _read(out, "stint_unavailable.parquet")
     val = _read(out, "rapm_validation.parquet") if r["validation"] != _PENDING else None
     pending, partial = r["pending_seasons"], r["partial_seasons"]
     usable = [c for c in r["seasons"] if c not in pending and c not in partial]
@@ -1425,6 +1465,20 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             "Skipped games by reason:\n\n"
             + _md_table(["season", "reason", "games"], skipped.to_numpy(dtype=object).tolist())
         )
+    if not listed.empty:
+        lines = [
+            f"{r['season']!s} {r['game_id']!s}: {r['evidence']!s}"
+            for r in listed[listed["status"] == "excluded"].to_dict("records")
+        ]
+        for season, g in listed[listed["status"] == "ignored"].groupby("season"):
+            lines.append(
+                f"{season}: {len(g)} listing ignored (not a played game this season): "
+                + ", ".join(map(str, g["game_id"]))
+            )
+        parts.append(
+            "Rotation unavailable at source (removed from the coverage denominator, not counted "
+            "as covered):\n\n" + _bullets(lines)
+        )
     return "\n\n".join(parts)
 
 
@@ -1435,7 +1489,7 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "bootstrap interval covered 92.3% of planted terms at B=200; bootstrap SD matched "
             "the Monte Carlo SD (ratio 1.00); shrinkage bias was about 0.17 SD. Calibration on "
             "real data structure is not tested.",
-            "**λ grid.** λ grid: (median_j I_j / 2) × 10^k for k = −3, −2.5, …, 2, where I_j is "
+            "**λ grid.** (median_j I_j / 2) × 10^k for k = −3, −2.5, …, 2, where I_j is "
             "the within-player Fisher information of style term j at the player-rate start; the "
             "shrink factor I/(I+2λ) spans about 0.999 to 0.0099.",
             "**Fold-zero players.** In each CV fold, a player whose training rows all have a "
@@ -1504,6 +1558,7 @@ def _csv(raw: str, allowed: Sequence[str], flag: str, parser: argparse.ArgumentP
 
 def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[str]) -> None:
     """Run the named parts and merge their summaries into ``phase3_summary.json``."""
+    unavailable = load_rotation_unavailable(args.rotation_unavailable)  # fail before any fit
     summary_path = args.outputs_dir / SUMMARY_FILE
     summary: dict[str, Any] = (
         json.loads(summary_path.read_text()) if summary_path.exists() else {"parts": {}}
@@ -1536,7 +1591,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 processed_dir=args.processed_dir,
                 B=args.B_rapm,
                 rebuild=args.rebuild_stints,
-                unavailable=load_rotation_unavailable(args.rotation_unavailable),
+                unavailable=unavailable,
                 **common,
             )
     finally:

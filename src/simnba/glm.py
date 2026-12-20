@@ -253,13 +253,12 @@ def _fold_zero_columns(
     return np.flatnonzero(present & nonneg & (y_on == 0) & ~penalized)
 
 
-def _paired_vs_best(fold_dev: FloatArray) -> tuple[FloatArray, FloatArray]:
-    """Mean and SE (SD, ddof=1, / sqrt(n_folds)) over folds of deviance minus the best column's.
+def _paired_vs_best(fold_dev: FloatArray, best: int) -> tuple[FloatArray, FloatArray]:
+    """Mean and SE (SD, ddof=1, / sqrt(n_folds)) over folds of deviance minus column ``best``'s.
 
-    The best column is the argmin of the fold-mean deviance. Fold composition dominates the
-    unpaired SE; differencing within a fold removes it.
+    ``best`` is the argmin of the fold-mean deviance. Fold composition dominates the unpaired
+    SE; differencing within a fold removes it.
     """
-    best = int(np.argmin(fold_dev.mean(axis=0)))
     paired = fold_dev - fold_dev[:, [best]]
     return paired.mean(axis=0), paired.std(axis=0, ddof=1) / np.sqrt(fold_dev.shape[0])
 
@@ -364,7 +363,7 @@ def cv_lambda(
     mean_dev = fold_dev.mean(axis=0)
     se_dev = fold_dev.std(axis=0, ddof=1) / np.sqrt(n_splits)
     best = int(np.argmin(mean_dev))
-    diff_vs_best, se_diff_vs_best = _paired_vs_best(fold_dev)
+    diff_vs_best, se_diff_vs_best = _paired_vs_best(fold_dev, best)
     at_edge = np.zeros(grid.size, dtype=bool)
     at_edge[best] = best in (0, grid.size - 1)
     table = pd.DataFrame(
