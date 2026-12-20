@@ -24,8 +24,9 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +39,7 @@ import pandas as pd
 from simnba.config import (
     DUCKDB_PATH,
     PROCESSED_DIR,
+    REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
@@ -115,6 +117,10 @@ TIERS_USAGE = ["box", "pbp"]
 TIERS_RAPM = ["pbp", "rotation"]
 _PENDING = "pending data"
 _PARTIAL = "partial"
+UNAVAILABLE_REASON = "rotation unavailable at source"
+DEFAULT_ROTATION_UNAVAILABLE = REFERENCE_DIR / "rotation_unavailable.csv"
+_UNAVAILABLE_COLUMNS = ["season", "game_id", "evidence"]
+_SEASON_RE = re.compile(r"^(\d{4})-(\d{2})$")
 TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95%)
 _BASELINES = ("B1", "B2", "ablation")
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
@@ -245,7 +251,10 @@ class SeasonStints:
     ``status`` is "cached", "built", "partial" (coverage below 100%, so no stints are returned)
     or "pending data" (no rotation rows). ``n_games`` counts played games covered (stints plus
     recorded skips for a cache file, games with rotation rows for a build) and ``n_log_games``
-    the played games in the game log.
+    the played games in the game log that can be covered: games listed as unavailable at source
+    (and present in the played log) are removed from it, not counted as covered, and reported in
+    ``n_unavailable``. Listed games that are not played game-log games are ignored and counted in
+    ``n_unavailable_ignored`` so a bad entry is visible.
     """
 
     stints: pd.DataFrame | None
@@ -253,6 +262,8 @@ class SeasonStints:
     skipped: pd.DataFrame | None
     n_games: int = 0
     n_log_games: int = 0
+    n_unavailable: int = 0
+    n_unavailable_ignored: int = 0
 
     @property
     def coverage(self) -> float:
@@ -281,6 +292,33 @@ def _rotation_games(con: duckdb.DuckDBPyConnection, season: str) -> set[str]:
     return {str(r[0]) for r in rows}
 
 
+def _empty_unavailable() -> pd.DataFrame:
+    return pd.DataFrame({c: pd.Series(dtype=str) for c in _UNAVAILABLE_COLUMNS})
+
+
+def load_rotation_unavailable(path: Path) -> pd.DataFrame:
+    """Games whose GameRotation is empty at the source: columns season, game_id, evidence.
+
+    A missing file is an empty list. A malformed file raises ValueError (columns, season format
+    ``YYYY-YY`` with consecutive years, game_id a 10-character string).
+    """
+    if not path.exists():
+        return _empty_unavailable()
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if list(frame.columns) != _UNAVAILABLE_COLUMNS:
+        raise ValueError(
+            f"{path}: columns must be {_UNAVAILABLE_COLUMNS}, got {list(frame.columns)}"
+        )
+    for row, season in enumerate(frame["season"], start=2):
+        m = _SEASON_RE.match(season)
+        if m is None or (int(m[1]) + 1) % 100 != int(m[2]):
+            raise ValueError(f"{path} line {row}: season {season!r} is not of the form YYYY-YY")
+    for row, game_id in enumerate(frame["game_id"], start=2):
+        if len(game_id) != 10:
+            raise ValueError(f"{path} line {row}: game_id {game_id!r} is not 10 characters")
+    return frame
+
+
 def load_season_stints(
     con: duckdb.DuckDBPyConnection,
     processed_dir: Path,
@@ -288,6 +326,7 @@ def load_season_stints(
     *,
     rebuild: bool = False,
     recorded_skipped: int = 0,
+    unavailable: Collection[str] = (),
 ) -> SeasonStints:
     """Stints for ``season``: the derived parquet if trusted, else built from rotations.
 
@@ -297,26 +336,31 @@ def load_season_stints(
     built, not written and not trusted (a partial cache file is ignored). ``rebuild`` ignores
     the cache and overwrites it through ``write_stints``. A season with no rotation rows (or
     whose games all failed to build) is "pending data". ``skipped`` is only known for a build.
+    ``unavailable`` lists game ids with no rotation at the source: those that are played log games
+    leave the coverage denominator (they are not "covered"); the rest are counted as ignored.
     """
-    log = _log_games(con, season)
+    full_log = _log_games(con, season)
+    listed = {str(g) for g in unavailable}
+    log = full_log - listed
+    n_un, n_ignored = len(full_log & listed), len(listed - full_log)
     path = processed_dir / "derived" / "stints" / f"season={season}" / "data.parquet"
     if path.exists() and not rebuild:
         stints = pd.read_parquet(path)
         covered = min(len(set(stints["game_id"].astype(str)) & log) + recorded_skipped, len(log))
         if not log or covered < len(log):
-            return SeasonStints(None, _PARTIAL, None, covered, len(log))
-        return SeasonStints(stints, "cached", None, covered, len(log))
+            return SeasonStints(None, _PARTIAL, None, covered, len(log), n_un, n_ignored)
+        return SeasonStints(stints, "cached", None, covered, len(log), n_un, n_ignored)
     rotation = _rotation_games(con, season)
     if not rotation:
-        return SeasonStints(None, _PENDING, None, 0, len(log))
+        return SeasonStints(None, _PENDING, None, 0, len(log), n_un, n_ignored)
     covered = len(rotation & log)
     if not log or covered < len(log):
-        return SeasonStints(None, _PARTIAL, None, covered, len(log))
+        return SeasonStints(None, _PARTIAL, None, covered, len(log), n_un, n_ignored)
     stints, skipped = build_season_stints(con, season)
     if stints.empty:
-        return SeasonStints(None, _PENDING, skipped, 0, len(log))
+        return SeasonStints(None, _PENDING, skipped, 0, len(log), n_un, n_ignored)
     write_stints(stints, processed_dir, season)
-    return SeasonStints(stints, "built", skipped, covered, len(log))
+    return SeasonStints(stints, "built", skipped, covered, len(log), n_un, n_ignored)
 
 
 # ------------------------------------------------------------------ inputs
@@ -594,6 +638,8 @@ def _stint_check_row(
         "coverage": got.coverage,
         "n_covered_games": got.n_games,
         "n_log_games": got.n_log_games,
+        "n_unavailable": got.n_unavailable,
+        "n_unavailable_ignored": got.n_unavailable_ignored,
     }
     keys = ("n_games", "n_stints", "n_skipped_games", "n_points_mismatch", "n_points_unmatched",
             "n_team_games", "poss_diff_mean", "poss_abs_diff_mean", "poss_abs_diff_median",
@@ -629,6 +675,7 @@ def run_rapm(
     models_dir: Path,
     commit: str,
     rebuild: bool = False,
+    unavailable: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25."""
     start = time.perf_counter()
@@ -643,14 +690,19 @@ def run_rapm(
         if prior_path.exists()
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
+    listing = unavailable if unavailable is not None else _empty_unavailable()
     for season in seasons:
-        carried = prior[prior["season"] == season][["season", "reason", "n_games"]]
+        # unavailable games are recomputed from the listing each run, never carried forward
+        carried = prior[(prior["season"] == season) & (prior["reason"] != UNAVAILABLE_REASON)][
+            ["season", "reason", "n_games"]
+        ]
         got = load_season_stints(
             con,
             processed_dir,
             season,
             rebuild=rebuild,
             recorded_skipped=int(carried["n_games"].sum()),
+            unavailable=set(listing.loc[listing["season"] == season, "game_id"]),
         )
         if got.skipped is not None:  # a fresh build knows its skipped games
             counts = got.skipped.groupby("reason").size().rename("n_games").reset_index()
@@ -660,6 +712,20 @@ def run_rapm(
             kept, n_skipped = carried, float(carried["n_games"].sum())
         else:
             kept, n_skipped = None, float("nan")
+        if got.n_unavailable:
+            kept = pd.concat(
+                [
+                    *([] if kept is None else [kept]),
+                    pd.DataFrame(
+                        {
+                            "season": [season],
+                            "reason": [UNAVAILABLE_REASON],
+                            "n_games": [got.n_unavailable],
+                        }
+                    ),
+                ],
+                ignore_index=True,
+            )
         if kept is not None and not kept.empty:
             skipped.append(kept)
         checks.append(_stint_check_row(con, season, got, coef, n_skipped))
@@ -1231,7 +1297,8 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         [
             c["season"],
             c["status"],
-            f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%})",
+            f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%}"
+            + (f"; {c['n_unavailable']} unavailable at source)" if c["n_unavailable"] else ")"),
             *(
                 _fmt(c[k], ".0f")
                 for k in ("n_games", "n_skipped_games", "n_points_mismatch", "n_points_unmatched")
@@ -1374,6 +1441,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 processed_dir=args.processed_dir,
                 B=args.B_rapm,
                 rebuild=args.rebuild_stints,
+                unavailable=load_rotation_unavailable(args.rotation_unavailable),
                 **common,
             )
     finally:
@@ -1392,6 +1460,12 @@ def main(argv: list[str] | None = None) -> int:
         "--rebuild-stints",
         action="store_true",
         help="rebuild stints from the database and overwrite any cached file",
+    )
+    parser.add_argument(
+        "--rotation-unavailable",
+        type=Path,
+        default=DEFAULT_ROTATION_UNAVAILABLE,
+        help="CSV (season, game_id, evidence) of played games whose rotation is empty at source",
     )
     parser.add_argument("--outputs-dir", type=Path, default=DEFAULT_OUTPUTS_DIR)
     parser.add_argument("--models-dir", type=Path, default=DEFAULT_MODELS_DIR)

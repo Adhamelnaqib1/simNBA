@@ -766,3 +766,104 @@ def test_a_later_part_run_keeps_the_other_parts_provenance(
 def test_the_sensitivity_tier_skips_the_ablation_fit(run: Any) -> None:
     _, spy = run
     assert spy.first_run["fit_ablation"] == len(STATS)  # main tier only
+
+
+# ---------------------------------------------------------------- rotation unavailable at source
+
+
+def _add_log_game(con: duckdb.DuckDBPyConnection, game_id: str) -> None:
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE (? AS game_id) "
+        "FROM raw_leaguegamelog__t WHERE game_id = '0022300623'",
+        [game_id],
+    )
+
+
+def test_a_listed_missing_rotation_game_leaves_the_season_complete(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    _add_log_game(con, "0022300001")  # a played game with no rotation rows
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24", unavailable={"0022300001"})
+    assert got.status == "built" and got.stints is not None
+    assert (got.n_games, got.n_log_games, got.coverage) == (1, 1, 1.0)
+    assert (got.n_unavailable, got.n_unavailable_ignored) == (1, 0)
+
+
+def test_the_same_season_without_the_listing_is_partial(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    _add_log_game(con, "0022300001")
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24")
+    assert got.status == "partial" and (got.n_games, got.n_log_games) == (1, 2)
+    assert got.n_unavailable == 0
+
+
+def test_a_listed_game_outside_the_played_log_is_ignored_and_counted(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24", unavailable={"0029999999"})
+    assert got.status == "built" and (got.n_games, got.n_log_games) == (1, 1)
+    assert (got.n_unavailable, got.n_unavailable_ignored) == (0, 1)
+
+
+def test_cached_season_with_a_listed_game_is_complete(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    phase3.load_season_stints(con, proc, "2023-24")
+    _add_log_game(con, "0022300001")
+    got = phase3.load_season_stints(con, proc, "2023-24", unavailable={"0022300001"})
+    assert got.status == "cached" and (got.n_games, got.n_log_games) == (1, 1)
+
+
+def _write_unavailable(path: Path, text: str) -> Path:
+    path.write_text(text)
+    return path
+
+
+def test_rotation_unavailable_csv_loads_and_a_missing_file_is_empty(tmp_path: Path) -> None:
+    path = _write_unavailable(
+        tmp_path / "u.csv",
+        "season,game_id,evidence\n2010-11,0021000384,empty GameRotation\n",
+    )
+    frame = phase3.load_rotation_unavailable(path)
+    assert frame.to_dict("records") == [
+        {"season": "2010-11", "game_id": "0021000384", "evidence": "empty GameRotation"}
+    ]
+    assert phase3.load_rotation_unavailable(tmp_path / "absent.csv").empty
+
+
+@pytest.mark.parametrize(
+    "text, match",
+    [
+        ("season,game_id\n2010-11,0021000384\n", "columns"),
+        ("season,game_id,evidence\n2010,0021000384,x\n", "season"),
+        ("season,game_id,evidence\n2010-12,0021000384,x\n", "season"),
+        ("season,game_id,evidence\n2010-11,21000384,x\n", "game_id"),
+    ],
+)
+def test_malformed_rotation_unavailable_csv_raises(tmp_path: Path, text: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        phase3.load_rotation_unavailable(_write_unavailable(tmp_path / "u.csv", text))
+
+
+def test_cli_reports_the_exclusion_and_the_skipped_reason(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    for season in ("2022-23", "2024-25"):
+        write_stints(world.stints[season], proc, season)
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"] != ids[0]], proc, "2023-24")
+    # the synthetic ids are not 10 characters, so bypass the file validation (tested above)
+    listing = pd.DataFrame(
+        {"season": ["2023-24"], "game_id": [ids[0]], "evidence": ["empty at source"]}
+    )
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", lambda path: listing)
+    out, report = rapm_cli(world, "unavail", proc, "--rotation-unavailable", "unused.csv")
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "cached"
+    assert checks.loc["2023-24", "n_unavailable"] == 1
+    skipped = pd.read_parquet(out / "stint_skipped.parquet")
+    assert (skipped["reason"] == "rotation unavailable at source").sum() == 1
+    text = report.read_text()
+    n = len(ids) - 1
+    assert f"{n}/{n} (100.0%; 1 unavailable at source)" in text
+    assert "rotation unavailable at source" in text.split("Skipped games by reason")[1]
