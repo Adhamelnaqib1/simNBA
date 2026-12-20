@@ -190,3 +190,6 @@ Decision: fix round 1 covers I1, I2 and minors m1 (ignored listings shown in rep
 Task T14: fix round 1 committed cf15846, ab068ae (I1 rerun test with mutation shown, I2 computed clause, m1–m7; red 8 failed; 1101 passed, 1 skipped with DB; real check 2: 2010-11 shows 0/1229 with 1 unavailable at source and evidence rendered); scoped re-review sent to same opus reviewer
 Task T14: complete (branch feat/simnba-p3-t14, commits d8e3352..ab068ae, scoped re-review approved after 1 fix round (reviewer, opus); I1 mutation reproduced; split run verified: a factors,usage run renders with "Not run" for RAPM and is byte-identical on re-render, then a later rapm run merges with the factors provenance unchanged)
 Parked (Minor): T14 listing entries for seasons outside 2007-08…2025-26 are silently unused; m8 old outputs dirs fail --report-only until the parts are rerun.
+Merge: feat/simnba-p3-t14 into feat/simnba-p3 (d1fae3a); gate green (1101 passed, 1 skipped with DB; ruff, format, mypy clean)
+Wave 7: complete; T14 merged (d1fae3a)
+Wave 8: T9 run 2 started (feat/simnba-p3 @ d1fae3a, parts factors,usage, seed 42, B factors 200, B usage 200, canonical /Users/a/simNBA paths)
