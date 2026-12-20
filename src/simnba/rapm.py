@@ -1,28 +1,38 @@
-"""RAPM: regularised adjusted plus-minus from stints (Phase 3, M6).
+"""RAPM: regularised adjusted plus-minus from stints (Phase 3, M6 and T11).
 
 Data tier: play-by-play + rotations (stints, 2007-08 onwards in this project's backfill).
 
 Model. Every stint gives two offence rows, one per team on offence. For a row,
 ``y = 100 * pts_off / poss_off`` with weight ``poss_off``; a row with no possession for the
 offence carries no weight and is dropped (rows and points are counted on the design and the fit).
-The design is sparse with three blocks: +1 for each of the 5 offensive players (O columns), +1 for
-each of the 5 defensive players (D columns) and one ``home_off`` column that is 1 when the home
-team is on offence. ``sklearn.linear_model.Ridge`` (intercept, sample weights) is fitted on it.
+The design is sparse with four blocks: +1 for each of the 5 offensive players (O columns), +1 for
+each of the 5 defensive players (D columns), one offence-level column per season (1 on every row
+of that season) and one ``home_off`` column per season (1 when the home team is on offence, in that
+season's rows). Player columns are ridge-penalised; the season columns are not.
+
+Why per-season terms. League scoring drifts between seasons (about 104.7 per 100 in 2007-08 to
+112.5 in 2023-24). With one global intercept in a pooled fit, each season's level is absorbed by its
+players: a late-era player looks better on O and worse on D by about the drift divided by 10, so
+the O/D split is off by roughly 0.4-0.5 per 100 between eras. Season-level and season-home terms
+absorb the drift. A level is not the league average: it is the predicted points per 100 for a
+lineup whose player effects are all 0.
 
 Signs. O-RAPM is the O coefficient. D-RAPM is minus the D coefficient, so positive means good
 defence (fewer points allowed); net = O + D. A row is therefore predicted as
-``intercept + home_off * is_home + sum O(offence) - sum D-RAPM(defence)``.
+``level[season] + home[season] * is_home + sum O(offence) - sum D-RAPM(defence)``.
 
-Ridge penalises every coefficient with one lambda, including ``home_off`` (the intercept is not
-penalised). Shrinking ``home_off`` is a small bias, negligible at real data sizes (tens of
-thousands of rows per season); the recovery test checks its sign.
+Solver. The penalised weighted normal equations ``(X'WX + lam * D) b = X'Wy`` are solved exactly
+with a dense Cholesky factorisation (D is 1 on player columns, 0 on season columns). A system that
+is not positive definite (for example a season with no rows) raises ValueError. In CV the fold's
+``X'WX`` and ``X'Wy`` are formed once and refactorised per lambda.
 
 Lambda is chosen by 5-fold GroupKFold by game (a game never straddles train and test) on the
 held-out weighted MSE. The grid only brackets the choice: the fit reports whether the winner sits
 at either end of it.
 
 Seasons from 2024-25 on are held out of every fit; ``validate_rapm`` refuses stints from a
-training season of the fit.
+training season of the fit. A season that is not in the fit (a held-out one) is predicted with the
+level and home terms of the most recent training season; those rows are counted.
 """
 
 from collections.abc import Sequence
@@ -33,7 +43,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 from scipy import sparse
-from sklearn.linear_model import Ridge
+from scipy.linalg import LinAlgError, cho_factor, cho_solve
 from sklearn.model_selection import GroupKFold
 
 from simnba.config import SEED, season_start_year
@@ -52,7 +62,10 @@ _HOME = [f"home_p{k}" for k in range(1, 6)]
 _AWAY = [f"away_p{k}" for k in range(1, 6)]
 _REQUIRED = [
     "game_id",
+    "stint",
     "season",
+    "home_team_id",
+    "away_team_id",
     *_HOME,
     *_AWAY,
     "home_pts",
@@ -72,17 +85,28 @@ class RapmDesign:
     groups: npt.NDArray[Any]
     players: list[int]
     columns: list[str]
+    seasons: tuple[str, ...]
     n_dropped_zero_poss: int
     pts_dropped_zero_poss: int
+
+    @property
+    def n_penalised(self) -> int:
+        """Number of leading (player) columns the ridge penalty applies to."""
+        return 2 * len(self.players)
 
 
 @dataclass(frozen=True)
 class RapmFit:
-    """A fitted RAPM: per-player table plus the choices and counts needed to reproduce it."""
+    """A fitted RAPM: per-player table plus the choices and counts needed to reproduce it.
+
+    ``level`` and ``home`` map each training season to its offence-level and home-offence
+    coefficients (unpenalised). ``level`` is the prediction for a lineup of all-zero player
+    effects, not the league average.
+    """
 
     table: pd.DataFrame
-    intercept: float
-    home_off: float
+    level: dict[str, float]
+    home: dict[str, float]
     lam: float
     lam_at_edge: bool
     cv_table: pd.DataFrame
@@ -109,7 +133,7 @@ def _check_not_heldout(seasons: Sequence[str]) -> None:
 
 
 def _offence_rows(stints: pd.DataFrame) -> pd.DataFrame:
-    """Home-offence rows then away-offence rows: o1..o5, d1..d5, is_home, pts, poss, game_id."""
+    """Home-offence rows then away-offence rows: o1..o5, d1..d5, is_home, pts, poss, ids, season."""
     parts = []
     for off, dfn, is_home, pts, poss in (
         (_HOME, _AWAY, 1.0, "home_pts", "home_poss"),
@@ -124,6 +148,7 @@ def _offence_rows(stints: pd.DataFrame) -> pd.DataFrame:
         part["pts"] = stints[pts].to_numpy(dtype="float64")
         part["poss"] = stints[poss].to_numpy(dtype="float64")
         part["game_id"] = stints["game_id"].to_numpy()
+        part["season"] = stints["season"].astype(str).to_numpy()
         parts.append(part)
     return pd.concat(parts, ignore_index=True)
 
@@ -133,9 +158,12 @@ def rapm_design(stints: pd.DataFrame) -> RapmDesign:
 
     Rows whose offence had no possession in the stint are dropped; their number and their points
     are returned on the design. Columns are ``O:<id>`` for every player (sorted by id), then
-    ``D:<id>``, then ``home_off``.
+    ``D:<id>``, then ``level:<season>`` and ``home_off:<season>`` for every season in ``stints``
+    (sorted). A season whose rows all have zero possessions keeps its (empty) columns, which the
+    solver then rejects.
     """
     _require(stints)
+    seasons = _seasons(stints)
     rows = _offence_rows(stints)
     zero = rows["poss"] <= 0
     n_dropped = int(zero.sum())
@@ -146,14 +174,15 @@ def rapm_design(stints: pd.DataFrame) -> RapmDesign:
     o_ids = rows[o_cols].to_numpy(dtype="int64")
     d_ids = rows[d_cols].to_numpy(dtype="int64")
     players = np.unique(np.concatenate([o_ids.ravel(), d_ids.ravel()]))
-    n, p = len(rows), len(players)
+    n, p, n_s = len(rows), len(players), len(seasons)
+    season_idx = np.searchsorted(np.array(seasons), rows["season"].to_numpy(dtype=str))
     row_idx = np.repeat(np.arange(n), 5)
     o_col = np.searchsorted(players, o_ids.ravel())
     d_col = p + np.searchsorted(players, d_ids.ravel())
     home_rows = np.flatnonzero(rows["is_home"].to_numpy() == 1.0)
-    r = np.concatenate([row_idx, row_idx, home_rows])
-    c = np.concatenate([o_col, d_col, np.full(len(home_rows), 2 * p)])
-    x = sparse.csr_matrix((np.ones(len(r)), (r, c)), shape=(n, 2 * p + 1), dtype="float64")
+    r = np.concatenate([row_idx, row_idx, np.arange(n), home_rows])
+    c = np.concatenate([o_col, d_col, 2 * p + season_idx, 2 * p + n_s + season_idx[home_rows]])
+    x = sparse.csr_matrix((np.ones(len(r)), (r, c)), shape=(n, 2 * p + 2 * n_s), dtype="float64")
     ids = [int(v) for v in players]
     poss = rows["poss"].to_numpy(dtype="float64")
     return RapmDesign(
@@ -162,17 +191,35 @@ def rapm_design(stints: pd.DataFrame) -> RapmDesign:
         w=poss,
         groups=rows["game_id"].to_numpy(),
         players=ids,
-        columns=[f"O:{i}" for i in ids] + [f"D:{i}" for i in ids] + ["home_off"],
+        columns=[f"O:{i}" for i in ids]
+        + [f"D:{i}" for i in ids]
+        + [f"level:{s}" for s in seasons]
+        + [f"home_off:{s}" for s in seasons],
+        seasons=seasons,
         n_dropped_zero_poss=n_dropped,
         pts_dropped_zero_poss=pts_dropped,
     )
 
 
-def _ridge(x: sparse.csr_matrix, y: FloatArray, w: FloatArray, lam: float) -> Ridge:
-    # sparse_cg accepts sparse X together with an intercept and sample weights; the tight
-    # tolerance keeps the solution independent of the iteration count.
-    model = Ridge(alpha=lam, fit_intercept=True, solver="sparse_cg", tol=1e-9, max_iter=10_000)
-    return model.fit(x, y, sample_weight=w)
+def _gram(x: sparse.csr_matrix, y: FloatArray, w: FloatArray) -> tuple[FloatArray, FloatArray]:
+    """Dense ``X'WX`` and ``X'Wy`` for a (sub)set of rows."""
+    xw = sparse.diags(w) @ x
+    return (x.T @ xw).toarray(), np.asarray(xw.T @ y).ravel()
+
+
+def _solve(xtwx: FloatArray, xtwy: FloatArray, lam: float, n_penalised: int) -> FloatArray:
+    """Solve ``(X'WX + lam * D) b = X'Wy`` exactly; D is 1 on the first ``n_penalised`` columns."""
+    a = xtwx.copy()
+    idx = np.arange(n_penalised)
+    a[idx, idx] += lam
+    try:
+        factor = cho_factor(a, lower=True)
+    except LinAlgError as exc:
+        raise ValueError(
+            "RAPM normal equations are not positive definite "
+            "(a season with no rows, or a collinear unpenalised column)"
+        ) from exc
+    return np.asarray(cho_solve(factor, xtwy), dtype="float64")
 
 
 def _cv_table(d: RapmDesign, lams: Sequence[float], seed: int) -> pd.DataFrame:
@@ -180,10 +227,11 @@ def _cv_table(d: RapmDesign, lams: Sequence[float], seed: int) -> pd.DataFrame:
         GroupKFold(n_splits=N_FOLDS, shuffle=True, random_state=seed).split(d.x, d.y, d.groups)
     )
     mse = np.empty((len(lams), len(folds)))
-    for i, lam in enumerate(lams):
-        for j, (tr, te) in enumerate(folds):
-            model = _ridge(d.x[tr], d.y[tr], d.w[tr], lam)
-            err = d.y[te] - model.predict(d.x[te])
+    for j, (tr, te) in enumerate(folds):
+        xtwx, xtwy = _gram(d.x[tr], d.y[tr], d.w[tr])  # once per fold, refactorised per lambda
+        for i, lam in enumerate(lams):
+            coef = _solve(xtwx, xtwy, lam, d.n_penalised)
+            err = d.y[te] - d.x[te] @ coef
             mse[i, j] = np.average(err**2, weights=d.w[te])
     return pd.DataFrame(
         {
@@ -218,6 +266,8 @@ def fit_rapm(
 ) -> RapmFit:
     """Fit ridge RAPM on ``stints`` (one or several seasons pooled; one column per player).
 
+    Each season has its own unpenalised offence level and home-offence term (see module doc).
+
     Lambda comes from 5-fold GroupKFold by game over ``lams`` (default: 13 log-spaced values from
     1e1 to 1e5), scored by held-out weighted MSE; ``lam_at_edge`` says the winner is at an end of
     the grid. Raises ValueError for a held-out season (2024-25 onwards).
@@ -232,9 +282,10 @@ def fit_rapm(
     cv = _cv_table(d, grid, seed)
     best = int(cv["cv_mse"].to_numpy().argmin())
     lam = float(cv["lam"].iloc[best])
-    model = _ridge(d.x, d.y, d.w, lam)
+    xtwx, xtwy = _gram(d.x, d.y, d.w)
+    coef = _solve(xtwx, xtwy, lam, d.n_penalised)
     p = len(d.players)
-    coef = np.asarray(model.coef_, dtype="float64")
+    n_s = len(d.seasons)
     # X'w gives the weight of the rows each column is on court in: the possessions behind it.
     exposure = np.asarray(d.x.T @ d.w).ravel()
     poss_o, poss_d = exposure[:p], exposure[p : 2 * p]
@@ -253,12 +304,12 @@ def fit_rapm(
     table = table[["player_id", "o_rapm", "d_rapm", "net_rapm", "poss_o", "poss_d", "low_info"]]
     return RapmFit(
         table=table,
-        intercept=float(model.intercept_),
-        home_off=float(coef[2 * p]),
+        level=dict(zip(d.seasons, (float(v) for v in coef[2 * p : 2 * p + n_s]), strict=True)),
+        home=dict(zip(d.seasons, (float(v) for v in coef[2 * p + n_s :]), strict=True)),
         lam=lam,
         lam_at_edge=best in (0, len(grid) - 1),
         cv_table=cv,
-        seasons=seasons,
+        seasons=d.seasons,
         seed=seed,
         n_rows=len(d.y),
         n_dropped_zero_poss=d.n_dropped_zero_poss,
@@ -271,6 +322,10 @@ def bootstrap_rapm(
     stints: pd.DataFrame, fit: RapmFit, *, B: int = 100, seed: int = SEED
 ) -> pd.DataFrame:
     """Percentile intervals (2.5, 97.5) per player from a game bootstrap at ``fit.lam``.
+
+    These are percentile intervals of the shrunken ridge estimator, so they are centred on the
+    shrunken estimate, not on the truth. On synthetic data with planted effects they covered
+    about 93% of the true effects at B=100 (the estimate-on-truth slope was 0.86).
 
     Games are resampled with replacement. A game drawn k times multiplies its rows' weights by k,
     which is the same objective as duplicating the rows. A player absent from a draw has no
@@ -289,10 +344,9 @@ def bootstrap_rapm(
     for b in range(B):
         counts = np.bincount(rng.integers(0, len(games), len(games)), minlength=len(games))
         w = d.w * counts[game_idx]
-        keep = w > 0
-        model = _ridge(d.x[keep], d.y[keep], w[keep], fit.lam)
-        coef = np.asarray(model.coef_, dtype="float64")
-        exposure = np.asarray(d.x[keep].T @ w[keep]).ravel()
+        xtwx, xtwy = _gram(d.x, d.y, w)
+        coef = _solve(xtwx, xtwy, fit.lam, d.n_penalised)
+        exposure = np.asarray(d.x.T @ w).ravel()
         o[b] = np.where(exposure[:p] > 0, coef[:p], np.nan)
         dd[b] = np.where(exposure[p : 2 * p] > 0, -coef[p : 2 * p], np.nan)
     net = o + dd
@@ -312,6 +366,19 @@ def _nan_percentiles(draws: FloatArray) -> tuple[FloatArray, FloatArray]:
     return lo, hi
 
 
+def _season_terms(
+    fit: RapmFit, stints: pd.DataFrame
+) -> tuple[FloatArray, FloatArray, npt.NDArray[np.bool_]]:
+    """Per-stint level and home terms; a season not in the fit uses the latest training season."""
+    latest = max(fit.seasons, key=season_start_year)
+    seasons = stints["season"].astype(str).to_numpy()
+    fallback = ~np.isin(seasons, list(fit.level))
+    keys = np.where(fallback, latest, seasons)
+    level = np.array([fit.level[k] for k in keys], dtype="float64")
+    home = np.array([fit.home[k] for k in keys], dtype="float64")
+    return level, home, fallback
+
+
 def _side_prediction(
     fit: RapmFit, stints: pd.DataFrame, off: list[str], dfn: list[str], is_home: float
 ) -> tuple[FloatArray, IntArray]:
@@ -321,11 +388,9 @@ def _side_prediction(
     o_val = table["o_rapm"].reindex(o_ids.ravel()).to_numpy().reshape(o_ids.shape)
     d_val = table["d_rapm"].reindex(d_ids.ravel()).to_numpy().reshape(d_ids.shape)
     unseen = np.isnan(o_val).sum(axis=1) + np.isnan(d_val).sum(axis=1)
+    level, home, _ = _season_terms(fit, stints)
     pred = (
-        fit.intercept
-        + fit.home_off * is_home
-        + np.nan_to_num(o_val).sum(axis=1)
-        - np.nan_to_num(d_val).sum(axis=1)
+        level + home * is_home + np.nan_to_num(o_val).sum(axis=1) - np.nan_to_num(d_val).sum(axis=1)
     )
     return pred.astype("float64"), unseen.astype("int64")
 
@@ -333,11 +398,15 @@ def _side_prediction(
 def predict_offence(fit: RapmFit, stints: pd.DataFrame) -> pd.DataFrame:
     """Predicted points per 100 for both offence rows of every stint.
 
+    Each stint uses its own season's level and home terms. A season the fit was not trained on
+    uses the most recent training season's terms; ``season_fallback`` marks those rows.
+
     Columns: ``game_id, stint, offence`` (home or away), ``pred``, ``poss`` (the offence's
-    possessions) and ``n_unseen`` (players in the row the fit never saw; they contribute 0).
-    No row is dropped, so rows with ``poss`` 0 are included.
+    possessions), ``n_unseen`` (players in the row the fit never saw; they contribute 0) and
+    ``season_fallback``. No row is dropped, so rows with ``poss`` 0 are included.
     """
     _require(stints)
+    fallback = _season_terms(fit, stints)[2]
     parts = []
     for name, off, dfn, is_home, poss in (
         ("home", _HOME, _AWAY, 1.0, "home_poss"),
@@ -353,6 +422,7 @@ def predict_offence(fit: RapmFit, stints: pd.DataFrame) -> pd.DataFrame:
                     "pred": pred,
                     "poss": stints[poss].to_numpy(dtype="float64"),
                     "n_unseen": unseen,
+                    "season_fallback": fallback,
                 }
             )
         )
@@ -393,8 +463,11 @@ def validate_rapm(
     for stints with p-bar > 0. Model: predicted home-offence minus away-offence rating. B1: the
     weighted mean training margin. B2: B1 plus ``net[home] - net[away]`` from ``team_prev_net``
     (columns ``team_id, net``, the previous season's net rating per 100; a team missing from it
-    adds 0 and is counted). Rows ``model, B1, B2``; ``rmse_diff`` is baseline RMSE minus model
-    RMSE (positive favours RAPM) with its paired delta-method standard error ``se_diff``.
+    adds 0 and is counted; a duplicate ``team_id`` raises ValueError). Rows ``model, B1, B2``;
+    ``rmse_diff`` is baseline RMSE minus model RMSE (positive favours RAPM) with its paired
+    delta-method standard error ``se_diff``.
+    Held-out seasons use the latest training season's level and home terms; the model row's
+    ``n_season_fallback`` counts those stints.
     Raises ValueError if a stint season is one the fit was trained on.
     """
     _require(heldout_stints)
@@ -406,6 +479,8 @@ def validate_rapm(
     margin, pbar = _margins(stints)
     home, home_unseen = _side_prediction(fit, stints, _HOME, _AWAY, 1.0)
     away, away_unseen = _side_prediction(fit, stints, _AWAY, _HOME, 0.0)
+    if team_prev_net["team_id"].duplicated().any():
+        raise ValueError("team_prev_net has a duplicate team_id")
     net = team_prev_net.set_index("team_id")["net"]
     h_net = net.reindex(stints["home_team_id"].to_numpy())
     a_net = net.reindex(stints["away_team_id"].to_numpy())
@@ -421,4 +496,5 @@ def validate_rapm(
     used = np.concatenate([stints[c].to_numpy(dtype="int64") for c in _HOME + _AWAY])
     out["n_unseen_players"] = [len(set(used.tolist()) - seen), 0, 0]
     out["n_missing_team"] = [0, 0, int(missing.sum())]
+    out["n_season_fallback"] = [int(_season_terms(fit, stints)[2].sum()), 0, 0]
     return out

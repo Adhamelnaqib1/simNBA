@@ -1,12 +1,14 @@
 """Tests for simnba.rapm: design, ridge fit, bootstrap, prediction and validation."""
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.linear_model import Ridge
 
 from simnba.config import DUCKDB_PATH
 from simnba.rapm import (
@@ -44,9 +46,21 @@ def make_truth(seed: int = 7) -> Truth:
 
 
 def make_stints(
-    truth: Truth, seed: int, n_games: int, season: str, game_prefix: str = "g"
+    truth: Truth,
+    seed: int,
+    n_games: int,
+    season: str,
+    game_prefix: str = "g",
+    *,
+    base: float = BASE,
+    home: float = HOME,
+    absent: Sequence[int] = (),
 ) -> pd.DataFrame:
-    """Random 5-v-5 stints; rating = BASE + HOME*home + sum O(off) - sum D(def), Poisson points."""
+    """Random 5-v-5 stints; rating = base + home*is_home + sum O(off) - sum D(def), Poisson points.
+
+    ``absent`` lists roster slots (0..ROSTER-1) that never play in this season, so a player can
+    be seen in some seasons only.
+    """
     rng = np.random.default_rng(seed)
     per_game = 12
     n = n_games * per_game
@@ -55,17 +69,19 @@ def make_stints(
     away_team = (home_team + rng.integers(1, N_TEAMS, n_games)) % N_TEAMS
     prob = np.ones(ROSTER)
     prob[LOW] = 0.03  # team 0 slot 0 is almost never on court
+    prob[list(absent)] = 0.0
 
     def lineups(team: np.ndarray) -> np.ndarray:
         # Gumbel top-k = weighted sampling without replacement, vectorised over stints.
-        score = np.log(prob) + rng.gumbel(size=(n, ROSTER))
+        with np.errstate(divide="ignore"):  # absent slots have prob 0, so log = -inf
+            score = np.log(prob) + rng.gumbel(size=(n, ROSTER))
         slots = np.sort(np.argsort(-score, axis=1)[:, :5], axis=1)
         return np.asarray(team[:, None] * ROSTER + slots)
 
     h_idx, a_idx = lineups(home_team[game]), lineups(away_team[game])
     h_poss, a_poss = rng.integers(4, 13, n), rng.integers(4, 13, n)
-    h_rate = BASE + HOME + truth.o[h_idx].sum(1) - truth.d[a_idx].sum(1)
-    a_rate = BASE + truth.o[a_idx].sum(1) - truth.d[h_idx].sum(1)
+    h_rate = base + home + truth.o[h_idx].sum(1) - truth.d[a_idx].sum(1)
+    a_rate = base + truth.o[a_idx].sum(1) - truth.d[h_idx].sum(1)
     out = pd.DataFrame(
         {
             "game_id": [f"{game_prefix}{g:05d}" for g in game],
@@ -112,22 +128,23 @@ def test_design_shape_and_columns(train: pd.DataFrame) -> None:
     d = rapm_design(train.head(40))
     n_players = len(d.players)
     assert d.players == sorted(d.players)
-    assert d.x.shape == (2 * 40, 2 * n_players + 1)
+    assert d.x.shape == (2 * 40, 2 * n_players + 2)  # one level + one home column
     assert d.columns[0] == f"O:{d.players[0]}"
     assert d.columns[n_players] == f"D:{d.players[0]}"
-    assert d.columns[-1] == "home_off"
-    assert (np.asarray(d.x.sum(axis=1)).ravel() == 11).sum() == 40  # home-offence rows
-    assert (np.asarray(d.x.sum(axis=1)).ravel() == 10).sum() == 40  # away-offence rows
+    assert d.columns[-2:] == ["level:2023-24", "home_off:2023-24"]
+    assert (np.asarray(d.x.sum(axis=1)).ravel() == 12).sum() == 40  # home-offence rows
+    assert (np.asarray(d.x.sum(axis=1)).ravel() == 11).sum() == 40  # away-offence rows
     assert len(d.y) == len(d.w) == len(d.groups) == 80
 
 
 def test_recovery_of_planted_effects(fit: RapmFit, truth: Truth) -> None:
     corr_o = np.corrcoef(_est(fit, "o_rapm"), truth.o)[0, 1]
     corr_d = np.corrcoef(_est(fit, "d_rapm"), truth.d)[0, 1]
-    print(f"recovery corr_o={corr_o:.3f} corr_d={corr_d:.3f} home={fit.home_off:.3f} lam={fit.lam}")
+    home = fit.home["2023-24"]
+    print(f"recovery corr_o={corr_o:.3f} corr_d={corr_d:.3f} home={home:.3f} lam={fit.lam}")
     assert corr_o >= 0.9
     assert corr_d >= 0.9
-    assert 0 < fit.home_off < 4  # planted +2, slightly shrunk by the ridge penalty
+    assert home == pytest.approx(HOME, abs=0.5)  # planted +2, unpenalised
     assert fit.seed == 42
     assert fit.seasons == ("2023-24",)
     # net = O + D on the table
@@ -227,9 +244,9 @@ def test_bootstrap_deterministic_and_covers_truth(
     assert o_cover >= 0.75
     assert d_cover >= 0.75
     assert (a.o_lo <= a.o_hi).all()
-    # the low-exposure player is absent from some draws; the high-exposure player from none
+    # a player on court in every game is present in every draw
     assert a.n_draws_present.iloc[HIGH] == 30
-    assert a.n_draws_present.iloc[LOW] <= 30
+    assert (a.n_draws_present <= 30).all()
 
 
 def test_bootstrap_rejects_stints_that_do_not_match_fit(fit: RapmFit, train: pd.DataFrame) -> None:
@@ -259,7 +276,10 @@ def test_predict_offence_signs_and_unseen_players(fit: RapmFit, truth: Truth) ->
     home = [int(r[f"home_p{k}"]) for k in range(1, 6)]
     away = [int(r[f"away_p{k}"]) for k in range(1, 6)]
     expected = (
-        fit.intercept + fit.home_off + t.loc[home, "o_rapm"].sum() - t.loc[away, "d_rapm"].sum()
+        fit.level["2023-24"]
+        + fit.home["2023-24"]
+        + t.loc[home, "o_rapm"].sum()
+        - t.loc[away, "d_rapm"].sum()
     )
     got = pred[(pred.stint == r.stint) & (pred.offence == "home")]["pred"].iloc[0]
     assert got == pytest.approx(expected)
@@ -310,8 +330,8 @@ def _hand_fit() -> RapmFit:
     )
     return RapmFit(
         table=table,
-        intercept=100.0,
-        home_off=2.0,
+        level={"2023-24": 100.0},
+        home={"2023-24": 2.0},
         lam=1.0,
         lam_at_edge=False,
         cv_table=pd.DataFrame({"lam": [1.0], "cv_mse": [0.0], "cv_se": [0.0]}),
@@ -379,6 +399,161 @@ def test_validate_drops_stints_without_possessions() -> None:
     net = pd.DataFrame({"team_id": [100, 200], "net": [0.0, 0.0]})
     v = validate_rapm(_hand_fit(), pd.DataFrame(rows), net)
     assert v["n_stints"].tolist() == [1, 1, 1]
+
+
+def _weighted_residual(ctrl: np.ndarray, w: np.ndarray, target: np.ndarray) -> np.ndarray:
+    coef = np.linalg.solve(
+        ctrl.T @ (w[:, None] * ctrl), ctrl.T @ (w[:, None] * target.reshape(len(w), -1))
+    )
+    return np.asarray(target - (ctrl @ coef).reshape(target.shape))
+
+
+def test_matches_sklearn_ridge_with_unpenalised_intercept_and_home(train: pd.DataFrame) -> None:
+    """Single season: the exact solve equals sklearn Ridge on the same objective, to 1e-6.
+
+    sklearn penalises every column except the intercept, so the unpenalised home column is
+    handled by Frisch-Waugh: residualise y and the player columns on [1, home_off] (weighted),
+    ridge the player block without intercept, then recover level and home by weighted least
+    squares on the player-adjusted response.
+    """
+    sub = train[train.game_id < "g00100"]
+    f = fit_rapm(sub, lams=[3e3])
+    d = rapm_design(sub)
+    p = len(d.players)
+    dense = d.x.toarray()
+    players, ctrl = dense[:, : 2 * p], dense[:, 2 * p :]
+    y_res = _weighted_residual(ctrl, d.w, d.y)
+    x_res = _weighted_residual(ctrl, d.w, players)
+    ridge = Ridge(alpha=3e3, fit_intercept=False, solver="cholesky")
+    ridge.fit(x_res, y_res, sample_weight=d.w)
+    coef = np.asarray(ridge.coef_)
+    got = f.table.set_index("player_id").loc[d.players]
+    gap = max(
+        float(np.abs(got["o_rapm"].to_numpy() - coef[:p]).max()),
+        float(np.abs(got["d_rapm"].to_numpy() + coef[p:]).max()),
+    )
+    level_home = np.linalg.solve(
+        ctrl.T @ (d.w[:, None] * ctrl), ctrl.T @ (d.w * (d.y - players @ coef))
+    )
+    print(f"sklearn agreement: max |coef gap| = {gap:.2e}")
+    assert gap < 1e-6
+    assert f.level["2023-24"] == pytest.approx(level_home[0], abs=1e-6)
+    assert f.home["2023-24"] == pytest.approx(level_home[1], abs=1e-6)
+
+
+ERAS = ("2020-21", "2021-22", "2022-23")
+ERA_BASE = (100.0, 108.0, 116.0)  # 8 per 100 apart
+ERA_HOME = (3.0, 2.0, 1.0)
+EARLY_ONLY = (10, 11, 12)  # roster slots seen only in the first season
+LATE_ONLY = (13, 14)  # roster slots seen only in the last season
+ABSENT = (LATE_ONLY, (*EARLY_ONLY, *LATE_ONLY), EARLY_ONLY)
+
+
+@pytest.fixture(scope="module")
+def eras(truth: Truth) -> pd.DataFrame:
+    parts = [
+        make_stints(
+            truth,
+            10 + k,
+            700,
+            ERAS[k],
+            f"e{k}",
+            base=ERA_BASE[k],
+            home=ERA_HOME[k],
+            absent=ABSENT[k],
+        )
+        for k in range(3)
+    ]
+    return pd.concat(parts, ignore_index=True)
+
+
+def _late_bias(f: RapmFit, truth: Truth) -> tuple[float, float]:
+    """Mean estimate minus mean planted effect over the players seen only in the last season."""
+    ids = [PLAYER0 + t * ROSTER + s for t in range(N_TEAMS) for s in LATE_ONLY]
+    t = f.table.set_index("player_id").loc[ids]
+    idx = np.array(ids) - PLAYER0
+    return (
+        float(t["o_rapm"].mean() - truth.o[idx].mean()),
+        float(t["d_rapm"].mean() - truth.d[idx].mean()),
+    )
+
+
+def test_pooled_recovery_has_no_era_bias_and_single_level_does(
+    eras: pd.DataFrame, truth: Truth
+) -> None:
+    pooled = fit_rapm(eras, lams=LAMS)
+    single = fit_rapm(eras.assign(season=ERAS[0]), lams=LAMS)
+    o_bias, d_bias = _late_bias(pooled, truth)
+    so_bias, sd_bias = _late_bias(single, truth)
+    print(
+        f"late-only mean bias per 100: pooled O {o_bias:+.3f} D {d_bias:+.3f}; "
+        f"single level O {so_bias:+.3f} D {sd_bias:+.3f}"
+    )
+    assert abs(o_bias) < 1.0 and abs(d_bias) < 1.0
+    assert abs(so_bias) > 2 * abs(o_bias) and abs(so_bias) > 2.0
+    assert abs(sd_bias) > 2 * abs(d_bias) and abs(sd_bias) > 2.0
+    print(f"levels {pooled.level} home {pooled.home} lam {pooled.lam}")
+    assert pooled.seasons == ERAS
+    for k, season in enumerate(ERAS):
+        assert pooled.level[season] - pooled.level[ERAS[0]] == pytest.approx(
+            ERA_BASE[k] - ERA_BASE[0],
+            abs=2.5,  # level also absorbs the mean effect of who plays
+        )
+        assert pooled.home[season] == pytest.approx(ERA_HOME[k], abs=1.5)
+    # players on court in all three seasons (slots 1..9; slot 0 is the low-exposure one)
+    full = np.array([i % ROSTER in range(1, 10) for i in range(N_PLAYERS)])
+    assert np.corrcoef(_est(pooled, "o_rapm")[full], truth.o[full])[0, 1] >= 0.9
+    assert np.corrcoef(_est(pooled, "d_rapm")[full], truth.d[full])[0, 1] >= 0.9
+
+
+def test_unseen_season_uses_latest_training_season_and_is_counted(
+    eras: pd.DataFrame, truth: Truth
+) -> None:
+    f = fit_rapm(eras, lams=[1e3])
+    assert f.level[ERAS[0]] != f.level[ERAS[2]]
+    new = make_stints(truth, seed=5, n_games=2, season="2024-25").head(3)
+    pred = predict_offence(f, new)
+    assert pred["season_fallback"].all()
+    t = f.table.set_index("player_id")
+    r = new.iloc[0]
+    home = [int(r[f"home_p{k}"]) for k in range(1, 6)]
+    away = [int(r[f"away_p{k}"]) for k in range(1, 6)]
+    expected = (
+        f.level[ERAS[2]]
+        + f.home[ERAS[2]]
+        + t.loc[home, "o_rapm"].sum()
+        - t.loc[away, "d_rapm"].sum()
+    )
+    got = pred[(pred.stint == r.stint) & (pred.offence == "home")]["pred"].iloc[0]
+    assert got == pytest.approx(expected)
+    assert not predict_offence(f, eras.head(3))["season_fallback"].any()
+
+
+def test_validate_counts_season_fallback(fit: RapmFit, truth: Truth) -> None:
+    held = make_stints(truth, seed=3, n_games=20, season="2024-25", game_prefix="h")
+    v = validate_rapm(fit, held, pd.DataFrame({"team_id": [1], "net": [0.0]}))
+    assert v["n_season_fallback"].tolist() == [len(held), 0, 0]
+
+
+def test_non_positive_definite_system_raises(train: pd.DataFrame) -> None:
+    # A season whose every row has zero possessions leaves an empty level column.
+    empty = train.head(24).assign(season="2022-23", home_poss=0, away_poss=0)
+    mixed = pd.concat([train.head(200), empty], ignore_index=True)
+    with pytest.raises(ValueError, match="positive definite"):
+        fit_rapm(mixed, lams=[1e3])
+
+
+@pytest.mark.parametrize("col", ["home_team_id", "away_team_id", "stint"])
+def test_require_checks_team_and_stint_columns(train: pd.DataFrame, col: str) -> None:
+    with pytest.raises(ValueError, match=col):
+        rapm_design(train.head(20).drop(columns=col))
+
+
+def test_duplicate_team_in_prev_net_raises(fit: RapmFit, truth: Truth) -> None:
+    held = make_stints(truth, seed=3, n_games=5, season="2024-25", game_prefix="h")
+    dup = pd.DataFrame({"team_id": [1, 1, 2], "net": [0.0, 1.0, 2.0]})
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_rapm(fit, held, dup)
 
 
 REAL_DB = os.environ.get("SIMNBA_DUCKDB")
