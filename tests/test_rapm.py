@@ -319,6 +319,7 @@ def test_validate_beats_league_average_on_planted_data(
     assert r.loc["B2", "n_missing_team"] > 0
     assert r.loc["model", "n_missing_team"] == 0
     assert np.isnan(r.loc["model", "se_diff"])
+    assert r.loc["B1", "se_diff_iid"] > 0 and r.loc["B1", "n_games"] == held["game_id"].nunique()
 
 
 def test_validate_refuses_training_season(fit: RapmFit, train: pd.DataFrame) -> None:
@@ -387,9 +388,64 @@ def test_validate_hand_computed_three_stints() -> None:
     assert v.loc["B1", "rmse_diff"] == pytest.approx(
         np.sqrt(np.mean(e_1**2)) - np.sqrt(np.mean(e_m**2))
     )
-    assert v.loc["B1", "se_diff"] == pytest.approx(
+    assert v.loc["B1", "se_diff_iid"] == pytest.approx(
         se_mse / (np.sqrt(np.mean(e_1**2)) + np.sqrt(np.mean(e_m**2)))
     )
+    # Game-clustered (CR1): z_u = pbar_u (d_u - dbar) summed within game; games a = {0, 1}, b = {2}.
+    z = 10 * (d - d.mean())
+    s_a, s_b = z[0] + z[1], z[2]
+    se_mse_cl = np.sqrt(2 / 1 * (s_a**2 + s_b**2)) / 30
+    assert v.loc["B1", "se_diff"] == pytest.approx(
+        se_mse_cl / (np.sqrt(np.mean(e_1**2)) + np.sqrt(np.mean(e_m**2)))
+    )
+    assert v["n_games"].tolist() == [2, 2, 2]
+    assert np.isnan(v.loc["model", "se_diff"]) and np.isnan(v.loc["model", "se_diff_iid"])
+
+
+def test_validate_clustered_se_equals_iid_when_every_game_has_one_stint() -> None:
+    rows = {
+        "game_id": ["a", "b", "c", "d"],
+        "stint": [0, 0, 0, 0],
+        "home_team_id": 100,
+        "away_team_id": 200,
+        "home_pts": [10, 5, 9, 7],
+        "away_pts": [8, 10, 9, 12],
+        "home_poss": [10, 10, 8, 11],
+        "away_poss": [10, 10, 12, 9],
+        "season": "2024-25",
+    }
+    for k in range(5):
+        rows[f"home_p{k + 1}"] = 1 + k
+        rows[f"away_p{k + 1}"] = 6 + k
+    net = pd.DataFrame({"team_id": [100, 200], "net": [3.0, -1.0]})
+    v = validate_rapm(_hand_fit(), pd.DataFrame(rows), net).set_index("predictor")
+    g = 4
+    for name in ("B1", "B2"):
+        assert v.loc[name, "se_diff"] == pytest.approx(
+            v.loc[name, "se_diff_iid"] * np.sqrt(g / (g - 1))
+        )
+
+
+def test_validate_clustered_se_is_larger_when_stints_in_a_game_share_their_error() -> None:
+    # Two games of three stints; within a game every stint has the same sign of d, so the
+    # clustered SE must exceed the iid SE.
+    rows = {
+        "game_id": ["a"] * 3 + ["b"] * 3,
+        "stint": [0, 1, 2] * 2,
+        "home_team_id": 100,
+        "away_team_id": 200,
+        "home_pts": [20, 20, 20, 0, 0, 0],
+        "away_pts": [0, 0, 0, 20, 20, 20],
+        "home_poss": 10,
+        "away_poss": 10,
+        "season": "2024-25",
+    }
+    for k in range(5):
+        rows[f"home_p{k + 1}"] = 1 + k
+        rows[f"away_p{k + 1}"] = 6 + k
+    net = pd.DataFrame({"team_id": [100, 200], "net": [0.0, 0.0]})
+    v = validate_rapm(_hand_fit(), pd.DataFrame(rows), net).set_index("predictor")
+    assert v.loc["B1", "se_diff"] > v.loc["B1", "se_diff_iid"]
 
 
 def test_validate_drops_stints_without_possessions() -> None:
