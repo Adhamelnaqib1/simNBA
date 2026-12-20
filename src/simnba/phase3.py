@@ -62,7 +62,6 @@ from simnba.phase2 import (
     _md_table,
     _timed,
     git_commit,
-    verdict,
 )
 from simnba.rapm import (
     LOW_INFO_POSS,
@@ -115,6 +114,8 @@ TIERS_FACTORS_FULL = ["box", "phase2_roles", "full_style_axes"]
 TIERS_USAGE = ["box", "pbp"]
 TIERS_RAPM = ["pbp", "rotation"]
 _PENDING = "pending data"
+_PARTIAL = "partial"
+TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95%)
 _BASELINES = ("B1", "B2", "ablation")
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
 _TOP = 15  # rows shown at each end of a RAPM table; the parquet has every player
@@ -239,37 +240,83 @@ def points_mismatches(con: duckdb.DuckDBPyConnection, stints: pd.DataFrame) -> t
 
 @dataclass(frozen=True)
 class SeasonStints:
-    """One season's stints and where they came from (cached file, freshly built, or pending)."""
+    """One season's stints, where they came from, and how many game-log games they cover.
+
+    ``status`` is "cached", "built", "partial" (coverage below 100%, so no stints are returned)
+    or "pending data" (no rotation rows). ``n_games`` counts played games covered (stints plus
+    recorded skips for a cache file, games with rotation rows for a build) and ``n_log_games``
+    the played games in the game log.
+    """
 
     stints: pd.DataFrame | None
     status: str
     skipped: pd.DataFrame | None
+    n_games: int = 0
+    n_log_games: int = 0
+
+    @property
+    def coverage(self) -> float:
+        """Share of the season's played games the stints cover (0 when the log has none)."""
+        return self.n_games / self.n_log_games if self.n_log_games else 0.0
+
+
+def _log_games(con: duckdb.DuckDBPyConnection, season: str) -> set[str]:
+    rows = con.execute(
+        "SELECT DISTINCT game_id FROM raw_leaguegamelog__t "
+        f"WHERE season = ? AND {PLAYED_PREDICATE}",
+        [season],
+    ).fetchall()
+    return {str(r[0]) for r in rows}
+
+
+def _rotation_games(con: duckdb.DuckDBPyConnection, season: str) -> set[str]:
+    try:
+        rows = con.execute(
+            "SELECT game_id FROM raw_gamerotation__hometeam WHERE season = ? UNION "
+            "SELECT game_id FROM raw_gamerotation__awayteam WHERE season = ?",
+            [season, season],
+        ).fetchall()
+    except duckdb.CatalogException:
+        return set()  # no rotation data has been ingested at all: every season is pending
+    return {str(r[0]) for r in rows}
 
 
 def load_season_stints(
-    con: duckdb.DuckDBPyConnection, processed_dir: Path, season: str
+    con: duckdb.DuckDBPyConnection,
+    processed_dir: Path,
+    season: str,
+    *,
+    rebuild: bool = False,
+    recorded_skipped: int = 0,
 ) -> SeasonStints:
-    """Stints for ``season``: the derived parquet if present, else built from rotations.
+    """Stints for ``season``: the derived parquet if trusted, else built from rotations.
 
-    A built season is written to the derived layout. A season with no rotation rows (or whose
-    games all failed to build) is "pending data". ``skipped`` is only known for a fresh build.
+    Coverage is measured against the played games of the game log. A cache file covers the
+    distinct games in its stints plus ``recorded_skipped`` games skipped when it was built; a
+    build covers the games with rotation rows. Anything below 100% is "partial": it is not
+    built, not written and not trusted (a partial cache file is ignored). ``rebuild`` ignores
+    the cache and overwrites it through ``write_stints``. A season with no rotation rows (or
+    whose games all failed to build) is "pending data". ``skipped`` is only known for a build.
     """
+    log = _log_games(con, season)
     path = processed_dir / "derived" / "stints" / f"season={season}" / "data.parquet"
-    if path.exists():
-        return SeasonStints(pd.read_parquet(path), "cached", None)
-    try:
-        row = con.execute(
-            "SELECT count(*) FROM raw_gamerotation__hometeam WHERE season = ?", [season]
-        ).fetchone()
-    except duckdb.CatalogException:
-        row = None  # no rotation data has been ingested at all: every season is pending
-    if row is None or row[0] == 0:
-        return SeasonStints(None, _PENDING, None)
+    if path.exists() and not rebuild:
+        stints = pd.read_parquet(path)
+        covered = min(len(set(stints["game_id"].astype(str)) & log) + recorded_skipped, len(log))
+        if not log or covered < len(log):
+            return SeasonStints(None, _PARTIAL, None, covered, len(log))
+        return SeasonStints(stints, "cached", None, covered, len(log))
+    rotation = _rotation_games(con, season)
+    if not rotation:
+        return SeasonStints(None, _PENDING, None, 0, len(log))
+    covered = len(rotation & log)
+    if not log or covered < len(log):
+        return SeasonStints(None, _PARTIAL, None, covered, len(log))
     stints, skipped = build_season_stints(con, season)
     if stints.empty:
-        return SeasonStints(None, _PENDING, skipped)
+        return SeasonStints(None, _PENDING, skipped, 0, len(log))
     write_stints(stints, processed_dir, season)
-    return SeasonStints(stints, "built", skipped)
+    return SeasonStints(stints, "built", skipped, covered, len(log))
 
 
 # ------------------------------------------------------------------ inputs
@@ -367,6 +414,7 @@ def _fit_factor_tier(
     tier: str,
     first: str,
     cfg: FitSettings,
+    ablate: bool,
 ) -> tuple[
     dict[str, FactorFit], dict[str, AblationFit], pd.DataFrame, pd.DataFrame, dict[str, Any]
 ]:
@@ -382,7 +430,8 @@ def _fit_factor_tier(
         with _timed(timings, "fit"):
             design = build_design(exposure, inputs.ages, roles, systems, stat, system_tier=tier)
             fit = fit_system_factors(design, seed=cfg.seed, B=cfg.B)
-            ablations[stat] = fit_ablation(design)
+            if ablate:  # only the validated main tier needs the no-system baseline
+                ablations[stat] = fit_ablation(design)
         fits[stat] = fit
         meta = _factor_model_json(fit, tiers, cfg.commit, timings["fit"])
         _write_json(cfg.models_dir / f"factors_{tier}_{stat}.json", meta)
@@ -423,7 +472,7 @@ def run_factors(
     start = time.perf_counter()
     cfg = FitSettings(stats, seed, B, models_dir, commit)
     fits, ablations, ident, table, per_stat = _fit_factor_tier(
-        inputs, roles, systems, tier="box", first=EXPOSURE_FIRST, cfg=cfg
+        inputs, roles, systems, tier="box", first=EXPOSURE_FIRST, cfg=cfg, ablate=True
     )
     # Held-out rows are used only here, by the movers and the validation.
     last = inputs.exposure[inputs.exposure["season"].isin([TRAIN_LAST, *TARGETS])]
@@ -432,7 +481,7 @@ def run_factors(
         fits, ablations, movers, roles, systems, inputs.ages, inputs.team_pace
     )
     _, _, s_ident, s_table, s_per_stat = _fit_factor_tier(
-        inputs, roles, systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg
+        inputs, roles, systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
     )
     _write_parquet(
         pd.concat([table, s_table], ignore_index=True), outputs_dir / "factor_table.parquet"
@@ -532,10 +581,20 @@ def _rapm_model_json(
 
 
 def _stint_check_row(
-    con: duckdb.DuckDBPyConnection, season: str, got: SeasonStints, coef: float
+    con: duckdb.DuckDBPyConnection,
+    season: str,
+    got: SeasonStints,
+    coef: float,
+    n_skipped: float,
 ) -> dict[str, Any]:
-    row: dict[str, Any] = {"season": season, "status": got.status}
     nan = float("nan")
+    row: dict[str, Any] = {
+        "season": season,
+        "status": got.status,
+        "coverage": got.coverage,
+        "n_covered_games": got.n_games,
+        "n_log_games": got.n_log_games,
+    }
     keys = ("n_games", "n_stints", "n_skipped_games", "n_points_mismatch", "n_points_unmatched",
             "n_team_games", "poss_diff_mean", "poss_abs_diff_mean", "poss_abs_diff_median",
             "poss_abs_diff_p95")  # fmt: skip
@@ -548,7 +607,7 @@ def _stint_check_row(
     return row | {
         "n_games": int(stints["game_id"].nunique()),
         "n_stints": len(stints),
-        "n_skipped_games": nan if got.skipped is None else len(got.skipped),
+        "n_skipped_games": n_skipped,
         "n_points_mismatch": mismatched,
         "n_points_unmatched": unmatched,
         "n_team_games": len(diag),
@@ -569,6 +628,7 @@ def run_rapm(
     outputs_dir: Path,
     models_dir: Path,
     commit: str,
+    rebuild: bool = False,
 ) -> dict[str, Any]:
     """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25."""
     start = time.perf_counter()
@@ -577,17 +637,37 @@ def run_rapm(
     stints: dict[str, pd.DataFrame] = {}
     checks: list[dict[str, Any]] = []
     skipped: list[pd.DataFrame] = []
+    prior_path = outputs_dir / "stint_skipped.parquet"
+    prior = (
+        pd.read_parquet(prior_path)
+        if prior_path.exists()
+        else pd.DataFrame({"season": [], "reason": [], "n_games": []})
+    )
     for season in seasons:
-        got = load_season_stints(con, processed_dir, season)
-        checks.append(_stint_check_row(con, season, got, coef))
+        carried = prior[prior["season"] == season][["season", "reason", "n_games"]]
+        got = load_season_stints(
+            con,
+            processed_dir,
+            season,
+            rebuild=rebuild,
+            recorded_skipped=int(carried["n_games"].sum()),
+        )
+        if got.skipped is not None:  # a fresh build knows its skipped games
+            counts = got.skipped.groupby("reason").size().rename("n_games").reset_index()
+            kept = counts.assign(season=season)[["season", "reason", "n_games"]]
+            n_skipped = float(len(got.skipped))
+        elif not carried.empty:  # a cache file keeps the record of its earlier build
+            kept, n_skipped = carried, float(carried["n_games"].sum())
+        else:
+            kept, n_skipped = None, float("nan")
+        if kept is not None and not kept.empty:
+            skipped.append(kept)
+        checks.append(_stint_check_row(con, season, got, coef, n_skipped))
         if got.stints is not None:
             stints[season] = got.stints
-        if got.skipped is not None and not got.skipped.empty:
-            counts = got.skipped.groupby("reason").size().rename("n_games").reset_index()
-            skipped.append(counts.assign(season=season))
     _write_parquet(pd.DataFrame(checks), outputs_dir / "stint_checks.parquet")
     skipped_table = (
-        pd.concat(skipped, ignore_index=True)[["season", "reason", "n_games"]]
+        pd.concat(skipped, ignore_index=True)
         if skipped
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
@@ -599,10 +679,21 @@ def run_rapm(
         "B": B,
         "seasons": seasons,
         "pending_seasons": [c["season"] for c in checks if c["status"] == _PENDING],
+        "partial_seasons": {
+            c["season"]: [c["n_covered_games"], c["n_log_games"]]
+            for c in checks
+            if c["status"] == _PARTIAL
+        },
         "fitted_seasons": sorted(training),
         "pooled": None,
         "validation": _PENDING,
+        "validation_note": None,
     }
+    held_check = next((c for c in checks if c["season"] == TARGETS[0]), None)
+    if held_check is not None and held_check["status"] == _PARTIAL:
+        summary["validation_note"] = (
+            f"partial: {held_check['n_covered_games']}/{held_check['n_log_games']} games"
+        )
     for season, frame in sorted(training.items()):
         timings: dict[str, float] = {}
         with _timed(timings, "fit"):
@@ -640,26 +731,59 @@ def run_rapm(
 # ------------------------------------------------------------------ report: verdict lines
 
 
+def _usable(se: float) -> bool:
+    return bool(np.isfinite(se) and se > 0)
+
+
+def _beats(diff: float, se: float) -> bool:
+    """True when the difference is positive and outside the tie band."""
+    return diff >= TIE_Z * se if _usable(se) else diff > 0
+
+
+def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
+    """Sentence fragment for a paired difference (baseline minus model; positive favours the model).
+
+    Reporting rule: "ties" when |diff| < 1.96 SE (two-sided 95%), otherwise "beats" or "loses".
+    Without a usable SE the sign decides.
+    """
+    amount = f"{_fmt_diff(abs(diff))} {unit}"
+    if not _usable(se):
+        if diff == 0:
+            return f"ties {name}"
+        return f"beats {name} by {amount}" if diff > 0 else f"**loses to {name}** by {amount}"
+    noise = f"SE {_fmt_diff(se)}, {abs(diff) / se:.1f} SE"
+    if abs(diff) < TIE_Z * se:
+        return f"ties {name} (difference {_fmt_diff(diff)} {unit}; {noise})"
+    if diff > 0:
+        return f"beats {name} by {amount} ({noise})"
+    return f"**loses to {name}** by {amount} ({noise})"
+
+
 def factor_verdict(validation: pd.DataFrame) -> str:
     """One-line verdict per baseline on pooled held-out deviance (both target seasons).
 
-    ``dev_diff_vs_model`` is baseline minus model mean deviance, so positive favours the model.
-    Says "loses" plainly, and says so when the no-system ablation ties or beats the model.
+    ``dev_diff_vs_model`` is baseline minus model mean Poisson deviance per unit, so positive
+    favours the model. The no-system ablation sentence fires when the model only ties or loses.
+    Raises ValueError if the validation table has no pooled row for a baseline.
     """
     both = validation[validation["target_season"] == "both"]
     parts: list[str] = []
-    ablation_diff = float("nan")
+    ablation_beaten = False
     for baseline in _BASELINES:
         label = "the no-system ablation" if baseline == "ablation" else baseline
-        pooled = both[(both["stat"] == "pooled") & (both["predictor"] == baseline)].iloc[0]
+        found = both[(both["stat"] == "pooled") & (both["predictor"] == baseline)]
+        if found.empty:
+            raise ValueError(f"validation has no pooled row for {baseline!r} (target 'both')")
+        pooled = found.iloc[0]
         per_stat = both[(both["stat"] != "pooled") & (both["predictor"] == baseline)]
         wins = int((per_stat["dev_diff_vs_model"] > 0).sum())
         diff, se = float(pooled["dev_diff_vs_model"]), float(pooled["se_dev_diff"])
-        parts.append(f"{verdict(diff, label, se)} ({wins} of {len(per_stat)} stats)")
+        clause = verdict_clause(diff, se, label, "mean Poisson deviance per unit")
+        parts.append(f"{clause} ({wins} of {len(per_stat)} stats)")
         if baseline == "ablation":
-            ablation_diff = diff
+            ablation_beaten = _beats(diff, se)
     line = "The model " + "; ".join(parts) + "."
-    if not ablation_diff > 0:
+    if not ablation_beaten:
         line += (
             " The no-system ablation ties or beats the model, so the style terms add nothing "
             "measurable on held-out movers."
@@ -667,24 +791,25 @@ def factor_verdict(validation: pd.DataFrame) -> str:
     return line
 
 
-def _rmse_clause(diff: float, name: str, se: float) -> str:
-    noise = f" (SE {_fmt(se)}, {abs(diff) / se:.1f} SE)" if np.isfinite(se) and se > 0 else ""
-    if diff > 0:
-        return f"beats {name} by {_fmt(diff)} RMSE points per 100{noise}"
-    if diff < 0:
-        return f"**loses to {name}** by {_fmt(-diff)} RMSE points per 100{noise}"
-    return f"equals {name}"
-
-
-def rapm_verdict(validation: pd.DataFrame | None) -> str:
+def rapm_verdict(validation: pd.DataFrame | None, pending_note: str | None = None) -> str:
     """One-line RAPM verdict against B1 and B2 (``rmse_diff`` > 0 favours RAPM)."""
     if validation is None:
-        return f"RAPM held-out validation: **{_PENDING}** (no 2024-25 stints cached yet)."
+        if pending_note:
+            return f"RAPM held-out validation: **{_PENDING} ({pending_note})**."
+        return f"RAPM held-out validation: **{_PENDING}** (no {TARGETS[0]} stints cached yet)."
     by = _by_predictor(validation)
     clauses = [
-        _rmse_clause(float(by[b]["rmse_diff"]), b, float(by[b]["se_diff"])) for b in ("B1", "B2")
+        verdict_clause(float(by[b]["rmse_diff"]), float(by[b]["se_diff"]), b, "RMSE points per 100")
+        for b in ("B1", "B2")
     ]
     return "RAPM " + "; ".join(clauses) + " on held-out stint margin."
+
+
+def usage_verdict(validation: pd.DataFrame) -> str:
+    """One-line verdict of the usage curve against carry-over (``difference`` > 0 favours it)."""
+    diff = _by_predictor(validation.rename(columns={"model": "predictor"}))["difference"]
+    clause = verdict_clause(float(diff["rmse"]), float(diff["se"]), "carry-over", "RMSE")
+    return f"The usage curve {clause} on held-out player-seasons."
 
 
 def usage_range_sentence(slope_by_basis: Mapping[str, float]) -> str:
@@ -976,6 +1101,7 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     return "\n\n".join(
         [
             head,
+            usage_verdict(_read(out, "usage_validation.parquet")),
             f"Tiers: {', '.join(u['tiers'])}. k (free-throw trips per FTA, fitted on play-by-play "
             f"{u['k_seasons'][0]} to {u['k_seasons'][1]}) = {_fmt(u['k'], '.4f')}; B = {u['B']}.",
             f"Headline: basis **{curve.basis}** (CV argmin). Slope at the anchor usage "
@@ -1039,13 +1165,17 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     checks = _read(out, "stint_checks.parquet")
     skipped = _read(out, "stint_skipped.parquet")
     val = _read(out, "rapm_validation.parquet") if r["validation"] != _PENDING else None
-    pending = r["pending_seasons"]
+    pending, partial = r["pending_seasons"], r["partial_seasons"]
+    usable = [c for c in r["seasons"] if c not in pending and c not in partial]
+    partial_text = ", ".join(f"{k} ({n}/{N} games)" for k, (n, N) in partial.items()) or "none"
     parts = [
         head,
-        rapm_verdict(val),
-        f"Tiers: {', '.join(r['tiers'])}. Seasons with stints: "
-        f"{', '.join(c for c in r['seasons'] if c not in pending) or 'none'}. "
-        f"**Pending data** (no rotation rows or stints yet): {', '.join(pending) or 'none'}. "
+        rapm_verdict(val, r["validation_note"]),
+        f"Tiers: {', '.join(r['tiers'])}. Seasons with stints: {', '.join(usable) or 'none'}. "
+        f"**Pending data** (no rotation rows yet): {', '.join(pending) or 'none'}. "
+        f"**Partial** (stint coverage below 100% of the game log, so not cached, fitted or "
+        f"validated; a stale cache file is ignored until rebuilt with --rebuild-stints): "
+        f"{partial_text}. "
         f"Low-information means under {LOW_INFO_POSS:.0f} possessions (a reporting label); "
         "player ids only, names are not joined.",
     ]
@@ -1101,6 +1231,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         [
             c["season"],
             c["status"],
+            f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%})",
             *(
                 _fmt(c[k], ".0f")
                 for k in ("n_games", "n_skipped_games", "n_points_mismatch", "n_points_unmatched")
@@ -1122,6 +1253,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             [
                 "season",
                 "status",
+                "coverage (covered/log games)",
                 "games",
                 "skipped games",
                 "points mismatches",
@@ -1155,7 +1287,10 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "along a fg3a_share / fta_per_fga direction that sits outside the box O axes. "
             "Held-out factor validation for fg3a and fta may be affected.",
             "**Ageing.** Linear age is not in the GLM or the usage curve, because of the "
-            "age-period-cohort identity. Only the curvature a2 is fitted.",
+            "age–period–cohort identity. Only the curvature a₂ is fitted.",
+            "**Verdict rule.** A verdict says 'ties' when the mean paired difference is within "
+            "1.96 SE of zero (two-sided 95%); otherwise it says 'beats' or 'loses'. Per-stat "
+            "win counts are plain sign counts.",
             f"**Held-out seasons.** {', '.join(TARGETS)}. Nothing from them enters a fit, a CV "
             "or a bootstrap; they reach only the validation functions.",
         ]
@@ -1173,11 +1308,13 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
         "# Phase 3 report: system factors, usage curve and RAPM",
         _bullets(
             [
-                f"Seed: {s['seed']}",
-                f"Git commit: {s['git_commit']}",
-                f"Created at: {s['created_at']}",
                 f"Held-out seasons: {', '.join(s['heldout_seasons'])}",
-                *(f"Part {p}: {s['parts'][p]['wall_seconds']} s wall time" for p in ran),
+                *(
+                    f"Part {p}: seed {v['seed']}, git commit {v['git_commit']}, created "
+                    f"{v['created_at']}, {v['wall_seconds']} s wall time"
+                    for p in ran
+                    for v in [s["parts"][p]]
+                ),
                 *(f"Part {p}: not run" for p in PARTS if p not in ran),
             ]
         ),
@@ -1210,12 +1347,13 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
         json.loads(summary_path.read_text()) if summary_path.exists() else {"parts": {}}
     )
     commit = git_commit()
-    summary.update(
-        seed=args.seed,
-        git_commit=commit,
-        created_at=datetime.now(UTC).isoformat(timespec="seconds"),
-        heldout_seasons=list(TARGETS),
-    )
+    summary["heldout_seasons"] = list(TARGETS)
+    # Provenance is per part: a rerun of one part must not relabel the others.
+    stamp = {
+        "seed": args.seed,
+        "git_commit": commit,
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
     roles, systems, coef = _load_phase2(args.phase2_dir)
     con = duckdb.connect(str(args.db), read_only=True)
     try:
@@ -1224,14 +1362,19 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
         )
         if "factors" in parts:
             inputs = load_factor_data(con, coef, first=EXPOSURE_FIRST, last=EXPOSURE_LAST)
-            summary["parts"]["factors"] = run_factors(
+            summary["parts"]["factors"] = stamp | run_factors(
                 inputs, roles, systems, stats=stats, B=args.B_factors, coef=coef, **common
             )
         if "usage" in parts:
-            summary["parts"]["usage"] = run_usage(con, B=args.B_usage, **common)
+            summary["parts"]["usage"] = stamp | run_usage(con, B=args.B_usage, **common)
         if "rapm" in parts:
-            summary["parts"]["rapm"] = run_rapm(
-                con, coef=coef, processed_dir=args.processed_dir, B=args.B_rapm, **common
+            summary["parts"]["rapm"] = stamp | run_rapm(
+                con,
+                coef=coef,
+                processed_dir=args.processed_dir,
+                B=args.B_rapm,
+                rebuild=args.rebuild_stints,
+                **common,
             )
     finally:
         con.close()
@@ -1245,6 +1388,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parts", default=",".join(PARTS))
     parser.add_argument("--stats", default=",".join(COUNT_STATS))
     parser.add_argument("--report-only", action="store_true")
+    parser.add_argument(
+        "--rebuild-stints",
+        action="store_true",
+        help="rebuild stints from the database and overwrite any cached file",
+    )
     parser.add_argument("--outputs-dir", type=Path, default=DEFAULT_OUTPUTS_DIR)
     parser.add_argument("--models-dir", type=Path, default=DEFAULT_MODELS_DIR)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)

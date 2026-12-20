@@ -184,6 +184,7 @@ class Spy:
     def __init__(self) -> None:
         self.seen: dict[str, set[str]] = {}
         self.calls: dict[str, int] = {}
+        self.first_run: dict[str, int] = {}
 
     def wrap(self, name: str, fn: Callable[..., Any], seasons_of: Callable[..., Any]) -> Any:
         def inner(*args: Any, **kwargs: Any) -> Any:
@@ -269,6 +270,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Any:
     for name, seasons_of in FIT_ENTRY_POINTS.items():
         mp.setattr(phase3, name, spy.wrap(name, getattr(phase3, name), seasons_of))
     assert phase3.main(world.argv("run")) == 0
+    spy.first_run = dict(spy.calls)
     yield world, spy
     mp.undo()
 
@@ -404,9 +406,10 @@ def test_team_pace_and_prev_net_from_game_logs() -> None:
 
 
 def test_missing_rotation_data_is_pending_not_an_error(tmp_path: Path) -> None:
-    con = duckdb.connect(":memory:")
+    con = log_con(rapm_stints(make_truth(), 3, "2023-24", "z"))  # a game log, no rotations
     got = phase3.load_season_stints(con, tmp_path, "2023-24")
     assert got.status == "pending data" and got.stints is None
+    assert got.n_log_games > 0 and got.coverage == 0.0
 
 
 def test_season_stints_are_built_written_then_read_back(tmp_path: Path) -> None:
@@ -481,7 +484,9 @@ def test_report_has_every_section_verdicts_and_fixed_text(run: Any) -> None:
     text = (world.root / "run" / "phase3.md").read_text()
     lines = text.splitlines()
     assert lines[0].startswith("# Phase 3 report")
-    assert "Seed: 42" in text and "Git commit:" in text
+    for part in ("factors", "usage", "rapm"):
+        header = next(ln for ln in lines if ln.startswith(f"- Part {part}:"))
+        assert "seed 42" in header and "git commit" in header and "wall time" in header
     for heading in ("## 1. System factors", "## 2. System factors (full-tier",
                     "## 3. Usage curve", "## 4. RAPM", "## 5. Method notes"):  # fmt: skip
         assert heading in text, heading
@@ -495,6 +500,11 @@ def test_report_has_every_section_verdicts_and_fixed_text(run: Any) -> None:
     assert "2025-26" in text and "pending data" in text  # no stints for 2025-26
     assert "Tiers:" in text
     assert "stints use the latest training season's level and home terms" in text
+    assert "A verdict says 'ties' when the mean paired difference is within 1.96 SE" in text
+    assert "age–period–cohort" in text and "a₂" in text
+    assert "nats" not in text
+    assert "mean Poisson deviance per unit" in verdict
+    assert any(ln.startswith("The usage curve ") for ln in lines)
 
 
 def test_report_only_is_byte_identical_and_fits_nothing(
@@ -559,3 +569,200 @@ def test_report_only_without_outputs_fails_clearly(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         phase3.main(["--report-only", "--outputs-dir", str(tmp_path), "--models-dir", str(tmp_path),
                      "--report", str(tmp_path / "r.md")])  # fmt: skip
+
+
+# ---------------------------------------------------------------- fix round 1
+
+
+@pytest.mark.parametrize(
+    ("diff", "se", "word"),
+    [(0.01, 0.2, "ties"), (0.5, 0.1, "beats"), (-0.5, 0.1, "**loses to")],
+)
+def test_verdict_clause_applies_the_tie_rule(diff: float, se: float, word: str) -> None:
+    assert phase3.verdict_clause(diff, se, "B1", "units").startswith(word)
+
+
+def test_factor_verdict_uses_the_deviance_label_not_nats() -> None:
+    line = phase3.factor_verdict(pooled({"B1": 0.02, "B2": 0.01, "ablation": 0.004}))
+    assert "mean Poisson deviance per unit" in line and "nats" not in line
+
+
+def test_factor_verdict_says_ties_and_the_ablation_sentence_fires_on_a_tie() -> None:
+    line = phase3.factor_verdict(pooled({"B1": 0.02, "B2": 0.0001, "ablation": 0.0001}))
+    assert "ties B2" in line and "ties the no-system ablation" in line
+    assert "ties or beats the model" in line
+
+
+def test_factor_verdict_without_a_pooled_row_raises_a_clear_error() -> None:
+    frame = pooled({"B1": 0.02, "B2": 0.01, "ablation": 0.004})
+    with pytest.raises(ValueError, match="pooled"):
+        phase3.factor_verdict(frame[frame["stat"] != "pooled"])
+
+
+def test_usage_verdict_is_a_plain_first_line_with_the_tie_rule() -> None:
+    def val(diff: float, se: float) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "model": ["usage_curve", "carry_over", "difference"],
+                "rmse": [0.02, 0.03, diff],
+                "n": [9, 9, 9],
+                "se": [np.nan, np.nan, se],
+            }  # fmt: skip
+        )
+
+    assert "beats carry-over" in phase3.usage_verdict(val(0.01, 0.002))
+    assert "ties carry-over" in phase3.usage_verdict(val(0.001, 0.002))
+    assert "loses to carry-over" in phase3.usage_verdict(val(-0.01, 0.002))
+
+
+def test_rapm_verdict_ties_and_pending_wording() -> None:
+    val = pd.DataFrame(
+        {
+            "predictor": ["model", "B1", "B2"],
+            "rmse": [10.0, 10.0, 9.0],
+            "rmse_diff": [np.nan, 0.01, 0.5],
+            "se_diff": [np.nan, 0.2, 0.1],
+        }  # fmt: skip
+    )
+    line = phase3.rapm_verdict(val)
+    assert "ties B1" in line and "beats B2" in line
+    assert phase3.TARGETS[0] in phase3.rapm_verdict(None)
+    assert "pending data (partial: 60/120 games)" in phase3.rapm_verdict(
+        None, "partial: 60/120 games"
+    )
+
+
+def test_partial_rotation_season_is_neither_built_nor_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    con = _store_with_fixture(tmp_path)
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )
+    writes: list[str] = []
+    monkeypatch.setattr(phase3, "write_stints", lambda *a, **k: writes.append("w"))
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24")
+    assert got.status == "partial" and got.stints is None
+    assert (got.n_games, got.n_log_games) == (1, 2)
+    assert writes == [] and not (tmp_path / "proc").exists()
+
+
+def test_cached_file_with_fewer_games_than_the_log_is_partial(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    phase3.load_season_stints(con, proc, "2023-24")
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )
+    got = phase3.load_season_stints(con, proc, "2023-24")
+    assert got.status == "partial" and got.stints is None
+    carried = phase3.load_season_stints(con, proc, "2023-24", recorded_skipped=1)
+    assert carried.status == "cached" and carried.stints is not None
+
+
+def test_rebuild_stints_overwrites_the_cached_file(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    built = phase3.load_season_stints(con, proc, "2023-24")
+    path = proc / "derived" / "stints" / "season=2023-24" / "data.parquet"
+    assert built.stints is not None
+    built.stints.head(2).to_parquet(path, index=False)
+    assert len(pd.read_parquet(path)) == 2
+    again = phase3.load_season_stints(con, proc, "2023-24", rebuild=True)
+    assert again.status == "built"
+    assert len(pd.read_parquet(path)) == len(built.stints)
+
+
+def rapm_cli(world: Any, name: str, processed: Path, *extra: str) -> tuple[Path, Path]:
+    argv = world.argv(name, "--parts", "rapm", *extra)
+    argv[argv.index("--processed-dir") + 1] = str(processed)
+    assert phase3.main(argv) == 0
+    return out_dir(world, name), world.root / name / "phase3.md"
+
+
+def test_partial_cached_seasons_are_not_fitted_and_validation_is_pending(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    write_stints(world.stints["2022-23"], proc, "2022-23")
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())[:60]
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"].isin(ids)], proc, "2023-24")
+    ids = sorted(world.stints["2024-25"]["game_id"].unique())[:60]
+    write_stints(world.stints["2024-25"][lambda f: f["game_id"].isin(ids)], proc, "2024-25")
+    fitted: list[set[str]] = []
+    real_fit = phase3.fit_rapm
+    monkeypatch.setattr(
+        phase3, "fit_rapm", lambda st, **k: (fitted.append(set(st["season"])), real_fit(st, **k))[1]
+    )
+    writes: list[str] = []
+    monkeypatch.setattr(phase3, "write_stints", lambda *a, **k: writes.append("w"))
+    out, report = rapm_cli(world, "partial", proc)
+    assert fitted and all(s == {"2022-23"} for s in fitted)
+    assert writes == [] and not (out / "rapm_validation.parquet").exists()
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "partial"
+    assert checks.loc["2024-25", "n_covered_games"] == 60
+    assert checks.loc["2024-25", "n_log_games"] == 120
+    text = report.read_text()
+    assert "pending data (partial: 60/120 games)" in text
+    assert "60/120" in text.split("### Stint checks")[1]
+
+
+def test_skipped_rows_are_carried_forward_for_cached_seasons(run: Any, tmp_path: Path) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    for season in ("2022-23", "2024-25"):
+        write_stints(world.stints[season], proc, season)
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())[3:]
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"].isin(ids)], proc, "2023-24")
+    out = out_dir(world, "carry")
+    out.mkdir(parents=True)
+    pd.DataFrame({"season": ["2023-24"], "reason": ["no valid stint"], "n_games": [3]}).to_parquet(
+        out / "stint_skipped.parquet"
+    )
+    rapm_cli(world, "carry", proc)
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "cached"
+    assert checks.loc["2023-24", "n_skipped_games"] == 3
+    kept = pd.read_parquet(out / "stint_skipped.parquet")
+    assert kept.to_dict("records") == [
+        {"season": "2023-24", "reason": "no valid stint", "n_games": 3}
+    ]
+
+
+def test_rebuild_stints_flag_ignores_the_cache(run: Any) -> None:
+    world, _ = run
+    out, _ = rapm_cli(world, "rebuild", world.processed, "--rebuild-stints")
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    # the world's DB has no rotation tables, so a rebuild finds nothing despite cached files
+    assert (checks["status"] == "pending data").all()
+
+
+def test_a_later_part_run_keeps_the_other_parts_provenance(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    monkeypatch.setattr(phase3, "git_commit", lambda: "aaa111")
+    assert phase3.main(world.argv("prov", "--parts", "factors")) == 0
+    monkeypatch.setattr(phase3, "git_commit", lambda: "bbb222")
+    argv = world.argv("prov", "--parts", "usage", "--seed", "7")
+    assert phase3.main(argv) == 0
+    summary = json.loads((out_dir(world, "prov") / "phase3_summary.json").read_text())
+    assert (summary["parts"]["factors"]["seed"], summary["parts"]["factors"]["git_commit"]) == (
+        42,
+        "aaa111",
+    )
+    assert (summary["parts"]["usage"]["seed"], summary["parts"]["usage"]["git_commit"]) == (
+        7,
+        "bbb222",
+    )
+    text = (world.root / "prov" / "phase3.md").read_text()
+    assert "aaa111" in text and "bbb222" in text
+
+
+def test_the_sensitivity_tier_skips_the_ablation_fit(run: Any) -> None:
+    _, spy = run
+    assert spy.first_run["fit_ablation"] == len(STATS)  # main tier only
