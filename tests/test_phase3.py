@@ -1667,3 +1667,10 @@ def test_report_carries_the_factor_and_usage_disclosures(run: Any) -> None:
     assert "LeagueDash in-season age from 1996-97" in text
     assert "D features overlap across the tiers" in text
     assert "stable system effects" not in text
+
+
+def test_usage_band_zero_sentence_is_singular_for_one_decile() -> None:
+    text = phase3.usage_band_zero_sentence(
+        [0.1, 0.9], np.array([0.1, 0.9]), np.array([-2.0, -1.0]), np.array([-1.0, 1.0]), anchor=0.5
+    )
+    assert "at the 90% usage decile:" in text

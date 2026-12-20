@@ -1269,8 +1269,8 @@ def usage_band_zero_sentence(
         return "The 95% band of g includes 0 at no decile other than the anchor."
     return (
         f"The 95% band of g includes 0 (its value at the anchor usage) at the "
-        f"{', '.join(includes)} usage deciles: there the curve is not distinguishable from its "
-        "level at the anchor."
+        f"{', '.join(includes)} usage {'decile' if len(includes) == 1 else 'deciles'}: there "
+        "the curve is not distinguishable from its level at the anchor."
     )
 
 
