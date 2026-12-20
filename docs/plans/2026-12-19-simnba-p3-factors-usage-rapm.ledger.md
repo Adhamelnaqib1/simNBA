@@ -129,3 +129,4 @@ Parked (Minor): T11 m4 one-sided or <5-game season can give a near-singular or c
 Merge: feat/simnba-p3-t11 into feat/simnba-p3 (b6214b9)
 Wave 3: complete; T7 (90279e6) and T11 (b6214b9) merged into feat/simnba-p3, integration gate green (1012 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 4: dispatched T8 (implementer, worktree, branch feat/simnba-p3-t8; files phase3.py, test_phase3.py, usage_curve.py, test_usage_curve.py)
+Task T8: implementer report accepted (branch feat/simnba-p3-t8, commits 24c1482, e95f6ef, 7f10dc7; red runs shown; leakage-spy mutation failed then restored; 1033 passed, 1 skipped with DB; real dev check (B=5, fg3a+ast) into scratch: factors 49 s, usage 8 s, rapm 13 s; stint point mismatches 0; RAPM validation pending (no 2024-25 stints in store)); review dispatched (reviewer, opus)
