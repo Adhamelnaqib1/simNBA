@@ -244,9 +244,20 @@ def test_bootstrap_deterministic_and_covers_truth(
     assert o_cover >= 0.75
     assert d_cover >= 0.75
     assert (a.o_lo <= a.o_hi).all()
-    # a player on court in every game is present in every draw
+    # HIGH plays in many games, so every draw contains it
     assert a.n_draws_present.iloc[HIGH] == 30
-    assert (a.n_draws_present <= 30).all()
+
+
+def test_bootstrap_player_absent_from_some_draws_is_nan_not_zero(train: pd.DataFrame) -> None:
+    rare = 99999
+    sub = train[train.game_id < "g00300"].copy()
+    sub.loc[sub.index[5], "home_p1"] = rare  # one stint in one game
+    f = fit_rapm(sub, lams=[1e3])
+    b = bootstrap_rapm(sub, f, B=30, seed=42).set_index("player_id")
+    # a draw misses that game with probability about 0.37, so the player is in some draws only
+    assert 0 < b.loc[rare, "n_draws_present"] < 30
+    assert b.loc[rare, ["o_lo", "o_hi"]].notna().all()
+    assert (b.drop(index=rare)["n_draws_present"] == 30).sum() > 0
 
 
 def test_bootstrap_rejects_stints_that_do_not_match_fit(fit: RapmFit, train: pd.DataFrame) -> None:
@@ -489,7 +500,15 @@ def test_pooled_recovery_has_no_era_bias_and_single_level_does(
         f"late-only mean bias per 100: pooled O {o_bias:+.3f} D {d_bias:+.3f}; "
         f"single level O {so_bias:+.3f} D {sd_bias:+.3f}"
     )
+    # 1.0 is about 3 SE of the mean of 20 late-only estimates (planted SD 3, shrunk), and well
+    # below the single-level bias of about 3
     assert abs(o_bias) < 1.0 and abs(d_bias) < 1.0
+    late = [PLAYER0 + t * ROSTER + s for t in range(N_TEAMS) for s in LATE_ONLY]
+    lt = pooled.table.set_index("player_id").loc[late]
+    lidx = np.array(late) - PLAYER0
+    # a shrink-everything-to-zero estimator has no bias but no correlation either
+    assert np.corrcoef(lt["o_rapm"], truth.o[lidx])[0, 1] >= 0.6
+    assert np.corrcoef(lt["d_rapm"], truth.d[lidx])[0, 1] >= 0.6
     assert abs(so_bias) > 2 * abs(o_bias) and abs(so_bias) > 2.0
     assert abs(sd_bias) > 2 * abs(d_bias) and abs(sd_bias) > 2.0
     print(f"levels {pooled.level} home {pooled.home} lam {pooled.lam}")
@@ -497,7 +516,7 @@ def test_pooled_recovery_has_no_era_bias_and_single_level_does(
     for k, season in enumerate(ERAS):
         assert pooled.level[season] - pooled.level[ERAS[0]] == pytest.approx(
             ERA_BASE[k] - ERA_BASE[0],
-            abs=2.5,  # level also absorbs the mean effect of who plays
+            abs=1.0,  # ridge shrinks each season's roster mean toward 0; the level absorbs the rest
         )
         assert pooled.home[season] == pytest.approx(ERA_HOME[k], abs=1.5)
     # players on court in all three seasons (slots 1..9; slot 0 is the low-exposure one)

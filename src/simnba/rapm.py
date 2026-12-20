@@ -471,6 +471,8 @@ def validate_rapm(
     Raises ValueError if a stint season is one the fit was trained on.
     """
     _require(heldout_stints)
+    if team_prev_net["team_id"].duplicated().any():
+        raise ValueError("team_prev_net has a duplicate team_id")
     shared = set(_seasons(heldout_stints)) & set(fit.seasons)
     if shared:
         raise ValueError(f"stints from training season(s) {sorted(shared)} cannot be validated")
@@ -479,8 +481,6 @@ def validate_rapm(
     margin, pbar = _margins(stints)
     home, home_unseen = _side_prediction(fit, stints, _HOME, _AWAY, 1.0)
     away, away_unseen = _side_prediction(fit, stints, _AWAY, _HOME, 0.0)
-    if team_prev_net["team_id"].duplicated().any():
-        raise ValueError("team_prev_net has a duplicate team_id")
     net = team_prev_net.set_index("team_id")["net"]
     h_net = net.reindex(stints["home_team_id"].to_numpy())
     a_net = net.reindex(stints["away_team_id"].to_numpy())
