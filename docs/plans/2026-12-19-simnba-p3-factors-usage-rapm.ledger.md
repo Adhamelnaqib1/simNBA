@@ -123,3 +123,4 @@ Parked (Minor): T11 m5 _season_terms computed 3× per call; m6 commit trailer na
 Task T7: complete (branch feat/simnba-p3-t7, commits af738c9..d6b18a0, scoped re-review approved after 1 fix round; reviewer's own mutation confirmed the fallback test catches target-season axes)
 Decision: T7 merged before T11 (plan order T11 then T7) because T11 is in fix round 1 — disjoint files, no shared resources — cost if wrong: none
 Merge: feat/simnba-p3-t7 into feat/simnba-p3 (90279e6); gate green (1002 passed, 1 skipped with DB; ruff, format, mypy clean)
+Task T11: fix round 1 committed 79dfd96 (NaN-absent bootstrap test with mutation shown, correlation floors, level tol 1.0, dup check moved; m4 skipped; 999 passed, 1 skipped with DB); scoped re-review sent to same opus reviewer
