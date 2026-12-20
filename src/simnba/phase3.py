@@ -27,7 +27,7 @@ import json
 import math
 import re
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +50,7 @@ from simnba.config import (
 from simnba.exposure import COUNT_STATS, player_age, player_exposure, team_game_poss
 from simnba.factor_validation import (
     AblationFit,
+    _clustered_se,
     fit_ablation,
     heldout_movers,
     validate_factors_detailed,
@@ -588,22 +589,28 @@ def tier_agreement_sentence(agree: pd.DataFrame) -> str:
     """Computed sentence on box/full agreement of the unit multipliers, by side.
 
     Claims "agree" for D stats only if their minimum r is at least ``AGREE_R``, and "do not
-    agree" for O stats only if their maximum r is below it; otherwise it states the ranges.
+    agree" for O stats only if their maximum r is below it; otherwise it states the ranges. It
+    does not read agreement as evidence of a stable system effect: the D features overlap
+    across the two tiers, so D-side agreement is partly mechanical.
     """
     d_r, o_r = agree[agree["side"] == "D"]["r"], agree[agree["side"] == "O"]["r"]
     d_ok = bool(len(d_r)) and bool(d_r.min() >= AGREE_R)
     o_bad = bool(len(o_r)) and bool(o_r.max() < AGREE_R)
     d_text = f"agree for D stats ({_range(d_r)})" if d_ok else f"have {_range(d_r)} for D stats"
     head = "Box and full-tier style multipliers "
+    overlap = (
+        " The D features overlap across the tiers (stl, blk and dreb rates are in both), so "
+        "D-side agreement is not independent evidence of a system effect."
+    )
     if d_ok and o_bad:
         return (
             f"{head}{d_text} but not for O stats ({_range(o_r)}); the offensive style terms "
-            "depend on the axis basis and are not stable system effects."
+            f"depend on the axis basis.{overlap}"
         )
     o_text = (
         f"do not agree for O stats ({_range(o_r)})" if o_bad else f"have {_range(o_r)} for O stats"
     )
-    return f"{head}{d_text} and {o_text}."
+    return f"{head}{d_text} and {o_text}.{overlap}"
 
 
 def run_factors(
@@ -1036,7 +1043,8 @@ def factor_verdict(validation: pd.DataFrame) -> str:
 
 
 def rmse_sentence(validation: pd.DataFrame) -> str:
-    """Name each stat whose model RMSE (both targets) is above B1's or B2's."""
+    """Name each stat whose model RMSE (both targets) is above B1's or B2's, and each stat where
+    the no-system ablation's RMSE is below the model's."""
     both = validation[(validation["target_season"] == "both") & (validation["stat"] != "pooled")]
     model = both[both["predictor"] == "model"].set_index("stat")["rmse"]
     clauses = []
@@ -1045,9 +1053,59 @@ def rmse_sentence(validation: pd.DataFrame) -> str:
         worse = [str(stat) for stat in model.index if model[stat] > base[stat]]
         if worse:
             clauses.append(f"worse than {baseline} for {', '.join(worse)}")
-    if not clauses:
-        return "On RMSE the model is not worse than B1 or B2 for any stat."
-    return "On RMSE the model is " + " and ".join(clauses) + "."
+    first = (
+        "On RMSE the model is " + " and ".join(clauses) + "."
+        if clauses
+        else "On RMSE the model is not worse than B1 or B2 for any stat."
+    )
+    ablation = both[both["predictor"] == "ablation"].set_index("stat")["rmse"]
+    lower = [str(stat) for stat in model.index if ablation[stat] < model[stat]]
+    return f"{first} The no-system ablation has a lower RMSE than the model for " + (
+        f"{', '.join(lower)}." if lower else "no stat."
+    )
+
+
+def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, float]:
+    """Mean paired deviance difference (baseline minus ablation), its clustered SE and z.
+
+    ``units`` is ``factor_validation_units.parquet`` (one row per stat-unit); ``baseline`` is the
+    deviance column, ``dev_b1`` or ``dev_b2``. Positive favours the ablation. The SE is
+    clustered by player, as in the factor validation (CR1). z is NaN without a usable SE.
+    """
+    diff = (units[baseline] - units["dev_ablation"]).to_numpy(dtype=float)
+    se = _clustered_se(diff, units["player_id"].to_numpy())
+    mean = float(diff.mean())
+    return mean, se, (mean / se if _usable(se) else float("nan"))
+
+
+def gain_source_sentence(units: pd.DataFrame) -> str:
+    """Whether the no-system ablation alone explains the model's gain over B1 and B2.
+
+    Compares the ablation with each baseline on pooled held-out deviance (tie rule as in
+    ``verdict_clause``: within 1.96 clustered SE is a tie). If it beats both, the model's gain
+    over carry-over comes from the player, season and age structure, not the style terms.
+    """
+    clauses, beaten = [], 0
+    for baseline, column in (("B1", "dev_b1"), ("B2", "dev_b2")):
+        diff, se, z = ablation_gain(units, column)
+        ztext = f"clustered z {z:.1f}" if _usable(se) else "clustered z n/a"
+        if _beats(diff, se):
+            clauses.append(f"beats {baseline} by {_fmt_diff(diff)} ({ztext})")
+            beaten += 1
+        elif _usable(se) and abs(diff) < TIE_Z * se:
+            clauses.append(f"ties {baseline} (difference {_fmt_diff(diff)}; {ztext})")
+        else:
+            clauses.append(f"loses to {baseline} by {_fmt_diff(abs(diff))} ({ztext})")
+    tail = (
+        "so the model's gain over carry-over comes from the player, season and age structure, "
+        "not the style terms."
+        if beaten == 2
+        else "so this structure alone does not account for the model's gain over both baselines."
+    )
+    return (
+        f"The no-system ablation alone {' and '.join(clauses)} in mean Poisson deviance per unit "
+        f"over all held-out stat-units (SE clustered by player), {tail}"
+    )
 
 
 def target_verdict_line(validation: pd.DataFrame) -> str:
@@ -1157,6 +1215,63 @@ def usage_verdict(validation: pd.DataFrame) -> str:
     diff = _by_predictor(validation.rename(columns={"model": "predictor"}))["difference"]
     clause = verdict_clause(float(diff["rmse"]), float(diff["se"]), "carry-over", "RMSE")
     return f"The usage curve {clause} on held-out player-seasons."
+
+
+def usage_basis_sentence(
+    cv_mse: Mapping[str, float], cv_diff_se: Mapping[str, float], chosen: str
+) -> str:
+    """Each other basis against the chosen one on CV MSE: paired z, "tied" inside 1.96.
+
+    ``cv_diff_se`` is the paired SE of the MSE difference over CV folds (0 for the chosen
+    basis). A basis with no usable SE has z n/a and is not called tied.
+    """
+    parts, all_tied = [], True
+    for basis in BASES:
+        if basis == chosen:
+            continue
+        diff, se = cv_mse[basis] - cv_mse[chosen], cv_diff_se[basis]
+        if _usable(se):
+            z = diff / se
+            tied = abs(z) < TIE_Z
+            parts.append(
+                f"{basis} ({'tied' if tied else 'not tied'}: MSE {diff:+.2e}, paired z {z:.1f})"
+            )
+            all_tied &= tied
+        else:
+            parts.append(f"{basis} (MSE {diff:+.2e}, paired z n/a)")
+            all_tied = False
+    lead = "the three bases are tied" if all_tied else "bases differ"
+    return (
+        f"Against the chosen basis {chosen} on CV MSE, {lead} (tied means |z| < {TIE_Z}): "
+        + "; ".join(parts)
+        + "."
+    )
+
+
+def usage_band_zero_sentence(
+    quantiles: Sequence[float],
+    grid: Sequence[float],
+    g_lo: Sequence[float],
+    g_hi: Sequence[float],
+    anchor: float,
+) -> str:
+    """Usage deciles whose 95% band of g includes 0, the curve's value at the anchor usage.
+
+    The anchor's own decile is left out: g is 0 there by construction. Only the deciles the
+    report tabulates (quantiles that are multiples of 10%) are considered.
+    """
+    includes = [
+        f"{q:.0%}"
+        for q, x, lo, hi in zip(quantiles, grid, g_lo, g_hi, strict=True)
+        if abs(q * 10 - round(q * 10)) < 1e-9 and abs(x - anchor) > 1e-12 and lo <= 0 <= hi
+    ]
+    if not includes:
+        return "The 95% band of g includes 0 at no decile other than the anchor."
+    return (
+        f"The 95% band of g includes 0 (its value at the anchor usage) at the "
+        f"{', '.join(includes)} usage deciles: there the curve is not distinguishable from its "
+        "level at the anchor."
+    )
 
 
 def usage_range_sentence(slope_by_basis: Mapping[str, float]) -> str:
@@ -1421,6 +1536,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
     parts = [
         "## 1. System factors (box)",
         factor_verdict(val),
+        gain_source_sentence(_read(out, "factor_validation_units.parquet")),
         rmse_sentence(val),
         target_verdict_line(val),
         f"Tiers: {', '.join(f['tiers'])}. Training seasons {f['train_seasons'][0]} to "
@@ -1598,8 +1714,13 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
                 ["basis", "slope per usage point", "CV MSE", "MSE − chosen", "paired SE"], per_basis
             ),
             usage_range_sentence(band["slope_by_basis"]),
+            usage_basis_sentence(curve.cv_mse, curve.cv_diff_se, curve.basis),
             "### Band at usage deciles\n\n"
-            + _md_table(["usage quantile", "usage", "g (anchored)", "95% band of g"], decile_rows),
+            + _md_table(["usage quantile", "usage", "g (anchored)", "95% band of g"], decile_rows)
+            + "\n\n"
+            + usage_band_zero_sentence(
+                GRID_QUANTILES, band["grid"], band["g_lo"], band["g_hi"], anchor
+            ),
             f"### Headline beside the {sens.train_seasons[0]}+ sensitivity fit\n\n"
             + _md_table(["", "headline", "sensitivity"], side),
             f"### Validation: {pair[0]} to {pair[1]}\n\nThe model predicts the change in "
@@ -1613,7 +1734,7 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     )
 
 
-def _stint_coverage(check: Mapping[str, Any]) -> str:
+def _stint_coverage(check: Mapping[Hashable, Any]) -> str:
     """Games with stints over played games, as "n/N (share)"; n/a for a season with no stints."""
     n, total = check["n_games"], check["n_log_games"]
     if not np.isfinite(n) or not total:
@@ -1829,7 +1950,25 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "along a fg3a_share / fta_per_fga direction that sits outside the box O axes. "
             "Held-out factor validation for fg3a and fta may be affected.",
             "**Ageing.** Linear age is not in the GLM or the usage curve, because of the "
-            "age–period–cohort identity. Only the curvature a₂ is fitted.",
+            "age–period–cohort identity. Only the curvature a₂·age² is fitted: linear age is "
+            "absorbed by the player and season effects. Age is the LeagueDash in-season age from "
+            "1996-97 and the season start year minus the birth year before, so the definition "
+            "shifts at 1996-97.",
+            "**Own-contribution feedback.** In training, each unit's own team-season style axes "
+            "include the player's own counting stats (the box style features are team totals of "
+            "the modelled stats), so a style β mixes the system's effect on the player with the "
+            "player's effect on the system. Validation predicts from head-coach-prior axes, which "
+            "do not contain the player. A leave-player-out or coach-prior-axis sensitivity fit "
+            "is a Phase 4 follow-up, and the style β should not feed Phase 4 until it runs.",
+            "**Per-SD factors.** Phase 2 axes are raw PCA scores, so exp(β) is the factor per "
+            "unit of the axis. The report's factors are per SD of the axis: exp(±β·sd) with "
+            "sd the SD (ddof 1) of the axis over the distinct training team-seasons of the "
+            "fit; intervals map monotonically (w_lo^sd, w_hi^sd). The axis shift of movers is "
+            "in the same SD units.",
+            f"**RAPM reporting bins.** The interval-width bands (under {_POSS_BANDS[0]:.0f}, "
+            f"{_POSS_BANDS[0]:.0f}–{_POSS_BANDS[1]:.0f}, {_POSS_BANDS[1]:.0f}–"
+            f"{_POSS_BANDS[2]:.0f}, {_POSS_BANDS[2]:.0f}+ possessions) are reporting bins, not "
+            "fitted quantities.",
             "**Verdict rule.** A verdict says 'ties' when the mean paired difference is within "
             "1.96 SE of zero (two-sided 95%); otherwise it says 'beats' or 'loses'. SEs of the "
             "factor validation are clustered by player (G/(G−1) small-sample factor); the "
