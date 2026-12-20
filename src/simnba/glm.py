@@ -240,6 +240,8 @@ def cv_lambda(
     n_splits: int = 5,
     seed: int = 42,
     drop_unseen: bool = True,
+    *,
+    x0: FloatArray | None = None,
 ) -> tuple[float, pd.DataFrame]:
     """Choose lambda by GroupKFold CV on mean held-out Poisson deviance per unit.
 
@@ -252,8 +254,15 @@ def cv_lambda(
     RuntimeWarning) and n_excluded_unseen (summed over folds; per fold in
     `table.attrs["n_excluded_unseen_by_fold"]`). `at_edge` is True on the best row when it is
     the smallest or largest grid value, meaning the grid did not bracket the optimum.
+
+    `x0` (beta units) starts the first lambda of every fold; later lambdas are warm-started from
+    the previous fit. Callers with large, low-exposure units should pass a per-unit rate start:
+    from zero, L-BFGS can stop (relative-f rule) with such units far from their optimum.
+    `None` starts from zero.
     """
     x = sparse.csr_matrix(x)
+    if x0 is not None and np.shape(x0) != (x.shape[1],):
+        raise ValueError(f"x0 must have length {x.shape[1]}, got shape {np.shape(x0)}")
     grid = np.sort(np.asarray(lams, dtype=float))
     if grid.size < 2:
         raise ValueError("lams needs at least two values")
@@ -280,7 +289,7 @@ def cv_lambda(
         if not keep.any():
             raise ValueError(f"fold {k}: every held-out row has an unseen column")
         x_te, y_te, off_te = x_te[keep], y[te][keep], offset[te][keep]
-        start: FloatArray | None = None
+        start = x0
         for i, lam in enumerate(grid):  # ascending lam, warm-started from the previous fit
             fit = fit_poisson(x_tr, y[tr], offset[tr], penalized, float(lam), x0=start)
             start = fit.coef

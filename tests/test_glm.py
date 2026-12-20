@@ -7,6 +7,7 @@ import warnings
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from scipy import sparse
 from scipy.optimize import check_grad
@@ -345,3 +346,46 @@ def test_bootstrap_rejects_full_fit_with_different_lambda() -> None:
     full = glm.fit_poisson(x, y, offset, mask, 1.0)
     with pytest.raises(ValueError, match="lam"):
         glm.cluster_bootstrap(x, y, offset, mask, groups, 2.0, B=2, full_fit=full)
+
+
+# ------------------------------------------------------------------ cv_lambda start vector
+
+
+def test_cv_lambda_x0_none_equals_zero_start() -> None:
+    x, y, off, groups = _problem(300, np.array([0.2, 0.3, -0.4, 0.1]))
+    lams = [1.0, 10.0, 100.0]
+    best_a, tab_a = glm.cv_lambda(x, y, off, _mask(4), groups, lams)
+    best_b, tab_b = glm.cv_lambda(x, y, off, _mask(4), groups, lams, x0=None)
+    best_c, tab_c = glm.cv_lambda(x, y, off, _mask(4), groups, lams, x0=np.zeros(4))
+    assert best_a == best_b == best_c
+    pd.testing.assert_frame_equal(tab_a, tab_b)
+    pd.testing.assert_frame_equal(tab_a, tab_c)
+
+
+def test_cv_lambda_x0_starts_first_lambda_of_every_fold_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x, y, off, groups = _problem(300, np.array([0.2, 0.3, -0.4, 0.1]))
+    start = np.array([0.5, -0.5, 0.25, 0.0])
+    real = glm.fit_poisson
+    calls: list[tuple[float, np.ndarray | None, np.ndarray]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> glm.PoissonFit:
+        fit = real(*args, **kwargs)
+        calls.append((float(args[4]), kwargs.get("x0"), fit.coef))
+        return fit
+
+    monkeypatch.setattr(glm, "fit_poisson", spy)
+    glm.cv_lambda(x, y, off, _mask(4), groups, [1.0, 10.0, 100.0], n_splits=5, x0=start)
+    assert len(calls) == 15
+    for fold in range(5):
+        first, second, third = calls[3 * fold : 3 * fold + 3]
+        np.testing.assert_array_equal(first[1], start)
+        np.testing.assert_array_equal(second[1], first[2])  # later lambdas warm-start as before
+        np.testing.assert_array_equal(third[1], second[2])
+
+
+def test_cv_lambda_rejects_x0_of_wrong_length() -> None:
+    x, y, off, groups = _problem(100, np.array([0.2, 0.3, -0.4, 0.1]))
+    with pytest.raises(ValueError, match="x0"):
+        glm.cv_lambda(x, y, off, _mask(4), groups, [1.0, 10.0], x0=np.zeros(3))
