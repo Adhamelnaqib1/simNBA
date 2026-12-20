@@ -44,3 +44,12 @@ Names for the Phase 2 role clusters and style axes. Columns: `model, cluster, na
 - **Confidence:** `high`, `medium` or `low`, based on how distinctive the centroid or loadings are, the split-half ARI, and the mapping entropy. The last kept axis of every model is `low`.
 - **Defensive scheme words** (switch, drop, paint denial) are only partly visible in this data, so they are capped at `low`.
 - **Review:** the user did not review these names before Phase 3. The user instruction of 2026-12-18 waived that stop.
+
+## rotation_unavailable.csv
+
+Played regular-season games whose `GameRotation` response is empty at stats.nba.com. Columns: `season, game_id, evidence`.
+
+- **Read by:** `simnba.phase3` (`--rotation-unavailable`). A listed game leaves the stint-coverage denominator, so one missing game does not mark its season partial. The report lists every entry with its evidence.
+- **Rule:** a game is listed only after a retry also came back empty. `evidence` cites the `data/raw/_fetch_log.jsonl` timestamps.
+- **Source:** written by the orchestrator (Claude Opus) on 2026-12-20 after the 2007-08 → 2025-26 rotation backfill and one retry per game.
+- **Cost:** a listed game's possessions are missing from RAPM (about 0.1% of its season).

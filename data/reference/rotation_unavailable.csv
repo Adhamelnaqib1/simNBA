@@ -1,0 +1,3 @@
+season,game_id,evidence
+2010-11,0021000384,"GameRotation empty at stats.nba.com on two live requests (data/raw/_fetch_log.jsonl status empty at 2026-12-20T08:47:51Z and retry 2026-12-20T14:07:41Z); PlayByPlayV3 for the game returned ok at 2026-12-19T04:28:06Z"
+2014-15,0021400968,"GameRotation empty at stats.nba.com on two live requests (data/raw/_fetch_log.jsonl status empty at 2026-12-20T06:16:19Z and retry 2026-12-20T14:07:53Z); PlayByPlayV3 for the game returned ok at 2026-12-19T02:01:01Z"
