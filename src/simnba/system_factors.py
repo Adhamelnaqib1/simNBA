@@ -338,6 +338,26 @@ def build_design(
     )
 
 
+def rate_start(design: Design, n_cols: int | None = None) -> FloatArray:
+    """Start vector for the GLM: each player's own log rate, 0 on every other column.
+
+    alpha_i = log(max(sum y_i, 0.5) / sum exp(offset_i)) over the rows of player i, found from
+    the Design's player columns (the first `len(design.players)`). The 0.5 floor is a numerical
+    start value only (it keeps log finite for a player with no counts); the optimum does not
+    depend on it, since the solver converges to the same fit from any start. A zero start
+    can stop short on units with y = 1 and almost no exposure (the relative-f rule), which
+    the full fit then cannot recover from. `n_cols` cuts the vector to a reduced design that
+    keeps the leading columns (e.g. `design.term_start` for the no-system ablation).
+    """
+    n_players = len(design.players)
+    xp = design.x[:, :n_players].tocsc()
+    y_sum = np.asarray(xp.T @ design.y).ravel()
+    expo = np.asarray(xp.T @ np.exp(design.offset)).ravel()
+    start = np.zeros(design.x.shape[1])
+    start[:n_players] = np.log(np.maximum(y_sum, 0.5) / expo)
+    return start if n_cols is None else start[:n_cols]
+
+
 def fit_system_factors(
     design: Design,
     *,
@@ -353,6 +373,7 @@ def fit_system_factors(
     """
     n = design.x.shape[0]
     grid = np.logspace(-2, 3, 10) * n / 1000 if lams is None else np.asarray(lams, dtype=float)
+    start = rate_start(design)
     best, table = glm.cv_lambda(
         design.x,
         design.y,
@@ -363,8 +384,9 @@ def fit_system_factors(
         n_splits=5,
         seed=seed,
         drop_unseen=True,
+        x0=start,
     )
-    fit = glm.fit_poisson(design.x, design.y, design.offset, design.penalized, best)
+    fit = glm.fit_poisson(design.x, design.y, design.offset, design.penalized, best, x0=start)
     if not fit.converged:
         raise RuntimeError(f"full fit for {design.stat} did not converge at lambda={best}")
     cols = list(range(design.term_start, design.term_start + len(design.terms)))
