@@ -127,3 +127,5 @@ Task T11: fix round 1 committed 79dfd96 (NaN-absent bootstrap test with mutation
 Task T11: complete (branch feat/simnba-p3-t11, commits f4771c7..79dfd96, scoped re-review approved after 1 fix round (reviewer, opus); rare-player draw check: present in 20/30 draws, finite intervals)
 Parked (Minor): T11 m4 one-sided or <5-game season can give a near-singular or confusing CV error; not reachable on real data (both sides in every stint, ~1,230 games per season); m5 superseded by the line above (kept parked)
 Merge: feat/simnba-p3-t11 into feat/simnba-p3 (b6214b9)
+Wave 3: complete; T7 (90279e6) and T11 (b6214b9) merged into feat/simnba-p3, integration gate green (1012 passed, 1 skipped with DB; ruff, format, mypy clean)
+Wave 4: dispatched T8 (implementer, worktree, branch feat/simnba-p3-t8; files phase3.py, test_phase3.py, usage_curve.py, test_usage_curve.py)
