@@ -230,6 +230,29 @@ def fit_poisson(
     return PoissonFit(coef, converged, int(res.nit) + polish_steps, dev, phi, float(lam))
 
 
+def _rows_with_nonzero(x: sparse.csr_matrix, cols: npt.NDArray[np.intp]) -> BoolArray:
+    """Rows of `x` with a nonzero entry in any of `cols` (stored zeros do not count)."""
+    sub = x[:, cols].copy()
+    sub.eliminate_zeros()
+    return np.asarray(sub.getnnz(axis=1) > 0, dtype=bool)
+
+
+def _fold_zero_columns(
+    x_tr: sparse.csr_matrix, y_tr: FloatArray, penalized: BoolArray
+) -> npt.NDArray[np.intp]:
+    """Unpenalized columns present in training, all entries >= 0, with y = 0 on every such row.
+
+    The MLE of such an effect (a player who never recorded the stat in training) is -infinity,
+    so any finite fit only reflects how far the optimiser has run.
+    """
+    pruned = x_tr.copy()
+    pruned.eliminate_zeros()
+    present = pruned.getnnz(axis=0) > 0
+    nonneg = np.asarray(x_tr.min(axis=0).toarray()).ravel() >= 0
+    y_on = np.asarray(pruned.T @ y_tr).ravel()  # entries >= 0, so 0 iff y = 0 where present
+    return np.flatnonzero(present & nonneg & (y_on == 0) & ~penalized)
+
+
 def cv_lambda(
     x: sparse.csr_matrix,
     y: FloatArray,
@@ -249,11 +272,18 @@ def cv_lambda(
     GroupKFold is deterministic (no shuffle), so `seed` only labels the run; it is stored in
     `table.attrs["seed"]`. With `drop_unseen`, held-out rows with a nonzero entry in any column
     that is all zero in the training rows (an effect the fold never saw, e.g. a player) are
-    excluded from the held-out deviance. Returns (best_lam, table) with columns lam, mean_dev,
-    se_dev, at_edge, n_nonconverged (fits that did not converge, summed over folds, with a
-    RuntimeWarning) and n_excluded_unseen (summed over folds; per fold in
-    `table.attrs["n_excluded_unseen_by_fold"]`). `at_edge` is True on the best row when it is
-    the smallest or largest grid value, meaning the grid did not bracket the optimum.
+    excluded from the held-out deviance. Also with `drop_unseen`, a fold-zero column (unpenalized,
+    all entries >= 0, present in the training rows, y = 0 on every such row, e.g. a player who
+    never recorded the stat in training) has MLE -infinity, so its fit would only measure how far
+    the path has run. Its training rows are dropped from that fold's fit (exact: y = 0 and
+    mu -> 0 there) and its held-out rows are excluded from the held-out deviance. Returns
+    (best_lam, table) with columns lam, mean_dev, se_dev, at_edge, n_nonconverged (fits that did
+    not converge, summed over folds, with a RuntimeWarning), n_excluded_unseen (summed over
+    folds; per fold in `table.attrs["n_excluded_unseen_by_fold"]`) and n_excluded_zero (held-out
+    rows excluded for a fold-zero column and not already counted as unseen; per fold in
+    `table.attrs["n_excluded_zero_by_fold"]`). A fold left with no training or no held-out rows
+    raises ValueError. `at_edge` is True on the best row when it is the smallest or largest grid
+    value, meaning the grid did not bracket the optimum.
 
     `x0` (beta units) starts the first lambda of every fold; later lambdas are warm-started from
     the previous fit. Callers with large, low-exposure units should pass a per-unit rate start:
@@ -272,26 +302,41 @@ def cv_lambda(
     fold_dev = np.full((n_splits, grid.size), np.nan)
     nonconverged = np.zeros(grid.size, dtype=int)
     excluded_by_fold: list[int] = []
+    excluded_zero_by_fold: list[int] = []
     for k, (tr, te) in enumerate(GroupKFold(n_splits=n_splits).split(x, y, groups)):
-        x_tr, x_te = x[tr], x[te]
+        x_tr, y_tr, off_tr = x[tr], y[tr], offset[tr]
+        x_te = x[te]
         keep = np.ones(te.size, dtype=bool)
+        keep_zero = np.ones(te.size, dtype=bool)
         if drop_unseen:
+            zero = _fold_zero_columns(x_tr, y_tr, penalized)
+            if zero.size:
+                # y = 0 on all of these rows and their mu -> 0, so they add nothing to the
+                # likelihood or to the gradient of any other parameter: drop them exactly.
+                in_zero = _rows_with_nonzero(x_tr, zero)
+                x_tr, y_tr, off_tr = x_tr[~in_zero], y_tr[~in_zero], off_tr[~in_zero]
+                if y_tr.size == 0:
+                    raise ValueError(f"fold {k}: no training rows left after fold-zero drops")
+                keep_zero = ~_rows_with_nonzero(x_te, zero)
             # Only unpenalized columns matter: an empty penalized column predicts its prior 0.
-            # Stored zeros must not count as data, so test a pruned copy.
+            # Stored zeros must not count as data, so test a pruned copy. Fold-zero columns are
+            # empty after the drop but are handled above, not as unseen.
             pruned = x_tr.copy()
             pruned.eliminate_zeros()
-            unseen = np.flatnonzero((pruned.getnnz(axis=0) == 0) & ~penalized)
+            empty = (pruned.getnnz(axis=0) == 0) & ~penalized
+            empty[zero] = False
+            unseen = np.flatnonzero(empty)
             if unseen.size:
-                held = x_te.copy()
-                held.eliminate_zeros()
-                keep = held[:, unseen].getnnz(axis=1) == 0
+                keep = ~_rows_with_nonzero(x_te, unseen)
         excluded_by_fold.append(int((~keep).sum()))
+        excluded_zero_by_fold.append(int((keep & ~keep_zero).sum()))
+        keep &= keep_zero
         if not keep.any():
-            raise ValueError(f"fold {k}: every held-out row has an unseen column")
+            raise ValueError(f"fold {k}: no held-out rows left after unseen/fold-zero exclusions")
         x_te, y_te, off_te = x_te[keep], y[te][keep], offset[te][keep]
         start = x0
         for i, lam in enumerate(grid):  # ascending lam, warm-started from the previous fit
-            fit = fit_poisson(x_tr, y[tr], offset[tr], penalized, float(lam), x0=start)
+            fit = fit_poisson(x_tr, y_tr, off_tr, penalized, float(lam), x0=start)
             start = fit.coef
             nonconverged[i] += 0 if fit.converged else 1
             fold_dev[k, i] = float(np.mean(poisson_deviance(y_te, _mu(fit.coef, x_te, off_te))))
@@ -314,10 +359,12 @@ def cv_lambda(
             "at_edge": at_edge,
             "n_nonconverged": nonconverged,
             "n_excluded_unseen": sum(excluded_by_fold),
+            "n_excluded_zero": sum(excluded_zero_by_fold),
         }
     )
     table.attrs["seed"] = seed
     table.attrs["n_excluded_unseen_by_fold"] = excluded_by_fold
+    table.attrs["n_excluded_zero_by_fold"] = excluded_zero_by_fold
     return float(grid[best]), table
 
 
