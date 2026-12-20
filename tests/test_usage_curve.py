@@ -1,5 +1,6 @@
 """Tests for simnba.usage_curve: FT trip coefficient, usage frame, curve fit and validation."""
 
+import dataclasses
 import json
 import math
 import os
@@ -474,6 +475,24 @@ def test_save_load_roundtrip(quad_curve: tuple[UsageCurve, pd.DataFrame], tmp_pa
     assert json.loads(path.read_text())["k_tier"] == "pbp"
 
 
+def test_band_reports_bootstrap_median_and_per_basis_slopes(
+    quad_curve: tuple[UsageCurve, pd.DataFrame], tmp_path: Path
+) -> None:
+    curve, _ = quad_curve
+    assert set(curve.band["slope_by_basis"]) == set(BASES)
+    # the chosen basis's slope is the headline slope, fitted the same way
+    assert curve.band["slope_by_basis"][curve.basis] == pytest.approx(
+        curve.slope_at(curve.anchor_usg), rel=1e-9
+    )
+    lo, hi = curve.band["slope_lo"], curve.band["slope_hi"]
+    assert lo <= curve.band["slope_median"] <= hi
+    path = tmp_path / "curve.json"
+    curve.save(path)
+    loaded = UsageCurve.load(path)
+    assert loaded.band["slope_median"] == curve.band["slope_median"]
+    assert loaded.band["slope_by_basis"] == curve.band["slope_by_basis"]
+
+
 # ---------------------------------------------------------------- validation
 
 
@@ -590,3 +609,16 @@ def test_real_k_and_usage_frame_2023_24() -> None:
     )
     assert len(frame) > 400
     assert frame["usg"].between(0, 1).all()
+
+
+def test_run_provenance_fields_roundtrip(
+    quad_curve: tuple[UsageCurve, pd.DataFrame], tmp_path: Path
+) -> None:
+    curve, _ = quad_curve
+    assert (curve.git_commit, curve.wall_seconds) == ("unknown", 0.0)
+    stamped = dataclasses.replace(curve, git_commit="abc123", wall_seconds=1.5)
+    path = tmp_path / "curve.json"
+    stamped.save(path)
+    raw = json.loads(path.read_text())
+    assert (raw["git_commit"], raw["wall_seconds"]) == ("abc123", 1.5)
+    assert UsageCurve.load(path) == stamped

@@ -1,0 +1,768 @@
+"""Tests for the Phase 3 runner and report (phase3.py).
+
+Everything is synthetic with planted effects and fast settings (B = 3, two stats, tiny worlds):
+no real outputs and no network. The heavy fits run once in a module-scoped CLI run whose entry
+points are wrapped by recording spies (the leakage check).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pytest
+from test_rapm import make_stints, make_truth
+from test_stints import _store_with_fixture
+from test_usage_curve import make_pbp
+
+from simnba import phase3
+from simnba.stints import write_stints
+
+HELD = ("2024-25", "2025-26")
+F_TRAIN = ["2020-21", "2021-22", "2022-23", "2023-24"]
+F_SEASONS = [*F_TRAIN, *HELD]
+TEAMS = list(range(100, 108))
+N_ROLES, N_AXES = 3, 2
+STATS = ("pts", "dreb")
+
+
+# ---------------------------------------------------------------- synthetic worlds
+
+
+def make_factor_world(seed: int = 11, n_per_role: int = 25) -> dict[str, Any]:
+    """Players of three roles move team every season; a team's axes are its coach's axes."""
+    rng = np.random.default_rng(seed)
+    coach_axes = {s: rng.normal(size=(len(TEAMS), N_AXES)) for s in ("O", "D")}
+    beta = rng.normal(0, 0.2, size=(N_ROLES, N_AXES))
+    coach_of = {
+        (s, TEAMS[t]): int(c) for s in F_SEASONS for t, c in enumerate(rng.permutation(len(TEAMS)))
+    }
+    systems = []
+    for season in F_SEASONS:
+        for team in TEAMS:
+            k = coach_of[(season, team)]
+            for side in ("O", "D"):
+                axes = {f"axis_{j + 1}": coach_axes[side][k, j] for j in range(N_AXES)}
+                for tier, unit, seg in (("box", "team_season", 1), ("box", "segment", 0)):
+                    systems.append(
+                        dict(
+                            season=season,
+                            team_id=team,
+                            side=side,
+                            tier=tier,
+                            unit=unit,
+                            segment=seg,
+                            coach=f"c{k}",
+                            **axes,
+                        )  # fmt: skip
+                    )
+                systems.append(
+                    dict(
+                        season=season,
+                        team_id=team,
+                        side=side,
+                        tier="full",
+                        unit="team_season",
+                        segment=1,
+                        coach=f"c{k}",
+                        **axes,
+                    )  # fmt: skip
+                )
+    exposure, ages, roles = [], [], []
+    pid = 0
+    for r in range(N_ROLES):
+        for _ in range(n_per_role):
+            pid += 1
+            alpha = rng.normal(1.5, 0.3)
+            age0 = int(rng.integers(21, 30))
+            for si, season in enumerate(F_SEASONS):
+                team = TEAMS[int(rng.integers(len(TEAMS)))]
+                k = coach_of[(season, team)]
+                poss = float(rng.uniform(1000, 3000))
+                row: dict[str, Any] = dict(season=season, player_id=pid, team_id=team, poss=poss)
+                for stat, side in (("pts", "O"), ("dreb", "D")):
+                    mu = poss / 100 * math.exp(alpha + float(beta[r] @ coach_axes[side][k]))
+                    row[stat] = float(rng.poisson(mu))
+                exposure.append(row)
+                ages.append(dict(season=season, player_id=pid, age=float(age0 + si)))
+                roles.append(
+                    dict(
+                        season=season,
+                        player_id=pid,
+                        tier="full",
+                        best_tier="full",
+                        **{f"modern_p_{q}": float(q == r) for q in range(N_ROLES)},
+                    )  # fmt: skip
+                )
+    return dict(
+        exposure=pd.DataFrame(exposure),
+        ages=pd.DataFrame(ages),
+        roles=pd.DataFrame(roles),
+        systems=pd.DataFrame(systems),
+        pace=pd.Series(100.0, index=pd.Index(TEAMS, name="team_id")),
+    )
+
+
+def usage_tables(seed: int = 5, n_players: int = 120) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """LeagueDash base/advanced rows with a planted within-player usage-efficiency slope."""
+    rng = np.random.default_rng(seed)
+    base, adv = [], []
+    for pid in range(1, n_players + 1):
+        mu = rng.normal(0.2, 0.04)
+        alpha = rng.normal(0, 0.03)
+        age0 = int(rng.integers(21, 28))
+        for t, season in enumerate(F_SEASONS):
+            usg = float(np.clip(mu + rng.normal(0, 0.03), 0.06, 0.4))
+            fga = float(rng.uniform(400, 1400))
+            eff = 0.55 + alpha - 0.8 * (usg - 0.2) + rng.normal(0, 0.02)
+            base.append((season, pid, float(age0 + t), 2 * eff * fga, fga, 0.0))
+            adv.append((season, pid, usg))
+    return (
+        pd.DataFrame(base, columns=["season", "player_id", "age", "pts", "fga", "fta"]),
+        pd.DataFrame(adv, columns=["season", "player_id", "usg_pct"]),
+    )
+
+
+def rapm_stints(truth: Any, seed: int, season: str, prefix: str) -> pd.DataFrame:
+    out = make_stints(truth, seed=seed, n_games=120, season=season, game_prefix=prefix)
+    for col in ("excluded_home_poss", "excluded_away_poss", "excluded_home_pts"):
+        out[col] = 0
+    out["excluded_away_pts"] = 0
+    out["n_excluded_stints"] = 0
+    out["n_ft_undetermined"] = 0
+    return out
+
+
+def gamelog_frames(stints: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Team and player game-log rows whose final scores are the stints' point sums."""
+    g = stints.groupby("game_id").agg(
+        season=("season", "first"),
+        h=("home_team_id", "first"),
+        a=("away_team_id", "first"),
+        hp=("home_pts", "sum"),
+        ap=("away_pts", "sum"),
+        hq=("home_poss", "sum"),
+        aq=("away_poss", "sum"),
+    )
+    rows = []
+    for game_id, x in g.iterrows():
+        for team, pts, opp, poss in ((x.h, x.hp, x.ap, x.hq), (x.a, x.ap, x.hp, x.aq)):
+            rows.append(
+                dict(
+                    season=x.season,
+                    game_id=game_id,
+                    team_id=int(team),
+                    pts=float(pts),
+                    fga=float(poss),
+                    fta=0.0,
+                    oreb=0.0,
+                    tov=0.0,
+                    min=240.0,
+                    wl="W" if pts > opp else "L",
+                )  # fmt: skip
+            )
+    team = pd.DataFrame(rows)
+    player = team[["season", "game_id", "team_id", "min"]].assign(player_id=1)
+    return team, player
+
+
+def put(con: duckdb.DuckDBPyConnection, name: str, frame: pd.DataFrame) -> None:
+    con.register("_tmp", frame)
+    con.execute(f"CREATE TABLE {name} AS SELECT * FROM _tmp")
+    con.unregister("_tmp")
+
+
+class Spy:
+    """Records the seasons each wrapped entry point is handed, then calls through."""
+
+    def __init__(self) -> None:
+        self.seen: dict[str, set[str]] = {}
+        self.calls: dict[str, int] = {}
+        self.first_run: dict[str, int] = {}
+
+    def wrap(self, name: str, fn: Callable[..., Any], seasons_of: Callable[..., Any]) -> Any:
+        def inner(*args: Any, **kwargs: Any) -> Any:
+            self.calls[name] = self.calls.get(name, 0) + 1
+            self.seen.setdefault(name, set()).update(str(s) for s in seasons_of(*args, **kwargs))
+            return fn(*args, **kwargs)
+
+        return inner
+
+
+FIT_ENTRY_POINTS = {
+    "build_design": lambda exposure, *a, **k: exposure["season"].unique(),
+    "fit_system_factors": lambda design, **k: design.seasons,
+    "fit_ablation": lambda design: design.seasons,
+    "fit_usage_curve": lambda frame, **k: frame["season"].unique(),
+    "fit_rapm": lambda stints, **k: stints["season"].unique(),
+    "bootstrap_rapm": lambda stints, *a, **k: stints["season"].unique(),
+}
+
+
+class World:
+    """A complete synthetic Phase 3 input tree under ``root``."""
+
+    def __init__(self, root: Path, mp: pytest.MonkeyPatch) -> None:
+        self.root = root
+        self.factor = make_factor_world()
+        self.phase2 = root / "phase2"
+        self.phase2.mkdir()
+        self.factor["roles"].to_parquet(self.phase2 / "roles_assign.parquet")
+        self.factor["systems"].to_parquet(self.phase2 / "systems_assign.parquet")
+        (self.phase2 / "systems_summary.json").write_text(json.dumps({"possession_coef": 0.44}))
+        truth = make_truth()
+        self.processed = root / "processed"
+        self.stints = {
+            s: rapm_stints(truth, i, s, p)
+            for i, (s, p) in enumerate([("2022-23", "a"), ("2023-24", "b"), ("2024-25", "c")])
+        }
+        for season, frame in self.stints.items():
+            write_stints(frame, self.processed, season)
+        self.db = root / "world.duckdb"
+        con = duckdb.connect(str(self.db))
+        base, adv = usage_tables()
+        put(con, "raw_leaguedashplayerstats__base", base)
+        put(con, "raw_leaguedashplayerstats__advanced", adv)
+        pbp = pd.concat(
+            [make_pbp({1: 50, 2: 200, 3: 405, 4: 1000}, season=s) for s in F_TRAIN],
+            ignore_index=True,
+        )
+        put(con, "raw_playbyplayv3__playbyplay", pbp)
+        team, player = gamelog_frames(pd.concat(self.stints.values(), ignore_index=True))
+        put(con, "raw_leaguegamelog__t", team)
+        put(con, "raw_leaguegamelog__p", player)
+        con.close()
+        mp.setattr(phase3, "EXPOSURE_FIRST", "2020-21")
+        mp.setattr(phase3, "SENSITIVITY_FIRST", "2021-22")
+        mp.setattr(phase3, "K_FIRST", "2021-22")
+        mp.setattr(phase3, "USAGE_FIRST", "2020-21")
+        mp.setattr(phase3, "USAGE_SENS_FIRST", "2021-22")
+        mp.setattr(phase3, "RAPM_FIRST", "2022-23")
+        inputs = phase3.FactorInputs(
+            self.factor["exposure"], self.factor["ages"], self.factor["pace"]
+        )
+        mp.setattr(phase3, "load_factor_data", lambda con, c, **kw: inputs)
+
+    def argv(self, name: str = "run", *extra: str) -> list[str]:
+        out = self.root / name
+        return [
+            "--parts", "factors,usage,rapm", "--stats", ",".join(STATS),
+            "--B-factors", "3", "--B-rapm", "3", "--B-usage", "3",
+            "--db", str(self.db), "--phase2-dir", str(self.phase2),
+            "--processed-dir", str(self.processed),
+            "--outputs-dir", str(out / "outputs"), "--models-dir", str(out / "models"),
+            "--report", str(out / "phase3.md"), *extra,
+        ]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    mp = pytest.MonkeyPatch()
+    root = tmp_path_factory.mktemp("p3")
+    world = World(root, mp)
+    spy = Spy()
+    for name, seasons_of in FIT_ENTRY_POINTS.items():
+        mp.setattr(phase3, name, spy.wrap(name, getattr(phase3, name), seasons_of))
+    assert phase3.main(world.argv("run")) == 0
+    spy.first_run = dict(spy.calls)
+    yield world, spy
+    mp.undo()
+
+
+def out_dir(world: World, name: str = "run") -> Path:
+    return world.root / name / "outputs"
+
+
+def models_dir(world: World, name: str = "run") -> Path:
+    return world.root / name / "models"
+
+
+# ---------------------------------------------------------------- verdict lines (hand-built)
+
+
+def pooled(diffs: dict[str, float], se: float = 0.001, beats: int = 5, n_stats: int = 8) -> Any:
+    rows = [
+        dict(
+            stat="pooled",
+            target_season="both",
+            predictor="model",
+            dev_diff_vs_model=np.nan,
+            se_dev_diff=np.nan,
+        )  # fmt: skip
+    ]
+    for name, diff in diffs.items():
+        rows.append(
+            dict(
+                stat="pooled",
+                target_season="both",
+                predictor=name,
+                dev_diff_vs_model=diff,
+                se_dev_diff=se,
+            )  # fmt: skip
+        )
+        for k in range(n_stats):  # per-stat rows: the model wins on the first `beats` stats
+            rows.append(
+                dict(
+                    stat=f"s{k}",
+                    target_season="both",
+                    predictor=name,
+                    dev_diff_vs_model=1.0 if k < beats else -1.0,
+                    se_dev_diff=0.5,
+                )  # fmt: skip
+            )
+    return pd.DataFrame(rows)
+
+
+def test_factor_verdict_says_loses_plainly_and_flags_ablation() -> None:
+    line = phase3.factor_verdict(pooled({"B1": 0.02, "B2": -0.01, "ablation": -0.005}))
+    assert "\n" not in line
+    assert "beats B1" in line and "loses to B2" in line
+    assert "5 of 8 stats" in line
+    assert "ablation" in line and "ties or beats the model" in line
+
+
+def test_factor_verdict_has_no_ablation_warning_when_the_model_wins_everywhere() -> None:
+    line = phase3.factor_verdict(pooled({"B1": 0.02, "B2": 0.01, "ablation": 0.004}))
+    assert "loses" not in line and "ties or beats the model" not in line
+    assert "beats the no-system ablation" in line or "beats ablation" in line
+
+
+def test_rapm_verdict_and_pending() -> None:
+    val = pd.DataFrame(
+        {
+            "predictor": ["model", "B1", "B2"],
+            "rmse": [10.0, 9.0, 9.5],
+            "rmse_diff": [np.nan, -1.0, -0.5],
+            "se_diff": [np.nan, 0.1, 0.1],
+        }
+    )
+    line = phase3.rapm_verdict(val)
+    assert "loses to B1" in line and "loses to B2" in line
+    val.loc[2, ["rmse_diff"]] = 0.3
+    assert "beats B2" in phase3.rapm_verdict(val)
+    assert "pending data" in phase3.rapm_verdict(None)
+
+
+def test_usage_range_sentence_comes_from_the_per_basis_slopes() -> None:
+    s = phase3.usage_range_sentence({"linear": -0.5, "quadratic": -0.8, "spline": -0.2})
+    assert s.startswith("Across bases the slope at the median usage ranges from")
+    assert "-0.0080" in s and "-0.0020" in s and "-0.0050" not in s
+
+
+def test_lam_edge_sentence_is_computed() -> None:
+    per_stat = {
+        "a": {"lam_edge": "lower"},
+        "b": {"lam_edge": None},
+        "c": {"lam_edge": "lower"},
+        "d": {"lam_edge": "upper"},
+    }
+    s = phase3.lam_edge_sentence(per_stat)
+    assert s is not None
+    assert "lower grid edge for 2 of 4 stats" in s and "effectively unpenalized" in s
+    assert phase3.lam_edge_sentence({"a": {"lam_edge": None}}) is None
+
+
+# ---------------------------------------------------------------- stints and game-log helpers
+
+
+def log_con(stints: pd.DataFrame) -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect(":memory:")
+    team, player = gamelog_frames(stints)
+    put(con, "raw_leaguegamelog__t", team)
+    put(con, "raw_leaguegamelog__p", player)
+    return con
+
+
+def test_points_mismatch_counts_a_planted_error() -> None:
+    stints = rapm_stints(make_truth(), 3, "2023-24", "z")
+    con = log_con(stints)
+    assert phase3.points_mismatches(con, stints) == (0, 0)
+    game = stints["game_id"].iloc[0]
+    con.execute("UPDATE raw_leaguegamelog__t SET pts = pts + 1 WHERE game_id = ?", [game])
+    mismatched, unmatched = phase3.points_mismatches(con, stints)
+    assert (mismatched, unmatched) == (1, 0)
+    con.execute("DELETE FROM raw_leaguegamelog__t WHERE game_id = ?", [game])
+    assert phase3.points_mismatches(con, stints) == (0, 1)
+
+
+def test_team_pace_and_prev_net_from_game_logs() -> None:
+    stints = rapm_stints(make_truth(), 3, "2023-24", "z")
+    con = log_con(stints)
+    pace = phase3.team_pace(con, "2023-24", 0.44)
+    net = phase3.team_prev_net(con, "2023-24", 0.44).set_index("team_id")["net"]
+    assert set(pace.index) == set(net.index) == set(range(1, 11))
+    # every point scored is allowed by someone: net rating sums to zero in points, and the
+    # possession weights are close to equal, so the possession-weighted mean is near zero
+    assert abs(float(net.mean())) < 1.0
+    one = stints[stints["home_team_id"] == 1]
+    assert pace.loc[1] > 0
+    assert len(one) > 0
+
+
+def test_missing_rotation_data_is_pending_not_an_error(tmp_path: Path) -> None:
+    con = log_con(rapm_stints(make_truth(), 3, "2023-24", "z"))  # a game log, no rotations
+    got = phase3.load_season_stints(con, tmp_path, "2023-24")
+    assert got.status == "pending data" and got.stints is None
+    assert got.n_log_games > 0 and got.coverage == 0.0
+
+
+def test_season_stints_are_built_written_then_read_back(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    built = phase3.load_season_stints(con, tmp_path / "proc", "2023-24")
+    assert built.status == "built" and built.stints is not None and len(built.stints) > 0
+    assert built.skipped is not None and list(built.skipped["game_id"]) == ["0022300000"]
+    again = phase3.load_season_stints(con, tmp_path / "proc", "2023-24")
+    assert again.status == "cached" and again.skipped is None
+    assert len(again.stints) == len(built.stints)  # type: ignore[arg-type]
+    assert phase3.points_mismatches(con, again.stints) == (0, 0)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- the CLI run
+
+
+def test_every_output_and_model_file_exists(run: Any) -> None:
+    world, _ = run
+    out, mod = out_dir(world), models_dir(world)
+    for name in (
+        "factor_table", "identification", "factor_validation", "movers", "usage_validation",
+        "rapm_pooled", "rapm_validation", "stint_checks", "rapm_2022-23", "rapm_2023-24",
+    ):  # fmt: skip
+        assert (out / f"{name}.parquet").exists(), name
+    assert not (out / "rapm_2024-25.parquet").exists()  # held-out seasons are never fitted
+    for tier in ("box", "full"):
+        for stat in STATS:
+            assert (mod / f"factors_{tier}_{stat}.json").exists()
+    for name in ("usage_curve", "usage_curve_2007", "rapm_pooled", "rapm_2022-23"):
+        assert (mod / f"{name}.json").exists(), name
+    table = pd.read_parquet(out / "factor_table.parquet")
+    assert set(table["system_tier"]) == {"box", "full"} and set(table["stat"]) == set(STATS)
+    rapm = pd.read_parquet(out / "rapm_pooled.parquet")
+    assert {"net_rapm", "net_lo", "net_hi", "poss_o", "low_info"} <= set(rapm.columns)
+
+
+def test_every_model_json_records_seed_tiers_commit_and_time(run: Any) -> None:
+    world, _ = run
+    files = sorted(models_dir(world).glob("*.json"))
+    assert len(files) == 9  # 4 factor + 2 usage + 2 season + 1 pooled RAPM
+    for path in files:
+        meta = json.loads(path.read_text())
+        assert meta["seed"] == 42, path.name
+        assert meta["git_commit"] and isinstance(meta["git_commit"], str), path.name
+        assert meta["tiers"], path.name
+        assert meta["wall_seconds"] >= 0, path.name
+        assert meta["train_seasons"], path.name
+
+
+def test_factor_model_json_holds_the_fitted_terms(run: Any) -> None:
+    world, _ = run
+    meta = json.loads((models_dir(world) / "factors_box_pts.json").read_text())
+    for key in ("alpha", "delta", "age2", "age_center", "age_scale", "beta", "lam", "lam_at_edge",
+                "cv_nonconverged_at_best", "n_boot_failed", "pearson_phi", "n_excluded",
+                "all_zero_players", "axis_columns", "B"):  # fmt: skip
+        assert key in meta, key
+    assert meta["B"] == 3 and meta["system_tier"] == "box"
+    assert meta["train_seasons"][-1] == "2023-24"
+    full = json.loads((models_dir(world) / "factors_full_pts.json").read_text())
+    assert full["train_seasons"][0] == "2021-22" and "full" in " ".join(full["tiers"])
+
+
+def test_no_heldout_row_reaches_any_fit(run: Any) -> None:
+    _, spy = run
+    assert set(spy.calls) == set(FIT_ENTRY_POINTS)
+    for name, seasons in spy.seen.items():
+        assert seasons and not (seasons & set(HELD)), (name, seasons)
+
+
+def test_report_has_every_section_verdicts_and_fixed_text(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    lines = text.splitlines()
+    assert lines[0].startswith("# Phase 3 report")
+    for part in ("factors", "usage", "rapm"):
+        header = next(ln for ln in lines if ln.startswith(f"- Part {part}:"))
+        assert "seed 42" in header and "git commit" in header and "wall time" in header
+    for heading in ("## 1. System factors", "## 2. System factors (full-tier",
+                    "## 3. Usage curve", "## 4. RAPM", "## 5. Method notes"):  # fmt: skip
+        assert heading in text, heading
+    verdict = next(ln for ln in lines if ln.startswith("The model "))
+    assert "B1" in verdict and "B2" in verdict and "ablation" in verdict
+    assert "The pooled SE treats a player's stats and seasons as independent" in text
+    assert "Across bases the slope at the median usage ranges from" in text
+    assert "endogen" in text and "k is fitted once over" in text
+    assert "Bootstrap intervals are percentile intervals of the shrunken estimator" in text
+    assert "three_contest_share" in text and "covariance drift" in text.lower()
+    assert "2025-26" in text and "pending data" in text  # no stints for 2025-26
+    assert "Tiers:" in text
+    assert "stints use the latest training season's level and home terms" in text
+    assert "A verdict says 'ties' when the mean paired difference is within 1.96 SE" in text
+    assert "age–period–cohort" in text and "a₂" in text
+    assert "nats" not in text
+    assert "mean Poisson deviance per unit" in verdict
+    assert any(ln.startswith("The usage curve ") for ln in lines)
+
+
+def test_report_only_is_byte_identical_and_fits_nothing(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    first = (world.root / "run" / "phase3.md").read_bytes()
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("a fit ran during --report-only")
+
+    for name in FIT_ENTRY_POINTS:
+        monkeypatch.setattr(phase3, name, boom)
+    argv = world.argv("run", "--report-only")
+    again = world.root / "again.md"
+    argv[argv.index("--report") + 1] = str(again)
+    assert phase3.main(argv) == 0
+    assert again.read_bytes() == first
+    assert phase3.main(argv) == 0
+    assert again.read_bytes() == first
+
+
+def test_rapm_validation_is_pending_without_2024_25_stints(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    for season in ("2022-23", "2023-24"):
+        write_stints(world.stints[season], proc, season)
+    argv = world.argv("pending", "--parts", "rapm")
+    argv[argv.index("--processed-dir") + 1] = str(proc)
+    assert phase3.main(argv) == 0
+    out = out_dir(world, "pending")
+    assert not (out / "rapm_validation.parquet").exists()
+    text = (world.root / "pending" / "phase3.md").read_text()
+    section = text.split("## 4. RAPM")[1]
+    assert "pending data" in section.split("\n\n")[1] or "pending data" in section[:600]
+    assert "2024-25" in section
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2024-25", "status"] == "pending data"
+    assert checks.loc["2023-24", "n_points_mismatch"] == 0
+
+
+def test_stint_checks_record_mismatches_and_possession_distribution(run: Any) -> None:
+    world, _ = run
+    checks = pd.read_parquet(out_dir(world) / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "n_points_mismatch"] == 0
+    assert checks.loc["2025-26", "status"] == "pending data"
+    for col in ("poss_diff_mean", "poss_abs_diff_median", "poss_abs_diff_p95"):
+        assert col in checks.columns
+    assert checks.loc["2023-24", "poss_abs_diff_median"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_cli_rejects_unknown_parts_and_stats() -> None:
+    with pytest.raises(SystemExit):
+        phase3.main(["--parts", "factors,nonsense"])
+    with pytest.raises(SystemExit):
+        phase3.main(["--stats", "fga,bogus"])
+
+
+def test_report_only_without_outputs_fails_clearly(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        phase3.main(["--report-only", "--outputs-dir", str(tmp_path), "--models-dir", str(tmp_path),
+                     "--report", str(tmp_path / "r.md")])  # fmt: skip
+
+
+# ---------------------------------------------------------------- fix round 1
+
+
+@pytest.mark.parametrize(
+    ("diff", "se", "word"),
+    [(0.01, 0.2, "ties"), (0.5, 0.1, "beats"), (-0.5, 0.1, "**loses to")],
+)
+def test_verdict_clause_applies_the_tie_rule(diff: float, se: float, word: str) -> None:
+    assert phase3.verdict_clause(diff, se, "B1", "units").startswith(word)
+
+
+def test_factor_verdict_uses_the_deviance_label_not_nats() -> None:
+    line = phase3.factor_verdict(pooled({"B1": 0.02, "B2": 0.01, "ablation": 0.004}))
+    assert "mean Poisson deviance per unit" in line and "nats" not in line
+
+
+def test_factor_verdict_says_ties_and_the_ablation_sentence_fires_on_a_tie() -> None:
+    line = phase3.factor_verdict(pooled({"B1": 0.02, "B2": 0.0001, "ablation": 0.0001}))
+    assert "ties B2" in line and "ties the no-system ablation" in line
+    assert "ties or beats the model" in line
+
+
+def test_factor_verdict_without_a_pooled_row_raises_a_clear_error() -> None:
+    frame = pooled({"B1": 0.02, "B2": 0.01, "ablation": 0.004})
+    with pytest.raises(ValueError, match="pooled"):
+        phase3.factor_verdict(frame[frame["stat"] != "pooled"])
+
+
+def test_usage_verdict_is_a_plain_first_line_with_the_tie_rule() -> None:
+    def val(diff: float, se: float) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "model": ["usage_curve", "carry_over", "difference"],
+                "rmse": [0.02, 0.03, diff],
+                "n": [9, 9, 9],
+                "se": [np.nan, np.nan, se],
+            }  # fmt: skip
+        )
+
+    assert "beats carry-over" in phase3.usage_verdict(val(0.01, 0.002))
+    assert "ties carry-over" in phase3.usage_verdict(val(0.001, 0.002))
+    assert "loses to carry-over" in phase3.usage_verdict(val(-0.01, 0.002))
+
+
+def test_rapm_verdict_ties_and_pending_wording() -> None:
+    val = pd.DataFrame(
+        {
+            "predictor": ["model", "B1", "B2"],
+            "rmse": [10.0, 10.0, 9.0],
+            "rmse_diff": [np.nan, 0.01, 0.5],
+            "se_diff": [np.nan, 0.2, 0.1],
+        }  # fmt: skip
+    )
+    line = phase3.rapm_verdict(val)
+    assert "ties B1" in line and "beats B2" in line
+    assert phase3.TARGETS[0] in phase3.rapm_verdict(None)
+    assert "pending data (partial: 60/120 games)" in phase3.rapm_verdict(
+        None, "partial: 60/120 games"
+    )
+
+
+def test_partial_rotation_season_is_neither_built_nor_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    con = _store_with_fixture(tmp_path)
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )
+    writes: list[str] = []
+    monkeypatch.setattr(phase3, "write_stints", lambda *a, **k: writes.append("w"))
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24")
+    assert got.status == "partial" and got.stints is None
+    assert (got.n_games, got.n_log_games) == (1, 2)
+    assert writes == [] and not (tmp_path / "proc").exists()
+
+
+def test_cached_file_with_fewer_games_than_the_log_is_partial(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    phase3.load_season_stints(con, proc, "2023-24")
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )
+    got = phase3.load_season_stints(con, proc, "2023-24")
+    assert got.status == "partial" and got.stints is None
+    carried = phase3.load_season_stints(con, proc, "2023-24", recorded_skipped=1)
+    assert carried.status == "cached" and carried.stints is not None
+
+
+def test_rebuild_stints_overwrites_the_cached_file(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    built = phase3.load_season_stints(con, proc, "2023-24")
+    path = proc / "derived" / "stints" / "season=2023-24" / "data.parquet"
+    assert built.stints is not None
+    built.stints.head(2).to_parquet(path, index=False)
+    assert len(pd.read_parquet(path)) == 2
+    again = phase3.load_season_stints(con, proc, "2023-24", rebuild=True)
+    assert again.status == "built"
+    assert len(pd.read_parquet(path)) == len(built.stints)
+
+
+def rapm_cli(world: Any, name: str, processed: Path, *extra: str) -> tuple[Path, Path]:
+    argv = world.argv(name, "--parts", "rapm", *extra)
+    argv[argv.index("--processed-dir") + 1] = str(processed)
+    assert phase3.main(argv) == 0
+    return out_dir(world, name), world.root / name / "phase3.md"
+
+
+def test_partial_cached_seasons_are_not_fitted_and_validation_is_pending(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    write_stints(world.stints["2022-23"], proc, "2022-23")
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())[:60]
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"].isin(ids)], proc, "2023-24")
+    ids = sorted(world.stints["2024-25"]["game_id"].unique())[:60]
+    write_stints(world.stints["2024-25"][lambda f: f["game_id"].isin(ids)], proc, "2024-25")
+    fitted: list[set[str]] = []
+    real_fit = phase3.fit_rapm
+    monkeypatch.setattr(
+        phase3, "fit_rapm", lambda st, **k: (fitted.append(set(st["season"])), real_fit(st, **k))[1]
+    )
+    writes: list[str] = []
+    monkeypatch.setattr(phase3, "write_stints", lambda *a, **k: writes.append("w"))
+    out, report = rapm_cli(world, "partial", proc)
+    assert fitted and all(s == {"2022-23"} for s in fitted)
+    assert writes == [] and not (out / "rapm_validation.parquet").exists()
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "partial"
+    assert checks.loc["2024-25", "n_covered_games"] == 60
+    assert checks.loc["2024-25", "n_log_games"] == 120
+    text = report.read_text()
+    assert "pending data (partial: 60/120 games)" in text
+    assert "60/120" in text.split("### Stint checks")[1]
+
+
+def test_skipped_rows_are_carried_forward_for_cached_seasons(run: Any, tmp_path: Path) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    for season in ("2022-23", "2024-25"):
+        write_stints(world.stints[season], proc, season)
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())[3:]
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"].isin(ids)], proc, "2023-24")
+    out = out_dir(world, "carry")
+    out.mkdir(parents=True)
+    pd.DataFrame({"season": ["2023-24"], "reason": ["no valid stint"], "n_games": [3]}).to_parquet(
+        out / "stint_skipped.parquet"
+    )
+    rapm_cli(world, "carry", proc)
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "cached"
+    assert checks.loc["2023-24", "n_skipped_games"] == 3
+    kept = pd.read_parquet(out / "stint_skipped.parquet")
+    assert kept.to_dict("records") == [
+        {"season": "2023-24", "reason": "no valid stint", "n_games": 3}
+    ]
+
+
+def test_rebuild_stints_flag_ignores_the_cache(run: Any) -> None:
+    world, _ = run
+    out, _ = rapm_cli(world, "rebuild", world.processed, "--rebuild-stints")
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    # the world's DB has no rotation tables, so a rebuild finds nothing despite cached files
+    assert (checks["status"] == "pending data").all()
+
+
+def test_a_later_part_run_keeps_the_other_parts_provenance(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    monkeypatch.setattr(phase3, "git_commit", lambda: "aaa111")
+    assert phase3.main(world.argv("prov", "--parts", "factors")) == 0
+    monkeypatch.setattr(phase3, "git_commit", lambda: "bbb222")
+    argv = world.argv("prov", "--parts", "usage", "--seed", "7")
+    assert phase3.main(argv) == 0
+    summary = json.loads((out_dir(world, "prov") / "phase3_summary.json").read_text())
+    assert (summary["parts"]["factors"]["seed"], summary["parts"]["factors"]["git_commit"]) == (
+        42,
+        "aaa111",
+    )
+    assert (summary["parts"]["usage"]["seed"], summary["parts"]["usage"]["git_commit"]) == (
+        7,
+        "bbb222",
+    )
+    text = (world.root / "prov" / "phase3.md").read_text()
+    assert "aaa111" in text and "bbb222" in text
+
+
+def test_the_sensitivity_tier_skips_the_ablation_fit(run: Any) -> None:
+    _, spy = run
+    assert spy.first_run["fit_ablation"] == len(STATS)  # main tier only
