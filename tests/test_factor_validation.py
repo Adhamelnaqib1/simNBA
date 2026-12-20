@@ -526,3 +526,43 @@ def test_b2_scales_b1_by_pace_ratio_and_excludes_unknown_pace(
     u2, excl2, _ = fv._stat_units("pts", fits["pts"], abls["pts"], *args, pace.drop(TEAMS[0]))
     assert excl2["no_pace"] > 0 and len(u2) < len(u)
     assert not (u2["team_id"] == TEAMS[0]).any() and not (u2["prev_team_id"] == TEAMS[0]).any()
+
+
+# ------------------------------------------------------- rate start (T12)
+
+
+def test_ablation_fails_from_a_zero_start_and_converges_from_the_rate_start() -> None:
+    from test_system_factors import _design, make_stub_world
+
+    design = _design(make_stub_world())
+    k = design.term_start
+    zero = glm.fit_poisson(
+        design.x[:, :k].tocsr(), design.y, design.offset, np.zeros(k, dtype=bool), 0.0
+    )
+    assert not zero.converged  # reproduces the failure on this design
+    ab = fv.fit_ablation(design)
+    assert ab.fit.converged
+    assert ab.fit.coef.shape == (k,)
+    assert ab.fit.deviance <= zero.deviance + 1e-6
+
+
+def test_ablation_uses_the_shared_rate_start(
+    planted_world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    design = sf.build_design(
+        planted_world.exposure,
+        planted_world.ages,
+        planted_world.roles,
+        planted_world.systems,
+        "pts",
+    )
+    seen: list[Any] = []
+    real = glm.fit_poisson
+
+    def spy(*args: Any, **kwargs: Any) -> glm.PoissonFit:
+        seen.append(kwargs.get("x0"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fv.glm, "fit_poisson", spy)
+    fv.fit_ablation(design)
+    np.testing.assert_array_equal(seen[0], sf.rate_start(design, n_cols=design.term_start))

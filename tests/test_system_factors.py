@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -868,3 +870,176 @@ def test_factor_table_rejects_missing_identification() -> None:
     )
     with pytest.raises(ValueError, match="identification"):
         sf.factor_table([fit], ident)
+
+
+# ------------------------------------------------------- player-rate start (T12)
+
+
+def make_stub_world(n_players: int = 1000, n_stubs: int = 300, scale: float = 50.0) -> World:
+    """A world shaped like the real fga failure: big counts plus one-unit, 2-possession players.
+
+    `scale` multiplies every regular unit's possessions (so total counts reach millions). Each
+    stub player has one unit with poss = 2 and pts = dreb = 1. From a zero start, L-BFGS stops
+    on its relative-f rule with those players far from their optimum.
+    """
+    rng = np.random.default_rng(3)
+    axes_o = rng.normal(size=(len(TEAMS), N_AXES))
+    axes_d = rng.normal(size=(len(TEAMS), N_AXES))
+    rows, ages, roles = [], [], []
+    for pid in range(1, n_players + 1):
+        alpha = rng.normal(1.5, 0.3)
+        age0 = rng.integers(21, 30)
+        for si, season in enumerate(SEASONS):
+            poss = float(rng.uniform(1000, 3000)) * scale
+            mean = poss / 100 * math.exp(alpha)
+            rows.append(
+                (season, pid, TEAMS[int(rng.integers(len(TEAMS)))], poss)
+                + (float(rng.poisson(mean)), float(rng.poisson(mean)))
+            )
+            ages.append((season, pid, float(age0 + si)))
+            roles.append((season, pid, pid % N_ROLES))
+    for k in range(n_stubs):
+        pid = n_players + 1 + k
+        season = SEASONS[k % len(SEASONS)]
+        rows.append((season, pid, TEAMS[k % len(TEAMS)], 2.0, 1.0, 1.0))
+        ages.append((season, pid, 25.0))
+        roles.append((season, pid, k % N_ROLES))
+    role_frame = pd.DataFrame(roles, columns=["season", "player_id", "r"])
+    for k in range(N_ROLES):
+        role_frame[f"modern_p_{k}"] = (role_frame["r"] == k).astype(float)
+    role_frame = role_frame.drop(columns="r").assign(tier="full", best_tier="full")
+    return World(
+        pd.DataFrame(rows, columns=["season", "player_id", "team_id", "poss", "pts", "dreb"]),
+        pd.DataFrame(ages, columns=["season", "player_id", "age"]),
+        role_frame,
+        _systems_frame(SEASONS, TEAMS, axes_o, axes_d),
+    )
+
+
+@pytest.fixture(scope="module")
+def stub_design() -> sf.Design:
+    return _design(make_stub_world())
+
+
+def test_rate_start_values_are_player_log_rates_and_zero_elsewhere(world: World) -> None:
+    d = _design(world)
+    start = sf.rate_start(d)
+    assert start.shape == (d.x.shape[1],)
+    n_p = len(d.players)
+    assert not start[n_p:].any()
+    xc = d.x.tocsc()
+    for j in (0, 7, n_p - 1):
+        rows = xc[:, j].nonzero()[0]
+        expected = math.log(d.y[rows].sum() / np.exp(d.offset[rows]).sum())
+        assert start[j] == pytest.approx(expected, rel=1e-12)
+
+
+def test_rate_start_floors_a_zero_count_player_at_half_a_count() -> None:
+    x = sparse.csr_matrix(np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]))
+    d = dataclasses.replace(
+        _design(make_world(n_per_role=2)),
+        x=x,
+        y=np.array([0.0, 0.0, 3.0]),
+        offset=np.log(np.array([1.0, 1.0, 2.0])),
+        players=[10, 11],
+        seasons=["2017-18"],
+        columns=["a_10", "a_11"],
+    )
+    np.testing.assert_allclose(sf.rate_start(d), [math.log(0.5 / 2.0), math.log(3.0 / 2.0)])
+
+
+def test_rate_start_can_be_cut_to_a_reduced_design(world: World) -> None:
+    d = _design(world)
+    assert sf.rate_start(d, n_cols=d.term_start).shape == (d.term_start,)
+    np.testing.assert_array_equal(
+        sf.rate_start(d, n_cols=d.term_start), sf.rate_start(d)[: d.term_start]
+    )
+
+
+def test_zero_start_fails_on_the_failure_shaped_design_and_rate_start_converges(
+    stub_design: sf.Design,
+) -> None:
+    d = stub_design
+    lam = 0.2
+    zero = glm.fit_poisson(d.x, d.y, d.offset, d.penalized, lam)
+    assert not zero.converged  # reproduces the T9 failure
+    rate = glm.fit_poisson(d.x, d.y, d.offset, d.penalized, lam, x0=sf.rate_start(d))
+    assert rate.converged
+
+
+def test_fit_system_factors_fails_from_a_zero_start_on_the_failure_shaped_design(
+    stub_design: sf.Design, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        sf, "rate_start", lambda design, n_cols=None: np.zeros(n_cols or design.x.shape[1])
+    )
+    with pytest.warns(RuntimeWarning), pytest.raises(RuntimeError, match="did not converge"):
+        sf.fit_system_factors(stub_design, lams=[0.2, 2.0], B=2)
+
+
+def test_fit_system_factors_converges_on_the_failure_shaped_design(
+    stub_design: sf.Design,
+) -> None:
+    fit = sf.fit_system_factors(stub_design, lams=[0.2, 2.0], B=2)
+    assert fit.fit.converged
+    assert fit.cv_table["n_nonconverged"].sum() == 0
+    assert fit.n_boot_failed == 0
+
+
+def test_rate_start_leaves_the_optimum_unchanged_where_zero_start_converged(world: World) -> None:
+    d = _design(world)
+    for lam in (1.0, 50.0):
+        old = glm.fit_poisson(d.x, d.y, d.offset, d.penalized, lam)
+        new = glm.fit_poisson(d.x, d.y, d.offset, d.penalized, lam, x0=sf.rate_start(d))
+        assert old.converged and new.converged
+        assert np.max(np.abs(old.coef - new.coef)) < 1e-6
+        assert new.deviance == pytest.approx(old.deviance, abs=1e-6)
+
+
+def test_fit_system_factors_passes_the_rate_start_to_cv_and_full_fit(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    d = _design(world)
+    seen: dict[str, Any] = {}
+    real_cv, real_fit = glm.cv_lambda, glm.fit_poisson
+
+    def cv(*args: Any, **kwargs: Any) -> tuple[float, pd.DataFrame]:
+        seen["cv"] = kwargs["x0"]
+        return real_cv(*args, **kwargs)
+
+    def fit(*args: Any, **kwargs: Any) -> glm.PoissonFit:
+        seen.setdefault("fit", kwargs.get("x0"))
+        return real_fit(*args, **kwargs)
+
+    monkeypatch.setattr(sf.glm, "cv_lambda", cv)
+    monkeypatch.setattr(sf.glm, "fit_poisson", fit)
+    sf.fit_system_factors(d, lams=[10.0, 100.0], B=2)
+    np.testing.assert_array_equal(seen["cv"], sf.rate_start(d))
+    np.testing.assert_array_equal(seen["fit"], sf.rate_start(d))
+
+
+REAL_DB = os.environ.get("SIMNBA_DUCKDB")
+
+
+@pytest.mark.skipif(not REAL_DB, reason="SIMNBA_DUCKDB not set")
+def test_real_fga_box_design_converges_at_the_lowest_grid_lambda() -> None:
+    import duckdb
+
+    from simnba import phase3
+
+    db = Path(REAL_DB or "")
+    phase2_dir = db.parent.parent / "outputs/phase2"
+    if not (phase2_dir / "systems_summary.json").exists():
+        pytest.skip("Phase 2 outputs not found")
+    roles, systems, coef = phase3._load_phase2(phase2_dir)
+    con = duckdb.connect(str(db), read_only=True)
+    try:
+        inputs = phase3.load_factor_data(con, coef, first="1985-86", last="2023-24")
+    finally:
+        con.close()
+    design = sf.build_design(inputs.exposure, inputs.ages, roles, systems, "fga", system_tier="box")
+    lam = float(np.logspace(-2, 3, 10)[0] * design.x.shape[0] / 1000)
+    fit = glm.fit_poisson(
+        design.x, design.y, design.offset, design.penalized, lam, x0=sf.rate_start(design)
+    )
+    assert fit.converged
