@@ -474,6 +474,24 @@ def test_save_load_roundtrip(quad_curve: tuple[UsageCurve, pd.DataFrame], tmp_pa
     assert json.loads(path.read_text())["k_tier"] == "pbp"
 
 
+def test_band_reports_bootstrap_median_and_per_basis_slopes(
+    quad_curve: tuple[UsageCurve, pd.DataFrame], tmp_path: Path
+) -> None:
+    curve, _ = quad_curve
+    assert set(curve.band["slope_by_basis"]) == set(BASES)
+    # the chosen basis's slope is the headline slope, fitted the same way
+    assert curve.band["slope_by_basis"][curve.basis] == pytest.approx(
+        curve.slope_at(curve.anchor_usg), rel=1e-9
+    )
+    lo, hi = curve.band["slope_lo"], curve.band["slope_hi"]
+    assert lo <= curve.band["slope_median"] <= hi
+    path = tmp_path / "curve.json"
+    curve.save(path)
+    loaded = UsageCurve.load(path)
+    assert loaded.band["slope_median"] == curve.band["slope_median"]
+    assert loaded.band["slope_by_basis"] == curve.band["slope_by_basis"]
+
+
 # ---------------------------------------------------------------- validation
 
 

@@ -432,7 +432,8 @@ class UsageCurve:
 
     ``coef`` multiplies the anchored basis columns of z = (usg - center) / scale. ``band``
     holds the 2.5/97.5% cluster-bootstrap band of g on ``grid`` (g_lo, g_hi) and of the slope at
-    the anchor (slope_lo, slope_hi, slope_se), plus ``basis_freq``, the share of bootstrap draws
+    the anchor (slope_lo, slope_hi, slope_se, slope_median), ``slope_by_basis`` (the anchor slope
+    of each basis fitted on all training rows), plus ``basis_freq``, the share of bootstrap draws
     in which each basis won the CV. ``cv_fold_mse`` holds the per-fold held-out MSE per basis and
     ``cv_diff_se`` the paired SE of each basis's fold-wise difference from the chosen basis.
     Data tiers: box (``TIERS``); k is estimated from play-by-play (``k_tier``).
@@ -579,6 +580,9 @@ def fit_usage_curve(
     g_draws, slopes, basis_freq = _bootstrap(a, spec, z_grid, seed, n_boot)
     g_lo, g_hi = np.percentile(g_draws, BAND_PERCENTILES, axis=0)
     slope_lo, slope_hi = np.percentile(slopes, BAND_PERCENTILES)
+    # Each basis fitted on all training rows with the point fit's spec: the CV winner is close
+    # to a tie on real data, so the report shows what every basis says about the slope.
+    slope_by_basis = {b: _g_and_slope(b, spec, _fit_basis(a, b, spec), z_grid)[1] for b in BASES}
     band = {
         "grid": grid.tolist(),
         "g_lo": g_lo.tolist(),
@@ -586,6 +590,8 @@ def fit_usage_curve(
         "slope_lo": float(slope_lo),
         "slope_hi": float(slope_hi),
         "slope_se": float(np.std(slopes, ddof=1)),
+        "slope_median": float(np.median(slopes)),
+        "slope_by_basis": slope_by_basis,
         "percentiles": list(BAND_PERCENTILES),
         "basis_freq": basis_freq,
     }
