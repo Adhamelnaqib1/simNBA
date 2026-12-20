@@ -43,6 +43,7 @@ from simnba.system_factors import (
     FactorFit,
     _role_table,
     _team_season_coach,
+    rate_start,
 )
 
 FloatArray = npt.NDArray[np.float64]
@@ -91,7 +92,14 @@ def fit_ablation(design: Design) -> AblationFit:
     """Refit the design without the role-by-axis columns. Raises RuntimeError if not converged."""
     k = design.term_start
     x = design.x[:, :k].tocsr()
-    fit = glm.fit_poisson(x, design.y, design.offset, np.zeros(k, dtype=bool), 0.0)
+    fit = glm.fit_poisson(
+        x,
+        design.y,
+        design.offset,
+        np.zeros(k, dtype=bool),
+        0.0,
+        x0=rate_start(design, n_cols=k),
+    )
     if not fit.converged:
         raise RuntimeError(f"ablation fit for {design.stat} did not converge")
     return AblationFit(design=design, fit=fit)
