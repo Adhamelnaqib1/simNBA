@@ -229,3 +229,7 @@ Finding: fg3a tier-agreement r 0.448 (design-matched, n 6,401) is the brief's de
 Parked (Minor): T15 M1 target_verdict_line duplicates the tie logic (diff 0 with unusable SE says "loses"; bare .iloc[0]); M2 "r nan–nan" when a --stats subset lacks a side, NaN r skipped silently; M3/M4 two tests were not red before the fix (others cover the criteria); M5 98bd1d2 message mentions attrs['units'] (replaced); M6 --report-only on pre-T15 outputs raises FileNotFoundError (run 3 regenerates). Follow-up: usage_curve.py TIERS default still ("box",) for other callers.
 Merge: feat/simnba-p3-t15 into feat/simnba-p3 (1c7c7fe); gate green (1119 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 8: complete; T15 merged (1c7c7fe)
+Wave 9: T9 run 3 started (feat/simnba-p3 @ 4a94502, parts factors,usage, seed 42, canonical /Users/a/simNBA paths; log scratchpad/t9_run3.log)
+Wave 9: T9 run 3 exit 0 (492 s, commit 4a94502); headline unchanged: B1 +0.888 SE 0.408 z 2.2, B2 +0.946 SE 0.397 z 2.4, ablation −0.107 SE 0.039 z −2.7; per target as T15 review; usage ties carry-over (1.1 SE)
+Store: rebuilt 2007-08…2025-26 from /Users/a/simNBA/data/raw (p3 code @ 4a94502), exit 0, 1,195 s. Every non-rotation parquet partition is byte-identical before/after (shasum of 1,245 files); only gamerotation partitions changed (now all 19 seasons, e.g. awayteam 2007-08 34,556 rows, 2011-12 28,548 lockout).
+T9 run 3 output validation dispatched (reviewer, opus, data:validate-data; brief scratchpad/p3/brief_T9_validate_run3.md)
