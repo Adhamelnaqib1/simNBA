@@ -405,6 +405,7 @@ Estimate three things, each with intervals, identification counts and comparison
     - 3: a test for the `information_grid` ValueError branch;
     - 5: the t critical value comes from `scipy.stats.t.ppf(0.975, 9)`;
     - 6: `np.linspace(-3, 2, 11)`.
+  - [ ] **Amended 2026-12-20: source-unavailable rotations.** phase3 reads an optional reference file, `--rotation-unavailable` (default `data/reference/rotation_unavailable.csv`, columns season, game_id, evidence; a missing file means empty). Listed played games are removed from the coverage denominator and shown in the skipped-games table with the reason "rotation unavailable at source". Unlisted missing games still make a season partial. The orchestrator writes the CSV in T10 after a retry.
 - **Tests:** `uv run pytest -q tests/test_glm.py tests/test_system_factors.py tests/test_phase3.py tests/test_factor_validation.py`
 - **Model:** sonnet (`implementer`)
 - **Reviewer:** `reviewer` (statistical reporting)
