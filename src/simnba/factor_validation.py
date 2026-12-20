@@ -17,8 +17,9 @@ Predictors, all scored on the same units per stat so differences are paired:
 Metrics per stat and target season (and "both"): possession-weighted RMSE of the per-100 rate,
 mean Poisson deviance with mu = rate * poss / 100, and the paired SE of the per-unit deviance
 difference (baseline minus model; positive means the model is better). Units with a baseline or
-model prediction that is undefined, or a B1 rate of exactly 0 (mu = 0 gives an infinite deviance
-whenever the target count is positive; no floor is invented), are excluded from every predictor
+model prediction that is undefined, or a B1 rate of exactly 0 (mu = 0 gives a deviance
+dominated by glm's mu floor, about 709 per count, whenever the target count is positive; no
+floor is invented), are excluded from every predictor
 for that stat and counted in `attrs["exclusions"]`.
 
 Nothing here fits on target seasons: `validate_factors` refuses fits whose design contains any
@@ -81,6 +82,10 @@ class AblationFit:
         """Coefficient on the squared standardised age."""
         return float(self.fit.coef[self.design.term_start - 1])
 
+    def beta(self) -> dict[tuple[int, int], float]:
+        """Role-by-axis coefficients: identically 0 by construction, keyed (r, j)."""
+        return {t: 0.0 for t in self.design.terms}
+
 
 def fit_ablation(design: Design) -> AblationFit:
     """Refit the design without the role-by-axis columns. Raises RuntimeError if not converged."""
@@ -106,8 +111,8 @@ def heldout_movers(
     (the player's main `train_last` team), `prev_poss` and `prev_<stat>` (pooled over all the
     player's `train_last` units), `team_changed`, `coach_changed`, `new_coach` and
     `prev_coach`. `.attrs` has `train_last`, `targets` and the counts `n_target_units`,
-    `n_no_train_unit` (players without a `train_last` unit, excluded), `n_non_movers`,
-    `n_unknown_coach` (movers whose new or previous coach is unknown).
+    `n_no_train_unit` (target units of players without a `train_last` unit, excluded),
+    `n_non_movers`, `n_unknown_coach` (movers whose new or previous coach is unknown).
     """
     target_list = list(targets)
     if not target_list:

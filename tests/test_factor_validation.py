@@ -232,7 +232,7 @@ def test_heldout_movers_detects_team_coach_and_no_change() -> None:
     m = fv.heldout_movers(exposure, systems)
     got = m.set_index("player_id")
     assert sorted(got.index) == [1, 2, 5]
-    assert bool(got.loc[1, "team_changed"]) and not bool(got.loc[1, "coach_changed"] is False)
+    assert bool(got.loc[1, "team_changed"]) and bool(got.loc[1, "coach_changed"])
     assert got.loc[1, "prev_team_id"] == 10 and got.loc[1, "new_coach"] == "Z"
     assert not got.loc[2, "team_changed"] and got.loc[2, "coach_changed"]
     assert got.loc[2, "new_coach"] == "B"
@@ -303,7 +303,9 @@ def test_system_axes_use_latest_training_segment_else_team_fallback() -> None:
             seg("2022-23", 12, 0, "Z", 2.0),  # on another team, later: this one
             seg("2023-24", 13, 0, "Z", 3.0),
             seg("2024-25", 14, 0, "Z", 99.0),  # not a training season
+            seg("2024-25", 11, 0, "NEW", 77.0),  # target-season segment must be ignored
             team_season,
+            {**team_season, "season": "2024-25", "axis_1": 55.0},  # so must target team axes
         ]
     )
     movers = pd.DataFrame(
@@ -319,8 +321,9 @@ def test_system_axes_use_latest_training_segment_else_team_fallback() -> None:
     assert axes["axis_1"].tolist() == [3.0, -7.0]
     # With the 2023-24 segment absent the 2022-23 one (other team) is the latest.
     no_2324 = systems[~((systems["season"] == "2023-24") & (systems["unit"] == "segment"))]
-    axes2, _ = fv._system_axes(movers, no_2324, "O", ["axis_1"], "2023-24")
+    axes2, source2 = fv._system_axes(movers, no_2324, "O", ["axis_1"], "2023-24")
     assert axes2["axis_1"].tolist() == [2.0, -7.0]
+    assert list(source2) == ["coach_segment", "team_fallback"]
 
 
 # ---------------------------------------------------------------- metrics by hand
@@ -439,7 +442,6 @@ def test_model_beats_b1_and_ablation_with_planted_system_effects(
 ) -> None:
     fits, abls = planted_fits
     table = _validate(planted_world, fits, abls)
-    print(table[table["target_season"] == "both"].to_string())
     for stat in (*STATS, "pooled"):
         for predictor in ("B1", "ablation"):
             r = _row(table, stat, "both", predictor)
@@ -462,33 +464,37 @@ def test_model_ties_ablation_without_planted_effects() -> None:
 # ---------------------------------------------------------------- leakage
 
 
-def test_no_heldout_row_reaches_the_solver(
-    planted_world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    train = planted_world.exposure[planted_world.exposure["season"].isin(TRAIN)]
-    n_train = len(train)
-    seen: list[tuple[str, int]] = []
-    real_fit, real_cv = glm.fit_poisson, glm.cv_lambda
+def test_no_heldout_row_reaches_the_solver(monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end: every solver call sees only training offsets, through fit and validation."""
+    world = make_world(planted=True)
 
-    def spy_fit(x: Any, y: Any, *args: Any, **kwargs: Any) -> Any:
-        seen.append(("fit_poisson", x.shape[0]))
-        return real_fit(x, y, *args, **kwargs)
+    def offsets(seasons: Any) -> set[float]:
+        rows = world.exposure[world.exposure["season"].isin(seasons)]
+        return set(np.round(np.log(rows["poss"].to_numpy() / 100), 12))
 
-    def spy_cv(x: Any, y: Any, *args: Any, **kwargs: Any) -> Any:
-        seen.append(("cv_lambda", x.shape[0]))
-        return real_cv(x, y, *args, **kwargs)
+    train_off, tgt_off = offsets(TRAIN), offsets(TARGETS)
+    seen: list[tuple[str, set[float]]] = []
 
-    monkeypatch.setattr(glm, "fit_poisson", spy_fit)
-    monkeypatch.setattr(glm, "cv_lambda", spy_cv)
-    design = sf.build_design(
-        train, planted_world.ages, planted_world.roles, planted_world.systems, "pts"
+    def spied(name: str, real: Any) -> Any:
+        def spy(x: Any, y: Any, offset: Any, *a: Any, **k: Any) -> Any:
+            seen.append((name, set(np.round(np.asarray(offset), 12))))
+            return real(x, y, offset, *a, **k)
+
+        return spy
+
+    monkeypatch.setattr(glm, "fit_poisson", spied("fit_poisson", glm.fit_poisson))
+    monkeypatch.setattr(glm, "cv_lambda", spied("cv_lambda", glm.cv_lambda))
+    fits, abls = _fit_all(world)
+    n_fit = len(seen)
+    movers = fv.heldout_movers(
+        world.exposure, world.systems, train_last=TRAIN_LAST, targets=TARGETS
     )
-    fit = sf.fit_system_factors(design, B=3)
-    ab = fv.fit_ablation(design)
+    fv.validate_factors(fits, abls, movers, world.roles, world.systems, world.ages, world.pace)
     assert {name for name, _ in seen} == {"fit_poisson", "cv_lambda"}
-    assert all(n <= n_train for _, n in seen)  # bootstrap resamples stay within training size
-    assert design.units["season"].isin(TRAIN).all()
-    assert set(fit.design.seasons) == set(TRAIN) == set(ab.design.seasons)
+    assert not train_off & tgt_off  # the check below can tell the two apart
+    assert all(not (o & tgt_off) for _, o in seen)
+    assert all(o <= train_off for _, o in seen)
+    assert len(seen) == n_fit  # no solver call during movers or validation
 
 
 def test_validate_rejects_a_fit_that_saw_target_seasons(planted_world: World) -> None:
