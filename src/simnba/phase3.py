@@ -1884,7 +1884,8 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         "Rotation coverage counts a game as covered when it has rotation rows or a recorded "
         "skip; stint coverage is the games that have stints. Across the seasons with stints, "
         f"{n_none} of {int(with_stints['n_log_games'].sum())} played games are games without "
-        "stints (skipped or unavailable at source). "
+        "stints (skipped by the builder; games unavailable at source are not in the "
+        "denominator). "
         "Possession difference is stint possessions minus the M1 formula per team-game "
         "(a diagnostic, not a threshold).\n\n"
         + _md_table(
