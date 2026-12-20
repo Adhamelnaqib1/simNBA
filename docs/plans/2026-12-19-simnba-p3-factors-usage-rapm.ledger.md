@@ -122,4 +122,4 @@ Finding: per-season home terms are noisy (two random halves of 2023-24 gave 2.84
 Parked (Minor): T11 m5 _season_terms computed 3× per call; m6 commit trailer names Sonnet.
 Task T7: complete (branch feat/simnba-p3-t7, commits af738c9..d6b18a0, scoped re-review approved after 1 fix round; reviewer's own mutation confirmed the fallback test catches target-season axes)
 Decision: T7 merged before T11 (plan order T11 then T7) because T11 is in fix round 1 — disjoint files, no shared resources — cost if wrong: none
-Merge: feat/simnba-p3-t7 into feat/simnba-p3 (90279e6)
+Merge: feat/simnba-p3-t7 into feat/simnba-p3 (90279e6); gate green (1002 passed, 1 skipped with DB; ruff, format, mypy clean)
