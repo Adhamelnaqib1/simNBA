@@ -81,7 +81,7 @@ Estimate three things, each with intervals, identification counts and comparison
   - Overdispersion is estimated as φ = Pearson χ² / (n − p) and reported.
   - Intervals: a player-cluster bootstrap, B = 200, seed 42. Resample players, refit at the selected λ, and take the 2.5–97.5% percentiles of w = exp(β). The width therefore reflects overdispersion and within-player correlation.
 - **Shrinkage:** an L2 penalty `λ·Σβ²` on β only. β = 0 means w = 1.0.
-  - λ comes from a grid of 10 log-spaced values, 1e-2…1e3 times n_units/1000. The grid only brackets the choice; λ itself is chosen by 5-fold GroupKFold **by player-team-season unit** on training seasons, minimizing mean held-out Poisson deviance. (Amended after the T2 review: grouping by player would hold out a player's α, so held-out deviance would score between-player talent, not the within-player system terms β that M3 validates. With unit grouping each held-out unit's α is estimated from the player's other units. Held-out rows touching a column that is empty in the training fold are excluded from that fold's score and counted.)
+  - λ comes from a grid of 10 log-spaced values, 1e-2…1e3 times n_units/1000. (Amended 2026-12-20, T13: that grid never shrank much, about 0.98 at its maximum. The grid is now (median_j I_j / 2) × 10^{−3…2} in half-decade steps, 11 values, where I_j is the within-player Fisher information of β column j at the player-rate start, so the shrink factor I/(I+2λ) spans about 0.999 to 0.0099. In each fold, players whose training rows are all zero have those rows dropped (exact in the limit) and their held-out rows excluded and counted.) The grid only brackets the choice; λ itself is chosen by 5-fold GroupKFold **by player-team-season unit** on training seasons, minimizing mean held-out Poisson deviance. (Amended after the T2 review: grouping by player would hold out a player's α, so held-out deviance would score between-player talent, not the within-player system terms β that M3 validates. With unit grouping each held-out unit's α is estimated from the player's other units. Held-out rows touching a column that is empty in the training fold are excluded from that fold's score and counted.)
   - The penalty is on the summed negative log-likelihood, so λ is a fixed prior precision and carries over unchanged between fold sizes, the full fit and bootstrap samples.
   - If the selected λ is at a grid edge, the report says so.
 - **Solver:** scipy L-BFGS-B on the exact penalized negative log-likelihood, with a sparse design and an analytic gradient. Convergence is checked.
@@ -310,7 +310,7 @@ Estimate three things, each with intervals, identification counts and comparison
 ### T9 — Run Phase 3: system factors and usage curve, plus RAPM on cached seasons
 - **Files:** none
 - **Shared resources:** `data/processed/derived/stints/`, `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
-- **Depends on:** T8, T12, T13
+- **Depends on:** T8, T12, T13, T14
 - **Acceptance criteria:**
   - [ ] `uv run python -m simnba.phase3` finishes. RAPM covers the seasons whose rotations are cached; the rest are listed as pending.
   - [ ] Row counts, wall time and every validation headline are recorded in the ledger. A loss to a baseline is recorded as a finding.
@@ -384,12 +384,38 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Reviewer:** `reviewer` (statistical method)
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
 
+### T14 — Paired CV curve reporting and T13 minors (before the T9 rerun)
+- **Why (added 2026-12-20, T13 review):**
+  - `se_dev` is the across-fold SD of absolute fold deviance. It is dominated by fold composition, so curves looked "flat within 1 SE".
+  - Paired SEs against the best λ show that strong shrinkage is rejected (z ≥ 2 within 1–3 half-decades above the best λ) while the lower side is flat (z 0.2–1.9). λ is identified from above only.
+  - The report must show this and drop the superseded wording "unit-grouped CV favours the style terms", which came from the C1 artifact.
+- **Files:** `src/simnba/glm.py`, `src/simnba/system_factors.py`, `src/simnba/phase3.py`, `tests/test_glm.py`, `tests/test_system_factors.py`, `tests/test_phase3.py`, `tests/test_factor_validation.py`
+- **Shared resources:** none
+- **Depends on:** T13
+- **Acceptance criteria:**
+  - [ ] **Paired CV columns.** `cv_lambda` adds `diff_vs_best` (the mean over folds of fold deviance minus that fold's deviance at the best λ) and `se_diff_vs_best` (SD over folds, ddof=1, / √n_splits; 0 at the best row). Existing columns are unchanged.
+  - [ ] **Saved CV tables.** phase3 writes every tier × stat CV table to `outputs/phase3/factor_cv.parquet`, with columns stat, system_tier, lam, mean_dev, se_dev, diff_vs_best, se_diff_vs_best, n_nonconverged, n_excluded_unseen, n_excluded_zero. `--report-only` renders from it.
+  - [ ] **Report, per stat** (box and full): the chosen λ's grid index, `upper_rejected_from` (the smallest λ above the best with z = diff/se ≥ 2, or "none"), `lower_flat` (whether every λ below the best has z < 2) and Σ n_excluded_zero.
+  - [ ] **Report sentence, computed:** "For N of M stats CV cannot distinguish the chosen λ from the smallest grid value (paired z < 2 below the best); the largest grid value is rejected (paired z ≥ 2) for K of M. λ is identified from above: strong shrinkage is rejected, near-unpenalized fits are not." The counts are computed.
+  - [ ] **Lower-edge sentence.** `lam_edge_sentence` drops "unit-grouped CV favours the style terms" and keeps "effectively unpenalized" and "Compare with the ablation result above".
+  - [ ] **Method notes, fixed text:** the information-scaled grid formula and the fold-zero exclusion rule.
+  - [ ] **T13 review minors:**
+    - 1: a spy pins that the fold fit receives only the kept training rows in the normal fold-zero case;
+    - 2: the `information_grid` docstring says the median includes I=0 columns, and that δ and age2 are not profiled out (measured effect < 1.2% on fga box);
+    - 3: a test for the `information_grid` ValueError branch;
+    - 5: the t critical value comes from `scipy.stats.t.ppf(0.975, 9)`;
+    - 6: `np.linspace(-3, 2, 11)`.
+- **Tests:** `uv run pytest -q tests/test_glm.py tests/test_system_factors.py tests/test_phase3.py tests/test_factor_validation.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (statistical reporting)
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
 ## Dependency analysis
 - T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
 - T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
 - T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
 - T11 depends on T6 (same files; season-level RAPM terms, added after the T6 review). T11 and T7 are independent: disjoint files.
-- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T9 depends on T8, T12 and T13. T10 depends on T9 and on the rotation backfill.
+- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T14 depends on T13 (shared glm/system_factors files and the reporting of its CV results). T9 depends on T8, T12, T13 and T14. T10 depends on T9 and on the rotation backfill.
 - Codependent pairs: none.
 
 ## Execution waves
@@ -401,10 +427,11 @@ Estimate three things, each with intervals, identification counts and comparison
 | 4 | T8 Phase 3 runner and report | W3 |
 | 5 | T12 GLM convergence from a player-rate start (fix found by the T9 run) | W4 |
 | 6 | T13 CV fold-zero players and an information-scaled λ grid (found by the T12 review) | W5 |
-| 7 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W6 |
-| 8 | T10 RAPM on the full rotation backfill | W7 |
+| 7 | T14 Paired CV curve reporting and T13 minors (before the T9 rerun) | W6 |
+| 8 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W7 |
+| 9 | T10 RAPM on the full rotation backfill | W8 |
 
-Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6.
+Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6. Re-planned 2026-12-20 after the T13 review: T14 added in wave 7.
 
 ## Live API budget
 None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.
