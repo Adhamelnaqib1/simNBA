@@ -456,6 +456,9 @@ class UsageCurve:
     n_players: int
     tiers: tuple[str, ...] = TIERS
     k_tier: str = "pbp"  # k comes from play-by-play, whatever tier the frame itself uses
+    # Run provenance, stamped by the Phase 3 runner (``dataclasses.replace``) before saving.
+    git_commit: str = "unknown"
+    wall_seconds: float = 0.0
 
     @property
     def anchor_usg(self) -> float:
