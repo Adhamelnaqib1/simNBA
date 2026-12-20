@@ -75,7 +75,7 @@ Estimate three things, each with intervals, identification counts and comparison
   - δ_t: a league-season effect.
   - Age comes from `leaguedashplayerstats__base.age` (1996-97+). Before then it is the season start year minus the birth year from `commonteamroster`; rows with no age are excluded and counted.
   - `x_{u,r,j} = p_r(player-season) · axis_j(team-season, side)`: the player's modern-role probability times the team's score on style axis j (Phase 2, M5 amendment C: BIC found no discrete team systems, so systems are continuous PCA style axes; j = 1…pa_axes of the **box** system tier for every season, per the Constraints decision; the 2013-14+ sensitivity fit uses the full-tier axes instead).
-  - So w_{r,j} = exp(β_{r,j}) is the multiplicative factor on stat s for a role-r player per +1 SD of team style axis j. A team at the league-average style (all axes 0) has factor 1.0 for every role.
+  - So w_{r,j} = exp(β_{r,j}) is the multiplicative factor on stat s for a role-r player per +1 unit of team style axis j. (Amended 2026-12-20, Phase 3 final review C1: Phase 2 axes are raw, unwhitened PCA scores, so one unit is not one SD (training SDs 1.07–2.62). The report's "w at ±1 SD" is exp(±β·sd_j), where sd_j is the SD of axis j over the distinct system units (team-season-segments) in the fit's training seasons; intervals map as w_lo^sd_j, w_hi^sd_j. β, the fits and the validation are unchanged.) A team at the league-average style (all axes 0) has factor 1.0 for every role.
   - **Side:** `dreb, stl, blk, pf` use the team's D system; everything else uses the O system.
 - **Likelihood:** Poisson pseudo-likelihood, which gives consistent means under overdispersion.
   - Overdispersion is estimated as φ = Pearson χ² / (n − p) and reported.
@@ -447,12 +447,38 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Reviewer:** `reviewer` (statistical reporting)
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
 
+### T21 — Phase 3 final-review fix pass (per-SD factors, per-season RAPM intervals, disclosures)
+- **Why (added 2026-12-20, Phase 3 final whole-branch review and T10 output validation):** the factor table labels per-unit multipliers as per-SD (C1); per-season RAPM has no intervals (I2); the own-team-axis feedback in the factor design is undisclosed (final I1); low-information RAPM bootstrap intervals overstate certainty (T10 I1); and several disclosures are missing (ledger minors).
+- **Files:** `src/simnba/system_factors.py`, `src/simnba/phase3.py`, `src/simnba/rapm.py`, `tests/test_system_factors.py`, `tests/test_phase3.py`, `tests/test_rapm.py`
+- **Shared resources:** `outputs/phase3/` schema (new columns)
+- **Depends on:** T15, T9, T10
+- **Acceptance criteria:**
+  - [ ] **Per-SD factors (C1, m4).** `axis_sd` per (system tier, side, axis) over the distinct training system units of each fit, stored in `factor_table.parquet` and `identification.parquet`; `w_at_minus1/plus1` and intervals are per SD (exp(±β·sd), w_lo^sd, w_hi^sd); `w_per_unit` kept; captions say per SD and print the SDs; `axis_shift_sd` is expressed in SD units or labelled as axis units. Test: synthetic axes with SD 2 give `w_at_plus1 == exp(2β)`.
+  - [ ] **Per-season RAPM intervals (I2).** Each per-season fit is bootstrapped by game (B = `--B-rapm`, seed 42); per-season tables show intervals; draw failures are counted and rendered.
+  - [ ] **RAPM disclosures.** Computed sentence on interval width by exposure band (< 500, 500–2k, 2k–10k, ≥ 10k possessions) and bootstrap draw failures (players with fewer than B draws, players with 0), stating that intervals of low-information players describe the shrunken estimate, not uncertainty about the player. The validation SE is labelled and is the game-clustered SE (iid kept as a column). The pooled level/home table says levels are the prediction for all-zero player effects, not league ratings, and per-season home terms are noisy (computed SE). Coverage shows stint coverage (games with stints / played games) next to rotation coverage. Undetermined free throws per season are rendered. The "event from team 0" skip reason notes that the rotation was complete.
+  - [ ] **Factor disclosures.** Method note on own-contribution feedback (team axes include the player's own stats in training, while validation uses coach-prior axes); the tier-agreement sentence no longer reads r as evidence of stable system effects. Computed sentence that the gain over B1/B2 comes from the α+δ+a₂ structure (ablation vs B1). Age-definition shift at 1996-97 disclosed. Usage: computed sentences that the three bases are tied (paired z) and where the band includes 0. "excl. 1" caption says "at full precision". RMSE sentence also names stats where the ablation's RMSE beats the model's. Stale coverage comment in `tests/test_system_factors.py` fixed.
+- **Tests:** `uv run pytest -q tests/test_system_factors.py tests/test_phase3.py tests/test_rapm.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (statistical reporting)
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
+### T22 — Rerun factors and RAPM after T21
+- **Files:** none
+- **Shared resources:** `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
+- **Depends on:** T21, T10
+- **Acceptance criteria:**
+  - [ ] `phase3 --parts factors,usage` then `--parts rapm` (stints cached) finish; β, λ and validation numbers equal run 3 and T10; the new columns and sentences are validated.
+- **Tests:** the commands; `uv run pytest -q`
+- **Model:** orchestrator (opus)
+- **Reviewer:** `reviewer` (`data:validate-data`)
+- **Skills for the brief:** data:validate-data
+
 ## Dependency analysis
 - T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
 - T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
 - T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
 - T11 depends on T6 (same files; season-level RAPM terms, added after the T6 review). T11 and T7 are independent: disjoint files.
-- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T14 depends on T13 (shared glm/system_factors files and the reporting of its CV results). T15 depends on T14 (phase3.py and the validation SEs; found by the T9 output validation). T9 depends on T8, T12, T13, T14 and T15 (T9 run 3 after T15). T10 depends on T9 and on the rotation backfill.
+- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T14 depends on T13 (shared glm/system_factors files and the reporting of its CV results). T15 depends on T14 (phase3.py and the validation SEs; found by the T9 output validation). T9 depends on T8, T12, T13, T14 and T15 (T9 run 3 after T15). T10 depends on T9 and on the rotation backfill. T21 depends on T15 (phase3.py and the factor outputs; found by the Phase 3 final review and the T10 validation). T22 depends on T21 and T10.
 - Codependent pairs: none.
 
 ## Execution waves
@@ -468,8 +494,10 @@ Estimate three things, each with intervals, identification counts and comparison
 | 8 | T15 Player-clustered validation SEs and report honesty fixes (found by T9 output validation) | W7 |
 | 9 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W8 |
 | 10 | T10 RAPM on the full rotation backfill | W9 |
+| 11 | T21 Phase 3 final-review fix pass (per-SD factors, per-season RAPM intervals, disclosures) | W10 |
+| 12 | T22 Rerun factors and RAPM after T21 | W11 |
 
-Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6. Re-planned 2026-12-20 after the T13 review: T14 added in wave 7. Re-planned 2026-12-20 after the T9 output validation: T15 added in wave 8; T9 run 3 follows.
+Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6. Re-planned 2026-12-20 after the T13 review: T14 added in wave 7. Re-planned 2026-12-20 after the T9 output validation: T15 added in wave 8; T9 run 3 follows. Re-planned 2026-12-20 after the Phase 3 final review: T21 (fix pass) and T22 (rerun) added.
 
 ## Live API budget
 None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.
