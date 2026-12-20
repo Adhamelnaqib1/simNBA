@@ -1472,7 +1472,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         ]
         for season, g in listed[listed["status"] == "ignored"].groupby("season"):
             lines.append(
-                f"{season}: {len(g)} listing ignored (not a played game this season): "
+                f"{season!s}: {len(g)} listing ignored (not a played game this season): "
                 + ", ".join(map(str, g["game_id"]))
             )
         parts.append(
