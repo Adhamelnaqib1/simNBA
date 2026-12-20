@@ -78,11 +78,12 @@ def make_world(
     seasons: list[str] | None = None,
     teams: list[int] | None = None,
     n_movers: dict[int, int] | None = None,
+    beta_scale: float = 1.0,
 ) -> World:
     """Players of 4 hard roles move between teams; role 3 players never change team.
 
     `n_movers` caps how many players of a role move (the rest stay on their home team);
-    the default is everyone but role 3.
+    the default is everyone but role 3. `beta_scale` multiplies every planted beta (0 plants none).
 
     Team style axes are fixed per team across seasons, so a role-3 player's x columns are
     constant within the player and absorbed by the player effect (no identification).
@@ -94,7 +95,7 @@ def make_world(
     axes_d = rng.normal(size=(len(teams), N_AXES))
     beta = np.zeros((N_ROLES, N_AXES))
     for (r, j), b in {**PLANTED, NO_MOVER_TERM: NO_MOVER_TRUTH}.items():
-        beta[r, j - 1] = b
+        beta[r, j - 1] = b * beta_scale
     a2 = -0.01
     exp_rows, age_rows, role_rows = [], [], []
     pid = 0
@@ -259,10 +260,49 @@ def test_fit_records_seed_lambda_and_overdispersion(recovered: sf.FactorFit) -> 
     assert recovered.lam_at_edge == bool(recovered.cv_table["at_edge"].any())
 
 
-def test_default_grid_is_ten_values_scaled_by_units(recovered: sf.FactorFit) -> None:
-    n = recovered.design.x.shape[0]
+def _information_by_hand(d: sf.Design) -> np.ndarray:
+    """Within-player Fisher information of each penalized column at the rate start."""
+    x = d.x.toarray()
+    mu = np.exp(d.offset + x @ sf.rate_start(d))
+    out = []
+    for j in np.flatnonzero(d.penalized):
+        total = float(np.sum(mu * x[:, j] ** 2))
+        for i in range(len(d.players)):
+            rows = d.groups_player == i
+            total -= float(np.sum(mu[rows] * x[rows, j])) ** 2 / float(np.sum(mu[rows]))
+        out.append(total)
+    return np.array(out)
+
+
+def test_information_grid_equals_the_formula_by_hand() -> None:
+    d = _design(_small())
+    info = _information_by_hand(d)
+    assert np.median(info) > 0
+    expected = np.median(info) / 2.0 * 10.0 ** np.arange(-3.0, 2.01, 0.5)
+    grid = sf.information_grid(d)
+    assert grid.shape == (11,)
+    np.testing.assert_allclose(grid, expected, rtol=1e-9)
+
+
+def test_default_grid_is_the_information_grid(recovered: sf.FactorFit) -> None:
     grid = recovered.cv_table["lam"].to_numpy()
-    np.testing.assert_allclose(grid, np.logspace(-2, 3, 10) * n / 1000)
+    assert grid.size == 11
+    np.testing.assert_allclose(grid, sf.information_grid(recovered.design))
+
+
+def test_explicit_lams_override_the_information_grid(world: World) -> None:
+    fit = sf.fit_system_factors(_design(world), lams=[5.0, 50.0], B=2)
+    np.testing.assert_array_equal(fit.cv_table["lam"].to_numpy(), [5.0, 50.0])
+
+
+def test_chosen_lambda_is_not_the_largest_value_when_a_strong_beta_is_planted() -> None:
+    fit = sf.fit_system_factors(_design(make_world(seed=7, beta_scale=3.0)), B=2)
+    assert fit.lam < fit.cv_table["lam"].max()
+
+
+def test_chosen_lambda_is_not_the_smallest_value_when_no_beta_is_planted() -> None:
+    fit = sf.fit_system_factors(_design(make_world(seed=7, beta_scale=0.0)), B=2)
+    assert fit.lam > fit.cv_table["lam"].min()
 
 
 def test_coef_accessors(recovered: sf.FactorFit) -> None:
@@ -1002,13 +1042,20 @@ def test_fit_system_factors_passes_the_rate_start_to_cv_and_full_fit(
     d = _design(world)
     seen: dict[str, Any] = {}
     real_cv, real_fit = glm.cv_lambda, glm.fit_poisson
+    in_cv = False
 
     def cv(*args: Any, **kwargs: Any) -> tuple[float, pd.DataFrame]:
+        nonlocal in_cv
         seen["cv"] = kwargs["x0"]
-        return real_cv(*args, **kwargs)
+        in_cv = True
+        try:
+            return real_cv(*args, **kwargs)
+        finally:
+            in_cv = False
 
     def fit(*args: Any, **kwargs: Any) -> glm.PoissonFit:
-        seen.setdefault("fit", kwargs.get("x0"))
+        if not in_cv:  # CV fold fits also call fit_poisson; record only the full fit's x0
+            seen.setdefault("fit", kwargs.get("x0"))
         return real_fit(*args, **kwargs)
 
     monkeypatch.setattr(sf.glm, "cv_lambda", cv)

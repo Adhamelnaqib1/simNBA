@@ -358,6 +358,38 @@ def rate_start(design: Design, n_cols: int | None = None) -> FloatArray:
     return start if n_cols is None else start[:n_cols]
 
 
+# Exponents c_k of the default lambda grid: lambda_k = (median_j I_j / 2) * 10**c_k.
+_GRID_EXPONENTS = np.arange(-3.0, 2.01, 0.5)
+
+
+def information_grid(design: Design) -> FloatArray:
+    """The default lambda grid, derived from the design's information about the betas.
+
+    I_j = sum_u mu_u x_uj^2 - sum_i (sum_{u in i} mu_u x_uj)^2 / sum_{u in i} mu_u is the
+    within-player Fisher information of penalized column j (the player effects are profiled
+    out), with mu = exp(offset + X rate_start(design)). The grid is
+    lambda_k = (median_j I_j / 2) * 10**c_k for c_k = -3, -2.5, ..., 2 (11 values). A penalty
+    lambda shrinks a coefficient by about I / (I + 2 lambda), so for the median column this
+    factor spans 1 / (1 + 10**-3) = 0.999 to 1 / (1 + 10**2) = 0.0099: from nearly
+    unpenalized to nearly fully shrunk. Columns with more or less information than the median
+    sit on either side of that range (a column that never varies within a player has I = 0 and
+    is simply far to the shrunk side; the median ignores it). Nothing is chosen by hand: the
+    scale is the data's own information, and lambda itself is then chosen by cross-validation.
+    """
+    n_players = len(design.players)
+    mu = np.exp(design.offset + design.x @ rate_start(design))
+    xp = design.x[:, :n_players].tocsc()
+    xb = design.x[:, np.flatnonzero(design.penalized)].tocsc()
+    total = np.asarray(xb.multiply(xb).T @ mu).ravel()
+    per_player = np.asarray(xp.T @ mu).ravel()
+    cross = sparse.csr_matrix(xp.T @ xb.multiply(mu[:, None]).tocsc())
+    info = total - np.asarray(cross.multiply(cross).T @ (1.0 / per_player)).ravel()
+    scale = float(np.median(info)) / 2.0
+    if not scale > 0:
+        raise ValueError("the median penalized column carries no within-player information")
+    return np.asarray(scale * 10.0**_GRID_EXPONENTS, dtype=float)
+
+
 def fit_system_factors(
     design: Design,
     *,
@@ -367,12 +399,13 @@ def fit_system_factors(
 ) -> FactorFit:
     """Choose lambda by 5-fold GroupKFold CV by unit, refit, and bootstrap by player.
 
-    The default grid is 10 log-spaced values, 1e-2..1e3 times n_units/1000; it only brackets
-    the choice (`lam_at_edge` reports a grid-edge hit). Raises RuntimeError if the full fit
+    The default grid is `information_grid(design)`: 11 log-spaced values, (median_j I_j / 2) *
+    10**c for c = -3..2, where I_j is the within-player Fisher information of penalized column j
+    at the player-rate start (see its docstring). It only brackets the choice (`lam_at_edge`
+    reports a grid-edge hit); explicit `lams` override it. Raises RuntimeError if the full fit
     does not converge.
     """
-    n = design.x.shape[0]
-    grid = np.logspace(-2, 3, 10) * n / 1000 if lams is None else np.asarray(lams, dtype=float)
+    grid = information_grid(design) if lams is None else np.asarray(lams, dtype=float)
     start = rate_start(design)
     best, table = glm.cv_lambda(
         design.x,
