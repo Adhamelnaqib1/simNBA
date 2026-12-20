@@ -467,7 +467,7 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Shared resources:** `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
 - **Depends on:** T21, T10
 - **Acceptance criteria:**
-  - [ ] `phase3 --parts factors,usage` then `--parts rapm` (stints cached) finish; β, λ and validation numbers equal run 3 and T10; the new columns and sentences are validated.
+  - [ ] One invocation `phase3 --parts factors,usage,rapm` (stints cached, no `--rebuild-stints`) finishes (amended at T21 review I2: two invocations would render a mixed-version summary); β, λ and validation numbers equal run 3 and T10; the new columns and sentences are validated.
 - **Tests:** the commands; `uv run pytest -q`
 - **Model:** orchestrator (opus)
 - **Reviewer:** `reviewer` (`data:validate-data`)
