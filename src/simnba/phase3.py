@@ -132,6 +132,7 @@ TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95
 _BASELINES = ("B1", "B2", "ablation")
 AGREE_R = 0.5  # box/full agreement is claimed or denied against this r (a reporting threshold)
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
+_EXCL_ONE = "95% interval excludes 1 at full precision (rounded endpoints may show 1.000)."
 _TOP = 15  # rows shown at each end of a RAPM table; the parquet has every player
 
 
@@ -1201,27 +1202,45 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) ->
 
 
 def _main_term_table(table: pd.DataFrame, tier: str) -> str:
+    """Main terms with per-SD factors and intervals; "excl. 1" follows the per-SD interval."""
     sel = table[(table["system_tier"] == tier) & table["main_term"]]
     rows = []
     for r in sel.to_dict("records"):
-        w_lo, w_hi = r["w_lo"], r["w_hi"]
         flags = [f"fewer than {MIN_MOVERS} movers"] if r["flagged"] else []
-        if w_lo > 1 or w_hi < 1:
+        if r["w_at_plus1_lo"] > 1 or r["w_at_plus1_hi"] < 1:
             flags.append("excl. 1")
-        flag = "; ".join(flags)
         rows.append(
             [
                 r["stat"],
                 f"R{r['r']}",
                 f"axis {r['j']}",
-                f"{_fmt(r['w_at_minus1'])} {_ci(1 / w_hi, 1 / w_lo, '.3f')}",
-                f"{_fmt(r['w_at_plus1'])} {_ci(w_lo, w_hi, '.3f')}",
+                _fmt(r["axis_sd"]),
+                f"{_fmt(r['w_at_minus1'])} {_ci(r['w_at_minus1_lo'], r['w_at_minus1_hi'], '.3f')}",
+                f"{_fmt(r['w_at_plus1'])} {_ci(r['w_at_plus1_lo'], r['w_at_plus1_hi'], '.3f')}",
                 r["n_movers"],
-                flag,
+                "; ".join(flags),
             ]  # fmt: skip
         )
     return _md_table(
-        ["stat", "role", "axis", "w at -1 SD", "w at +1 SD", "n_movers", "flags"], rows
+        ["stat", "role", "axis", "axis SD", "w at -1 SD", "w at +1 SD", "n_movers", "flags"], rows
+    )
+
+
+def axis_sd_sentence(ident: pd.DataFrame, tier: str) -> str:
+    """Caption naming the per-SD unit and printing each axis's training SD, by side."""
+    sel = ident[ident["system_tier"] == tier].drop_duplicates(["side", "j"])
+    sides = []
+    for side in ("O", "D"):
+        axes = sel[sel["side"] == side].sort_values("j")
+        if len(axes):
+            listed = ", ".join(
+                f"axis {r['j']} {_fmt(r['axis_sd'])}" for r in axes.to_dict("records")
+            )
+            sides.append(f"{side}: {listed}")
+    return (
+        "Factors are per SD of the axis (training SD over system units). System units are the "
+        "team-seasons of the fit's training seasons; Phase 2 axes are raw PCA scores, so one "
+        f"axis unit is not one SD. Axis SDs: {'; '.join(sides)}."
     )
 
 
@@ -1233,6 +1252,8 @@ def _ident_table(ident: pd.DataFrame, tier: str) -> str:
             f"R{r['r']}",
             f"axis {r['j']}",
             r["n_movers"],
+            _fmt(r["axis_sd"]),
+            _fmt(r["axis_shift_raw"]),
             _fmt(r["axis_shift_sd"]),
             _fmt(r["exposure_mass"]),
             "FLAGGED" if r["flagged"] else "",
@@ -1240,9 +1261,10 @@ def _ident_table(ident: pd.DataFrame, tier: str) -> str:
         for r in sel.to_dict("records")
     ]
     return _md_table(
-        ["side", "role", "axis", "n_movers", "axis shift SD", "exposure mass", f"< {MIN_MOVERS}"],
+        ["side", "role", "axis", "n_movers", "axis SD", "axis shift (axis units)",
+         "axis shift (SD units)", "exposure mass", f"< {MIN_MOVERS}"],
         rows,
-    )
+    )  # fmt: skip
 
 
 def _validation_table(val: pd.DataFrame) -> str:
@@ -1308,10 +1330,14 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         "SEs are clustered by player: a player's stats and seasons are correlated.",
         tier_agreement_sentence(agree),
         "### Main terms\n\n"
-        f"Roles covering at least 80% of training exposure, w = exp(beta) per SD of the team style "
-        f"axis, with 95% player-cluster bootstrap intervals; terms with fewer than {MIN_MOVERS} "
-        'movers are flagged (a reporting threshold only). "excl. 1" marks a term whose 95% '
-        "interval excludes 1.\n\n" + _main_term_table(table, "box"),
+        "Roles covering at least 80% of training exposure, with 95% player-cluster bootstrap "
+        f"intervals; terms with fewer than {MIN_MOVERS} movers are flagged (a reporting "
+        'threshold only). "excl. 1" marks a term whose '
+        + _EXCL_ONE
+        + "\n\n"
+        + axis_sd_sentence(ident, "box")
+        + "\n\n"
+        + _main_term_table(table, "box"),
         "### Identification\n\n" + _ident_table(ident, "box"),
         "### Per-stat fit diagnostics\n\n"
         + _fit_table(f["per_stat"], diag)
@@ -1378,7 +1404,11 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
             )  # fmt: skip
             + "\n\n"
             + tier_agreement_sentence(agree),
-            '### Main terms\n\n"excl. 1" marks a term whose 95% interval excludes 1.\n\n'
+            '### Main terms\n\n"excl. 1" marks a term whose '
+            + _EXCL_ONE
+            + "\n\n"
+            + axis_sd_sentence(ident, "full")
+            + "\n\n"
             + _main_term_table(table, "full"),
             "### Identification\n\n" + _ident_table(ident, "full"),
             "### Per-stat fit diagnostics\n\n"

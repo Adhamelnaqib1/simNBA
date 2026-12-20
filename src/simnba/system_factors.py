@@ -9,8 +9,9 @@ For one stat s (plan M2, as amended 2026-12-19), over units u = player-team-seas
 p_r is the player-season's modern-role probability (Phase 2 `roles_assign`, the `best_tier` row),
 axis_j the team-season style axis score on the stat's side (Phase 2 `systems_assign`, system tier
 "box" by default, "full" for the 2013-14+ sensitivity fit). w_{r,j} = exp(beta_{r,j}) is the
-multiplicative factor on s for a role-r player per +1 SD of team style axis j; a league-average
-team (all axes 0) has w = 1 for every role. Only the beta terms are penalized (L2, toward 0,
+multiplicative factor on s for a role-r player per +1 unit of team style axis j (the Phase 2
+axes are raw PCA scores, not whitened); per +1 SD of the axis it is w**sd_j, with sd_j from
+`identification`. A league-average team (all axes 0) has w = 1 for every role. Only the beta terms are penalized (L2, toward 0,
 i.e. w = 1.0); lambda is chosen by 5-fold GroupKFold by unit, so each held-out unit's player
 effect comes from that player's other units and the CV score measures the within-player system
 terms. Linear age is not in the model: it is collinear with the player and season effects
@@ -487,8 +488,11 @@ def identification(
     team_id or in head coach (the first box-tier segment's coach of the team-season, for any
     `system_tier`; an unknown coach is not a difference). `axis_shift_sd` is the poss-weighted
     SD of axis_j over those units about
-    each mover's own poss-weighted mean: how far the movers' systems actually differ.
-    `exposure_mass` is sum(poss * p_r) as a share of training exposure with a role. The 0.5
+    each mover's own poss-weighted mean: how far the movers' systems actually differ, in axis
+    units (`axis_shift_raw`) and in training SDs of the axis (`axis_shift_sd`). `axis_sd` is the
+    SD (ddof=1) of axis_j over the distinct training team-season rows (season, team) that carry
+    a role-bearing unit and all axes of the side: the system units the fits' designs use. Phase 2
+    axes are raw PCA scores, so one axis unit is not one SD. `exposure_mass` is sum(poss * p_r) as a share of training exposure with a role. The 0.5
     cut-off and `flagged = n_movers < min_movers` (plan: 20) are reporting thresholds only;
     nothing is fitted with them. Units need a role and all axes of the side to count; ages are
     not required here.
@@ -521,6 +525,8 @@ def identification(
         axes = _axis_table(systems_assign, side, system_tier)
         a_cols = list(axes.columns)
         us = u.merge(axes.reset_index(), on=["season", "team_id"]).dropna(subset=a_cols)
+        # One row per team-season: several players share a system unit.
+        system_units = us.drop_duplicates(["season", "team_id"])
         for r, p_col in enumerate(p_cols):
             q = us[us[p_col] >= MOVER_ROLE_CUTOFF]
             g = q.groupby("player_id")
@@ -528,13 +534,17 @@ def identification(
             movers = moved.index[(g.size() >= 2) & moved]
             qm = q[q["player_id"].isin(movers)]
             for a_col in a_cols:
+                shift = _weighted_sd_about_player_means(qm, a_col)
+                axis_sd = float(system_units[a_col].std(ddof=1))
                 rows.append(
                     {
                         "r": r,
                         "j": _axis_number(a_col),
                         "side": side,
                         "n_movers": len(movers),
-                        "axis_shift_sd": _weighted_sd_about_player_means(qm, a_col),
+                        "axis_shift_raw": shift,
+                        "axis_sd": axis_sd,
+                        "axis_shift_sd": shift / axis_sd if axis_sd > 0 else np.nan,
                         "exposure_mass": mass[r],
                         "flagged": len(movers) < min_movers,
                     }
@@ -556,10 +566,16 @@ def _main_roles(mass: pd.Series) -> set[int]:
 def factor_table(fits: Sequence[FactorFit], ident: pd.DataFrame) -> pd.DataFrame:
     """One row per (stat, role, axis) with w = exp(beta), its bootstrap interval and support.
 
-    `w_lo` / `w_hi` are the 2.5 / 97.5 percentiles of exp(beta draws), ignoring failed
-    replicates. `w_at_minus1` / `w_at_plus1` are the factors at -1 / +1 SD of the axis.
-    `main_term` marks roles in the fewest set reaching 80% of training exposure (reporting only).
+    `w_per_unit` = exp(beta) is the factor per +1 unit of the raw axis; `w_lo` / `w_hi` are the
+    2.5 / 97.5 percentiles of exp(beta draws), ignoring failed replicates, per unit. `axis_sd`
+    (from `ident`, the SD of the axis over training system units) converts to per-SD factors:
+    `w_at_plus1` = exp(beta * sd) with interval (`w_lo**sd`, `w_hi**sd`), and `w_at_minus1` =
+    exp(-beta * sd) with interval (1 / `w_hi**sd`, 1 / `w_lo**sd`): both maps are monotone, so
+    they carry the percentiles over exactly. `main_term` marks roles in the fewest set reaching
+    80% of training exposure (reporting only). Raises ValueError if `ident` has no `axis_sd`.
     """
+    if "axis_sd" not in ident.columns:
+        raise ValueError("identification has no axis_sd column; per-SD factors need it")
     keys = ["side", "r", "j"]
     info_by = _unique_index(ident, keys, "identification").to_dict("index")
     frames = []
@@ -581,6 +597,8 @@ def factor_table(fits: Sequence[FactorFit], ident: pd.DataFrame) -> pd.DataFrame
             draws = np.exp(fit.boot[:, k])
             have = np.isfinite(draws).any()
             lo, hi = np.nanpercentile(draws, [2.5, 97.5]) if have else (np.nan, np.nan)
+            sd = float(info["axis_sd"])
+            b = beta[(r, j)]
             rows.append(
                 {
                     "stat": d.stat,
@@ -588,12 +606,17 @@ def factor_table(fits: Sequence[FactorFit], ident: pd.DataFrame) -> pd.DataFrame
                     "system_tier": d.system_tier,
                     "r": r,
                     "j": j,
-                    "beta": beta[(r, j)],
-                    "w_per_sd": float(np.exp(beta[(r, j)])),
+                    "beta": b,
+                    "w_per_unit": float(np.exp(b)),
                     "w_lo": float(lo),
                     "w_hi": float(hi),
-                    "w_at_minus1": float(np.exp(-beta[(r, j)])),
-                    "w_at_plus1": float(np.exp(beta[(r, j)])),
+                    "axis_sd": sd,
+                    "w_at_minus1": float(np.exp(-b * sd)),
+                    "w_at_minus1_lo": float(1.0 / hi**sd),
+                    "w_at_minus1_hi": float(1.0 / lo**sd),
+                    "w_at_plus1": float(np.exp(b * sd)),
+                    "w_at_plus1_lo": float(lo**sd),
+                    "w_at_plus1_hi": float(hi**sd),
                     "n_movers": int(info["n_movers"]),
                     "mass": float(info["exposure_mass"]),
                     "flagged": bool(info["flagged"]),

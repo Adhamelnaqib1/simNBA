@@ -1274,18 +1274,88 @@ def test_report_carries_the_new_factor_sentences_and_columns(run: Any) -> None:
     assert "reporting threshold" in text and "0.5" in text
 
 
-def test_main_term_table_uses_three_decimals_and_marks_intervals_excluding_one() -> None:
-    def row(stat: str, lo: float, hi: float) -> dict[str, Any]:
-        return dict(
-            system_tier="box", main_term=True, stat=stat, r=0, j=1, w_at_minus1=1.0,
-            w_at_plus1=1.0004, w_lo=lo, w_hi=hi, n_movers=50, flagged=False,
-        )  # fmt: skip
+def _main_row(stat: str, lo: float, hi: float, sd: float = 1.0) -> dict[str, Any]:
+    return dict(
+        system_tier="box", main_term=True, stat=stat, r=0, j=1, axis_sd=sd,
+        w_at_minus1=1.0, w_at_minus1_lo=1 / hi**sd, w_at_minus1_hi=1 / lo**sd,
+        w_at_plus1=1.0004**sd, w_at_plus1_lo=lo**sd, w_at_plus1_hi=hi**sd,
+        w_lo=lo, w_hi=hi, n_movers=50, flagged=False,
+    )  # fmt: skip
 
-    table = pd.DataFrame([row("straddles", 0.9996, 1.0004), row("excludes", 1.0004, 1.0123)])
+
+def test_main_term_table_uses_three_decimals_and_marks_intervals_excluding_one() -> None:
+    table = pd.DataFrame(
+        [_main_row("straddles", 0.9996, 1.0004), _main_row("excludes", 1.0004, 1.0123)]
+    )
     text = phase3._main_term_table(table, "box")
     lines = {ln.split("|")[1].strip(): ln for ln in text.splitlines()[2:]}
     assert "[1.000, 1.012]" in lines["excludes"] and "excl. 1" in lines["excludes"]
     assert "[1.000, 1.000]" in lines["straddles"] and "excl. 1" not in lines["straddles"]
+
+
+def test_main_term_table_shows_per_sd_intervals_and_the_axis_sd() -> None:
+    table = pd.DataFrame([_main_row("pts", 1.01, 1.05, sd=2.0)])
+    text = phase3._main_term_table(table, "box")
+    header, _, row = text.splitlines()[:3]
+    assert "axis SD" in header and "w at -1 SD" in header and "w at +1 SD" in header
+    cells = [c.strip() for c in row.split("|")[1:-1]]
+    assert "2.000" in cells  # the axis SD
+    assert "[1.020, 1.103]" in row  # (1.01**2, 1.05**2) at +1 SD
+    assert f"[{1 / 1.05**2:.3f}, {1 / 1.01**2:.3f}]" in row  # mapped, not 1/hi, 1/lo per unit
+
+
+def test_excl_one_flag_is_computed_from_the_per_sd_interval() -> None:
+    # Per-unit interval straddles 1 by construction; the per-SD interval (the table's) is
+    # what the flag follows, and the two agree when sd > 0 (monotone map).
+    row = _main_row("pts", 0.99, 1.01, sd=3.0)
+    assert "excl. 1" not in phase3._main_term_table(pd.DataFrame([row]), "box")
+    row = _main_row("pts", 1.0001, 1.01, sd=3.0)
+    assert "excl. 1" in phase3._main_term_table(pd.DataFrame([row]), "box")
+
+
+def test_axis_sd_sentence_prints_every_axis_sd_by_side() -> None:
+    ident = pd.DataFrame(
+        {
+            "system_tier": ["box"] * 4 + ["full"],
+            "side": ["O", "O", "D", "D", "O"],
+            "r": [0] * 5,
+            "j": [1, 2, 1, 2, 1],
+            "axis_sd": [1.2345, 1.0712, 1.5, 1.16, 9.0],
+        }
+    )
+    text = phase3.axis_sd_sentence(ident, "box")
+    assert "per SD of the axis (training SD over system units)" in text
+    assert "O: axis 1 1.234, axis 2 1.071" in text
+    assert "D: axis 1 1.500, axis 2 1.160" in text
+    assert "9.000" not in text
+
+
+def test_ident_table_labels_shift_in_sd_units_and_prints_axis_sd() -> None:
+    ident = pd.DataFrame(
+        [
+            dict(system_tier="box", side="O", r=0, j=1, n_movers=30, axis_shift_raw=1.0,
+                 axis_sd=2.0, axis_shift_sd=0.5, exposure_mass=0.5, flagged=False)
+        ]
+    )  # fmt: skip
+    text = phase3._ident_table(ident, "box")
+    header = text.splitlines()[0]
+    assert "axis SD" in header and "axis shift (SD units)" in header
+    assert "axis shift (axis units)" in header
+    row = text.splitlines()[2]
+    assert "0.500" in row and "2.000" in row
+
+
+def test_report_labels_factors_per_sd_of_the_axis(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "per SD of the axis (training SD over system units)" in text
+    assert "interval excludes 1 at full precision (rounded endpoints may show 1.000)" in text
+    table = pd.read_parquet(out_dir(world) / "factor_table.parquet")
+    assert {"axis_sd", "w_per_unit", "w_at_plus1_lo", "w_at_minus1_hi"} <= set(table.columns)
+    assert (table["w_at_plus1"] == np.exp(table["beta"] * table["axis_sd"])).all()
+    ident = pd.read_parquet(out_dir(world) / "identification.parquet")
+    assert {"axis_sd", "axis_shift_raw", "axis_shift_sd"} <= set(ident.columns)
+    assert (ident["axis_sd"] > 0).all()
 
 
 def test_usage_table_uses_scientific_notation_for_mse_columns(run: Any) -> None:
