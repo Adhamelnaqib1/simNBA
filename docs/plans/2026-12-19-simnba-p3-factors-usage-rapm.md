@@ -361,9 +361,10 @@ Estimate three things, each with intervals, identification counts and comparison
   - `glm.cv_lambda` drops only columns a fold never saw. A player whose training rows in a fold are all y=0 has α → −∞. Each warm-started λ step pushes that α down by exactly 1 more, so the player's held-out rows (y>0) gain about 2y deviance per step.
   - For fg3a box this artifact is 9–22% of held-out deviance and makes the lowest λ win (gap 0.157, SE 0.024). Without it the curve is flat, and the minimum is interior (λ≈5256) for fg3a and at the upper edge for fga.
   - The default grid (1e-2…1e3 × n/1000, max ≈ 2e4) never reaches real shrinkage. The within-player information on a β column is about 8e5 for fga, so the strongest grid shrinkage is about 0.98.
-- **Files:** `src/simnba/glm.py`, `src/simnba/system_factors.py`, `tests/test_glm.py`, `tests/test_system_factors.py`
+- **Files:** `src/simnba/glm.py`, `src/simnba/system_factors.py`, `tests/test_glm.py`, `tests/test_system_factors.py`, `tests/test_factor_validation.py`
 - **Shared resources:** none
 - **Depends on:** T12
+- **Amended 2026-12-20:** adds `tests/test_factor_validation.py`. The single-seed null "ties within 2 SE" test is replaced by a 10-seed one-sample t check on z (see ledger).
 - **Acceptance criteria:**
   - [ ] **Fold-zero columns.** In `cv_lambda` with `drop_unseen=True`, an unpenalized column with non-negative entries whose training y-sum in a fold is 0 is handled like an unseen column. Its training rows are dropped from that fold's fit, which is exact in the limit because all of them have y=0. Its held-out rows are excluded from the held-out deviance.
     - Report the count per fold separately: `n_excluded_zero` in the table, plus `table.attrs["n_excluded_zero_by_fold"]`.
