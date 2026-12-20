@@ -203,3 +203,4 @@ Wave 8: T9 run 2 exit 0 (489 s; factors 416 s, usage 69 s; commit 20355f5). Outp
   - Usage: spline; slope −0.0010 per usage point [−0.0015, −0.0003], bootstrap median −0.0007. Across bases −0.0010 to −0.0005. The 2007+ sensitivity gives −0.0013. Validation ties carry-over (0.000154 RMSE, 1.1 SE).
 Finding: the system-factor model loses to its own no-system ablation on held-out movers (pooled 4.0 SE on an optimistic SE; per stat the ablation is ahead in 10 of 11). The style terms add no out-of-sample skill beyond player, season and age; the gain over carry-over comes from the α+δ+a₂ structure. Reported plainly (CLAUDE.md §14).
 T9 output validation dispatched (reviewer, opus, data:validate-data)
+Correction: in the line above, the ablation is ahead on 11 of 11 stats (the verdict's '0 of 11' counts model wins), not 10 of 11.
