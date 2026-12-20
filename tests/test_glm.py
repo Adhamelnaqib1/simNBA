@@ -12,6 +12,7 @@ import pytest
 from scipy import sparse
 from scipy.optimize import check_grad
 from sklearn.linear_model import PoissonRegressor
+from sklearn.model_selection import GroupKFold
 
 from simnba import glm
 
@@ -389,3 +390,85 @@ def test_cv_lambda_rejects_x0_of_wrong_length() -> None:
     x, y, off, groups = _problem(100, np.array([0.2, 0.3, -0.4, 0.1]))
     with pytest.raises(ValueError, match="x0"):
         glm.cv_lambda(x, y, off, _mask(4), groups, [1.0, 10.0], x0=np.zeros(3))
+
+
+def _fold_zero_problem() -> tuple[
+    sparse.csr_matrix, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+]:
+    """Intercept, one unpenalized 'player' column P, two penalized features.
+
+    P has rows in groups 0..9; only group 0 has y > 0 (y = 6 per row). In the fold that holds
+    group 0 out, P is present in training with y = 0 in every row: its alpha runs to -infinity.
+    """
+    rng = np.random.default_rng(23)
+    n_groups, per = 60, 10
+    n = n_groups * per
+    groups = np.repeat(np.arange(n_groups), per)
+    player = (groups < 10).astype(float)
+    feats = rng.normal(size=(n, 2))
+    x = sparse.csr_matrix(np.column_stack([np.ones(n), player, feats]))
+    y = rng.poisson(np.exp(0.5 + 0.3 * feats[:, 0] - 0.2 * feats[:, 1])).astype(float)
+    y[player > 0] = 0.0
+    y[groups == 0] = 6.0
+    penalized = np.array([False, False, True, True])
+    start = np.array([np.log(y.mean()), 0.0, 0.0, 0.0])
+    return x, y, np.zeros(n), penalized, groups, start
+
+
+def test_cv_fold_zero_players_are_excluded_and_the_curve_ignores_path_length() -> None:
+    x, y, off, mask, groups, start = _fold_zero_problem()
+    lams = np.array([0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0])
+    _, tab = glm.cv_lambda(x, y, off, mask, groups, lams, n_splits=5, x0=start)
+    # Reference: independent per-lambda fits from the same start, on the same fold rows with
+    # the fold-zero player's rows removed from training and from the held-out deviance.
+    ref = np.zeros((5, lams.size))
+    excluded: list[int] = []
+    for k, (tr, te) in enumerate(GroupKFold(n_splits=5).split(x, y, groups)):
+        col = x[:, 1].toarray().ravel()
+        zero = col[tr].max() > 0 and y[tr][col[tr] > 0].sum() == 0
+        tr_k = tr[col[tr] == 0] if zero else tr
+        te_k = te[col[te] == 0] if zero else te
+        excluded.append(int(te.size - te_k.size))
+        for i, lam in enumerate(lams):
+            fit = glm.fit_poisson(x[tr_k], y[tr_k], off[tr_k], mask, float(lam), x0=start)
+            assert fit.converged
+            mu = np.exp(off[te_k] + x[te_k] @ fit.coef)
+            ref[k, i] = float(np.mean(glm.poisson_deviance(y[te_k], mu)))
+    np.testing.assert_allclose(tab["mean_dev"].to_numpy(), ref.mean(axis=0), rtol=1e-5)
+    assert sum(excluded) > 0  # the planted player really is a fold-zero player in some fold
+    assert tab.attrs["n_excluded_zero_by_fold"] == excluded
+    assert (tab["n_excluded_zero"] == sum(excluded)).all()
+    assert (tab["n_excluded_unseen"] == 0).all()
+    assert (tab["n_nonconverged"] == 0).all()
+
+
+def test_cv_fold_zero_off_keeps_every_row_and_reports_no_exclusions() -> None:
+    x, y, off, mask, groups, start = _fold_zero_problem()
+    _, tab = glm.cv_lambda(
+        x, y, off, mask, groups, [1.0, 10.0], n_splits=5, drop_unseen=False, x0=start
+    )
+    assert (tab["n_excluded_zero"] == 0).all()
+    assert tab.attrs["n_excluded_zero_by_fold"] == [0] * 5
+
+
+def test_cv_fold_zero_ignores_penalized_and_negative_columns() -> None:
+    x, y, off, mask, groups, start = _fold_zero_problem()
+    # The same column, penalized: an empty penalized effect predicts its prior 0, no exclusion.
+    _, pen = glm.cv_lambda(
+        x, y, off, np.array([False, True, True, True]), groups, [1.0, 10.0], x0=start
+    )
+    assert (pen["n_excluded_zero"] == 0).all()
+    # A column with a negative entry is not a nonnegative indicator, so it is not fold-zero.
+    neg = x.toarray()
+    neg[10:100, 1] = -1.0  # P's y = 0 rows (groups 1..9)
+    _, tab = glm.cv_lambda(sparse.csr_matrix(neg), y, off, mask, groups, [1.0, 10.0], x0=start)
+    assert (tab["n_excluded_zero"] == 0).all()
+
+
+def test_cv_fold_zero_raises_when_a_fold_has_no_rows_left() -> None:
+    # Every row carries the unpenalized column and y is 0 everywhere: nothing is left to fit.
+    n = 100
+    groups = np.repeat(np.arange(20), 5)
+    x = sparse.csr_matrix(np.column_stack([np.ones(n), np.arange(n) % 3 - 1.0]))
+    with pytest.raises(ValueError, match="no training rows"):
+        glm.cv_lambda(x, np.zeros(n), np.zeros(n), np.array([False, True]), groups, [1.0, 2.0])
