@@ -193,3 +193,13 @@ Parked (Minor): T14 listing entries for seasons outside 2007-08…2025-26 are si
 Merge: feat/simnba-p3-t14 into feat/simnba-p3 (d1fae3a); gate green (1101 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 7: complete; T14 merged (d1fae3a)
 Wave 8: T9 run 2 started (feat/simnba-p3 @ d1fae3a, parts factors,usage, seed 42, B factors 200, B usage 200, canonical /Users/a/simNBA paths)
+Wave 8: T9 run 2 exit 0 (489 s; factors 416 s, usage 69 s; commit 20355f5). Outputs: 22 factor model JSONs, 2 usage JSONs, and 7 output files in /Users/a/simNBA/outputs/phase3; report /Users/a/simNBA/reports/generated/phase3.md (547 lines).
+  - Factors (box, held-out movers, 590–620 units per stat):
+    - The model beats B1 by 0.888 mean Poisson deviance per unit (SE 0.224, 4.0 SE; 11 of 11 stats) and B2 by 0.946 (SE 0.221, 4.3 SE; 11 of 11).
+    - It loses to the no-system ablation by 0.107 (SE 0.027, 4.0 SE; 0 of 11 stats). The pooled SE is optimistic (ledger null-SE finding).
+  - λ is interior for 11 of 11 box stats. CV cannot tell the chosen λ from near-unpenalized for 10 of 11 (9 of 11 full tier); the largest grid λ is rejected for 10 of 11 in both tiers.
+  - Main-term factors are 0.93–1.08 per SD; most are within ±3%.
+  - CV and bootstrap: 0 non-converged, 0 failed.
+  - Usage: spline; slope −0.0010 per usage point [−0.0015, −0.0003], bootstrap median −0.0007. Across bases −0.0010 to −0.0005. The 2007+ sensitivity gives −0.0013. Validation ties carry-over (0.000154 RMSE, 1.1 SE).
+Finding: the system-factor model loses to its own no-system ablation on held-out movers (pooled 4.0 SE on an optimistic SE; per stat the ablation is ahead in 10 of 11). The style terms add no out-of-sample skill beyond player, season and age; the gain over carry-over comes from the α+δ+a₂ structure. Reported plainly (CLAUDE.md §14).
+T9 output validation dispatched (reviewer, opus, data:validate-data)
