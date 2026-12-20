@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import stats as scipy_stats
 
 from simnba import factor_validation as fv
 from simnba import glm
@@ -463,7 +464,7 @@ def test_model_does_not_systematically_beat_or_lose_to_ablation_without_planted_
         for stat in z:
             r = _row(table, stat, "both", "ablation")
             z[stat].append(float(r["dev_diff_vs_model"] / r["se_dev_diff"]))
-    t_crit = 2.262  # t_{9, 0.975}
+    t_crit = float(scipy_stats.t.ppf(0.975, 9))  # 10 worlds -> 9 df
     for stat, values in z.items():
         v = np.asarray(values)
         t = v.mean() / (v.std(ddof=1) / math.sqrt(v.size))

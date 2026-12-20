@@ -359,7 +359,7 @@ def rate_start(design: Design, n_cols: int | None = None) -> FloatArray:
 
 
 # Exponents c_k of the default lambda grid: lambda_k = (median_j I_j / 2) * 10**c_k.
-_GRID_EXPONENTS = np.arange(-3.0, 2.01, 0.5)
+_GRID_EXPONENTS = np.linspace(-3.0, 2.0, 11)
 
 
 def information_grid(design: Design) -> FloatArray:
@@ -373,8 +373,11 @@ def information_grid(design: Design) -> FloatArray:
     factor spans 1 / (1 + 10**-3) = 0.999 to 1 / (1 + 10**2) = 0.0099: from nearly
     unpenalized to nearly fully shrunk. Columns with more or less information than the median
     sit on either side of that range (a column that never varies within a player has I = 0 and
-    is simply far to the shrunk side; the median ignores it). Nothing is chosen by hand: the
-    scale is the data's own information, and lambda itself is then chosen by cross-validation.
+    is simply far to the shrunk side). The median includes the I = 0 columns: it is robust only
+    while fewer than half the columns have I = 0, and the function raises ValueError when the
+    median is <= 0. The delta and age2 columns are not profiled out of I (measured effect on the
+    scale < 1.2% on fga box). Nothing is chosen by hand: the scale is the data's own information,
+    and lambda itself is then chosen by cross-validation.
     """
     n_players = len(design.players)
     mu = np.exp(design.offset + design.x @ rate_start(design))
