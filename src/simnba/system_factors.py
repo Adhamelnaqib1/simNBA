@@ -14,8 +14,8 @@ axes are raw PCA scores, not whitened); per +1 SD of the axis it is w**sd_j, wit
 `identification`. A league-average team (all axes 0) has w = 1 for every role. Only the beta
 terms are penalized (L2, toward 0, i.e. w = 1.0); lambda is chosen by 5-fold GroupKFold by
 unit, so each held-out unit's player effect comes from that player's other units and the CV
-score measures the within-player system terms. Linear age is not in the model: it is collinear with the player and season effects
-(age-period-cohort identity). A unit missing a role, an axis score, an age or a stat, or with
+score measures the within-player system terms. Linear age is not in the model: it is collinear
+with the player and season effects (age-period-cohort identity). A unit missing a role, an axis score, an age or a stat, or with
 poss <= 0, is excluded and counted, never imputed.
 
 Training seasons only: `build_design` raises for any held-out season (`phase2.HELDOUT_SEASONS`).
