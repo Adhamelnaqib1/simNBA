@@ -310,7 +310,7 @@ Estimate three things, each with intervals, identification counts and comparison
 ### T9 — Run Phase 3: system factors and usage curve, plus RAPM on cached seasons
 - **Files:** none
 - **Shared resources:** `data/processed/derived/stints/`, `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
-- **Depends on:** T8, T12
+- **Depends on:** T8, T12, T13
 - **Acceptance criteria:**
   - [ ] `uv run python -m simnba.phase3` finishes. RAPM covers the seasons whose rotations are cached; the rest are listed as pending.
   - [ ] Row counts, wall time and every validation headline are recorded in the ledger. A loss to a baseline is recorded as a finding.
@@ -356,12 +356,39 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Reviewer:** `reviewer` (statistical method)
 - **Skills for the brief:** superpowers:test-driven-development, superpowers:systematic-debugging, data:statistical-analysis
 
+### T13 — CV fold-zero players and an information-scaled λ grid (found by the T12 review)
+- **Why (added 2026-12-20, T12 review C1):**
+  - `glm.cv_lambda` drops only columns a fold never saw. A player whose training rows in a fold are all y=0 has α → −∞. Each warm-started λ step pushes that α down by exactly 1 more, so the player's held-out rows (y>0) gain about 2y deviance per step.
+  - For fg3a box this artifact is 9–22% of held-out deviance and makes the lowest λ win (gap 0.157, SE 0.024). Without it the curve is flat, and the minimum is interior (λ≈5256) for fg3a and at the upper edge for fga.
+  - The default grid (1e-2…1e3 × n/1000, max ≈ 2e4) never reaches real shrinkage. The within-player information on a β column is about 8e5 for fga, so the strongest grid shrinkage is about 0.98.
+- **Files:** `src/simnba/glm.py`, `src/simnba/system_factors.py`, `tests/test_glm.py`, `tests/test_system_factors.py`
+- **Shared resources:** none
+- **Depends on:** T12
+- **Acceptance criteria:**
+  - [ ] **Fold-zero columns.** In `cv_lambda` with `drop_unseen=True`, an unpenalized column with non-negative entries whose training y-sum in a fold is 0 is handled like an unseen column. Its training rows are dropped from that fold's fit, which is exact in the limit because all of them have y=0. Its held-out rows are excluded from the held-out deviance.
+    - Report the count per fold separately: `n_excluded_zero` in the table, plus `table.attrs["n_excluded_zero_by_fold"]`.
+    - A fold left with no training or held-out rows raises `ValueError`.
+  - [ ] **Information-scaled grid.** `fit_system_factors`' default grid becomes λ_k = (median_j I_j / 2) × 10^c_k, with c_k = −3, −2.5, …, 2 (11 values).
+    - I_j is the within-player Fisher information of penalized column j at the player-rate start: Σ μ x_j² − Σ_i (Σ_{rows of i} μ x_j)² / Σ_{rows of i} μ, with μ = exp(offset + X·rate_start).
+    - The shrink factor I/(I+2λ) then spans about 0.999 to 0.0099. The grid is derived from the design, not chosen.
+    - Explicit `lams` still override it. The docstring states the formula.
+  - [ ] **Tests, red first:**
+    - a synthetic fold with one planted player whose training rows are all zero: that player's held-out rows are excluded and counted, every fit converges, and the warm-started CV table equals one built from independent per-λ fits (each started at the rate start) to 1e-5 relative, so the curve no longer depends on how far the path has run;
+    - the default grid equals the formula on a small design;
+    - on a synthetic world with a planted strong β, the chosen λ is not at the upper edge, and with β ≡ 0 planted the chosen λ is not at the lower edge;
+    - fix T12 review M1: the spy must record the full fit's `x0` (the call outside `cv_lambda`), not CV fold 0's.
+  - [ ] **Real check:** for all 11 stats × box and full tiers, report λ, edge, `n_excluded_zero` total, CV non-converged (all λ) and the CV curve range (max − min mean deviance) against its SE at the best λ. Every full fit and CV fit converges.
+- **Tests:** `uv run pytest -q tests/test_glm.py tests/test_system_factors.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (statistical method)
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
 ## Dependency analysis
 - T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
 - T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
 - T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
 - T11 depends on T6 (same files; season-level RAPM terms, added after the T6 review). T11 and T7 are independent: disjoint files.
-- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T9 depends on T8 and T12. T10 depends on T9 and on the rotation backfill.
+- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T9 depends on T8, T12 and T13. T10 depends on T9 and on the rotation backfill.
 - Codependent pairs: none.
 
 ## Execution waves
@@ -372,10 +399,11 @@ Estimate three things, each with intervals, identification counts and comparison
 | 3 | T11 Pooled RAPM: unpenalized season-level and season-home terms, exact solver, T7 System-factor validation against baselines | W2 |
 | 4 | T8 Phase 3 runner and report | W3 |
 | 5 | T12 GLM convergence from a player-rate start (fix found by the T9 run) | W4 |
-| 6 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W5 |
-| 7 | T10 RAPM on the full rotation backfill | W6 |
+| 6 | T13 CV fold-zero players and an information-scaled λ grid (found by the T12 review) | W5 |
+| 7 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W6 |
+| 8 | T10 RAPM on the full rotation backfill | W7 |
 
-Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5.
+Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6.
 
 ## Live API budget
 None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.

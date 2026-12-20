@@ -151,3 +151,22 @@ Finding: the lower-edge λ is a real CV preference, not a grid or convergence ar
 Decision: add T12 (solver start fix: glm.cv_lambda x0, player-rate start in system_factors and fit_ablation; regression tests; all 11 stats × 2 tiers converge). The plan is amended; plan_waves exits 0; waves are W5 T12, W6 T9, W7 T10. Why: CLAUDE.md §2 step 7 requires a single sequential, reviewed fix task. The cause is in reviewed T2/T5/T7 code and touches statistical-method files, so the reviewer is opus. Cost if wrong: one more task. The optimum is convex and unchanged; only the start differs.
 Wave 5: dispatched T12 (implementer, worktree, branch feat/simnba-p3-t12)
 Task T12: implementer report accepted (branch feat/simnba-p3-t12, commits 5118dc4, cd1a335, 945dd81; red runs shown; 1063 passed, 1 skipped with DB; real check: all 22 stat×tier full fits and 11 box ablations converge; fga lowest-λ zero start 117,762 not converged vs rate start 116,825.489 converged; 1 CV fold non-converged (fg3a box, lowest λ, = chosen λ)); review dispatched (reviewer, opus)
+Task T12: complete (branch feat/simnba-p3-t12, commits 5118dc4..945dd81, review approved first pass (reviewer, opus); the reviewer's mutation (full-fit x0 removed) failed the convergence test)
+Parked (Minor): T12 M2 the DB test loads 1985-86…2023-24 directly rather than filtering a 2025-26 load (equivalent per-season exposure). T12 M1 is folded into T13.
+Merge: feat/simnba-p3-t12 into feat/simnba-p3 (1b1636f); gate green (1063 passed, 1 skipped with DB; ruff, format, mypy clean)
+Wave 5: complete; T12 merged (1b1636f)
+Finding (CORRECTS the 2026-12-20 Finding that "the lower-edge λ is a real CV preference"; T12 review C1): the lower edge is an artifact of `glm.cv_lambda`, which predates T12.
+  - Mechanism: a player present in a fold's training rows but with y=0 in all of them has α → −∞. Each warm-started λ step lowers it by exactly 1 more, so that player's held-out rows (y>0) gain about 2y deviance per step.
+  - fg3a box: 26–41 such players per fold; 1.5% of held-out rows but 9–22% of held-out deviance.
+    - As computed: lowest λ wins by 0.157 (SE 0.024).
+    - Without those rows: the curve is flat to about 0.01 (SE about 0.10), with an interior minimum at λ=5256.5. Dropping those players' rows from training as well gives the same curve, and all 50 fits converge, including the fg3a fold-3 fit that failed.
+  - fga box: 0–2 such players per fold add 0.017 per step, against a real curve range of 0.0011 whose minimum is at the upper edge.
+  - My cvgrid.py check carried the same artifact. The T7 "lower edge for every stat" finding and the T8 dev-check sentence inherit it.
+Finding: the default λ grid (1e-2…1e3 × n/1000, max ≈ 2e4 for fga) never shrinks much. The within-player Fisher information of the fga box β columns at the rate start is 7.2e5–1.8e6 (0.68–0.74 of raw), so the strongest grid shrinkage I/(I+2λ) is about 0.98.
+Decision: add T13.
+  - cv_lambda treats fold-training-all-zero unpenalized columns like unseen ones (rows dropped from the fit and held-out rows excluded, counted separately). This is exact in the limit, by the same argument as build_design's all-zero exclusion.
+  - fit_system_factors' default grid becomes (median within-player information/2) × 10^{−3…2} in half-decade steps (11 values), so the shrink factor spans 0.999 to 0.0099.
+  - Why: the old CV selected λ from an optimisation-path artifact, and a grid that cannot reach shrinkage cannot apply CLAUDE.md §14 "shrunk toward 1.0". The new grid is derived from the design's own information, not chosen by hand.
+  - Cost if wrong: one more task; the new grid could put λ at an edge again, which lam_at_edge reports.
+  - The plan is amended; plan_waves exits 0. Waves: W6 T13, W7 T9, W8 T10.
+Wave 6: dispatched T13 (implementer, worktree, branch feat/simnba-p3-t13)
