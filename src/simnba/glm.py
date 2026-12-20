@@ -253,6 +253,17 @@ def _fold_zero_columns(
     return np.flatnonzero(present & nonneg & (y_on == 0) & ~penalized)
 
 
+def _paired_vs_best(fold_dev: FloatArray) -> tuple[FloatArray, FloatArray]:
+    """Mean and SE (SD, ddof=1, / sqrt(n_folds)) over folds of deviance minus the best column's.
+
+    The best column is the argmin of the fold-mean deviance. Fold composition dominates the
+    unpaired SE; differencing within a fold removes it.
+    """
+    best = int(np.argmin(fold_dev.mean(axis=0)))
+    paired = fold_dev - fold_dev[:, [best]]
+    return paired.mean(axis=0), paired.std(axis=0, ddof=1) / np.sqrt(fold_dev.shape[0])
+
+
 def cv_lambda(
     x: sparse.csr_matrix,
     y: FloatArray,
@@ -277,7 +288,11 @@ def cv_lambda(
     never recorded the stat in training) has MLE -infinity, so its fit would only measure how far
     the path has run. Its training rows are dropped from that fold's fit (exact: y = 0 and
     mu -> 0 there) and its held-out rows are excluded from the held-out deviance. Returns
-    (best_lam, table) with columns lam, mean_dev, se_dev, at_edge, n_nonconverged (fits that did
+    (best_lam, table) with columns lam, mean_dev, se_dev (SD across folds of each fold's
+    deviance: dominated by fold composition), diff_vs_best (mean over folds of the fold's deviance
+    at lam minus the same fold's deviance at the best lam), se_diff_vs_best (SD of those paired
+    differences, ddof=1, / sqrt(n_splits); the right SE for comparing lambdas; both are 0 at the
+    best row), at_edge, n_nonconverged (fits that did
     not converge, summed over folds, with a RuntimeWarning), n_excluded_unseen (summed over
     folds; per fold in `table.attrs["n_excluded_unseen_by_fold"]`) and n_excluded_zero (held-out
     rows excluded for a fold-zero column and not already counted as unseen; per fold in
@@ -349,6 +364,7 @@ def cv_lambda(
     mean_dev = fold_dev.mean(axis=0)
     se_dev = fold_dev.std(axis=0, ddof=1) / np.sqrt(n_splits)
     best = int(np.argmin(mean_dev))
+    diff_vs_best, se_diff_vs_best = _paired_vs_best(fold_dev)
     at_edge = np.zeros(grid.size, dtype=bool)
     at_edge[best] = best in (0, grid.size - 1)
     table = pd.DataFrame(
@@ -356,6 +372,8 @@ def cv_lambda(
             "lam": grid,
             "mean_dev": mean_dev,
             "se_dev": se_dev,
+            "diff_vs_best": diff_vs_best,
+            "se_diff_vs_best": se_diff_vs_best,
             "at_edge": at_edge,
             "n_nonconverged": nonconverged,
             "n_excluded_unseen": sum(excluded_by_fold),
