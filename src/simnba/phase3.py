@@ -133,6 +133,9 @@ _BASELINES = ("B1", "B2", "ablation")
 AGREE_R = 0.5  # box/full agreement is claimed or denied against this r (a reporting threshold)
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
 _EXCL_ONE = "95% interval excludes 1 at full precision (rounded endpoints may show 1.000)."
+# Reporting bins for the interval-width sentence (not model parameters): the plan's low-info
+# label at LOW_INFO_POSS, then two wider bins.
+_POSS_BANDS = (LOW_INFO_POSS, 2000.0, 10000.0)
 _TOP = 15  # rows shown at each end of a RAPM table; the parquet has every player
 
 
@@ -736,6 +739,17 @@ def _rapm_model_json(
     }
 
 
+def undetermined_fts(stints: pd.DataFrame) -> float:
+    """Free throws whose foul-time stint could not be determined, summed over games.
+
+    ``stints`` stores the count per game, repeated on each of the game's stints, so each game is
+    counted once. NaN when the cached stints predate the column.
+    """
+    if "n_ft_undetermined" not in stints.columns:
+        return float("nan")
+    return float(stints.groupby("game_id")["n_ft_undetermined"].first().sum())
+
+
 def _stint_check_row(
     con: duckdb.DuckDBPyConnection,
     season: str,
@@ -755,7 +769,7 @@ def _stint_check_row(
     }
     keys = ("n_games", "n_stints", "n_skipped_games", "n_points_mismatch", "n_points_unmatched",
             "n_team_games", "poss_diff_mean", "poss_abs_diff_mean", "poss_abs_diff_median",
-            "poss_abs_diff_p95")  # fmt: skip
+            "poss_abs_diff_p95", "n_ft_undetermined")  # fmt: skip
     if got.stints is None:
         return row | dict.fromkeys(keys, nan)
     stints = got.stints
@@ -773,6 +787,7 @@ def _stint_check_row(
         "poss_abs_diff_mean": float(diag["abs_diff"].mean()),
         "poss_abs_diff_median": float(diag["abs_diff"].median()),
         "poss_abs_diff_p95": float(diag["abs_diff"].quantile(0.95)),
+        "n_ft_undetermined": undetermined_fts(stints),
     }
 
 
@@ -1069,7 +1084,72 @@ def rapm_verdict(validation: pd.DataFrame | None, pending_note: str | None = Non
         verdict_clause(float(by[b]["rmse_diff"]), float(by[b]["se_diff"]), b, "RMSE points per 100")
         for b in ("B1", "B2")
     ]
-    return "RAPM " + "; ".join(clauses) + " on held-out stint margin."
+    return "RAPM " + "; ".join(clauses) + " on held-out stint margin (SE clustered by game)."
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def interval_width_sentence(table: pd.DataFrame, B: int) -> str:
+    """Median net-interval width by possession band, draw failures and what the intervals mean.
+
+    Possessions are (poss_o + poss_d) / 2, as the low-information flag uses. The bands are
+    reporting bins (``_POSS_BANDS``). A player with no draw has no interval and is left out of
+    the median but counted in ``n``.
+    """
+    poss = (table["poss_o"] + table["poss_d"]) / 2
+    width = table["net_hi"] - table["net_lo"]
+    edges = [-np.inf, *_POSS_BANDS, np.inf]
+    labels = [
+        f"< {_POSS_BANDS[0]:.0f}",
+        f"{_POSS_BANDS[0]:.0f}–{_POSS_BANDS[1] / 1000:.0f}k",
+        f"{_POSS_BANDS[1] / 1000:.0f}k–{_POSS_BANDS[2] / 1000:.0f}k",
+        f"≥ {_POSS_BANDS[2] / 1000:.0f}k",
+    ]
+    cells = []
+    for label, lo, hi in zip(labels, edges[:-1], edges[1:], strict=True):
+        in_band = (poss >= lo) & (poss < hi)
+        median = width[in_band].median()
+        cells.append(f"{label}: {_fmt(median, '.2f') if np.isfinite(median) else 'n/a'} "
+                     f"(n {int(in_band.sum())})")  # fmt: skip
+    failed = draw_failures(table, B)
+    below, none = failed["n_below_B"], failed["n_zero"]
+    return (
+        "Median width of the pooled net 95% interval by possessions per player "
+        f"((O + D) / 2): {'; '.join(cells)}. "
+        f"{_plural(below, 'player has', 'players have')} fewer than B = {B} draws "
+        f"(absent from some resampled sets of games) and {none} {'has' if none == 1 else 'have'} "
+        "none. Intervals of low-information players describe the spread of the shrunken "
+        "estimate across game resamples, not uncertainty about the player's true effect: the "
+        "ridge pulls a thinly observed player toward 0, which narrows the interval."
+    )
+
+
+def home_term_sentence(home: Mapping[str, float]) -> str:
+    """Per-season home terms are noisy; held-out seasons borrow the latest training season's."""
+    values = np.array(list(home.values()), dtype=float)
+    latest = max(home, key=season_start_year)
+    spread = f" (SD {_fmt(values.std(ddof=1))})" if len(values) > 1 else ""
+    return (
+        f"Per-season home terms are noisy: across {len(values)} training seasons they range from "
+        f"{_fmt(values.min())} to {_fmt(values.max())}{spread}, each rests on one season of "
+        "stints and no SE is computed for the level or home terms. The held-out seasons use "
+        f"the {latest} level and home terms (home {_fmt(home[latest])})."
+    )
+
+
+def skip_reason_note(skipped: pd.DataFrame) -> str | None:
+    """Note that games skipped for "event from team 0" have complete rotations, or None."""
+    n = int(skipped.loc[skipped["reason"].str.startswith("event from team 0"), "n_games"].sum())
+    if not n:
+        return None
+    return (
+        f'{_plural(n, "game", "games")} skipped as "event from team 0" have complete '
+        "rotations: the event is an Excess Timeout Turnover logged with team_id 0 (T10 output "
+        "validation), which the stint builder does not resolve, so they are dropped although "
+        "no rotation data is missing."
+    )
 
 
 def usage_verdict(validation: pd.DataFrame) -> str:
@@ -1533,6 +1613,14 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     )
 
 
+def _stint_coverage(check: Mapping[str, Any]) -> str:
+    """Games with stints over played games, as "n/N (share)"; n/a for a season with no stints."""
+    n, total = check["n_games"], check["n_log_games"]
+    if not np.isfinite(n) or not total:
+        return "n/a"
+    return f"{int(n)}/{int(total)} ({n / total:.1%})"
+
+
 def _rapm_rows(table: pd.DataFrame, intervals: bool) -> list[list[object]]:
     rows: list[list[object]] = []
     for r in table.to_dict("records"):
@@ -1590,7 +1678,12 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             "rating. `rmse_diff` is baseline minus model RMSE (positive favours RAPM). "
             f"{fallback} of the model's {_by_predictor(val)['model']['n_stints']} held-out "
             "stints use the latest training season's level and home terms, because the "
-            "held-out season has none of its own.\n\n"
+            "held-out season has none of its own. "
+            + home_term_sentence(json.loads((models / "rapm_pooled.json").read_text())["home"])
+            + " The SE is clustered by game (`se_diff`; `se_diff_iid` treats stints as "
+            "independent). Per stint, d is the baseline's squared error minus the model's, "
+            "weighted by p-bar like the RMSE; the SE is that weighted mean's CR1 SE, then the "
+            "delta method for the RMSE.\n\n"
             + _md_table(
                 list(val.columns),
                 [
@@ -1615,11 +1708,16 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
                 ]
             )
             + "\n\n"
+            + "A season's level is the prediction for a lineup whose player effects are all 0, "
+            "not the league offensive rating.\n\n"
             + _md_table(["season", "level", "home offence"], level_rows)
             + "\n\n"
             + _top_bottom(pooled, True),
             "Bootstrap intervals are percentile intervals of the shrunken estimator. In synthetic "
-            "tests they covered about 93% at nominal 95% (B=100), so they are slightly narrow.",
+            "tests they covered about 93% at nominal 95% (B=100), so they are slightly narrow. "
+            "They describe the spread of the shrunken estimate, not uncertainty about a "
+            "player's true effect, and so say least about the players seen least.",
+            interval_width_sentence(pooled, r["B"]),
         ]
     for season in r["fitted_seasons"]:
         meta = json.loads((models / f"rapm_{season}.json").read_text())
@@ -1638,9 +1736,16 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             c["status"],
             f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%}"
             + (f"; {c['n_unavailable']} unavailable at source)" if c["n_unavailable"] else ")"),
+            _stint_coverage(c),
             *(
                 _fmt(c[k], ".0f")
-                for k in ("n_games", "n_skipped_games", "n_points_mismatch", "n_points_unmatched")
+                for k in (
+                    "n_games",
+                    "n_skipped_games",
+                    "n_points_mismatch",
+                    "n_points_unmatched",
+                    "n_ft_undetermined",
+                )
             ),
             *(
                 _fmt(c[k], ".2f")
@@ -1650,20 +1755,28 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         for c in checks.to_dict("records")
     ]
     total = int(checks["n_points_mismatch"].sum())
+    with_stints = checks[checks["n_games"].notna()]
+    n_none = int((with_stints["n_log_games"] - with_stints["n_games"]).sum())
     parts.append(
         "### Stint checks\n\nStint points (kept plus excluded) must equal the game-log final "
         f"score for every game: **{total} mismatching games** in total (the gate is 0). "
+        "Rotation coverage counts a game as covered when it has rotation rows or a recorded "
+        "skip; stint coverage is the games that have stints. Across the seasons with stints, "
+        f"{n_none} of {int(with_stints['n_log_games'].sum())} played games are games without "
+        "stints (skipped or unavailable at source). "
         "Possession difference is stint possessions minus the M1 formula per team-game "
         "(a diagnostic, not a threshold).\n\n"
         + _md_table(
             [
                 "season",
                 "status",
-                "coverage (covered/log games)",
+                "rotation coverage (covered/log games)",
+                "games with stints / played games",
                 "games",
                 "skipped games",
                 "points mismatches",
                 "unmatched",
+                "undetermined free throws",
                 "mean diff",
                 "median abs diff",
                 "p95 abs diff",
@@ -1672,9 +1785,11 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         )  # fmt: skip
     )
     if not skipped.empty:
+        note = skip_reason_note(skipped)
         parts.append(
             "Skipped games by reason:\n\n"
             + _md_table(["season", "reason", "games"], skipped.to_numpy(dtype=object).tolist())
+            + (f"\n\n{note}" if note else "")
         )
     if not listed.empty:
         lines = [

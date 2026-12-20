@@ -572,6 +572,110 @@ def test_draw_failure_counts() -> None:
     assert phase3.draw_failures(table, B=3) == {"n_players": 5, "n_below_B": 3, "n_zero": 1}
 
 
+def _pooled_table(rows: list[tuple[float, float, float, float, int]]) -> pd.DataFrame:
+    """(poss_o, poss_d, net_lo, net_hi, n_draws_present) per player."""
+    return pd.DataFrame(
+        [
+            dict(player_id=i, poss_o=po, poss_d=pd_, net_lo=lo, net_hi=hi, n_draws_present=n)
+            for i, (po, pd_, lo, hi, n) in enumerate(rows)
+        ]
+    )
+
+
+def test_interval_width_sentence_gives_median_width_by_exposure_band() -> None:
+    table = _pooled_table(
+        [
+            (100, 100, 0.0, 1.0, 100),  # < 500, width 1
+            (300, 300, 0.0, 3.0, 100),  # < 500, width 3
+            (1000, 1000, 0.0, 3.0, 100),  # 500-2k, width 3
+            (1000, 1000, 0.0, 5.0, 100),  # 500-2k, width 5
+            (5000, 5000, 0.0, 6.0, 90),  # 2k-10k, width 6, 10 draws missing
+            (20000, 20000, 0.0, 2.0, 100),  # >= 10k, width 2
+            (50, 50, np.nan, np.nan, 0),  # < 500, no draw at all
+        ]
+    )
+    text = phase3.interval_width_sentence(table, B=100)
+    assert "< 500: 2.00 (n 3)" in text  # NaN width is not in the median but is counted
+    assert "500–2k: 4.00 (n 2)" in text
+    assert "2k–10k: 6.00 (n 1)" in text
+    assert "≥ 10k: 2.00" in text
+    assert "2 players have fewer than B = 100 draws" in text and "1 has none" in text
+    assert "spread of the shrunken estimate" in text
+    assert "not uncertainty about the player's true effect" in text
+
+
+def test_interval_width_sentence_handles_an_empty_band_and_no_failures() -> None:
+    table = _pooled_table([(1000, 1000, 0.0, 2.0, 5), (20000, 20000, 0.0, 1.0, 5)])
+    text = phase3.interval_width_sentence(table, B=5)
+    assert "< 500: n/a (n 0)" in text
+    assert "0 players have fewer than B = 5 draws" in text and "0 have none" in text
+
+
+def test_rapm_verdict_names_the_clustered_se() -> None:
+    val = pd.DataFrame(
+        {
+            "predictor": ["model", "B1", "B2"],
+            "rmse": [10.0, 9.0, 9.5],
+            "rmse_diff": [np.nan, 1.0, 0.5],
+            "se_diff": [np.nan, 0.1, 0.1],
+        }
+    )
+    assert "SE clustered by game" in phase3.rapm_verdict(val)
+    assert "SE clustered by game" not in phase3.rapm_verdict(None)
+
+
+def test_home_term_sentence_is_computed_from_the_season_terms() -> None:
+    text = phase3.home_term_sentence({"2021-22": 1.0, "2022-23": 3.0, "2023-24": 2.0})
+    assert "1.000 to 3.000" in text and "noisy" in text
+    assert "no SE is computed" in text
+    assert "2023-24 level and home terms" in text and "2.000" in text
+    assert "SD" not in phase3.home_term_sentence({"2023-24": 2.0})  # one season: no spread
+
+
+def test_skip_reason_note_flags_team_zero_games_as_complete_rotations() -> None:
+    skipped = pd.DataFrame(
+        {
+            "season": ["2020-21", "2020-21", "2021-22", "2021-22"],
+            "reason": [
+                "event from team 0, expected 1 or 2",
+                "event from team 0, expected 3 or 4",
+                "no stint with 5 + 5 players",
+                "rotation unavailable at source",
+            ],
+            "n_games": [1, 1, 4, 1],
+        }
+    )
+    note = phase3.skip_reason_note(skipped)
+    assert note is not None and "2 games" in note and "event from team 0" in note
+    assert "complete rotations" in note and "Excess Timeout Turnover" in note
+    assert phase3.skip_reason_note(skipped.iloc[2:]) is None
+
+
+def test_undetermined_fts_total_counts_each_game_once() -> None:
+    stints = pd.DataFrame(
+        {
+            "game_id": ["a", "a", "a", "b", "b"],
+            "n_ft_undetermined": [2, 2, 2, 3, 3],
+        }
+    )
+    assert phase3.undetermined_fts(stints) == 5
+
+
+def test_report_has_stint_coverage_undetermined_fts_and_level_caption(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "games with stints / played games" in text
+    assert "undetermined free throws" in text
+    assert "games without stints" in text
+    assert "prediction for a lineup whose player effects are all 0" in text
+    assert "not the league offensive rating" in text
+    assert "home terms are noisy" in text
+    checks = pd.read_parquet(out_dir(world) / "stint_checks.parquet")
+    assert (checks["n_ft_undetermined"].dropna() == 0).all()
+    assert "spread of the shrunken estimate" in text
+    assert "bootstrap draws" in text
+
+
 CV_COLUMNS = [
     "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
     "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
