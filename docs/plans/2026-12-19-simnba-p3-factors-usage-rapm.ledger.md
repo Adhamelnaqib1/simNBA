@@ -115,3 +115,4 @@ Task T7: review 1 changes required (reviewer, opus). Code correct and leak-free 
 Finding: λ selects the LOWER grid edge for every stat (real fg3a 0.1765, ast 0.1818 = 0.01·n/1000) while the β≡0 ablation edges the model on real pseudo-movers — unit-grouped CV appears to over-reward β relative to cross-team transfer. Not a T7 defect; T8/T9 report it plainly; no tuning on held-out.
 Finding: on pseudo-validation fg3a the ablation also loses to B1 (15.46 vs 13.69), so the α+δ+a₂ structure (career-average α) lags within-player 3PA trends; for the T9 report.
 Parked (follow-up): make system_factors._role_table and _team_season_coach public in a later task.
+Task T7: fix round 1 committed d6b18a0 (end-to-end offset spy, fallback leakage test, minors; mutation check 4 failed then reverted; 1002 passed, 1 skipped with DB); scoped re-review sent to same opus reviewer
