@@ -310,7 +310,7 @@ Estimate three things, each with intervals, identification counts and comparison
 ### T9 — Run Phase 3: system factors and usage curve, plus RAPM on cached seasons
 - **Files:** none
 - **Shared resources:** `data/processed/derived/stints/`, `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
-- **Depends on:** T8
+- **Depends on:** T8, T12
 - **Acceptance criteria:**
   - [ ] `uv run python -m simnba.phase3` finishes. RAPM covers the seasons whose rotations are cached; the rest are listed as pending.
   - [ ] Row counts, wall time and every validation headline are recorded in the ledger. A loss to a baseline is recorded as a finding.
@@ -332,12 +332,36 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Reviewer:** `reviewer`
 - **Skills for the brief:** data:validate-data
 
+### T12 — GLM convergence from a player-rate start (fix found by the T9 run)
+- **Why (added 2026-12-20, T9 run):** the T9 run stopped with `RuntimeError: full fit for fga did not converge at lambda=0.196`.
+  - Root cause: `fit_poisson` starts from zero. L-BFGS stops on its relative-f rule (|f| ≈ 4e7 for fga), leaving one-unit low-exposure players far from their optimum (a player with y=1 sat at α = −192).
+  - The undamped Newton polish then rejects its first step (μ≈0 gives a huge step), so 0 polish steps are taken.
+  - On real fga data a zero start fails at every λ tried (0.196, 0.705, 196); a start with α_i = log(Σy_i / Σexp(offset_i)) converges at all three to the same deviance (116,825.489).
+  - CV warm-starts across λ, but its first λ, the full fit and `fit_ablation` all start from zero.
+- **Files:** `src/simnba/glm.py`, `src/simnba/system_factors.py`, `src/simnba/factor_validation.py`, `tests/test_glm.py`, `tests/test_system_factors.py`, `tests/test_factor_validation.py`
+- **Shared resources:** none
+- **Depends on:** T8
+- **Acceptance criteria:**
+  - [ ] `glm.cv_lambda` accepts an optional `x0` (beta units) used to start the first λ of every fold, with later λ warm-started as now. Default `None` keeps current behaviour.
+  - [ ] `system_factors` builds a start vector: each player column α_i = log(max(Σy_i, 0.5) / Σexp(offset_i)) over that player's rows, and 0 elsewhere. The 0.5 floor is a numerical start value only; the optimum does not depend on it.
+    - It passes the start to `cv_lambda` and to the full `fit_poisson`.
+  - [ ] `factor_validation.fit_ablation` uses the same start.
+  - [ ] **Regression tests, red first:**
+    - a synthetic design shaped like the failure (thousands of players, large total counts, some one-unit players with ~2 possessions) on which a zero start does not converge and the new start does, for `fit_system_factors` and `fit_ablation`;
+    - a DB-backed test (skipped without `SIMNBA_DUCKDB`) showing that the real fga box design converges at the lowest grid λ.
+  - [ ] The fitted optimum is unchanged where the old code converged: on an existing synthetic world, old-start and new-start coefficients agree to 1e-6.
+  - [ ] **Real check:** every one of the 11 stats, on both the box (1985-86…2023-24) and full (2013-14…2023-24) tiers, converges at every CV λ and at the chosen λ (`B=2`). Report a table of stat, tier, λ, lam_at_edge, `cv_nonconverged`.
+- **Tests:** `uv run pytest -q tests/test_glm.py tests/test_system_factors.py tests/test_factor_validation.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (statistical method)
+- **Skills for the brief:** superpowers:test-driven-development, superpowers:systematic-debugging, data:statistical-analysis
+
 ## Dependency analysis
 - T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
 - T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
 - T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
 - T11 depends on T6 (same files; season-level RAPM terms, added after the T6 review). T11 and T7 are independent: disjoint files.
-- T8 depends on T3, T5, T6, T7 and T11. T9 depends on T8. T10 depends on T9 and on the rotation backfill.
+- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T9 depends on T8 and T12. T10 depends on T9 and on the rotation backfill.
 - Codependent pairs: none.
 
 ## Execution waves
@@ -347,10 +371,11 @@ Estimate three things, each with intervals, identification counts and comparison
 | 2 | T5 System-factor model, identification and table, T6 RAPM | W1 |
 | 3 | T11 Pooled RAPM: unpenalized season-level and season-home terms, exact solver, T7 System-factor validation against baselines | W2 |
 | 4 | T8 Phase 3 runner and report | W3 |
-| 5 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W4 |
-| 6 | T10 RAPM on the full rotation backfill | W5 |
+| 5 | T12 GLM convergence from a player-rate start (fix found by the T9 run) | W4 |
+| 6 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W5 |
+| 7 | T10 RAPM on the full rotation backfill | W6 |
 
-Re-planned 2026-12-19 after the T6 review: T11 added in wave 3.
+Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5.
 
 ## Live API budget
 None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.
