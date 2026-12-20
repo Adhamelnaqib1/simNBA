@@ -540,6 +540,38 @@ def test_every_output_and_model_file_exists(run: Any) -> None:
     assert {"net_rapm", "net_lo", "net_hi", "poss_o", "low_info"} <= set(rapm.columns)
 
 
+def test_per_season_rapm_tables_carry_bootstrap_intervals(run: Any) -> None:
+    world, spy = run
+    summary = json.loads((out_dir(world) / "phase3_summary.json").read_text())
+    for season in ("2022-23", "2023-24"):
+        table = pd.read_parquet(out_dir(world) / f"rapm_{season}.parquet")
+        want = {"o_lo", "o_hi", "d_lo", "d_hi", "net_lo", "net_hi", "n_draws_present"}
+        assert want <= set(table.columns), season
+        assert table["net_lo"].notna().any()
+        meta = json.loads((models_dir(world) / f"rapm_{season}.json").read_text())
+        assert meta["B"] == 3  # the passed --B-rapm, not 0
+        counts = summary["parts"]["rapm"]["draw_failures"][season]
+        assert counts["n_players"] == len(table)
+        assert counts["n_below_B"] == int((table["n_draws_present"] < 3).sum())
+        assert counts["n_zero"] == int((table["n_draws_present"] == 0).sum())
+    assert "pooled" in summary["parts"]["rapm"]["draw_failures"]
+    # one bootstrap per training season plus the pooled fit
+    assert spy.first_run["bootstrap_rapm"] == 3
+
+
+def test_report_renders_per_season_intervals_and_draw_failures(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    section = text[text.index("### 2022-23") : text.index("### 2023-24")]
+    assert "net 95%" in section  # intervals in the per-season top/bottom tables
+    assert "fewer than B = 3 bootstrap draws" in section
+
+
+def test_draw_failure_counts() -> None:
+    table = pd.DataFrame({"n_draws_present": [3, 3, 2, 0, 1]})
+    assert phase3.draw_failures(table, B=3) == {"n_players": 5, "n_below_B": 3, "n_zero": 1}
+
+
 CV_COLUMNS = [
     "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
     "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",

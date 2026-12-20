@@ -886,14 +886,18 @@ def run_rapm(
         summary["validation_note"] = (
             f"partial: {held_check['n_covered_games']}/{held_check['n_log_games']} games"
         )
+    draw_failed: dict[str, dict[str, int]] = {}
     for season, frame in sorted(training.items()):
         timings: dict[str, float] = {}
         with _timed(timings, "fit"):
             fit = fit_rapm(frame, seed=seed)
-        _write_parquet(fit.table, outputs_dir / f"rapm_{season}.parquet")
+            bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
+        merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
+        draw_failed[season] = draw_failures(merged, B)
+        _write_parquet(merged, outputs_dir / f"rapm_{season}.parquet")
         _write_json(
             models_dir / f"rapm_{season}.json",
-            _rapm_model_json(fit, B=0, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+            _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
         )
     if training:
         pooled_stints = pd.concat([training[s] for s in sorted(training)], ignore_index=True)
@@ -901,10 +905,11 @@ def run_rapm(
         with _timed(timings, "fit"):
             pooled = fit_rapm(pooled_stints, seed=seed)
             bounds = bootstrap_rapm(pooled_stints, pooled, B=B, seed=seed)
-        _write_parquet(
-            pooled.table.merge(bounds, on="player_id", how="left", validate="one_to_one"),
-            outputs_dir / "rapm_pooled.parquet",
+        merged_pooled = pooled.table.merge(
+            bounds, on="player_id", how="left", validate="one_to_one"
         )
+        draw_failed["pooled"] = draw_failures(merged_pooled, B)
+        _write_parquet(merged_pooled, outputs_dir / "rapm_pooled.parquet")
         _write_json(
             models_dir / "rapm_pooled.json",
             _rapm_model_json(pooled, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
@@ -916,8 +921,23 @@ def run_rapm(
             validation = validate_rapm(pooled, stints[held], prev)
             _write_parquet(validation, outputs_dir / "rapm_validation.parquet")
             summary["validation"] = {"season": held, "previous_net_season": TRAIN_LAST}
+    summary["draw_failures"] = draw_failed
     summary["wall_seconds"] = round(time.perf_counter() - start, 2)
     return summary
+
+
+def draw_failures(table: pd.DataFrame, B: int) -> dict[str, int]:
+    """Bootstrap draw failures of a RAPM table: players with fewer than B draws, and with none.
+
+    A player absent from a resampled set of games has no estimate in that draw, so
+    ``n_draws_present`` can fall below B (see ``rapm.bootstrap_rapm``).
+    """
+    present = table["n_draws_present"]
+    return {
+        "n_players": len(table),
+        "n_below_B": int((present < B).sum()),
+        "n_zero": int((present == 0).sum()),
+    }
 
 
 # ------------------------------------------------------------------ report: verdict lines
@@ -1603,11 +1623,14 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         ]
     for season in r["fitted_seasons"]:
         meta = json.loads((models / f"rapm_{season}.json").read_text())
+        failed = r["draw_failures"][season]
         parts.append(
             f"### {season}\n\nλ = {meta['lam']:.4g} ({meta['lam_edge'] or 'interior'}); rows "
             f"{meta['n_rows']}; dropped for zero possessions {meta['n_dropped_zero_poss']} rows, "
-            f"{meta['pts_dropped_zero_poss']} points.\n\n"
-            + _top_bottom(_read(out, f"rapm_{season}.parquet"), False)
+            f"{meta['pts_dropped_zero_poss']} points. B = {meta['B']}: "
+            f"{failed['n_below_B']} of {failed['n_players']} players have fewer than "
+            f"B = {meta['B']} bootstrap draws, {failed['n_zero']} have none.\n\n"
+            + _top_bottom(_read(out, f"rapm_{season}.parquet"), True)
         )
     check_rows = [
         [
