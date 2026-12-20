@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -365,7 +366,84 @@ def test_lam_edge_sentence_is_computed() -> None:
     s = phase3.lam_edge_sentence(per_stat)
     assert s is not None
     assert "lower grid edge for 2 of 4 stats" in s and "effectively unpenalized" in s
+    assert "Compare with the ablation result above" in s
+    assert "unit-grouped CV favours" not in s
     assert phase3.lam_edge_sentence({"a": {"lam_edge": None}}) is None
+
+
+# ---------------------------------------------------------------- paired CV reporting
+
+
+def cv_table(
+    stat: str, diff: list[float], se: list[float], excluded: int = 0, tier: str = "box"
+) -> pd.DataFrame:
+    """A hand-built CV table: lambda = 1, 10, 100, ...; mean_dev = 1 + diff (best has diff 0)."""
+    n = len(diff)
+    return pd.DataFrame(
+        {
+            "stat": stat,
+            "system_tier": tier,
+            "lam": [10.0**i for i in range(n)],
+            "mean_dev": [1.0 + d for d in diff],
+            "se_dev": 0.3,
+            "diff_vs_best": diff,
+            "se_diff_vs_best": se,
+            "n_nonconverged": 0,
+            "n_excluded_unseen": 0,
+            "n_excluded_zero": excluded,
+        }
+    )
+
+
+FROM_ABOVE = cv_table("a", [0.01, 0.0, 0.02, 0.5, 2.0], [0.05, 0.0, 0.05, 0.1, 0.1], excluded=7)
+
+
+def test_cv_diagnostics_columns_on_a_hand_built_table() -> None:
+    row = phase3.cv_diagnostics(FROM_ABOVE).iloc[0]
+    assert (row["k"], row["n_grid"]) == (2, 5)
+    assert row["upper_rejected_from"] == 1000.0  # z = 0.5/0.1 = 5 is the first z >= 2 above best
+    assert row["lower_flat"] and row["top_rejected"]
+    assert row["n_excluded_zero"] == 7  # the per-fold sum, identical on every row of the table
+
+
+def test_cv_diagnostics_best_at_the_smallest_lambda_is_lower_flat_and_none_rejected() -> None:
+    flat = cv_table("b", [0.0, 0.01, 0.02], [0.0, 0.05, 0.05])
+    row = phase3.cv_diagnostics(flat).iloc[0]
+    assert row["lower_flat"] and np.isnan(row["upper_rejected_from"]) and not row["top_rejected"]
+    assert (row["k"], row["n_grid"]) == (1, 3)
+
+
+def test_cv_diagnostics_lower_side_rejected_is_not_flat() -> None:
+    low = cv_table("c", [0.5, 0.0, 0.02], [0.1, 0.0, 0.05])
+    assert not phase3.cv_diagnostics(low).iloc[0]["lower_flat"]
+
+
+def test_cv_diagnostics_zero_se_rows_are_inf_when_worse_and_zero_when_tied() -> None:
+    zero_se = cv_table("d", [0.0, 0.0, 0.3], [0.0, 0.0, 0.0])  # the tie at index 1 is not rejected
+    row = phase3.cv_diagnostics(zero_se).iloc[0]
+    assert row["upper_rejected_from"] == 100.0 and row["top_rejected"]
+    tied_low = cv_table("e", [0.2, 0.0, 0.3], [0.0, 0.0, 0.1])
+    assert not phase3.cv_diagnostics(tied_low).iloc[0]["lower_flat"]  # diff > 0, se = 0: z = inf
+
+
+def test_cv_sentence_identified_from_above() -> None:
+    cv = pd.concat([FROM_ABOVE, cv_table("b", [0.0, 0.1, 0.3, 1.0], [0.0, 0.2, 0.2, 0.1])])
+    s = phase3.cv_sentence(phase3.cv_diagnostics(cv))
+    assert s == (
+        "For 2 of 2 stats CV cannot distinguish the chosen λ from the smallest grid value "
+        "(paired z < 2 below the best); the largest grid value is rejected (paired z ≥ 2) for "
+        "2 of 2. λ is identified from above: strong shrinkage is rejected, near-unpenalized "
+        "fits are not."
+    )
+
+
+def test_cv_sentence_neutral_when_the_pattern_is_not_common() -> None:
+    other = cv_table("c", [0.5, 0.0, 0.02], [0.1, 0.0, 0.05])  # lower rejected, top not rejected
+    cv = pd.concat([FROM_ABOVE, other, cv_table("x", [0.5, 0.0, 0.02], [0.1, 0.0, 0.05])])
+    s = phase3.cv_sentence(phase3.cv_diagnostics(cv))
+    assert s.startswith("For 1 of 3 stats CV cannot distinguish")
+    assert "rejected (paired z ≥ 2) for 1 of 3." in s
+    assert "identified from above" not in s and "Counts only" in s
 
 
 # ---------------------------------------------------------------- stints and game-log helpers
@@ -444,6 +522,52 @@ def test_every_output_and_model_file_exists(run: Any) -> None:
     assert set(table["system_tier"]) == {"box", "full"} and set(table["stat"]) == set(STATS)
     rapm = pd.read_parquet(out / "rapm_pooled.parquet")
     assert {"net_rapm", "net_lo", "net_hi", "poss_o", "low_info"} <= set(rapm.columns)
+
+
+CV_COLUMNS = [
+    "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
+    "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
+]  # fmt: skip
+
+
+def test_factor_cv_parquet_holds_every_tier_and_stat_with_the_paired_columns(run: Any) -> None:
+    world, _ = run
+    cv = pd.read_parquet(out_dir(world) / "factor_cv.parquet")
+    assert list(cv.columns) == CV_COLUMNS
+    assert set(cv["stat"]) == set(STATS) and set(cv["system_tier"]) == {"box", "full"}
+    for _, g in cv.groupby(["system_tier", "stat"]):
+        assert len(g) == 11 and (g["lam"].diff().dropna() > 0).all()
+        best = g.loc[g["mean_dev"].idxmin()]
+        assert best["diff_vs_best"] == 0.0 and best["se_diff_vs_best"] == 0.0
+
+
+def test_report_only_renders_the_cv_diagnostics_from_factor_cv_parquet(
+    run: Any, tmp_path: Path
+) -> None:
+    world, _ = run
+    out = tmp_path / "outputs"
+    shutil.copytree(out_dir(world), out)
+    hand = pd.concat(
+        [
+            cv_table(stat, [0.01, 0.0, 0.02, 0.5, 2.0], [0.05, 0.0, 0.05, 0.1, 0.1], tier=tier)
+            for tier in ("box", "full")
+            for stat in STATS
+        ],
+        ignore_index=True,
+    )
+    hand.to_parquet(out / "factor_cv.parquet", index=False)
+    argv = world.argv("run", "--report-only")
+    argv[argv.index("--outputs-dir") + 1] = str(out)
+    report = tmp_path / "r.md"
+    argv[argv.index("--report") + 1] = str(report)
+    assert phase3.main(argv) == 0
+    text = report.read_text()
+    sentence = phase3.cv_sentence(phase3.cv_diagnostics(hand[hand["system_tier"] == "box"]))
+    assert text.count(sentence) == 2  # once per tier, from the file alone
+    assert "2 of 5" in text and "1000" in text
+    assert "(median_j I_j / 2) × 10^k for k = −3, −2.5, …, 2" in text
+    assert "0.999 to 0.0099" in text
+    assert "n_excluded_zero" in text and "infinite-negative effect" in text
 
 
 def test_every_model_json_records_seed_tiers_commit_and_time(run: Any) -> None:

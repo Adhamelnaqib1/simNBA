@@ -121,6 +121,11 @@ UNAVAILABLE_REASON = "rotation unavailable at source"
 DEFAULT_ROTATION_UNAVAILABLE = REFERENCE_DIR / "rotation_unavailable.csv"
 _UNAVAILABLE_COLUMNS = ["season", "game_id", "evidence"]
 _SEASON_RE = re.compile(r"^(\d{4})-(\d{2})$")
+CV_Z = 2.0  # a lambda is "rejected" against the best when its paired z is at least this
+_CV_COLUMNS = [
+    "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
+    "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
+]  # fmt: skip
 TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95%)
 _BASELINES = ("B1", "B2", "ablation")
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
@@ -460,15 +465,24 @@ def _fit_factor_tier(
     cfg: FitSettings,
     ablate: bool,
 ) -> tuple[
-    dict[str, FactorFit], dict[str, AblationFit], pd.DataFrame, pd.DataFrame, dict[str, Any]
+    dict[str, FactorFit],
+    dict[str, AblationFit],
+    pd.DataFrame,
+    pd.DataFrame,
+    dict[str, Any],
+    pd.DataFrame,
 ]:
-    """Fit every stat on the training seasons ``first``..2023-24 for one system tier."""
+    """Fit every stat on the training seasons ``first``..2023-24 for one system tier.
+
+    The last element is the tier's CV tables, stacked (columns ``_CV_COLUMNS``).
+    """
     train = _train_range(first)
     exposure = inputs.exposure[inputs.exposure["season"].isin(train)]
     tiers = TIERS_FACTORS_BOX if tier == "box" else TIERS_FACTORS_FULL
     fits: dict[str, FactorFit] = {}
     ablations: dict[str, AblationFit] = {}
     per_stat: dict[str, Any] = {}
+    cv_tables: list[pd.DataFrame] = []
     for stat in cfg.stats:
         timings: dict[str, float] = {}
         with _timed(timings, "fit"):
@@ -477,6 +491,7 @@ def _fit_factor_tier(
             if ablate:  # only the validated main tier needs the no-system baseline
                 ablations[stat] = fit_ablation(design)
         fits[stat] = fit
+        cv_tables.append(fit.cv_table.assign(stat=stat, system_tier=tier)[_CV_COLUMNS])
         meta = _factor_model_json(fit, tiers, cfg.commit, timings["fit"])
         _write_json(cfg.models_dir / f"factors_{tier}_{stat}.json", meta)
         per_stat[stat] = {
@@ -496,7 +511,7 @@ def _fit_factor_tier(
         } | {"n_all_zero": len(meta["all_zero_players"])}
     ident = identification(exposure, roles, systems, train=train, system_tier=tier)
     table = factor_table(list(fits.values()), ident)
-    return fits, ablations, ident, table, per_stat
+    return fits, ablations, ident, table, per_stat, pd.concat(cv_tables, ignore_index=True)
 
 
 def run_factors(
@@ -515,7 +530,7 @@ def run_factors(
     """Fit the main (box) and sensitivity (full) system-factor models; validate the main one."""
     start = time.perf_counter()
     cfg = FitSettings(stats, seed, B, models_dir, commit)
-    fits, ablations, ident, table, per_stat = _fit_factor_tier(
+    fits, ablations, ident, table, per_stat, cv = _fit_factor_tier(
         inputs, roles, systems, tier="box", first=EXPOSURE_FIRST, cfg=cfg, ablate=True
     )
     # Held-out rows are used only here, by the movers and the validation.
@@ -524,7 +539,7 @@ def run_factors(
     validation = validate_factors(
         fits, ablations, movers, roles, systems, inputs.ages, inputs.team_pace
     )
-    _, _, s_ident, s_table, s_per_stat = _fit_factor_tier(
+    _, _, s_ident, s_table, s_per_stat, s_cv = _fit_factor_tier(
         inputs, roles, systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
     )
     _write_parquet(
@@ -533,6 +548,7 @@ def run_factors(
     _write_parquet(
         pd.concat([ident, s_ident], ignore_index=True), outputs_dir / "identification.parquet"
     )
+    _write_parquet(pd.concat([cv, s_cv], ignore_index=True), outputs_dir / "factor_cv.parquet")
     _write_parquet(validation, outputs_dir / "factor_validation.parquet")
     _write_parquet(movers, outputs_dir / "movers.parquet")
     return {
@@ -897,8 +913,7 @@ def lam_edge_sentence(per_stat: Mapping[str, Mapping[str, Any]]) -> str | None:
     if lower:
         out.append(
             f"λ selected at the lower grid edge for {lower} of {n} stats (effectively "
-            "unpenalized); unit-grouped CV favours the style terms. Compare with the ablation "
-            "result above."
+            "unpenalized). Compare with the ablation result above."
         )
     if upper:
         out.append(
@@ -906,6 +921,63 @@ def lam_edge_sentence(per_stat: Mapping[str, Mapping[str, Any]]) -> str | None:
             "shrunk as far as the grid allows."
         )
     return " ".join(out) or None
+
+
+def _paired_z(diff: np.ndarray, se: np.ndarray) -> np.ndarray:
+    """diff / se, except that a zero se gives +inf when diff > 0 and 0 when diff == 0.
+
+    A zero paired SE off the best row means every fold agrees on the difference: a positive
+    difference is then rejected with certainty, and a zero difference is a tie.
+    """
+    safe = np.where(se > 0, se, 1.0)
+    return np.where(se > 0, diff / safe, np.where(diff > 0, np.inf, 0.0))
+
+
+def cv_diagnostics(cv: pd.DataFrame) -> pd.DataFrame:
+    """Per-stat reading of one tier's paired CV tables (``factor_cv.parquet`` rows of one tier).
+
+    Columns: stat; k, n_grid (the chosen lambda is the k-th of n_grid); upper_rejected_from (the
+    smallest lambda above the best with paired z = diff / se >= ``CV_Z``, NaN for none);
+    lower_flat (every lambda below the best has z < ``CV_Z``; True when the best is the smallest
+    lambda); top_rejected (the largest lambda has z >= ``CV_Z``); n_excluded_zero (held-out rows
+    excluded for fold-zero players, summed over folds; identical on every row of a table).
+    """
+    rows = []
+    for stat, g in cv.groupby("stat", sort=False):
+        g = g.sort_values("lam")
+        lam = g["lam"].to_numpy()
+        best = int(np.argmin(g["mean_dev"].to_numpy()))
+        z = _paired_z(g["diff_vs_best"].to_numpy(), g["se_diff_vs_best"].to_numpy())
+        above = np.flatnonzero(z[best + 1 :] >= CV_Z)
+        rows.append(
+            {
+                "stat": stat,
+                "k": best + 1,
+                "n_grid": len(g),
+                "upper_rejected_from": float(lam[best + 1 + above[0]]) if above.size else np.nan,
+                "lower_flat": bool((z[:best] < CV_Z).all()),
+                "top_rejected": bool(z[-1] >= CV_Z),
+                "n_excluded_zero": int(g["n_excluded_zero"].iloc[0]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def cv_sentence(diag: pd.DataFrame) -> str:
+    """The computed sentence on what the paired CV curves identify, for one tier."""
+    m = len(diag)
+    n, k = int(diag["lower_flat"].sum()), int(diag["top_rejected"].sum())
+    head = (
+        f"For {n} of {m} stats CV cannot distinguish the chosen λ from the smallest grid value "
+        f"(paired z < 2 below the best); the largest grid value is rejected (paired z ≥ 2) for "
+        f"{k} of {m}."
+    )
+    if 2 * n >= m and 2 * k >= m:
+        return (
+            f"{head} λ is identified from above: strong shrinkage is rejected, "
+            "near-unpenalized fits are not."
+        )
+    return f"{head} Counts only: these do not show one pattern across most stats."
 
 
 # ------------------------------------------------------------------ report: sections
@@ -927,9 +999,12 @@ def _read(out: Path, name: str) -> pd.DataFrame:
     return pd.read_parquet(out / name)
 
 
-def _fit_table(per_stat: Mapping[str, Mapping[str, Any]]) -> str:
+def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) -> str:
+    by_stat = diag.set_index("stat")
     rows = []
     for stat, v in per_stat.items():
+        d = by_stat.loc[stat]
+        upper = d["upper_rejected_from"]
         excl = ", ".join(
             f"{k} {n}" for k, n in v["n_excluded"].items() if n and k != "all_zero_player"
         )
@@ -940,16 +1015,21 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]]) -> str:
                 v["n_units"],
                 f"{v['lam']:.4g}",
                 v["lam_edge"] or "interior",
+                f"{d['k']} of {d['n_grid']}",
+                "none" if np.isnan(upper) else f"{upper:.4g}",
+                "yes" if d["lower_flat"] else "no",
                 _fmt(v["pearson_phi"], ".2f"),
                 v["cv_nonconverged_at_best"],
+                d["n_excluded_zero"],
                 v["n_boot_failed"],
                 excl or "none",
                 v["n_all_zero"],
             ]  # fmt: skip
         )
     return _md_table(
-        ["stat", "side", "units", "λ", "edge", "φ", "CV non-converged at best λ",
-         "bootstrap failed", "units excluded (by reason)", "all-zero players"],
+        ["stat", "side", "units", "λ", "edge", "λ index", "upper rejected from", "lower flat",
+         "φ", "CV non-converged at best λ", "Σ n_excluded_zero", "bootstrap failed",
+         "units excluded (by reason)", "all-zero players"],
         rows,
     )  # fmt: skip
 
@@ -1034,6 +1114,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         _read(out, "factor_table.parquet"),
         _read(out, "identification.parquet"),
     )
+    diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'box'"))
     v = f["validation"]
     edge = lam_edge_sentence(f["per_stat"])
     movers = v["mover_counts"]
@@ -1056,7 +1137,10 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         f"axis, with 95% player-cluster bootstrap intervals; terms with fewer than {MIN_MOVERS} "
         "movers are flagged (a reporting threshold only).\n\n" + _main_term_table(table, "box"),
         "### Identification\n\n" + _ident_table(ident, "box"),
-        "### Per-stat fit diagnostics\n\n" + _fit_table(f["per_stat"]),
+        "### Per-stat fit diagnostics\n\n"
+        + _fit_table(f["per_stat"], diag)
+        + "\n\n"
+        + cv_sentence(diag),
         "### Held-out validation\n\nDifferences are baseline minus model mean Poisson deviance per "
         "unit (positive favours the model), with the paired SE; RMSE is per 100 possessions.\n\n"
         + _validation_table(val),
@@ -1087,6 +1171,7 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
         return f"{head}\n\nNot run in this invocation."
     f = s["parts"]["factors"]
     table, ident = _read(out, "factor_table.parquet"), _read(out, "identification.parquet")
+    diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'full'"))
     return "\n\n".join(
         [
             head,
@@ -1099,7 +1184,10 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
             "axes, so 3PA share is counted twice there (Phase 2 final review M6).",
             "### Main terms\n\n" + _main_term_table(table, "full"),
             "### Identification\n\n" + _ident_table(ident, "full"),
-            "### Per-stat fit diagnostics\n\n" + _fit_table(f["sensitivity_per_stat"]),
+            "### Per-stat fit diagnostics\n\n"
+            + _fit_table(f["sensitivity_per_stat"], diag)
+            + "\n\n"
+            + cv_sentence(diag),
         ]
     )
 
@@ -1347,6 +1435,13 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "bootstrap interval covered 92.3% of planted terms at B=200; bootstrap SD matched "
             "the Monte Carlo SD (ratio 1.00); shrinkage bias was about 0.17 SD. Calibration on "
             "real data structure is not tested.",
+            "**λ grid.** λ grid: (median_j I_j / 2) × 10^k for k = −3, −2.5, …, 2, where I_j is "
+            "the within-player Fisher information of style term j at the player-rate start; the "
+            "shrink factor I/(I+2λ) spans about 0.999 to 0.0099.",
+            "**Fold-zero players.** In each CV fold, a player whose training rows all have a "
+            "zero count has an infinite-negative effect; those training rows are dropped (exact "
+            "in the limit) and the player's held-out rows are excluded and counted "
+            "(n_excluded_zero).",
             "**All-zero players.** Players whose stat is 0 in every unit are excluded. This is "
             "the exact limiting MLE, not a filter. The count per stat is in the per-stat "
             "diagnostics tables.",
