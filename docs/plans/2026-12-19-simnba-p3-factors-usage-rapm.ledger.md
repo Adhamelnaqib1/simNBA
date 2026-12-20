@@ -120,3 +120,6 @@ Task T11: review 1 changes required (reviewer, opus). Solver exact and PD for λ
 Decision: T11's "agrees with T6 sklearn Ridge to 1e-6" criterion is replaced by agreement with sklearn Ridge on T11's own objective (home unpenalized, Frisch–Waugh on [1, home]); achieved 3.7e-14 — why: T6 penalized home, so an exact match to T6 contradicts the T11 design — cost if wrong: none; the reviewer verified the substitute would fail if a season column were penalized.
 Finding: per-season home terms are noisy (two random halves of 2023-24 gave 2.84 vs 1.44; SE ≈ 0.5 per 100 per full season); the held-out fallback carries one season's home noise — report in T8/T9.
 Parked (Minor): T11 m5 _season_terms computed 3× per call; m6 commit trailer names Sonnet.
+Task T7: complete (branch feat/simnba-p3-t7, commits af738c9..d6b18a0, scoped re-review approved after 1 fix round; reviewer's own mutation confirmed the fallback test catches target-season axes)
+Decision: T7 merged before T11 (plan order T11 then T7) because T11 is in fix round 1 — disjoint files, no shared resources — cost if wrong: none
+Merge: feat/simnba-p3-t7 into feat/simnba-p3 (90279e6)
