@@ -472,3 +472,60 @@ def test_cv_fold_zero_raises_when_a_fold_has_no_rows_left() -> None:
     x = sparse.csr_matrix(np.column_stack([np.ones(n), np.arange(n) % 3 - 1.0]))
     with pytest.raises(ValueError, match="no training rows"):
         glm.cv_lambda(x, np.zeros(n), np.zeros(n), np.array([False, True]), groups, [1.0, 2.0])
+
+
+# ------------------------------------------------------------------ paired CV columns
+
+
+def test_paired_vs_best_on_a_hand_built_fold_table() -> None:
+    # 4 folds x 3 lambdas; column 1 has the lowest mean (3.0). Differences from it, by fold:
+    # col 0: [1, 2, 0, 3] -> mean 1.5, sd sqrt(5/3); col 2: [0, 1, 1, 2] -> mean 1.0, sd sqrt(2/3).
+    fold_dev = np.array(
+        [
+            [5.0, 4.0, 4.0],
+            [2.0, 0.0, 1.0],
+            [3.0, 3.0, 4.0],
+            [8.0, 5.0, 7.0],
+        ]
+    )
+    diff, se = glm._paired_vs_best(fold_dev, 1)
+    np.testing.assert_allclose(diff, [1.5, 0.0, 1.0])
+    np.testing.assert_allclose(
+        se, [np.sqrt(5.0 / 3.0) / 2.0, 0.0, np.sqrt(2.0 / 3.0) / 2.0], rtol=1e-12
+    )
+
+
+def test_cv_table_has_paired_columns_that_are_zero_at_the_best_row() -> None:
+    x, y, offset, groups = _problem(600, np.array([0.1, 0.3, -0.2]))
+    best, tab = glm.cv_lambda(x, y, offset, _mask(3), groups, [0.1, 1.0, 10.0, 100.0])
+    row = tab[tab["lam"] == best].iloc[0]
+    assert row["diff_vs_best"] == 0.0 and row["se_diff_vs_best"] == 0.0
+    # the mean of paired differences is the difference of means, and the best has the lowest mean
+    np.testing.assert_allclose(
+        tab["diff_vs_best"], tab["mean_dev"] - tab["mean_dev"].min(), atol=1e-12
+    )
+    assert (tab["diff_vs_best"] >= 0).all() and (tab["se_diff_vs_best"] >= 0).all()
+    assert {"lam", "mean_dev", "se_dev", "at_edge", "n_nonconverged"} <= set(tab.columns)
+
+
+def test_cv_fold_fit_receives_exactly_the_kept_training_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x, y, off, mask, groups, start = _fold_zero_problem()
+    seen: list[tuple[int, float]] = []
+    real = glm.fit_poisson
+
+    def spy(xx: sparse.csr_matrix, yy: np.ndarray, *args: Any, **kwargs: Any) -> glm.PoissonFit:
+        seen.append((xx.shape[0], float(xx[:, 1].sum())))  # rows, mass of the fold-zero column
+        return real(xx, yy, *args, **kwargs)
+
+    monkeypatch.setattr(glm, "fit_poisson", spy)
+    glm.cv_lambda(x, y, off, mask, groups, [1.0, 10.0], n_splits=5, x0=start)
+    col = x[:, 1].toarray().ravel()
+    expected: list[tuple[int, float]] = []
+    for tr, _ in GroupKFold(n_splits=5).split(x, y, groups):
+        zero = col[tr].max() > 0 and y[tr][col[tr] > 0].sum() == 0
+        kept = tr[col[tr] == 0] if zero else tr
+        expected += [(kept.size, float(col[kept].sum()))] * 2  # two lambdas per fold
+    assert seen == expected
+    assert any(m == 0.0 for _, m in seen)  # at least one fold really dropped the player

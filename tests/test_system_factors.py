@@ -284,6 +284,18 @@ def test_information_grid_equals_the_formula_by_hand() -> None:
     np.testing.assert_allclose(grid, expected, rtol=1e-9)
 
 
+def test_grid_exponents_equal_the_old_arange_exactly() -> None:
+    np.testing.assert_array_equal(sf._GRID_EXPONENTS, np.arange(-3.0, 2.01, 0.5))
+
+
+def test_information_grid_raises_when_the_median_column_has_no_information() -> None:
+    d = _design(_small())
+    keep = sparse.diags((~d.penalized).astype(float))  # zero every penalized column: all I = 0
+    flat = dataclasses.replace(d, x=sparse.csr_matrix(d.x @ keep))
+    with pytest.raises(ValueError, match="no within-player information"):
+        sf.information_grid(flat)
+
+
 def test_default_grid_is_the_information_grid(recovered: sf.FactorFit) -> None:
     grid = recovered.cv_table["lam"].to_numpy()
     assert grid.size == 11

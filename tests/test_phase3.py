@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -257,7 +258,8 @@ class World:
             "--db", str(self.db), "--phase2-dir", str(self.phase2),
             "--processed-dir", str(self.processed),
             "--outputs-dir", str(out / "outputs"), "--models-dir", str(out / "models"),
-            "--report", str(out / "phase3.md"), *extra,
+            "--report", str(out / "phase3.md"),
+            "--rotation-unavailable", str(self.root / "no_rotation_unavailable.csv"), *extra,
         ]  # fmt: skip
 
 
@@ -365,7 +367,97 @@ def test_lam_edge_sentence_is_computed() -> None:
     s = phase3.lam_edge_sentence(per_stat)
     assert s is not None
     assert "lower grid edge for 2 of 4 stats" in s and "effectively unpenalized" in s
+    assert "Compare with the ablation result above" in s
+    assert "unit-grouped CV favours" not in s
     assert phase3.lam_edge_sentence({"a": {"lam_edge": None}}) is None
+
+
+# ---------------------------------------------------------------- paired CV reporting
+
+
+def cv_table(
+    stat: str, diff: list[float], se: list[float], excluded: int = 0, tier: str = "box"
+) -> pd.DataFrame:
+    """A hand-built CV table: lambda = 1, 10, 100, ...; mean_dev = 1 + diff (best has diff 0)."""
+    n = len(diff)
+    return pd.DataFrame(
+        {
+            "stat": stat,
+            "system_tier": tier,
+            "lam": [10.0**i for i in range(n)],
+            "mean_dev": [1.0 + d for d in diff],
+            "se_dev": 0.3,
+            "diff_vs_best": diff,
+            "se_diff_vs_best": se,
+            "n_nonconverged": 0,
+            "n_excluded_unseen": 0,
+            "n_excluded_zero": excluded,
+        }
+    )
+
+
+FROM_ABOVE = cv_table("a", [0.01, 0.0, 0.02, 0.5, 2.0], [0.05, 0.0, 0.05, 0.1, 0.1], excluded=7)
+
+
+def test_cv_diagnostics_columns_on_a_hand_built_table() -> None:
+    row = phase3.cv_diagnostics(FROM_ABOVE).iloc[0]
+    assert (row["k"], row["n_grid"]) == (2, 5)
+    assert row["upper_rejected_from"] == 1000.0  # z = 0.5/0.1 = 5 is the first z >= 2 above best
+    assert row["lower_flat"] and row["top_rejected"]
+    assert row["n_excluded_zero"] == 7  # the per-fold sum, identical on every row of the table
+
+
+def test_cv_diagnostics_best_at_the_smallest_lambda_is_lower_flat_and_none_rejected() -> None:
+    flat = cv_table("b", [0.0, 0.01, 0.02], [0.0, 0.05, 0.05])
+    row = phase3.cv_diagnostics(flat).iloc[0]
+    assert row["lower_flat"] and np.isnan(row["upper_rejected_from"]) and not row["top_rejected"]
+    assert (row["k"], row["n_grid"]) == (1, 3)
+
+
+def test_cv_diagnostics_lower_side_rejected_is_not_flat() -> None:
+    low = cv_table("c", [0.5, 0.0, 0.02], [0.1, 0.0, 0.05])
+    assert not phase3.cv_diagnostics(low).iloc[0]["lower_flat"]
+
+
+def test_cv_diagnostics_zero_se_rows_are_inf_when_worse_and_zero_when_tied() -> None:
+    zero_se = cv_table("d", [0.0, 0.0, 0.3], [0.0, 0.0, 0.0])  # the tie at index 1 is not rejected
+    row = phase3.cv_diagnostics(zero_se).iloc[0]
+    assert row["upper_rejected_from"] == 100.0 and row["top_rejected"]
+    tied_low = cv_table("e", [0.2, 0.0, 0.3], [0.0, 0.0, 0.1])
+    assert not phase3.cv_diagnostics(tied_low).iloc[0]["lower_flat"]  # diff > 0, se = 0: z = inf
+
+
+def test_cv_sentence_identified_from_above() -> None:
+    cv = pd.concat([FROM_ABOVE, cv_table("b", [0.0, 0.1, 0.3, 1.0], [0.0, 0.2, 0.2, 0.1])])
+    s = phase3.cv_sentence(phase3.cv_diagnostics(cv))
+    assert s == (
+        "For 2 of 2 stats CV cannot distinguish the chosen λ from the smallest grid value "
+        "(paired z < 2 below the best); the largest grid value is rejected (paired z ≥ 2) for "
+        "2 of 2. λ is identified from above: strong shrinkage is rejected, near-unpenalized "
+        "fits are not."
+    )
+
+
+def test_cv_sentence_claims_nothing_false_when_only_the_top_is_rejected() -> None:
+    # N = 0 (the lower side is rejected everywhere), K = M: one clear pattern, but not the one
+    # the 'identified from above' wording asserts, so the sentence must not say anything false.
+    cv = pd.concat([cv_table(x, [0.5, 0.0, 0.5], [0.1, 0.0, 0.1]) for x in "abc"])
+    s = phase3.cv_sentence(phase3.cv_diagnostics(cv))
+    assert s.startswith("For 0 of 3 stats CV cannot distinguish")
+    assert "rejected (paired z ≥ 2) for 3 of 3." in s
+    assert "identified from above" not in s.replace("'identified from above'", "")
+    assert "needs both counts to be at least 2" in s
+    assert "Counts only" not in s
+
+
+def test_cv_sentence_neutral_when_the_pattern_is_not_common() -> None:
+    other = cv_table("c", [0.5, 0.0, 0.02], [0.1, 0.0, 0.05])  # lower rejected, top not rejected
+    cv = pd.concat([FROM_ABOVE, other, cv_table("x", [0.5, 0.0, 0.02], [0.1, 0.0, 0.05])])
+    s = phase3.cv_sentence(phase3.cv_diagnostics(cv))
+    assert s.startswith("For 1 of 3 stats CV cannot distinguish")
+    assert "rejected (paired z ≥ 2) for 1 of 3." in s
+    assert "identified from above" not in s.replace("'identified from above'", "")
+    assert "needs both counts to be at least 2" in s
 
 
 # ---------------------------------------------------------------- stints and game-log helpers
@@ -444,6 +536,53 @@ def test_every_output_and_model_file_exists(run: Any) -> None:
     assert set(table["system_tier"]) == {"box", "full"} and set(table["stat"]) == set(STATS)
     rapm = pd.read_parquet(out / "rapm_pooled.parquet")
     assert {"net_rapm", "net_lo", "net_hi", "poss_o", "low_info"} <= set(rapm.columns)
+
+
+CV_COLUMNS = [
+    "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
+    "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
+]  # fmt: skip
+
+
+def test_factor_cv_parquet_holds_every_tier_and_stat_with_the_paired_columns(run: Any) -> None:
+    world, _ = run
+    cv = pd.read_parquet(out_dir(world) / "factor_cv.parquet")
+    assert list(cv.columns) == CV_COLUMNS
+    assert set(cv["stat"]) == set(STATS) and set(cv["system_tier"]) == {"box", "full"}
+    for _, g in cv.groupby(["system_tier", "stat"]):
+        assert len(g) == 11 and (g["lam"].diff().dropna() > 0).all()
+        best = g.loc[g["mean_dev"].idxmin()]
+        assert best["diff_vs_best"] == 0.0 and best["se_diff_vs_best"] == 0.0
+
+
+def test_report_only_renders_the_cv_diagnostics_from_factor_cv_parquet(
+    run: Any, tmp_path: Path
+) -> None:
+    world, _ = run
+    out = tmp_path / "outputs"
+    shutil.copytree(out_dir(world), out)
+    hand = pd.concat(
+        [
+            cv_table(stat, [0.01, 0.0, 0.02, 0.5, 2.0], [0.05, 0.0, 0.05, 0.1, 0.1], tier=tier)
+            for tier in ("box", "full")
+            for stat in STATS
+        ],
+        ignore_index=True,
+    )
+    hand.to_parquet(out / "factor_cv.parquet", index=False)
+    argv = world.argv("run", "--report-only")
+    argv[argv.index("--outputs-dir") + 1] = str(out)
+    report = tmp_path / "r.md"
+    argv[argv.index("--report") + 1] = str(report)
+    assert phase3.main(argv) == 0
+    text = report.read_text()
+    sentence = phase3.cv_sentence(phase3.cv_diagnostics(hand[hand["system_tier"] == "box"]))
+    assert text.count(sentence) == 2  # once per tier, from the file alone
+    assert "2 of 5" in text and "1000" in text
+    assert "(median_j I_j / 2) × 10^k for k = −3, −2.5, …, 2" in text
+    assert "0.999 to 0.0099" in text
+    assert "λ grid.** λ grid" not in text
+    assert "n_excluded_zero" in text and "infinite-negative effect" in text
 
 
 def test_every_model_json_records_seed_tiers_commit_and_time(run: Any) -> None:
@@ -766,3 +905,179 @@ def test_a_later_part_run_keeps_the_other_parts_provenance(
 def test_the_sensitivity_tier_skips_the_ablation_fit(run: Any) -> None:
     _, spy = run
     assert spy.first_run["fit_ablation"] == len(STATS)  # main tier only
+
+
+# ---------------------------------------------------------------- rotation unavailable at source
+
+
+def _add_log_game(con: duckdb.DuckDBPyConnection, game_id: str) -> None:
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE (? AS game_id) "
+        "FROM raw_leaguegamelog__t WHERE game_id = '0022300623'",
+        [game_id],
+    )
+
+
+def test_a_listed_missing_rotation_game_leaves_the_season_complete(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    _add_log_game(con, "0022300001")  # a played game with no rotation rows
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24", unavailable={"0022300001"})
+    assert got.status == "built" and got.stints is not None
+    assert (got.n_games, got.n_log_games, got.coverage) == (1, 1, 1.0)
+    assert (got.n_unavailable, got.n_unavailable_ignored) == (1, 0)
+
+
+def test_the_same_season_without_the_listing_is_partial(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    _add_log_game(con, "0022300001")
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24")
+    assert got.status == "partial" and (got.n_games, got.n_log_games) == (1, 2)
+    assert got.n_unavailable == 0
+
+
+def test_a_listed_game_outside_the_played_log_is_ignored_and_counted(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    got = phase3.load_season_stints(con, tmp_path / "proc", "2023-24", unavailable={"0029999999"})
+    assert got.status == "built" and (got.n_games, got.n_log_games) == (1, 1)
+    assert (got.n_unavailable, got.n_unavailable_ignored) == (0, 1)
+
+
+def test_cached_season_with_a_listed_game_is_complete(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    phase3.load_season_stints(con, proc, "2023-24")
+    _add_log_game(con, "0022300001")
+    got = phase3.load_season_stints(con, proc, "2023-24", unavailable={"0022300001"})
+    assert got.status == "cached" and (got.n_games, got.n_log_games) == (1, 1)
+
+
+def _write_unavailable(path: Path, text: str) -> Path:
+    path.write_text(text)
+    return path
+
+
+def test_rotation_unavailable_csv_loads_and_a_missing_file_is_empty(tmp_path: Path) -> None:
+    path = _write_unavailable(
+        tmp_path / "u.csv",
+        "season,game_id,evidence\n2010-11,0021000384,empty GameRotation\n",
+    )
+    frame = phase3.load_rotation_unavailable(path)
+    assert frame.to_dict("records") == [
+        {"season": "2010-11", "game_id": "0021000384", "evidence": "empty GameRotation"}
+    ]
+    assert phase3.load_rotation_unavailable(tmp_path / "absent.csv").empty
+
+
+@pytest.mark.parametrize(
+    "text, match",
+    [
+        ("season,game_id\n2010-11,0021000384\n", "columns"),
+        ("season,game_id,evidence\n2010,0021000384,x\n", "season"),
+        ("season,game_id,evidence\n2010-12,0021000384,x\n", "season"),
+        ("season,game_id,evidence\n2010-11,21000384,x\n", "game_id"),
+        ("season,game_id,evidence\n2010-11,00210003x4,x\n", "game_id"),
+        ("season,game_id,evidence\n2010-11,0021000384,  \n", "evidence"),
+    ],
+)
+def test_malformed_rotation_unavailable_csv_raises(tmp_path: Path, text: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        phase3.load_rotation_unavailable(_write_unavailable(tmp_path / "u.csv", text))
+
+
+def test_cli_reports_the_exclusion_and_the_skipped_reason(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    for season in ("2022-23", "2024-25"):
+        write_stints(world.stints[season], proc, season)
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"] != ids[0]], proc, "2023-24")
+    # the synthetic ids are not 10 characters, so bypass the file validation (tested above)
+    listing = pd.DataFrame(
+        {
+            "season": ["2023-24", "2024-25"],
+            "game_id": [ids[0], ids[0]],  # the second is not a played game of 2024-25
+            "evidence": ["empty at source", "typo"],
+        }
+    )
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", lambda path: listing)
+    out, report = rapm_cli(world, "unavail", proc, "--rotation-unavailable", "unused.csv")
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "cached"
+    assert checks.loc["2023-24", "n_unavailable"] == 1
+    skipped = pd.read_parquet(out / "stint_skipped.parquet")
+    assert (skipped["reason"] == "rotation unavailable at source").sum() == 1
+    text = report.read_text()
+    n = len(ids) - 1
+    assert f"{n}/{n} (100.0%; 1 unavailable at source)" in text
+    assert "rotation unavailable at source" in text.split("Skipped games by reason")[1]
+    assert f"2023-24 {ids[0]}: empty at source" in text  # m2: the evidence text is shown
+    assert f"1 listing ignored (not a played game this season): {ids[0]}" in text  # m1
+
+
+def _unavailable_setup(world: Any, proc: Path) -> list[str]:
+    for season in ("2022-23", "2024-25"):
+        write_stints(world.stints[season], proc, season)
+    ids = sorted(world.stints["2023-24"]["game_id"].unique())
+    write_stints(world.stints["2023-24"][lambda f: f["game_id"] != ids[0]], proc, "2023-24")
+    return list(ids)
+
+
+def test_a_rerun_into_the_same_outputs_dir_does_not_double_count_unavailable_games(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    ids = _unavailable_setup(world, proc)
+    listing = pd.DataFrame({"season": ["2023-24"], "game_id": [ids[0]], "evidence": ["x"]})
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", lambda path: listing)
+    for _ in range(2):
+        out, _ = rapm_cli(world, "rerun", proc)
+        skipped = pd.read_parquet(out / "stint_skipped.parquet")
+        row = skipped[skipped["reason"] == phase3.UNAVAILABLE_REASON]
+        assert list(row["n_games"]) == [1]
+        checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+        assert checks.loc["2023-24", "status"] == "cached"
+    empty = phase3._empty_unavailable()
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", lambda path: empty)
+    out, _ = rapm_cli(world, "rerun", proc)
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "partial"
+    skipped = pd.read_parquet(out / "stint_skipped.parquet")
+    assert (skipped["reason"] != phase3.UNAVAILABLE_REASON).all()
+
+
+def test_a_malformed_listing_fails_before_any_fit(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    bad = _write_unavailable(tmp_path / "bad.csv", "season,game_id\n2010-11,0021000384\n")
+    fitted: list[str] = []
+    for name in FIT_ENTRY_POINTS:
+        monkeypatch.setattr(phase3, name, lambda *a, _n=name, **k: fitted.append(_n))
+    with pytest.raises(ValueError, match="columns"):
+        phase3.main(world.argv("badlist", "--rotation-unavailable", str(bad)))
+    assert fitted == []
+
+
+def test_the_cli_hands_its_rotation_unavailable_path_to_the_loader(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world, _ = run
+    seen: list[Path] = []
+
+    def loader(path: Path) -> pd.DataFrame:
+        seen.append(path)
+        return phase3._empty_unavailable()
+
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", loader)
+    target = tmp_path / "chosen.csv"
+    rapm_cli(world, "pathflag", world.processed, "--rotation-unavailable", str(target))
+    assert seen == [target]
+
+
+def test_a_listed_game_that_has_rotation_rows_raises(tmp_path: Path) -> None:
+    con = _store_with_fixture(tmp_path)  # game 0022300623 is played and has rotation rows
+    with pytest.raises(ValueError, match="0022300623"):
+        phase3.load_season_stints(con, tmp_path / "proc", "2023-24", unavailable={"0022300623"})

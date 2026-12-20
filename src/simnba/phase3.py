@@ -24,8 +24,10 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
+import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +40,7 @@ import pandas as pd
 from simnba.config import (
     DUCKDB_PATH,
     PROCESSED_DIR,
+    REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
@@ -115,6 +118,16 @@ TIERS_USAGE = ["box", "pbp"]
 TIERS_RAPM = ["pbp", "rotation"]
 _PENDING = "pending data"
 _PARTIAL = "partial"
+UNAVAILABLE_REASON = "rotation unavailable at source"
+DEFAULT_ROTATION_UNAVAILABLE = REFERENCE_DIR / "rotation_unavailable.csv"
+_UNAVAILABLE_COLUMNS = ["season", "game_id", "evidence"]
+_SEASON_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_GAME_ID_RE = re.compile(r"^\d{10}$")
+CV_Z = 2.0  # a lambda is "rejected" against the best when its paired z is at least this
+_CV_COLUMNS = [
+    "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
+    "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
+]  # fmt: skip
 TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95%)
 _BASELINES = ("B1", "B2", "ablation")
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
@@ -245,7 +258,10 @@ class SeasonStints:
     ``status`` is "cached", "built", "partial" (coverage below 100%, so no stints are returned)
     or "pending data" (no rotation rows). ``n_games`` counts played games covered (stints plus
     recorded skips for a cache file, games with rotation rows for a build) and ``n_log_games``
-    the played games in the game log.
+    the played games in the game log that can be covered: games listed as unavailable at source
+    (and present in the played log) are removed from it, not counted as covered, and reported in
+    ``n_unavailable``. Listed games that are not played game-log games are ignored and counted in
+    ``n_unavailable_ignored`` so a bad entry is visible.
     """
 
     stints: pd.DataFrame | None
@@ -253,6 +269,18 @@ class SeasonStints:
     skipped: pd.DataFrame | None
     n_games: int = 0
     n_log_games: int = 0
+    unavailable_ids: tuple[str, ...] = ()
+    ignored_ids: tuple[str, ...] = ()
+
+    @property
+    def n_unavailable(self) -> int:
+        """Listed games removed from the coverage denominator."""
+        return len(self.unavailable_ids)
+
+    @property
+    def n_unavailable_ignored(self) -> int:
+        """Listed games that are not played game-log games of this season."""
+        return len(self.ignored_ids)
 
     @property
     def coverage(self) -> float:
@@ -281,6 +309,36 @@ def _rotation_games(con: duckdb.DuckDBPyConnection, season: str) -> set[str]:
     return {str(r[0]) for r in rows}
 
 
+def _empty_unavailable() -> pd.DataFrame:
+    return pd.DataFrame({c: pd.Series(dtype=str) for c in _UNAVAILABLE_COLUMNS})
+
+
+def load_rotation_unavailable(path: Path) -> pd.DataFrame:
+    """Games whose GameRotation is empty at the source: columns season, game_id, evidence.
+
+    A missing file is an empty list. A malformed file raises ValueError (columns, season format
+    ``YYYY-YY`` with consecutive years, game_id ten digits, evidence non-empty).
+    """
+    if not path.exists():
+        return _empty_unavailable()
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if list(frame.columns) != _UNAVAILABLE_COLUMNS:
+        raise ValueError(
+            f"{path}: columns must be {_UNAVAILABLE_COLUMNS}, got {list(frame.columns)}"
+        )
+    for row, season in enumerate(frame["season"], start=2):
+        m = _SEASON_RE.match(season)
+        if m is None or (int(m[1]) + 1) % 100 != int(m[2]):
+            raise ValueError(f"{path} line {row}: season {season!r} is not of the form YYYY-YY")
+    for row, game_id in enumerate(frame["game_id"], start=2):
+        if not _GAME_ID_RE.match(game_id):
+            raise ValueError(f"{path} line {row}: game_id {game_id!r} is not 10 digits")
+    for row, evidence in enumerate(frame["evidence"], start=2):
+        if not evidence.strip():
+            raise ValueError(f"{path} line {row}: evidence is empty")
+    return frame
+
+
 def load_season_stints(
     con: duckdb.DuckDBPyConnection,
     processed_dir: Path,
@@ -288,6 +346,7 @@ def load_season_stints(
     *,
     rebuild: bool = False,
     recorded_skipped: int = 0,
+    unavailable: Collection[str] = (),
 ) -> SeasonStints:
     """Stints for ``season``: the derived parquet if trusted, else built from rotations.
 
@@ -297,26 +356,37 @@ def load_season_stints(
     built, not written and not trusted (a partial cache file is ignored). ``rebuild`` ignores
     the cache and overwrites it through ``write_stints``. A season with no rotation rows (or
     whose games all failed to build) is "pending data". ``skipped`` is only known for a build.
+    ``unavailable`` lists game ids with no rotation at the source: those that are played log games
+    leave the coverage denominator (they are not "covered"); the rest are counted as ignored.
     """
-    log = _log_games(con, season)
+    full_log = _log_games(con, season)
+    listed = {str(g) for g in unavailable}
+    log = full_log - listed
+    n_un, n_ignored = tuple(sorted(full_log & listed)), tuple(sorted(listed - full_log))
+    has_rotation = sorted(set(n_un) & _rotation_games(con, season)) if n_un else []
+    if has_rotation:
+        raise ValueError(
+            f"{season}: listed as rotation unavailable but rotation rows exist for "
+            f"{', '.join(has_rotation)}; fix data/reference/rotation_unavailable.csv"
+        )
     path = processed_dir / "derived" / "stints" / f"season={season}" / "data.parquet"
     if path.exists() and not rebuild:
         stints = pd.read_parquet(path)
         covered = min(len(set(stints["game_id"].astype(str)) & log) + recorded_skipped, len(log))
         if not log or covered < len(log):
-            return SeasonStints(None, _PARTIAL, None, covered, len(log))
-        return SeasonStints(stints, "cached", None, covered, len(log))
+            return SeasonStints(None, _PARTIAL, None, covered, len(log), n_un, n_ignored)
+        return SeasonStints(stints, "cached", None, covered, len(log), n_un, n_ignored)
     rotation = _rotation_games(con, season)
     if not rotation:
-        return SeasonStints(None, _PENDING, None, 0, len(log))
+        return SeasonStints(None, _PENDING, None, 0, len(log), n_un, n_ignored)
     covered = len(rotation & log)
     if not log or covered < len(log):
-        return SeasonStints(None, _PARTIAL, None, covered, len(log))
+        return SeasonStints(None, _PARTIAL, None, covered, len(log), n_un, n_ignored)
     stints, skipped = build_season_stints(con, season)
     if stints.empty:
-        return SeasonStints(None, _PENDING, skipped, 0, len(log))
+        return SeasonStints(None, _PENDING, skipped, 0, len(log), n_un, n_ignored)
     write_stints(stints, processed_dir, season)
-    return SeasonStints(stints, "built", skipped, covered, len(log))
+    return SeasonStints(stints, "built", skipped, covered, len(log), n_un, n_ignored)
 
 
 # ------------------------------------------------------------------ inputs
@@ -416,15 +486,24 @@ def _fit_factor_tier(
     cfg: FitSettings,
     ablate: bool,
 ) -> tuple[
-    dict[str, FactorFit], dict[str, AblationFit], pd.DataFrame, pd.DataFrame, dict[str, Any]
+    dict[str, FactorFit],
+    dict[str, AblationFit],
+    pd.DataFrame,
+    pd.DataFrame,
+    dict[str, Any],
+    pd.DataFrame,
 ]:
-    """Fit every stat on the training seasons ``first``..2023-24 for one system tier."""
+    """Fit every stat on the training seasons ``first``..2023-24 for one system tier.
+
+    The last element is the tier's CV tables, stacked (columns ``_CV_COLUMNS``).
+    """
     train = _train_range(first)
     exposure = inputs.exposure[inputs.exposure["season"].isin(train)]
     tiers = TIERS_FACTORS_BOX if tier == "box" else TIERS_FACTORS_FULL
     fits: dict[str, FactorFit] = {}
     ablations: dict[str, AblationFit] = {}
     per_stat: dict[str, Any] = {}
+    cv_tables: list[pd.DataFrame] = []
     for stat in cfg.stats:
         timings: dict[str, float] = {}
         with _timed(timings, "fit"):
@@ -433,6 +512,7 @@ def _fit_factor_tier(
             if ablate:  # only the validated main tier needs the no-system baseline
                 ablations[stat] = fit_ablation(design)
         fits[stat] = fit
+        cv_tables.append(fit.cv_table.assign(stat=stat, system_tier=tier)[_CV_COLUMNS])
         meta = _factor_model_json(fit, tiers, cfg.commit, timings["fit"])
         _write_json(cfg.models_dir / f"factors_{tier}_{stat}.json", meta)
         per_stat[stat] = {
@@ -452,7 +532,7 @@ def _fit_factor_tier(
         } | {"n_all_zero": len(meta["all_zero_players"])}
     ident = identification(exposure, roles, systems, train=train, system_tier=tier)
     table = factor_table(list(fits.values()), ident)
-    return fits, ablations, ident, table, per_stat
+    return fits, ablations, ident, table, per_stat, pd.concat(cv_tables, ignore_index=True)
 
 
 def run_factors(
@@ -471,7 +551,7 @@ def run_factors(
     """Fit the main (box) and sensitivity (full) system-factor models; validate the main one."""
     start = time.perf_counter()
     cfg = FitSettings(stats, seed, B, models_dir, commit)
-    fits, ablations, ident, table, per_stat = _fit_factor_tier(
+    fits, ablations, ident, table, per_stat, cv = _fit_factor_tier(
         inputs, roles, systems, tier="box", first=EXPOSURE_FIRST, cfg=cfg, ablate=True
     )
     # Held-out rows are used only here, by the movers and the validation.
@@ -480,7 +560,7 @@ def run_factors(
     validation = validate_factors(
         fits, ablations, movers, roles, systems, inputs.ages, inputs.team_pace
     )
-    _, _, s_ident, s_table, s_per_stat = _fit_factor_tier(
+    _, _, s_ident, s_table, s_per_stat, s_cv = _fit_factor_tier(
         inputs, roles, systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
     )
     _write_parquet(
@@ -489,6 +569,7 @@ def run_factors(
     _write_parquet(
         pd.concat([ident, s_ident], ignore_index=True), outputs_dir / "identification.parquet"
     )
+    _write_parquet(pd.concat([cv, s_cv], ignore_index=True), outputs_dir / "factor_cv.parquet")
     _write_parquet(validation, outputs_dir / "factor_validation.parquet")
     _write_parquet(movers, outputs_dir / "movers.parquet")
     return {
@@ -594,6 +675,8 @@ def _stint_check_row(
         "coverage": got.coverage,
         "n_covered_games": got.n_games,
         "n_log_games": got.n_log_games,
+        "n_unavailable": got.n_unavailable,
+        "n_unavailable_ignored": got.n_unavailable_ignored,
     }
     keys = ("n_games", "n_stints", "n_skipped_games", "n_points_mismatch", "n_points_unmatched",
             "n_team_games", "poss_diff_mean", "poss_abs_diff_mean", "poss_abs_diff_median",
@@ -629,6 +712,7 @@ def run_rapm(
     models_dir: Path,
     commit: str,
     rebuild: bool = False,
+    unavailable: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25."""
     start = time.perf_counter()
@@ -637,6 +721,12 @@ def run_rapm(
     stints: dict[str, pd.DataFrame] = {}
     checks: list[dict[str, Any]] = []
     skipped: list[pd.DataFrame] = []
+    listed_rows: list[dict[str, str]] = []
+    listing = unavailable if unavailable is not None else _empty_unavailable()
+    evidence = {
+        (str(r["season"]), str(r["game_id"])): str(r["evidence"])
+        for r in listing.to_dict("records")
+    }
     prior_path = outputs_dir / "stint_skipped.parquet"
     prior = (
         pd.read_parquet(prior_path)
@@ -644,13 +734,17 @@ def run_rapm(
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
     for season in seasons:
-        carried = prior[prior["season"] == season][["season", "reason", "n_games"]]
+        # unavailable games are recomputed from the listing each run, never carried forward
+        carried = prior[(prior["season"] == season) & (prior["reason"] != UNAVAILABLE_REASON)][
+            ["season", "reason", "n_games"]
+        ]
         got = load_season_stints(
             con,
             processed_dir,
             season,
             rebuild=rebuild,
             recorded_skipped=int(carried["n_games"].sum()),
+            unavailable=set(listing.loc[listing["season"] == season, "game_id"]),
         )
         if got.skipped is not None:  # a fresh build knows its skipped games
             counts = got.skipped.groupby("reason").size().rename("n_games").reset_index()
@@ -660,6 +754,25 @@ def run_rapm(
             kept, n_skipped = carried, float(carried["n_games"].sum())
         else:
             kept, n_skipped = None, float("nan")
+        listed_rows += [
+            {"season": season, "game_id": g, "evidence": evidence[(season, g)], "status": status}
+            for status, ids in (("excluded", got.unavailable_ids), ("ignored", got.ignored_ids))
+            for g in ids
+        ]
+        if got.n_unavailable:
+            kept = pd.concat(
+                [
+                    *([] if kept is None else [kept]),
+                    pd.DataFrame(
+                        {
+                            "season": [season],
+                            "reason": [UNAVAILABLE_REASON],
+                            "n_games": [got.n_unavailable],
+                        }
+                    ),
+                ],
+                ignore_index=True,
+            )
         if kept is not None and not kept.empty:
             skipped.append(kept)
         checks.append(_stint_check_row(con, season, got, coef, n_skipped))
@@ -672,6 +785,10 @@ def run_rapm(
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
     _write_parquet(skipped_table, outputs_dir / "stint_skipped.parquet")
+    _write_parquet(
+        pd.DataFrame(listed_rows, columns=["season", "game_id", "evidence", "status"]),
+        outputs_dir / "stint_unavailable.parquet",
+    )
 
     training = {s: df for s, df in stints.items() if season_start_year(s) <= last_train}
     summary: dict[str, Any] = {
@@ -831,8 +948,7 @@ def lam_edge_sentence(per_stat: Mapping[str, Mapping[str, Any]]) -> str | None:
     if lower:
         out.append(
             f"λ selected at the lower grid edge for {lower} of {n} stats (effectively "
-            "unpenalized); unit-grouped CV favours the style terms. Compare with the ablation "
-            "result above."
+            "unpenalized). Compare with the ablation result above."
         )
     if upper:
         out.append(
@@ -840,6 +956,67 @@ def lam_edge_sentence(per_stat: Mapping[str, Mapping[str, Any]]) -> str | None:
             "shrunk as far as the grid allows."
         )
     return " ".join(out) or None
+
+
+def _paired_z(diff: np.ndarray, se: np.ndarray) -> np.ndarray:
+    """diff / se, except that a zero se gives +inf when diff > 0 and 0 when diff == 0.
+
+    A zero paired SE off the best row means every fold agrees on the difference: a positive
+    difference is then rejected with certainty, and a zero difference is a tie.
+    """
+    safe = np.where(se > 0, se, 1.0)
+    return np.where(se > 0, diff / safe, np.where(diff > 0, np.inf, 0.0))
+
+
+def cv_diagnostics(cv: pd.DataFrame) -> pd.DataFrame:
+    """Per-stat reading of one tier's paired CV tables (``factor_cv.parquet`` rows of one tier).
+
+    Columns: stat; k, n_grid (the chosen lambda is the k-th of n_grid); upper_rejected_from (the
+    smallest lambda above the best with paired z = diff / se >= ``CV_Z``, NaN for none);
+    lower_flat (every lambda below the best has z < ``CV_Z``; True when the best is the smallest
+    lambda); top_rejected (the largest lambda has z >= ``CV_Z``); n_excluded_zero (held-out rows
+    excluded for fold-zero players, summed over folds; identical on every row of a table).
+    """
+    rows = []
+    for stat, g in cv.groupby("stat", sort=False):
+        g = g.sort_values("lam")
+        lam = g["lam"].to_numpy()
+        best = int(np.argmin(g["mean_dev"].to_numpy()))
+        z = _paired_z(g["diff_vs_best"].to_numpy(), g["se_diff_vs_best"].to_numpy())
+        above = np.flatnonzero(z[best + 1 :] >= CV_Z)
+        rows.append(
+            {
+                "stat": stat,
+                "k": best + 1,
+                "n_grid": len(g),
+                "upper_rejected_from": float(lam[best + 1 + above[0]]) if above.size else np.nan,
+                "lower_flat": bool((z[:best] < CV_Z).all()),
+                "top_rejected": bool(z[-1] >= CV_Z),
+                "n_excluded_zero": int(g["n_excluded_zero"].iloc[0]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def cv_sentence(diag: pd.DataFrame) -> str:
+    """The computed sentence on what the paired CV curves identify, for one tier."""
+    m = len(diag)
+    n, k = int(diag["lower_flat"].sum()), int(diag["top_rejected"].sum())
+    head = (
+        f"For {n} of {m} stats CV cannot distinguish the chosen λ from the smallest grid value "
+        f"(paired z < 2 below the best); the largest grid value is rejected (paired z ≥ 2) for "
+        f"{k} of {m}."
+    )
+    if 2 * n >= m and 2 * k >= m:
+        return (
+            f"{head} λ is identified from above: strong shrinkage is rejected, "
+            "near-unpenalized fits are not."
+        )
+    need = math.ceil(m / 2)
+    return (
+        f"{head} The 'identified from above' reading needs both counts to be at least {need}; "
+        "it is not stated here."
+    )
 
 
 # ------------------------------------------------------------------ report: sections
@@ -861,9 +1038,12 @@ def _read(out: Path, name: str) -> pd.DataFrame:
     return pd.read_parquet(out / name)
 
 
-def _fit_table(per_stat: Mapping[str, Mapping[str, Any]]) -> str:
+def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) -> str:
+    by_stat = diag.set_index("stat")
     rows = []
     for stat, v in per_stat.items():
+        d = by_stat.loc[stat]
+        upper = d["upper_rejected_from"]
         excl = ", ".join(
             f"{k} {n}" for k, n in v["n_excluded"].items() if n and k != "all_zero_player"
         )
@@ -874,16 +1054,21 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]]) -> str:
                 v["n_units"],
                 f"{v['lam']:.4g}",
                 v["lam_edge"] or "interior",
+                f"{d['k']} of {d['n_grid']}",
+                "none" if np.isnan(upper) else f"{upper:.4g}",
+                "yes" if d["lower_flat"] else "no",
                 _fmt(v["pearson_phi"], ".2f"),
                 v["cv_nonconverged_at_best"],
+                d["n_excluded_zero"],
                 v["n_boot_failed"],
                 excl or "none",
                 v["n_all_zero"],
             ]  # fmt: skip
         )
     return _md_table(
-        ["stat", "side", "units", "λ", "edge", "φ", "CV non-converged at best λ",
-         "bootstrap failed", "units excluded (by reason)", "all-zero players"],
+        ["stat", "side", "units", "λ", "edge", "λ index", "upper rejected from", "lower flat",
+         "φ", "CV non-converged at best λ", "Σ n_excluded_zero", "bootstrap failed",
+         "units excluded (by reason)", "all-zero players"],
         rows,
     )  # fmt: skip
 
@@ -968,6 +1153,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         _read(out, "factor_table.parquet"),
         _read(out, "identification.parquet"),
     )
+    diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'box'"))
     v = f["validation"]
     edge = lam_edge_sentence(f["per_stat"])
     movers = v["mover_counts"]
@@ -990,7 +1176,10 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         f"axis, with 95% player-cluster bootstrap intervals; terms with fewer than {MIN_MOVERS} "
         "movers are flagged (a reporting threshold only).\n\n" + _main_term_table(table, "box"),
         "### Identification\n\n" + _ident_table(ident, "box"),
-        "### Per-stat fit diagnostics\n\n" + _fit_table(f["per_stat"]),
+        "### Per-stat fit diagnostics\n\n"
+        + _fit_table(f["per_stat"], diag)
+        + "\n\n"
+        + cv_sentence(diag),
         "### Held-out validation\n\nDifferences are baseline minus model mean Poisson deviance per "
         "unit (positive favours the model), with the paired SE; RMSE is per 100 possessions.\n\n"
         + _validation_table(val),
@@ -1021,6 +1210,7 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
         return f"{head}\n\nNot run in this invocation."
     f = s["parts"]["factors"]
     table, ident = _read(out, "factor_table.parquet"), _read(out, "identification.parquet")
+    diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'full'"))
     return "\n\n".join(
         [
             head,
@@ -1033,7 +1223,10 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
             "axes, so 3PA share is counted twice there (Phase 2 final review M6).",
             "### Main terms\n\n" + _main_term_table(table, "full"),
             "### Identification\n\n" + _ident_table(ident, "full"),
-            "### Per-stat fit diagnostics\n\n" + _fit_table(f["sensitivity_per_stat"]),
+            "### Per-stat fit diagnostics\n\n"
+            + _fit_table(f["sensitivity_per_stat"], diag)
+            + "\n\n"
+            + cv_sentence(diag),
         ]
     )
 
@@ -1164,6 +1357,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     r = s["parts"]["rapm"]
     checks = _read(out, "stint_checks.parquet")
     skipped = _read(out, "stint_skipped.parquet")
+    listed = _read(out, "stint_unavailable.parquet")
     val = _read(out, "rapm_validation.parquet") if r["validation"] != _PENDING else None
     pending, partial = r["pending_seasons"], r["partial_seasons"]
     usable = [c for c in r["seasons"] if c not in pending and c not in partial]
@@ -1231,7 +1425,8 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         [
             c["season"],
             c["status"],
-            f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%})",
+            f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%}"
+            + (f"; {c['n_unavailable']} unavailable at source)" if c["n_unavailable"] else ")"),
             *(
                 _fmt(c[k], ".0f")
                 for k in ("n_games", "n_skipped_games", "n_points_mismatch", "n_points_unmatched")
@@ -1270,6 +1465,20 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             "Skipped games by reason:\n\n"
             + _md_table(["season", "reason", "games"], skipped.to_numpy(dtype=object).tolist())
         )
+    if not listed.empty:
+        lines = [
+            f"{r['season']!s} {r['game_id']!s}: {r['evidence']!s}"
+            for r in listed[listed["status"] == "excluded"].to_dict("records")
+        ]
+        for season, g in listed[listed["status"] == "ignored"].groupby("season"):
+            lines.append(
+                f"{season!s}: {len(g)} listing ignored (not a played game this season): "
+                + ", ".join(map(str, g["game_id"]))
+            )
+        parts.append(
+            "Rotation unavailable at source (removed from the coverage denominator, not counted "
+            "as covered):\n\n" + _bullets(lines)
+        )
     return "\n\n".join(parts)
 
 
@@ -1280,6 +1489,13 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "bootstrap interval covered 92.3% of planted terms at B=200; bootstrap SD matched "
             "the Monte Carlo SD (ratio 1.00); shrinkage bias was about 0.17 SD. Calibration on "
             "real data structure is not tested.",
+            "**λ grid.** (median_j I_j / 2) × 10^k for k = −3, −2.5, …, 2, where I_j is "
+            "the within-player Fisher information of style term j at the player-rate start; the "
+            "shrink factor I/(I+2λ) spans about 0.999 to 0.0099.",
+            "**Fold-zero players.** In each CV fold, a player whose training rows all have a "
+            "zero count has an infinite-negative effect; those training rows are dropped (exact "
+            "in the limit) and the player's held-out rows are excluded and counted "
+            "(n_excluded_zero).",
             "**All-zero players.** Players whose stat is 0 in every unit are excluded. This is "
             "the exact limiting MLE, not a filter. The count per stat is in the per-stat "
             "diagnostics tables.",
@@ -1342,6 +1558,7 @@ def _csv(raw: str, allowed: Sequence[str], flag: str, parser: argparse.ArgumentP
 
 def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[str]) -> None:
     """Run the named parts and merge their summaries into ``phase3_summary.json``."""
+    unavailable = load_rotation_unavailable(args.rotation_unavailable)  # fail before any fit
     summary_path = args.outputs_dir / SUMMARY_FILE
     summary: dict[str, Any] = (
         json.loads(summary_path.read_text()) if summary_path.exists() else {"parts": {}}
@@ -1374,6 +1591,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 processed_dir=args.processed_dir,
                 B=args.B_rapm,
                 rebuild=args.rebuild_stints,
+                unavailable=unavailable,
                 **common,
             )
     finally:
@@ -1392,6 +1610,12 @@ def main(argv: list[str] | None = None) -> int:
         "--rebuild-stints",
         action="store_true",
         help="rebuild stints from the database and overwrite any cached file",
+    )
+    parser.add_argument(
+        "--rotation-unavailable",
+        type=Path,
+        default=DEFAULT_ROTATION_UNAVAILABLE,
+        help="CSV (season, game_id, evidence) of played games whose rotation is empty at source",
     )
     parser.add_argument("--outputs-dir", type=Path, default=DEFAULT_OUTPUTS_DIR)
     parser.add_argument("--models-dir", type=Path, default=DEFAULT_MODELS_DIR)
