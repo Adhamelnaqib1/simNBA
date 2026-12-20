@@ -106,3 +106,4 @@ Parked (Minor): T5 docstring line wrap system_factors.py:430-432
 Merge: feat/simnba-p3-t5 into feat/simnba-p3 (b9c1d75)
 Wave 2: complete — T6 (b7cb0c4), T5 (b9c1d75) merged; integration gate green (989 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 3: dispatched T7, T11 (parallel worktrees from feat/simnba-p3; briefs scratchpad/p3/brief_T7.md, brief_T11.md of session 415074291258)
+Task T7: implementer report accepted (branch feat/simnba-p3-t7, commit af738c9; 13 tests, red then green; 1000 passed, 3 skipped with DB). Synthetic planted: model beats B1 by +36.0 pooled dev (SE 2.9), ablation by +23.2 (SE 1.6). Real pseudo-validation (fit ≤2021-22, targets 2022-24, B=5): 585 mover units; fg3a model loses to B1 (−2.00, SE 1.17), ast beats B1 (+1.77, SE 0.70); ablation marginally better than the model on both; λ at grid edge. Deviation: rate = exp(η) (offset already log(poss/100)); brief's 100·exp was wrong. Review dispatched (reviewer, opus).
