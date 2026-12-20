@@ -452,13 +452,22 @@ def test_model_beats_b1_and_ablation_with_planted_system_effects(
     assert set(table["target_season"]) == {*TARGETS, "both"}
 
 
-def test_model_ties_ablation_without_planted_effects() -> None:
-    world = make_world(seed=21, planted=False)
-    fits, abls = _fit_all(world)
-    table = _validate(world, fits, abls)
-    for stat in (*STATS, "pooled"):
-        r = _row(table, stat, "both", "ablation")
-        assert abs(r["dev_diff_vs_model"]) < 2 * r["se_dev_diff"], (stat, r)
+def test_model_does_not_systematically_beat_or_lose_to_ablation_without_planted_effects() -> None:
+    # The paired SE is optimistic (null z has SD ~1.2-1.5, not 1), so a single-seed |z| < 2 check
+    # is fragile. The mean of z over independent null worlds, against its own empirical SD, is not.
+    z: dict[str, list[float]] = {stat: [] for stat in (*STATS, "pooled")}
+    for seed in range(10):
+        world = make_world(seed=seed, planted=False)
+        fits, abls = _fit_all(world)
+        table = _validate(world, fits, abls)
+        for stat in z:
+            r = _row(table, stat, "both", "ablation")
+            z[stat].append(float(r["dev_diff_vs_model"] / r["se_dev_diff"]))
+    t_crit = 2.262  # t_{9, 0.975}
+    for stat, values in z.items():
+        v = np.asarray(values)
+        t = v.mean() / (v.std(ddof=1) / math.sqrt(v.size))
+        assert abs(t) < t_crit, (stat, t, values)
 
 
 # ---------------------------------------------------------------- leakage
