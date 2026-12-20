@@ -310,7 +310,7 @@ Estimate three things, each with intervals, identification counts and comparison
 ### T9 — Run Phase 3: system factors and usage curve, plus RAPM on cached seasons
 - **Files:** none
 - **Shared resources:** `data/processed/derived/stints/`, `models/phase3/`, `outputs/phase3/`, `reports/generated/phase3.md`
-- **Depends on:** T8, T12, T13, T14
+- **Depends on:** T8, T12, T13, T14, T15
 - **Acceptance criteria:**
   - [ ] `uv run python -m simnba.phase3` finishes. RAPM covers the seasons whose rotations are cached; the rest are listed as pending.
   - [ ] Row counts, wall time and every validation headline are recorded in the ledger. A loss to a baseline is recorded as a finding.
@@ -411,12 +411,48 @@ Estimate three things, each with intervals, identification counts and comparison
 - **Reviewer:** `reviewer` (statistical reporting)
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
 
+### T15 — Player-clustered validation SEs and report honesty fixes (found by T9 output validation)
+- **Why (added 2026-12-20, T9 output validation):**
+  - `factor_validation._summarise` computes the paired SE as if the 6,709 pooled stat-units were independent. They come from 347 players, with correlated stats and seasons.
+  - Clustered by player, the headline z changes from 4.0 to 2.2 (B1), from 4.3 to 2.4 (B2), and from −4.0 to −2.7 (ablation).
+  - Main-term intervals round to 2 decimals, which hides whether they cross 1.
+  - "11 of 11 stats" counts signs, not wins.
+  - tov loses to B1 on RMSE, and no sentence says so.
+  - The offensive style terms disagree between the box and full tiers (unit-multiplier r = 0.03–0.46); nothing discloses this.
+- **Files:** `src/simnba/factor_validation.py`, `src/simnba/phase3.py`, `tests/test_factor_validation.py`, `tests/test_phase3.py`
+- **Shared resources:** `outputs/phase3/` schema (new columns and files)
+- **Depends on:** T14
+- **Acceptance criteria:**
+  - [ ] **Clustered SE.** `validate_factors` makes `se_dev_diff` a player-clustered SE of the mean paired difference: SE = sqrt(G/(G−1) · Σ_g (Σ_{u∈g}(d_u − d̄))²) / n, where g is the player, per row (per stat, per target, both, and pooled).
+    - The old independence SE is kept as `se_dev_diff_iid`.
+    - It also adds `n_players`.
+    - It writes per-unit paired scores (stat, target_season, player_id, team_id, deviance for the model, B1, B2 and the ablation) to `factor_validation_units.parquet`.
+  - [ ] **Report verdict.**
+    - The tie rule uses the clustered SE.
+    - The verdict also counts stats that win on their own: "beats B1 on its own (clustered |z| ≥ 1.96) for k of 11 stats; same sign for s of 11".
+    - It adds a computed sentence naming every stat whose model RMSE exceeds a baseline's RMSE.
+    - It reports the per-target verdicts (2024-25 alone, 2025-26 alone) in one computed line.
+    - The fixed caveat "The pooled SE treats … optimistic" is replaced by "SEs are clustered by player: a player's stats and seasons are correlated."
+  - [ ] **Intervals** render with 3 decimals everywhere w is shown. Main-term rows whose interval excludes 1 are marked.
+  - [ ] **Tier agreement.**
+    - For each stat, compute the correlation, over the 2013-14…2023-24 training units present in both tiers' designs, of the unit system multiplier Σ x_pen·β from the box fit and from the full fit.
+    - Write it to `factor_tier_agreement.parquet` (stat, side, n_units, r, sd_box, sd_full).
+    - Render a table, plus a computed sentence that gives the r range for O stats and for D stats.
+  - [ ] **Minors.**
+    - The usage per-basis table uses scientific notation for the MSE columns.
+    - The usage JSON's `tiers` equals the report's tier list (`box`, `pbp`).
+    - The per-stat "units excluded" column includes all-zero-player units, so that units plus exclusions equals the training unit count.
+- **Tests:** `uv run pytest -q tests/test_factor_validation.py tests/test_phase3.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (statistical reporting)
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis
+
 ## Dependency analysis
 - T1, T2, T3 and T4 are independent: disjoint new files, no shared resources apart from T4's new derived layout, which only T4 touches.
 - T5 depends on T1 (exposure) and T2 (solver). T6 depends on T4 (stints). T7 depends on T5.
 - T5 and T6 are independent of each other; so are T3 and T5, and T3 and T6.
 - T11 depends on T6 (same files; season-level RAPM terms, added after the T6 review). T11 and T7 are independent: disjoint files.
-- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T14 depends on T13 (shared glm/system_factors files and the reporting of its CV results). T9 depends on T8, T12, T13 and T14. T10 depends on T9 and on the rotation backfill.
+- T8 depends on T3, T5, T6, T7 and T11. T12 depends on T8 (it fixes the solver start the T9 run exposed). T13 depends on T12 (same files; CV fold-zero handling and the grid, found by the T12 review). T14 depends on T13 (shared glm/system_factors files and the reporting of its CV results). T15 depends on T14 (phase3.py and the validation SEs; found by the T9 output validation). T9 depends on T8, T12, T13, T14 and T15 (T9 run 3 after T15). T10 depends on T9 and on the rotation backfill.
 - Codependent pairs: none.
 
 ## Execution waves
@@ -429,10 +465,11 @@ Estimate three things, each with intervals, identification counts and comparison
 | 5 | T12 GLM convergence from a player-rate start (fix found by the T9 run) | W4 |
 | 6 | T13 CV fold-zero players and an information-scaled λ grid (found by the T12 review) | W5 |
 | 7 | T14 Paired CV curve reporting and T13 minors (before the T9 rerun) | W6 |
-| 8 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W7 |
-| 9 | T10 RAPM on the full rotation backfill | W8 |
+| 8 | T15 Player-clustered validation SEs and report honesty fixes (found by T9 output validation) | W7 |
+| 9 | T9 Run Phase 3: system factors and usage curve, plus RAPM on cached seasons | W8 |
+| 10 | T10 RAPM on the full rotation backfill | W9 |
 
-Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6. Re-planned 2026-12-20 after the T13 review: T14 added in wave 7.
+Re-planned 2026-12-19 after the T6 review: T11 added in wave 3. Re-planned 2026-12-20 after the first T9 run failed: T12 added in wave 5. Re-planned 2026-12-20 after the T12 review: T13 added in wave 6. Re-planned 2026-12-20 after the T13 review: T14 added in wave 7. Re-planned 2026-12-20 after the T9 output validation: T15 added in wave 8; T9 run 3 follows.
 
 ## Live API budget
 None. The approved backfill (PBP, then rotations for 2007-08…2025-26) is still running and feeds T10.

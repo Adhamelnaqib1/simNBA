@@ -204,3 +204,17 @@ Wave 8: T9 run 2 exit 0 (489 s; factors 416 s, usage 69 s; commit 20355f5). Outp
 Finding: the system-factor model loses to its own no-system ablation on held-out movers (pooled 4.0 SE on an optimistic SE; per stat the ablation is ahead in 10 of 11). The style terms add no out-of-sample skill beyond player, season and age; the gain over carry-over comes from the α+δ+a₂ structure. Reported plainly (CLAUDE.md §14).
 T9 output validation dispatched (reviewer, opus, data:validate-data)
 Correction: in the line above, the ablation is ahead on 11 of 11 stats (the verdict's '0 of 11' counts model wins), not 10 of 11.
+T9 output validation (reviewer, opus, data:validate-data): outputs need fixes, presentation only.
+  - Verified correct: every headline reproduces, including an independent ablation refit and refits of fga and stl at B=200 (exact). No leakage (unit counts, α keys, usage rows). --report-only is byte-identical and touches nothing. 0 bootstrap failures.
+  - Important 1: the pooled SE assumes independence across 6,709 stat-units from 347 players. Clustered by player:
+    - B1 +0.888, SE 0.408, z 2.18, cluster-bootstrap CI [0.12, 1.68];
+    - B2 +0.946, SE 0.397, z 2.38;
+    - ablation −0.107, SE 0.039, z −2.71, CI [−0.19, −0.03].
+    - 2024-25 alone is a tie against every baseline.
+  - Important 2: the 2-decimal intervals hide crossings of 1 (23 of the 50 rows that show "1.00" straddle 1).
+  - Important 3: "11 of 11" counts signs. Per stat with clustered SEs only stl (2.59), blk (2.72) and pf (2.13) beat B1; the other 8 tie (fg3a z 0.23). tov loses to B1 and B2 on RMSE (0.779 vs 0.762). The gain sits in low-exposure players (lowest quartile +2.72, z 2.86; top quartile a tie; the top 10 players supply 94% of the net gain): regression to the mean via α pooling, which the ablation captures in full.
+  - Important 4: box vs full unit-multiplier correlation is D stl 0.92, dreb 0.80, blk 0.64, pf 0.62; O fg3a 0.46, ast 0.20, fta 0.16, tov 0.16, oreb 0.12, pts 0.07, fga 0.03. The offensive style terms depend on the axis basis.
+  - Minors: usage table .6f hides 3.8e-7; usage JSON tiers ["box"] vs the report "box, pbp"; the excluded-units column omits all-zero units; bootstrap draws not persisted; the usage band includes 0 at the 70–90% deciles.
+Finding: the system-factor model beats carry-over modestly (clustered z 2.2 vs B1, 2.4 vs B2) and loses to its no-system ablation (clustered z −2.7; ablation ahead on 11 of 11 stats). The null study expects a mean z of −0.42 from 8 extra terms, so −2.7 is beyond that. Team style, as measured by 2 box axes × 4 roles, does not transfer to predicting a player's new team. Defensive style terms are stable across tiers; offensive ones are not. Above the median usage the usage curve is flat within its band (Phase 4 rescaling must know this).
+Decision: add T15 (clustered SEs, persisted per-unit scores, stand-alone win counts, RMSE-loss and per-target sentences, 3-decimal intervals, tier-agreement table, minors), then T9 run 3 (factors and usage, about 8 min). New output files and columns are a schema addition under §8.5; recorded here under the user's 2026-12-18 no-stop instruction. Why: the phase report must quote honest SEs, and only a code change can produce them. Cost if wrong: one task and an 8-minute rerun. Nothing downstream consumes these outputs yet. plan_waves exits 0; waves: W8 T15, W9 T9 run 3, W10 T10.
+Wave 8: dispatched T15 (implementer, worktree, branch feat/simnba-p3-t15)
