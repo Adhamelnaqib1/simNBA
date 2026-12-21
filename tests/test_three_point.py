@@ -6,21 +6,35 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy.optimize import OptimizeResult
-from scipy.special import expit, logit
+from scipy.special import digamma, expit, logit, polygamma
 from scipy.stats import beta as beta_dist
 
 from simnba.three_point import (
+    SkillDrift,
     ThreePointModel,
     backtest_units,
     fit_beta_binomial_regression,
     fit_beta_prior,
+    fit_drift,
     fit_ft_prior,
     fit_three_point,
     ft_posterior,
     posterior,
+    translate_interval,
     translate_pct,
     width_tables,
 )
+
+
+def _no_drift() -> SkillDrift:
+    return SkillDrift(c=0.0, nll=0.0, nll_zero=0.0, n_pairs=1)
+
+
+def _distances(seasons: list[str], value: float) -> pd.DataFrame:
+    """Season x season distance table with ``value`` off the diagonal and 0 on it."""
+    m = np.full((len(seasons), len(seasons)), value)
+    np.fill_diagonal(m, 0.0)
+    return pd.DataFrame(m, index=seasons, columns=seasons)
 
 
 def _make_box_row(
@@ -347,11 +361,32 @@ def test_b1_fallback_and_reproducibility() -> None:
     league_fg3_pct = pd.Series({s1: 0.358, s2: 0.354})
     heldout = frozenset({10, 20, 30})
 
+    dist = _distances([s1, s2], 0.5)
     u1 = backtest_units(
-        box, ft_prior, model, ablation, heldout, eras, league_fg3_pct, seed=42, n_draws=1000
+        box,
+        ft_prior,
+        model,
+        ablation,
+        heldout,
+        eras,
+        league_fg3_pct,
+        _no_drift(),
+        dist,
+        seed=42,
+        n_draws=1000,
     )
     u2 = backtest_units(
-        box, ft_prior, model, ablation, heldout, eras, league_fg3_pct, seed=42, n_draws=1000
+        box,
+        ft_prior,
+        model,
+        ablation,
+        heldout,
+        eras,
+        league_fg3_pct,
+        _no_drift(),
+        dist,
+        seed=42,
+        n_draws=1000,
     )
 
     expected_cols = [
@@ -360,6 +395,7 @@ def test_b1_fallback_and_reproducibility() -> None:
         "season_t",
         "era_s",
         "era_t",
+        "distance",
         "fg3a_s",
         "fg3m_s",
         "fg3a_t",
@@ -373,6 +409,7 @@ def test_b1_fallback_and_reproducibility() -> None:
         "hi",
     ]
     assert list(u1.columns) == expected_cols
+    assert list(u1["distance"]) == [0.5, 0.5]
     # Sorted by (player_id, season_s, season_t).
     assert list(u1["player_id"]) == [10, 20]
 
@@ -403,6 +440,8 @@ def test_backtest_units_empty() -> None:
         frozenset({10}),
         {s1: 1},
         pd.Series({s1: 0.35}),
+        _no_drift(),
+        _distances([s1], 0.0),
         seed=42,
         n_draws=200,
     )
@@ -450,6 +489,8 @@ def test_predictive_coverage_known_true_params() -> None:
         frozenset(range(1, n_pairs + 1)),
         {s1: 1, s2: 2},
         pd.Series({s1: 0.33, s2: 0.37}),
+        _no_drift(),
+        _distances([s1, s2], 0.0),
         seed=42,
         n_draws=2000,
     )
@@ -517,8 +558,10 @@ def test_backtest_interval_follows_m5_draw_procedure() -> None:
     eras = {s1: 1, s2: 2, s3: 2}
     league = pd.Series({s1: 0.3, s2: 0.35, s3: 0.36})
     n_draws = 500
+    drift = SkillDrift(c=0.03, nll=0.0, nll_zero=0.0, n_pairs=1)
+    dist = _distances([s1, s2, s3], 0.7)
     units = backtest_units(
-        box, ft_prior, model, ablation, {7}, eras, league, seed=42, n_draws=n_draws
+        box, ft_prior, model, ablation, {7}, eras, league, drift, dist, seed=42, n_draws=n_draws
     )
 
     # (s1,s2) and (s1,s3) are cross-era; (s2,s3) is same-era and must be absent.
@@ -530,7 +573,11 @@ def test_backtest_interval_follows_m5_draw_procedure() -> None:
     for i, tgt in enumerate([s2, s3]):
         alpha, beta_p = post.loc[s1, "alpha"], post.loc[s1, "beta"]
         n_t = int(box.loc[box["season"] == tgt, "fg3a_p"].iloc[0])
-        p_t = translate_pct(rng.beta(alpha, beta_p, size=n_draws), a[s1], a[tgt])
+        # M5b draw order per unit: beta, standard normal (drift), binomial.
+        p_draw = rng.beta(alpha, beta_p, size=n_draws)
+        logit_t = logit(translate_pct(p_draw, a[s1], a[tgt]))
+        z = rng.standard_normal(size=n_draws)
+        p_t = expit(logit_t + np.sqrt(drift.c * 0.7) * z)
         k = rng.binomial(n_t, p_t)
         lo, hi = np.quantile(k / n_t, [0.025, 0.975])
         assert units["lo"].iloc[i] == pytest.approx(lo)
@@ -600,5 +647,153 @@ def test_backtest_units_rejects_fractional_attempts() -> None:
             {7},
             {s1: 1, s2: 2},
             pd.Series({s1: 0.3, s2: 0.35}),
+            _no_drift(),
+            _distances([s1, s2], 0.0),
             n_draws=10,
         )
+
+
+def _season_list(n: int) -> list[str]:
+    return [f"{1980 + i}-{(81 + i) % 100:02d}" for i in range(n)]
+
+
+def _drift_fixture(
+    c_true: float, n_pairs: int, seed: int
+) -> tuple[pd.DataFrame, ThreePointModel, pd.DataFrame]:
+    """Player pairs whose target 3P% follows the M5b drift model exactly, with planted c_true.
+
+    The source logit is drawn from its normal approximation (mean psi(alpha) - psi(beta), variance
+    psi1(alpha) + psi1(beta)), so the model is correct and the fit should recover c_true.
+    """
+    rng = np.random.default_rng(seed)
+    seasons = _season_list(40)
+    a = {s: float(rng.normal(0.0, 0.3)) for s in seasons}
+    dist = pd.DataFrame(0.0, index=seasons, columns=seasons)
+    upper = np.triu(rng.uniform(0.3, 1.5, size=(len(seasons), len(seasons))), k=1)
+    dist.loc[:, :] = upper + upper.T
+    model = _simple_model(
+        seasons=seasons, a=a, b=0.0, kappa=100.0, x_mean={s: 0.0 for s in seasons}
+    )
+
+    s_idx = rng.integers(0, len(seasons) - 1, size=n_pairs)
+    t_idx = s_idx + 1 + rng.integers(0, len(seasons) - s_idx - 1)
+    alpha = rng.uniform(30.0, 60.0, size=n_pairs)
+    beta_p = rng.uniform(40.0, 80.0, size=n_pairs)
+    mu = digamma(alpha) - digamma(beta_p)
+    var = polygamma(1, alpha) + polygamma(1, beta_p)
+    d = dist.to_numpy()[s_idx, t_idx]
+    shift = np.array([a[seasons[t]] - a[seasons[s]] for s, t in zip(s_idx, t_idx, strict=True)])
+    logit_s = mu + np.sqrt(var) * rng.standard_normal(n_pairs)
+    logit_t = logit_s + shift + np.sqrt(c_true * d) * rng.standard_normal(n_pairs)
+    n_t = 200
+    fg3m_t = rng.binomial(n_t, expit(logit_t))
+
+    rows = []
+    for i in range(n_pairs):
+        rows.append(
+            {
+                "season": seasons[s_idx[i]],
+                "player_id": i,
+                "fg3a_p": 150.0,
+                "fg3m_p": 0.0,
+                "alpha": alpha[i],
+                "beta": beta_p[i],
+            }
+        )
+        rows.append(
+            {
+                "season": seasons[t_idx[i]],
+                "player_id": i,
+                "fg3a_p": float(n_t),
+                "fg3m_p": float(fg3m_t[i]),
+                "alpha": 50.0,
+                "beta": 50.0,
+            }
+        )
+    return pd.DataFrame(rows), model, dist
+
+
+def test_fit_drift_recovers_planted_drift() -> None:
+    post, model, dist = _drift_fixture(c_true=0.05, n_pairs=6000, seed=21)
+    drift = fit_drift(post, model, range(6000), dist)
+    assert drift.c == pytest.approx(0.05, abs=0.01)
+    assert drift.n_pairs > 0
+    assert drift.nll < drift.nll_zero
+
+
+def test_fit_drift_is_zero_when_no_drift_is_planted() -> None:
+    post, model, dist = _drift_fixture(c_true=0.0, n_pairs=6000, seed=22)
+    drift = fit_drift(post, model, range(6000), dist)
+    assert 0.0 <= drift.c < 0.01
+    assert drift.nll <= drift.nll_zero + 1e-9
+
+
+def test_fit_drift_ignores_heldout_players() -> None:
+    post, model, dist = _drift_fixture(c_true=0.05, n_pairs=2000, seed=23)
+    base = fit_drift(post, model, range(2000), dist)
+    poison = pd.DataFrame(
+        [
+            {
+                "season": s,
+                "player_id": 9999,
+                "fg3a_p": 300.0,
+                "fg3m_p": 300.0,
+                "alpha": 50.0,
+                "beta": 50.0,
+            }
+            for s in (post["season"].iloc[0], post["season"].iloc[1])
+        ]
+    )
+    with_heldout = fit_drift(pd.concat([post, poison]), model, range(2000), dist)
+    assert with_heldout.c == base.c
+    assert with_heldout.n_pairs == base.n_pairs
+
+
+def test_fit_drift_rejects_missing_distance_and_empty_pairs() -> None:
+    post, model, dist = _drift_fixture(c_true=0.05, n_pairs=50, seed=24)
+    with pytest.raises(ValueError, match="distance"):
+        fit_drift(post, model, range(50), dist.iloc[:5, :5])
+    post_no_target = post.assign(fg3a_p=0.0)
+    with pytest.raises(ValueError, match="no pairs"):
+        fit_drift(post_no_target, model, range(50), dist)
+
+
+def test_translate_interval_at_zero_drift_is_translated_posterior() -> None:
+    a_s, a_t = float(logit(0.30)), float(logit(0.36))
+    point, lo, hi = translate_interval(0.31, 0.22, 0.41, a_s, a_t, 0.0)
+    assert point == pytest.approx(float(translate_pct(0.31, a_s, a_t)), abs=1e-12)
+    assert lo == pytest.approx(float(translate_pct(0.22, a_s, a_t)), abs=1e-12)
+    assert hi == pytest.approx(float(translate_pct(0.41, a_s, a_t)), abs=1e-12)
+
+
+def test_translate_interval_widens_with_drift_and_keeps_order() -> None:
+    a_s, a_t = 0.0, 0.2
+    base = translate_interval(0.3, 0.2, 0.4, a_s, a_t, 0.0)
+    narrow = translate_interval(0.3, 0.2, 0.4, a_s, a_t, 0.01)
+    wide = translate_interval(0.3, 0.2, 0.4, a_s, a_t, 0.10)
+    # Drift leaves the point alone and pushes both ends outwards, more for more drift.
+    assert base[0] == narrow[0] == wide[0]
+    assert wide[1] < narrow[1] < base[1]
+    assert base[2] < narrow[2] < wide[2]
+    for point, lo, hi in (base, narrow, wide):
+        assert lo <= point <= hi
+
+
+def test_translate_interval_matches_monte_carlo() -> None:
+    # The logit-scale interval against 400,000 simulated draws of the full model.
+    a_s, a_t, drift_var = 0.0, 0.25, 0.05
+    alpha, beta_p = 40.0, 93.0
+    rng = np.random.default_rng(31)
+    p = beta_dist.rvs(alpha, beta_p, size=400_000, random_state=rng)
+    sim = expit(logit(p) + (a_t - a_s) + np.sqrt(drift_var) * rng.standard_normal(400_000))
+    q_lo, q_hi = np.quantile(sim, [0.025, 0.975])
+    _, lo_hat, hi_hat = translate_interval(
+        float(beta_dist.ppf(0.5, alpha, beta_p)),
+        float(beta_dist.ppf(0.025, alpha, beta_p)),
+        float(beta_dist.ppf(0.975, alpha, beta_p)),
+        a_s,
+        a_t,
+        drift_var,
+    )
+    assert lo_hat == pytest.approx(q_lo, abs=0.003)
+    assert hi_hat == pytest.approx(q_hi, abs=0.003)
