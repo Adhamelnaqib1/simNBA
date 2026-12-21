@@ -58,3 +58,4 @@ Task T5: fix round 1 report accepted (commits 465ec02, 446d401, 4f1a023; red 15 
 Task T5: complete (branch feat/simnba-p4-t5, commits 4c85428..4f1a023, scoped re-review approved after 1 fix round (reviewer, opus); 11/11 mutations killed (re-run by reviewer); outputs on valid inputs byte-identical to c67d8cc)
 Parked (Minor): T5 m4 logistic LinAlgError on separation; rr1-1 weight/u_adj checks cover every lineups row, not only teams in the call (stricter than spec, fail-fast); rr1-2 pace not checked finite/positive; rr1-3 4f1a023 mixes a behaviour-preserving extraction with tests; Sonnet trailers.
 Wave 2: T5 merged into feat/simnba-p4 (82a0fab), integration gate green (1239 passed, 3 skipped with DB; ruff, format, mypy clean); t5 worktree removed, branch deleted
+Wave 3: dispatched T7 (implementer, worktree /Users/a/simNBA-worktrees/t7, branch feat/simnba-p4-t7 from b16aa62; brief p4-scratch/brief_T7.md with the T5 review points added)
