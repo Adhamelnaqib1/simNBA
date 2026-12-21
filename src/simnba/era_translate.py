@@ -5,11 +5,13 @@ A player-season's per-36-minute box rate is translated from source season ``s`` 
 ``r_hat = Q_T(u_s)``. Training players use the member mid-rank in ``R_s``; held-out players and
 hypothetical queries use the outsider mid-rank against ``R_s`` (training players only).
 
-Uncertainty is modelled on the normal-score scale ``e = Phi^-1(u_t) - Phi^-1(u_s)`` by weighted
-non-negative least squares of ``e^2`` on ``[1, gap, distance, 1000/min_s + 1000/min_t]``, and
-the 95% interval maps ``Phi(z_s +- Z95 * sigma)`` through ``Q_T``. Point estimates keep the
-player's rank with no regression to the mean (D5); hypothetical queries use ``gap = 0`` and
-``min_t = min_s`` (D6).
+Uncertainty is modelled on the normal-score scale ``e = Phi^-1(u_t) - Phi^-1(u_s)``: the
+variance ``sigma^2 = c0 + cD * D + ch * (1000/min_s + 1000/min_t)`` (all c >= 0) is fitted by
+Gaussian maximum likelihood, and the interval maps ``Phi(z_s +- q95 * sigma)`` through ``Q_T``.
+``q95`` is learned from the cross-era training pairs, not assumed normal (M3b). The season gap is
+reported but not modelled: it correlates with distance at 0.74 and a hypothetical has none.
+Point estimates keep the player's rank with no regression to the mean (D5); hypothetical queries
+use ``min_t = min_s`` (D6), with the same formula as the back-test.
 """
 
 from __future__ import annotations
@@ -21,17 +23,20 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from scipy import optimize, special, stats
+from scipy import optimize, special
 
 from simnba.config import season_start_year
 from simnba.factor_validation import _clustered_se
 
 FloatArray = npt.NDArray[np.float64]
 
-Z95: float = float(stats.norm.ppf(0.975))
 # Numerical unit (thousands of minutes) for scaling 1/min_s + 1/min_t, not a weight.
 MINUTES_UNIT: float = 1000.0
-VAR_TERMS: tuple[str, ...] = ("const", "gap", "distance", "inv_minutes")
+VAR_TERMS: tuple[str, ...] = ("const", "distance", "inv_minutes")
+# Solver guard against division by a vanishing fitted variance, and the IRLS stopping rule.
+_VAR_FLOOR: float = 1e-6
+_IRLS_TOL: float = 1e-8
+_MAX_IRLS_ITER: int = 200
 
 _PAIR_COLS = [
     "player_id",
@@ -404,42 +409,61 @@ def training_errors(
 
 @dataclass(frozen=True)
 class IntervalModel:
-    """Weighted NNLS variance model for normal-score translation errors (M3)."""
+    """Gaussian-ML variance model for normal-score translation errors, with a learned q95 (M3b)."""
 
     stat: str
     coef: dict[str, float]
     n_pairs: int
+    n_cross: int
     mean_e: float
     rho: float
+    q95: float
 
     def sigma(
         self,
-        gap: npt.ArrayLike,
         distance: npt.ArrayLike,
         min_s: npt.ArrayLike,
         min_t: npt.ArrayLike,
     ) -> FloatArray:
-        """Predict normal-score standard deviation ``sqrt(c0 + cg*g + cD*D + ch*h)``."""
-        g = np.asarray(gap, dtype=np.float64)
+        """Predict normal-score standard deviation ``sqrt(c0 + cD*D + ch*h)``."""
         d = np.asarray(distance, dtype=np.float64)
         ms = np.asarray(min_s, dtype=np.float64)
         mt = np.asarray(min_t, dtype=np.float64)
         h = MINUTES_UNIT / ms + MINUTES_UNIT / mt
-        var = (
-            self.coef["const"]
-            + self.coef["gap"] * g
-            + self.coef["distance"] * d
-            + self.coef["inv_minutes"] * h
-        )
+        var = self.coef["const"] + self.coef["distance"] * d + self.coef["inv_minutes"] * h
         return np.asarray(np.sqrt(var), dtype=np.float64)
 
 
-def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
-    """Fit ``sigma^2 = c0 + cg*g + cD*D + ch*h`` by weighted NNLS on ``e^2`` (M3)."""
+def _fit_gaussian_variance(design: FloatArray, y: FloatArray) -> FloatArray:
+    """Gaussian ML for ``var = design @ c`` with ``c >= 0``, by iteratively reweighted NNLS.
+
+    Each step divides rows and ``y`` by the current variance, the fixed point of the Gaussian
+    likelihood's score. Raises ``RuntimeError`` if it does not settle within the iteration cap.
+    """
+    coef, _ = optimize.nnls(design, y)
+    for _ in range(_MAX_IRLS_ITER):
+        var = np.maximum(design @ coef, _VAR_FLOOR)
+        new, _ = optimize.nnls(design / var[:, None], y / var)
+        if float(np.max(np.abs(new - coef))) < _IRLS_TOL:
+            return np.asarray(new, dtype=np.float64)
+        coef = new
+    raise RuntimeError(f"variance fit did not converge in {_MAX_IRLS_ITER} iterations")
+
+
+def fit_interval_model(
+    errors: pd.DataFrame,
+    stat: str,
+    eras: Mapping[str, int],
+) -> IntervalModel:
+    """Fit ``sigma^2 = c0 + cD*D + ch*h`` by Gaussian ML and learn ``q95`` (M3b).
+
+    All training pairs enter the variance fit with equal weight. ``q95`` is the 95th percentile
+    of ``|e| / sigma`` over the cross-era pairs only, so it is learned rather than assumed normal.
+    Raises ``ValueError`` on an empty frame or when no pair crosses eras.
+    """
     if errors.empty:
         raise ValueError(f"errors frame for {stat!r} is empty")
 
-    g = errors["gap"].to_numpy(dtype=np.float64)
     d = errors["distance"].to_numpy(dtype=np.float64)
     min_s = errors["min_s"].to_numpy(dtype=np.float64)
     min_t = errors["min_t"].to_numpy(dtype=np.float64)
@@ -448,12 +472,24 @@ def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
     e = errors["e"].to_numpy(dtype=np.float64)
 
     h = MINUTES_UNIT / min_s + MINUTES_UNIT / min_t
+    design = np.column_stack([np.ones(len(e), dtype=np.float64), d, h])
+    raw_coef = _fit_gaussian_variance(design, e**2)
+    sigma = np.sqrt(design @ raw_coef)
+
+    cross = np.array(
+        [
+            eras[str(a)] != eras[str(b)]
+            for a, b in zip(errors["season_s"], errors["season_t"], strict=True)
+        ],
+        dtype=bool,
+    )
+    n_cross = int(cross.sum())
+    if n_cross == 0:
+        raise ValueError(f"no cross-era pairs for {stat!r}; q95 cannot be learned")
+    q95 = float(np.quantile(np.abs(e[cross]) / sigma[cross], 0.95))
+
+    # Diagnostics only (never used in the fit): omega-weighted mean error and slope rho.
     omega = min_s * min_t / (min_s + min_t)
-    sqrt_w = np.sqrt(omega)
-
-    design = np.column_stack([np.ones(len(e), dtype=np.float64), g, d, h])
-    raw_coef, _ = optimize.nnls(design * sqrt_w[:, None], (e**2) * sqrt_w)
-
     w_sum = float(omega.sum())
     ws = omega / w_sum
     mean_e = float(np.sum(ws * e))
@@ -467,8 +503,10 @@ def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
         stat=stat,
         coef=coef,
         n_pairs=len(errors),
+        n_cross=n_cross,
         mean_e=mean_e,
         rho=rho,
+        q95=q95,
     )
 
 
@@ -529,9 +567,9 @@ def backtest_units(
 
     z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
     distance = _pairwise_distances(season_s, season_t, z)
-    sigma = model.sigma(gap, distance, min_s, min_t)
-    u_lo = np.asarray(special.ndtr(z_s - Z95 * sigma), dtype=np.float64)
-    u_hi = np.asarray(special.ndtr(z_s + Z95 * sigma), dtype=np.float64)
+    sigma = model.sigma(distance, min_s, min_t)
+    u_lo = np.asarray(special.ndtr(z_s - model.q95 * sigma), dtype=np.float64)
+    u_hi = np.asarray(special.ndtr(z_s + model.q95 * sigma), dtype=np.float64)
 
     pred_model = np.empty(n, dtype=np.float64)
     lo = np.empty(n, dtype=np.float64)
@@ -587,7 +625,7 @@ def translate_hypothetical(
     *,
     member: bool,
 ) -> tuple[float, float, float]:
-    """Translate one hypothetical player-season with ``gap = 0`` and ``min_t = minutes`` (D6)."""
+    """Translate one hypothetical player-season with ``min_t = minutes`` (D6, same M3b formula)."""
     if minutes <= 0 or not np.isfinite(minutes):
         raise ValueError("minutes must be positive and finite")
     src_ref = refs[source]
@@ -599,10 +637,10 @@ def translate_hypothetical(
 
     z_s = float(special.ndtri(u_s[0]))
     dist = era_distance(z, source, targets)
-    sigma = float(model.sigma(0.0, dist, minutes, minutes))
+    sigma = float(model.sigma(dist, minutes, minutes))
     point = float(target_ref.quantile(u_s)[0])
-    lo = float(target_ref.quantile(np.array([special.ndtr(z_s - Z95 * sigma)]))[0])
-    hi = float(target_ref.quantile(np.array([special.ndtr(z_s + Z95 * sigma)]))[0])
+    lo = float(target_ref.quantile(np.array([special.ndtr(z_s - model.q95 * sigma)]))[0])
+    hi = float(target_ref.quantile(np.array([special.ndtr(z_s + model.q95 * sigma)]))[0])
     return point, lo, hi
 
 
