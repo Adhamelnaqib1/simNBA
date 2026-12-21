@@ -627,7 +627,9 @@ def backtest_units(
     rng = np.random.default_rng(seed)
     out_rows: list[dict[str, object]] = []
     for pair in pairs:
-        n_t = int(round(pair.fg3a_t))
+        if pair.fg3a_t != int(pair.fg3a_t):
+            raise ValueError(f"fg3a_t must be a whole number, got {pair.fg3a_t}")
+        n_t = int(pair.fg3a_t)
         p_draws = rng.beta(pair.alpha_s, pair.beta_s, size=n_draws)
         p_t = translate_pct(p_draws, model.a[pair.season_s], model.a[pair.season_t])
         k_draws = rng.binomial(n_t, p_t)

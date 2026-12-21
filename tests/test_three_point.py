@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.optimize import OptimizeResult
 from scipy.special import expit, logit
 from scipy.stats import beta as beta_dist
 
@@ -337,7 +338,7 @@ def test_b1_fallback_and_reproducibility() -> None:
             # Player 10: fg3a_s > 0 -> B1 is fg3m_s / fg3a_s.
             _make_box_row(s1, 10, 20.0, 50.0, 500.0, 70.0, 100.0),
             _make_box_row(s2, 10, 30.0, 80.0, 800.0, 70.0, 100.0),
-            # Player 10 in s1 again (same-era shouldn't duplicate; target fg3a_t == 0 dropped).
+            # Player 30: target fg3a_t == 0, so the pair is dropped.
             _make_box_row(s1, 30, 10.0, 25.0, 300.0, 20.0, 30.0),
             _make_box_row(s2, 30, 0.0, 0.0, 300.0, 20.0, 30.0),
         ]
@@ -555,3 +556,49 @@ def test_posterior_centres_ft_covariate_by_training_mean() -> None:
     mu = expit(float(logit(0.35)) + 0.5 * (float(logit(ft_post)) - 1.3))
     assert post["alpha"].iloc[0] == pytest.approx(mu * 100.0)
     assert post["beta"].iloc[0] == pytest.approx((1.0 - mu) * 100.0)
+
+
+def _force_nonconvergence(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_minimize(_fun: object, x0: np.ndarray, **_kwargs: object) -> OptimizeResult:
+        return OptimizeResult(x=np.asarray(x0), fun=0.0, success=False, message="forced")
+
+    monkeypatch.setattr("simnba.three_point.minimize", fake_minimize)
+
+
+def test_fit_beta_prior_raises_when_not_converged(monkeypatch: pytest.MonkeyPatch) -> None:
+    _force_nonconvergence(monkeypatch)
+    with pytest.raises(RuntimeError, match="failed to converge"):
+        fit_beta_prior(np.array([5.0, 8.0]), np.array([10.0, 10.0]))
+
+
+def test_fit_three_point_raises_when_not_converged(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = "2010-11"
+    box = pd.DataFrame(
+        [_make_box_row(s, pid, 30.0 + pid, 100.0, 900.0, 70.0, 100.0) for pid in range(1, 6)]
+    )
+    ft_prior = {s: (0.75, 40.0)}
+    _force_nonconvergence(monkeypatch)
+    with pytest.raises(RuntimeError, match="failed to converge"):
+        fit_three_point(box, ft_prior, set(range(1, 6)))
+
+
+def test_backtest_units_rejects_fractional_attempts() -> None:
+    s1, s2 = "2000-01", "2010-11"
+    model = _simple_model(seasons=[s1, s2])
+    box = pd.DataFrame(
+        [
+            _make_box_row(s1, 7, 15.0, 60.0, 800.0, 70.0, 100.0),
+            _make_box_row(s2, 7, 40.0, 110.5, 900.0, 70.0, 100.0),
+        ]
+    )
+    with pytest.raises(ValueError, match="whole number"):
+        backtest_units(
+            box,
+            {s1: (0.75, 40.0), s2: (0.75, 40.0)},
+            model,
+            model,
+            {7},
+            {s1: 1, s2: 2},
+            pd.Series({s1: 0.3, s2: 0.35}),
+            n_draws=10,
+        )
