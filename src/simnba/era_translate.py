@@ -1,0 +1,654 @@
+"""Quantile-mapping era translation, variance interval model and back-test units (M2-M4).
+
+A player-season's per-36-minute box rate is translated from source season ``s`` to target season
+``t`` (or pooled target season list ``T``) by preserving its within-season weighted mid-rank:
+``r_hat = Q_T(u_s)``. Training players use the member mid-rank in ``R_s``; held-out players and
+hypothetical queries use the outsider mid-rank against ``R_s`` (training players only).
+
+Uncertainty is modelled on the normal-score scale ``e = Phi^-1(u_t) - Phi^-1(u_s)`` by weighted
+non-negative least squares of ``e^2`` on ``[1, gap, distance, 1000/min_s + 1000/min_t]``, and
+the 95% interval maps ``Phi(z_s +- Z95 * sigma)`` through ``Q_T``. Point estimates keep the
+player's rank with no regression to the mean (D5); hypothetical queries use ``gap = 0`` and
+``min_t = min_s`` (D6).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+from scipy import optimize, special, stats
+
+from simnba.config import season_start_year
+from simnba.factor_validation import _clustered_se
+
+FloatArray = npt.NDArray[np.float64]
+
+Z95: float = float(stats.norm.ppf(0.975))
+# Numerical unit (thousands of minutes) for scaling 1/min_s + 1/min_t, not a weight.
+MINUTES_UNIT: float = 1000.0
+VAR_TERMS: tuple[str, ...] = ("const", "gap", "distance", "inv_minutes")
+
+_PAIR_COLS = [
+    "player_id",
+    "season_s",
+    "season_t",
+    "rate_s",
+    "rate_t",
+    "min_s",
+    "min_t",
+    "gap",
+]
+_ERROR_COLS = [
+    "player_id",
+    "season_s",
+    "season_t",
+    "gap",
+    "distance",
+    "min_s",
+    "min_t",
+    "z_s",
+    "z_t",
+    "e",
+]
+_BACKTEST_COLS = [
+    "stat",
+    "player_id",
+    "season_s",
+    "season_t",
+    "era_s",
+    "era_t",
+    "gap",
+    "distance",
+    "min_s",
+    "min_t",
+    "weight",
+    "y",
+    "pred_model",
+    "lo",
+    "hi",
+    "sigma",
+    "pred_b1",
+    "pred_b2",
+]
+
+
+def rates(box: pd.DataFrame, stat: str) -> pd.DataFrame:
+    """Compute per-36-minute rates and minute weights for ``stat`` where ``min_<stat> > 0``."""
+    min_col = f"min_{stat}"
+    required = ("season", "player_id", stat, min_col)
+    missing = [col for col in required if col not in box.columns]
+    if missing:
+        raise ValueError(f"box frame missing required columns: {missing}")
+
+    sub = box.loc[box[min_col] > 0, list(required)]
+    mins = sub[min_col].to_numpy(dtype=np.float64)
+    vals = sub[stat].to_numpy(dtype=np.float64)
+    return pd.DataFrame(
+        {
+            "season": sub["season"].to_numpy(),
+            "player_id": sub["player_id"].to_numpy(dtype=np.int64),
+            "rate": 36.0 * vals / mins,
+            "weight": mins,
+        }
+    )
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Weighted empirical distribution for one season (or pooled seasons) of training players."""
+
+    sorted_values: FloatArray
+    sorted_weights: FloatArray
+    unique_values: FloatArray
+    unique_midranks: FloatArray
+    total_weight: float
+
+    def member_midrank(self, x: npt.ArrayLike) -> FloatArray:
+        """Return weighted mid-ranks for values that are members of this reference."""
+        x_arr = np.asarray(x, dtype=np.float64)
+        if x_arr.size == 0:
+            return np.empty(x_arr.shape, dtype=np.float64)
+        idx = np.searchsorted(self.unique_values, x_arr, side="left")
+        clipped = np.minimum(idx, len(self.unique_values) - 1)
+        found = (idx < len(self.unique_values)) & (self.unique_values[clipped] == x_arr)
+        if not np.all(found):
+            bad = x_arr[~found]
+            raise ValueError(f"value(s) not present in reference: {bad[:5]!r}")
+        return np.asarray(self.unique_midranks[clipped], dtype=np.float64)
+
+    def outsider_midrank(self, x: npt.ArrayLike, w: npt.ArrayLike) -> FloatArray:
+        """Return weighted mid-ranks for observations ``(x, w)`` not in this reference."""
+        x_arr = np.asarray(x, dtype=np.float64)
+        w_arr = np.asarray(w, dtype=np.float64)
+        if x_arr.shape != w_arr.shape:
+            raise ValueError(f"shape mismatch: x {x_arr.shape} vs w {w_arr.shape}")
+        if x_arr.size == 0:
+            return np.empty(x_arr.shape, dtype=np.float64)
+        if not np.all(np.isfinite(x_arr)) or not np.all(np.isfinite(w_arr)):
+            raise ValueError("outsider values and weights must be finite")
+        if np.any(w_arr < 0):
+            raise ValueError("outsider weights must be non-negative")
+
+        cum_w = np.empty(len(self.sorted_weights) + 1, dtype=np.float64)
+        cum_w[0] = 0.0
+        np.cumsum(self.sorted_weights, out=cum_w[1:])
+        left = np.searchsorted(self.sorted_values, x_arr, side="left")
+        right = np.searchsorted(self.sorted_values, x_arr, side="right")
+        w_less = cum_w[left]
+        w_equal = cum_w[right] - w_less
+        u = (w_less + 0.5 * w_equal + 0.5 * w_arr) / (self.total_weight + w_arr)
+        return np.asarray(u, dtype=np.float64)
+
+    def quantile(self, u: npt.ArrayLike) -> FloatArray:
+        """Evaluate the piecewise-linear inverse CDF, clamped constant beyond the ends."""
+        return np.asarray(
+            np.interp(np.asarray(u, dtype=np.float64), self.unique_midranks, self.unique_values),
+            dtype=np.float64,
+        )
+
+
+def build_reference(values: npt.ArrayLike, weights: npt.ArrayLike) -> Reference:
+    """Construct a weighted ``Reference``; raises ``ValueError`` on empty, NaN/inf or w <= 0."""
+    v = np.asarray(values, dtype=np.float64)
+    w = np.asarray(weights, dtype=np.float64)
+    if v.ndim != 1 or w.ndim != 1 or len(v) != len(w):
+        raise ValueError("values and weights must be 1-D arrays of the same length")
+    if len(v) == 0:
+        raise ValueError("reference cannot be empty")
+    if not np.all(np.isfinite(v)) or not np.all(np.isfinite(w)):
+        raise ValueError("reference values and weights must be finite")
+    if np.any(w <= 0):
+        raise ValueError("reference weights must be positive")
+
+    order = np.argsort(v, kind="mergesort")
+    sv = v[order]
+    sw = w[order]
+    total_w = float(sw.sum())
+
+    uv, start_idx = np.unique(sv, return_index=True)
+    uw = np.add.reduceat(sw, start_idx)
+    cum_after = np.cumsum(uw)
+    cum_before = cum_after - uw
+    unique_midranks = (cum_before + 0.5 * uw) / total_w
+    return Reference(
+        sorted_values=sv,
+        sorted_weights=sw,
+        unique_values=uv,
+        unique_midranks=unique_midranks,
+        total_weight=total_w,
+    )
+
+
+def build_refs(r: pd.DataFrame, train_players: Collection[int]) -> dict[str, Reference]:
+    """Build one ``Reference`` per season from training players' rows of ``r``."""
+    sub = r.loc[r["player_id"].isin(train_players)]
+    refs: dict[str, Reference] = {}
+    for season in sorted(sub["season"].unique()):
+        g = sub.loc[sub["season"] == season]
+        refs[str(season)] = build_reference(
+            g["rate"].to_numpy(dtype=np.float64),
+            g["weight"].to_numpy(dtype=np.float64),
+        )
+    return refs
+
+
+def pooled_ref(
+    r: pd.DataFrame,
+    train_players: Collection[int],
+    seasons: Sequence[str],
+) -> Reference:
+    """Build one pooled ``Reference`` across ``seasons`` from training players' rows of ``r``."""
+    target_set = set(seasons)
+    if not target_set:
+        raise ValueError("seasons cannot be empty")
+    sub = r.loc[r["player_id"].isin(train_players) & r["season"].isin(target_set)]
+    return build_reference(
+        sub["rate"].to_numpy(dtype=np.float64),
+        sub["weight"].to_numpy(dtype=np.float64),
+    )
+
+
+def era_distance(z: pd.DataFrame, source: str, targets: Sequence[str]) -> float:
+    """RMS distance between ``source`` and the mean of ``targets`` in standardised feature space."""
+    target_list = list(targets)
+    if not target_list:
+        raise ValueError("targets cannot be empty")
+    if source not in z.index:
+        raise ValueError(f"source season {source!r} not found in z index")
+    missing = [t for t in target_list if t not in z.index]
+    if missing:
+        raise ValueError(f"target season(s) not found in z index: {missing}")
+
+    z_s = z.loc[source].to_numpy(dtype=np.float64)
+    z_t = z.loc[target_list].to_numpy(dtype=np.float64).mean(axis=0)
+    return float(np.sqrt(np.mean((z_t - z_s) ** 2)))
+
+
+def _empty_pairs() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "player_id": pd.Series(dtype=np.int64),
+            "season_s": pd.Series(dtype=object),
+            "season_t": pd.Series(dtype=object),
+            "rate_s": pd.Series(dtype=np.float64),
+            "rate_t": pd.Series(dtype=np.float64),
+            "min_s": pd.Series(dtype=np.float64),
+            "min_t": pd.Series(dtype=np.float64),
+            "gap": pd.Series(dtype=np.int64),
+        }
+    )
+
+
+def player_pairs(
+    r: pd.DataFrame,
+    players: Collection[int],
+    *,
+    eras: Mapping[str, int] | None,
+) -> pd.DataFrame:
+    """Enumerate ordered season pairs ``s < t`` per player (cross-era only when ``eras`` given)."""
+    sub = r.loc[r["player_id"].isin(players)].copy()
+    if sub.empty:
+        return _empty_pairs()
+    if sub.duplicated(["player_id", "season"]).any():
+        raise ValueError("duplicate (player_id, season) rows in rates frame")
+
+    unique_seasons = sub["season"].unique()
+    year_map = {str(s): season_start_year(str(s)) for s in unique_seasons}
+    sub["_year"] = sub["season"].astype(str).map(year_map).astype(np.int64)
+
+    if eras is not None:
+        missing = [str(s) for s in unique_seasons if str(s) not in eras]
+        if missing:
+            raise ValueError(f"seasons missing from eras mapping: {missing}")
+        sub["_era"] = sub["season"].astype(str).map(eras).astype(np.int64)
+
+    sub = sub.sort_values(["player_id", "_year"], kind="mergesort").reset_index(drop=True)
+    pids = sub["player_id"].to_numpy(dtype=np.int64)
+    seasons = sub["season"].astype(str).to_numpy()
+    years = sub["_year"].to_numpy(dtype=np.int64)
+    rate_arr = sub["rate"].to_numpy(dtype=np.float64)
+    min_arr = sub["weight"].to_numpy(dtype=np.float64)
+    era_arr = sub["_era"].to_numpy(dtype=np.int64) if eras is not None else None
+
+    boundaries = np.flatnonzero(np.diff(pids) != 0) + 1
+    starts = np.concatenate(([0], boundaries))
+    ends = np.concatenate((boundaries, [len(pids)]))
+
+    idx_s_parts: list[npt.NDArray[np.intp]] = []
+    idx_t_parts: list[npt.NDArray[np.intp]] = []
+    for start, end in zip(starts, ends, strict=True):
+        k = int(end - start)
+        if k < 2:
+            continue
+        i, j = np.triu_indices(k, k=1)
+        si = start + i
+        sj = start + j
+        if era_arr is not None:
+            keep = era_arr[si] != era_arr[sj]
+            si = si[keep]
+            sj = sj[keep]
+        if si.size > 0:
+            idx_s_parts.append(si)
+            idx_t_parts.append(sj)
+
+    if not idx_s_parts:
+        return _empty_pairs()
+
+    idx_s = np.concatenate(idx_s_parts)
+    idx_t = np.concatenate(idx_t_parts)
+    return pd.DataFrame(
+        {
+            "player_id": pids[idx_s],
+            "season_s": seasons[idx_s],
+            "season_t": seasons[idx_t],
+            "rate_s": rate_arr[idx_s],
+            "rate_t": rate_arr[idx_t],
+            "min_s": min_arr[idx_s],
+            "min_t": min_arr[idx_t],
+            "gap": years[idx_t] - years[idx_s] - 1,
+        },
+        columns=_PAIR_COLS,
+    )
+
+
+def _pairwise_distances(
+    season_s: npt.NDArray[Any],
+    season_t: npt.NDArray[Any],
+    z: pd.DataFrame,
+) -> FloatArray:
+    """Compute ``era_distance(z, s, [t])`` for each pair, caching unique ``(s, t)`` keys."""
+    unique_s = {str(s) for s in np.unique(season_s)}
+    unique_t = {str(t) for t in np.unique(season_t)}
+    dist_cache: dict[tuple[str, str], float] = {}
+    for s in unique_s:
+        for t in unique_t:
+            if (s, t) not in dist_cache:
+                dist_cache[(s, t)] = era_distance(z, s, [t])
+    return np.fromiter(
+        (dist_cache[(str(s), str(t))] for s, t in zip(season_s, season_t, strict=True)),
+        dtype=np.float64,
+        count=len(season_s),
+    )
+
+
+def _empty_errors() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "player_id": pd.Series(dtype=np.int64),
+            "season_s": pd.Series(dtype=object),
+            "season_t": pd.Series(dtype=object),
+            "gap": pd.Series(dtype=np.int64),
+            "distance": pd.Series(dtype=np.float64),
+            "min_s": pd.Series(dtype=np.float64),
+            "min_t": pd.Series(dtype=np.float64),
+            "z_s": pd.Series(dtype=np.float64),
+            "z_t": pd.Series(dtype=np.float64),
+            "e": pd.Series(dtype=np.float64),
+        },
+        columns=_ERROR_COLS,
+    )
+
+
+def training_errors(
+    r: pd.DataFrame,
+    refs: Mapping[str, Reference],
+    train_players: Collection[int],
+    z: pd.DataFrame,
+) -> pd.DataFrame:
+    """Compute normal-score residuals ``e = z_t - z_s`` across all training player pairs (M3)."""
+    pairs = player_pairs(r, train_players, eras=None)
+    if pairs.empty:
+        return _empty_errors()
+
+    n = len(pairs)
+    season_s = pairs["season_s"].astype(str).to_numpy()
+    season_t = pairs["season_t"].astype(str).to_numpy()
+    rate_s = pairs["rate_s"].to_numpy(dtype=np.float64)
+    rate_t = pairs["rate_t"].to_numpy(dtype=np.float64)
+
+    u_s = np.empty(n, dtype=np.float64)
+    for season in np.unique(season_s):
+        mask = season_s == season
+        u_s[mask] = refs[str(season)].member_midrank(rate_s[mask])
+
+    u_t = np.empty(n, dtype=np.float64)
+    for season in np.unique(season_t):
+        mask = season_t == season
+        u_t[mask] = refs[str(season)].member_midrank(rate_t[mask])
+
+    z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
+    z_t = np.asarray(special.ndtri(u_t), dtype=np.float64)
+    distance = _pairwise_distances(season_s, season_t, z)
+
+    return pd.DataFrame(
+        {
+            "player_id": pairs["player_id"].to_numpy(dtype=np.int64),
+            "season_s": season_s,
+            "season_t": season_t,
+            "gap": pairs["gap"].to_numpy(dtype=np.int64),
+            "distance": distance,
+            "min_s": pairs["min_s"].to_numpy(dtype=np.float64),
+            "min_t": pairs["min_t"].to_numpy(dtype=np.float64),
+            "z_s": z_s,
+            "z_t": z_t,
+            "e": z_t - z_s,
+        },
+        columns=_ERROR_COLS,
+    )
+
+
+@dataclass(frozen=True)
+class IntervalModel:
+    """Weighted NNLS variance model for normal-score translation errors (M3)."""
+
+    stat: str
+    coef: dict[str, float]
+    n_pairs: int
+    mean_e: float
+    rho: float
+
+    def sigma(
+        self,
+        gap: npt.ArrayLike,
+        distance: npt.ArrayLike,
+        min_s: npt.ArrayLike,
+        min_t: npt.ArrayLike,
+    ) -> FloatArray:
+        """Predict normal-score standard deviation ``sqrt(c0 + cg*g + cD*D + ch*h)``."""
+        g = np.asarray(gap, dtype=np.float64)
+        d = np.asarray(distance, dtype=np.float64)
+        ms = np.asarray(min_s, dtype=np.float64)
+        mt = np.asarray(min_t, dtype=np.float64)
+        h = MINUTES_UNIT / ms + MINUTES_UNIT / mt
+        var = (
+            self.coef["const"]
+            + self.coef["gap"] * g
+            + self.coef["distance"] * d
+            + self.coef["inv_minutes"] * h
+        )
+        return np.asarray(np.sqrt(var), dtype=np.float64)
+
+
+def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
+    """Fit ``sigma^2 = c0 + cg*g + cD*D + ch*h`` by weighted NNLS on ``e^2`` (M3)."""
+    if errors.empty:
+        raise ValueError(f"errors frame for {stat!r} is empty")
+
+    g = errors["gap"].to_numpy(dtype=np.float64)
+    d = errors["distance"].to_numpy(dtype=np.float64)
+    min_s = errors["min_s"].to_numpy(dtype=np.float64)
+    min_t = errors["min_t"].to_numpy(dtype=np.float64)
+    z_s = errors["z_s"].to_numpy(dtype=np.float64)
+    z_t = errors["z_t"].to_numpy(dtype=np.float64)
+    e = errors["e"].to_numpy(dtype=np.float64)
+
+    h = MINUTES_UNIT / min_s + MINUTES_UNIT / min_t
+    omega = min_s * min_t / (min_s + min_t)
+    sqrt_w = np.sqrt(omega)
+
+    design = np.column_stack([np.ones(len(e), dtype=np.float64), g, d, h])
+    raw_coef, _ = optimize.nnls(design * sqrt_w[:, None], (e**2) * sqrt_w)
+
+    w_sum = float(omega.sum())
+    ws = omega / w_sum
+    mean_e = float(np.sum(ws * e))
+    dzs = z_s - float(np.sum(ws * z_s))
+    dzt = z_t - float(np.sum(ws * z_t))
+    var_zs = float(np.sum(ws * dzs * dzs))
+    rho = float(np.sum(ws * dzs * dzt) / var_zs) if var_zs > 0.0 else float("nan")
+
+    coef = {term: float(c) for term, c in zip(VAR_TERMS, raw_coef, strict=True)}
+    return IntervalModel(
+        stat=stat,
+        coef=coef,
+        n_pairs=len(errors),
+        mean_e=mean_e,
+        rho=rho,
+    )
+
+
+def _empty_backtest() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "stat": pd.Series(dtype=object),
+            "player_id": pd.Series(dtype=np.int64),
+            "season_s": pd.Series(dtype=object),
+            "season_t": pd.Series(dtype=object),
+            "era_s": pd.Series(dtype=np.int64),
+            "era_t": pd.Series(dtype=np.int64),
+            "gap": pd.Series(dtype=np.int64),
+            "distance": pd.Series(dtype=np.float64),
+            "min_s": pd.Series(dtype=np.float64),
+            "min_t": pd.Series(dtype=np.float64),
+            "weight": pd.Series(dtype=np.float64),
+            "y": pd.Series(dtype=np.float64),
+            "pred_model": pd.Series(dtype=np.float64),
+            "lo": pd.Series(dtype=np.float64),
+            "hi": pd.Series(dtype=np.float64),
+            "sigma": pd.Series(dtype=np.float64),
+            "pred_b1": pd.Series(dtype=np.float64),
+            "pred_b2": pd.Series(dtype=np.float64),
+        },
+        columns=_BACKTEST_COLS,
+    )
+
+
+def backtest_units(
+    r: pd.DataFrame,
+    refs: Mapping[str, Reference],
+    heldout: Collection[int],
+    eras: Mapping[str, int],
+    z: pd.DataFrame,
+    pace: pd.Series,
+    model: IntervalModel,
+    stat: str,
+) -> pd.DataFrame:
+    """Build held-out cross-era back-test units for one stat against B1 and B2 (M4)."""
+    pairs = player_pairs(r, heldout, eras=eras)
+    if pairs.empty:
+        return _empty_backtest()
+
+    n = len(pairs)
+    season_s = pairs["season_s"].astype(str).to_numpy()
+    season_t = pairs["season_t"].astype(str).to_numpy()
+    rate_s = pairs["rate_s"].to_numpy(dtype=np.float64)
+    rate_t = pairs["rate_t"].to_numpy(dtype=np.float64)
+    min_s = pairs["min_s"].to_numpy(dtype=np.float64)
+    min_t = pairs["min_t"].to_numpy(dtype=np.float64)
+    gap = pairs["gap"].to_numpy(dtype=np.int64)
+
+    u_s = np.empty(n, dtype=np.float64)
+    for season in np.unique(season_s):
+        mask = season_s == season
+        u_s[mask] = refs[str(season)].outsider_midrank(rate_s[mask], min_s[mask])
+
+    z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
+    distance = _pairwise_distances(season_s, season_t, z)
+    sigma = model.sigma(gap, distance, min_s, min_t)
+    u_lo = np.asarray(special.ndtr(z_s - Z95 * sigma), dtype=np.float64)
+    u_hi = np.asarray(special.ndtr(z_s + Z95 * sigma), dtype=np.float64)
+
+    pred_model = np.empty(n, dtype=np.float64)
+    lo = np.empty(n, dtype=np.float64)
+    hi = np.empty(n, dtype=np.float64)
+    for season in np.unique(season_t):
+        mask = season_t == season
+        target_ref = refs[str(season)]
+        pred_model[mask] = target_ref.quantile(u_s[mask])
+        lo[mask] = target_ref.quantile(u_lo[mask])
+        hi[mask] = target_ref.quantile(u_hi[mask])
+
+    pace_s = pace.reindex(season_s).to_numpy(dtype=np.float64)
+    pace_t = pace.reindex(season_t).to_numpy(dtype=np.float64)
+    pred_b2 = rate_s * (pace_t / pace_s)
+
+    era_s = np.fromiter((eras[str(s)] for s in season_s), dtype=np.int64, count=n)
+    era_t = np.fromiter((eras[str(t)] for t in season_t), dtype=np.int64, count=n)
+
+    return pd.DataFrame(
+        {
+            "stat": np.full(n, stat, dtype=object),
+            "player_id": pairs["player_id"].to_numpy(dtype=np.int64),
+            "season_s": season_s,
+            "season_t": season_t,
+            "era_s": era_s,
+            "era_t": era_t,
+            "gap": gap,
+            "distance": distance,
+            "min_s": min_s,
+            "min_t": min_t,
+            "weight": min_s * min_t / (min_s + min_t),
+            "y": rate_t,
+            "pred_model": pred_model,
+            "lo": lo,
+            "hi": hi,
+            "sigma": sigma,
+            "pred_b1": rate_s,
+            "pred_b2": pred_b2,
+        },
+        columns=_BACKTEST_COLS,
+    )
+
+
+def translate_hypothetical(
+    rate: float,
+    minutes: float,
+    source: str,
+    targets: Sequence[str],
+    refs: Mapping[str, Reference],
+    target_ref: Reference,
+    model: IntervalModel,
+    z: pd.DataFrame,
+    *,
+    member: bool,
+) -> tuple[float, float, float]:
+    """Translate one hypothetical player-season with ``gap = 0`` and ``min_t = minutes`` (D6)."""
+    if minutes <= 0 or not np.isfinite(minutes):
+        raise ValueError("minutes must be positive and finite")
+    src_ref = refs[source]
+    r_arr = np.array([rate], dtype=np.float64)
+    if member:
+        u_s = src_ref.member_midrank(r_arr)
+    else:
+        u_s = src_ref.outsider_midrank(r_arr, np.array([minutes], dtype=np.float64))
+
+    z_s = float(special.ndtri(u_s[0]))
+    dist = era_distance(z, source, targets)
+    sigma = float(model.sigma(0.0, dist, minutes, minutes))
+    point = float(target_ref.quantile(u_s)[0])
+    lo = float(target_ref.quantile(np.array([special.ndtr(z_s - Z95 * sigma)]))[0])
+    hi = float(target_ref.quantile(np.array([special.ndtr(z_s + Z95 * sigma)]))[0])
+    return point, lo, hi
+
+
+def weighted_comparison(
+    y: npt.ArrayLike,
+    weight: npt.ArrayLike,
+    pred_model: npt.ArrayLike,
+    pred_other: npt.ArrayLike,
+    players: npt.ArrayLike,
+) -> tuple[float, float, float, float, float]:
+    """Return ``(mse_model, mse_other, gain, se, z)`` with player-clustered SE (M4).
+
+    ``gain = mse_other - mse_model``, so positive favours the model.
+    """
+    y_arr = np.asarray(y, dtype=np.float64)
+    w_arr = np.asarray(weight, dtype=np.float64)
+    pm_arr = np.asarray(pred_model, dtype=np.float64)
+    po_arr = np.asarray(pred_other, dtype=np.float64)
+    p_arr = np.asarray(players)
+
+    n = len(y_arr)
+    if n == 0:
+        raise ValueError("comparison arrays cannot be empty")
+    if not (len(w_arr) == len(pm_arr) == len(po_arr) == len(p_arr) == n):
+        raise ValueError("comparison arrays must have equal length")
+    if (
+        not np.all(np.isfinite(y_arr))
+        or not np.all(np.isfinite(w_arr))
+        or not np.all(np.isfinite(pm_arr))
+        or not np.all(np.isfinite(po_arr))
+    ):
+        raise ValueError("comparison values and weights must be finite")
+    if np.any(w_arr < 0):
+        raise ValueError("weights must be non-negative")
+
+    w_sum = float(w_arr.sum())
+    if w_sum <= 0.0:
+        raise ValueError("sum of weights must be positive")
+
+    sq_model = (pm_arr - y_arr) ** 2
+    sq_other = (po_arr - y_arr) ** 2
+    mse_model = float(np.sum(w_arr * sq_model) / w_sum)
+    mse_other = float(np.sum(w_arr * sq_other) / w_sum)
+    gain = mse_other - mse_model
+
+    values = n * w_arr * (sq_other - sq_model) / w_sum
+    se = _clustered_se(values, p_arr)
+    z_stat = float(gain / se) if np.isfinite(se) and se > 0.0 else float("nan")
+    return mse_model, mse_other, gain, se, z_stat
