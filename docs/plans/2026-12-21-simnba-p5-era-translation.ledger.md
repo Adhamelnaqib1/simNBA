@@ -73,3 +73,5 @@ Finding: only forward translation (past to later) of players who lasted into a s
 Decision: one close-out task T7 (renderer text only) covers B1–B3, I1, I2, M1 and M2; no refit, no method change. plan_waves exit 0, 4 waves. Cost if wrong: none to the numbers.
 Wave 4: dispatched T7 (implementer, worktree /Users/a/simNBA-worktrees/t7, branch feat/simnba-p5-t7)
 User decision 2026-12-22: "fix the range before phase 6". S1 is cleared for the interval method only: intervals must widen with era distance for the 11 box stats in hypothetical translations and for 3P%. T7 (report wording) continues; its sentences on interval limits are updated by the fix task. The orchestrator prototypes on training players only.
+Task T7: implementer report accepted (branch feat/simnba-p5-t7, commits 599e738..5e77927; red run 10 failed; 1414 passed, 3 skipped with DB, 1393 passed, 24 skipped without, 1417 collected; ruff, format, mypy clean; no existing number in the report changed); review dispatched (reviewer)
+User approval 2026-12-22: "you have my OK, just work to fix it" — the interval-fix amendment proceeds without a separate plan approval.
