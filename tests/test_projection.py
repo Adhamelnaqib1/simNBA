@@ -107,21 +107,28 @@ def test_aggregation_identity() -> None:
     stints, table = _planted_stints()
     proj = _project(stints, table).set_index("team_id")
     act = projection.team_ratings(stints).set_index("team_id")
-    base = LEVEL + HOME / 2
-    # Two-team league: A's offence faces B's defence, so the actual rating is the projected
-    # own-effect part of one team plus the other's, less the shared level and home term.
-    for me, other in ((1, 2), (2, 1)):
-        assert act.loc[me, "ortg"] == pytest.approx(
-            proj.loc[me, "ortg_hat"] + proj.loc[other, "drtg_hat"] - base, abs=1e-9
-        )
-        assert act.loc[me, "drtg"] == pytest.approx(
-            proj.loc[other, "ortg_hat"] + proj.loc[me, "drtg_hat"] - base, abs=1e-9
-        )
+    # Two equal-weight teams: the league-average opponent is the mean of the two teams, so the
+    # projected net is half the actual (O_A + D_A) - (O_B + D_B) gap. Actual net is exactly 2x.
+    for me in (1, 2):
+        assert act.loc[me, "net"] == pytest.approx(2 * proj.loc[me, "net_hat"], abs=1e-9)
     assert (proj["ortg_hat"] - proj["drtg_hat"]).to_numpy() == pytest.approx(
         proj["net_hat"].to_numpy()
     )
     # No spread and no noise: the interval collapses onto the point.
     assert (proj["ortg_hi"] - proj["ortg_lo"]).abs().max() < 1e-9
+
+
+def test_weighted_mean_net_is_zero_per_season() -> None:
+    stints, table = _planted_stints()
+    second = stints.copy()
+    second["season"] = "2021-22"
+    second["home_p1"] = stints["home_p2"]  # different minutes in the second season
+    both = pd.concat([stints, second], ignore_index=True)
+    proj = _project(both, table, spread=0.7, noise=1.0)
+    tr = projection.team_ratings(both)[["season", "team_id", "poss_o"]]
+    m = proj.merge(tr, on=["season", "team_id"])
+    for _, g in m.groupby("season"):
+        assert np.average(g["net_hat"], weights=g["poss_o"]) == pytest.approx(0.0, abs=1e-9)
 
 
 def test_unseen_player_contributes_zero_and_is_reported() -> None:
@@ -133,13 +140,15 @@ def test_unseen_player_contributes_zero_and_is_reported() -> None:
     sh = projection.oncourt_shares(stints)
     row = sh[sh["player_id"] == dropped].iloc[0]
     team = int(row["team_id"])
-    old = float(table.loc[table["player_id"] == dropped, "o_rapm"].iloc[0])
-    assert part.loc[team, "unseen_share_o"] == pytest.approx(row["share_o"])
-    assert part.loc[team, "unseen_share_d"] == pytest.approx(row["share_d"])
+    assert part.loc[team, "unseen_share_o"] == pytest.approx(row["share_o"] / 5)
+    assert part.loc[team, "unseen_share_d"] == pytest.approx(row["share_d"] / 5)
     assert full.loc[team, "unseen_share_o"] == 0.0
-    assert full.loc[team, "ortg_hat"] - part.loc[team, "ortg_hat"] == pytest.approx(
-        row["share_o"] * old
-    )
+    # Unseen means exactly "effects of zero", never any other imputation.
+    zeroed = table.copy()
+    zeroed.loc[zeroed["player_id"] == dropped, ["o_rapm", "d_rapm"]] = 0.0
+    ref = _project(stints, zeroed).set_index("team_id")
+    cols = ["ortg_hat", "drtg_hat", "net_hat"]
+    pd.testing.assert_frame_equal(part[cols], ref[cols])
 
 
 def test_nan_draw_uses_point_estimate() -> None:

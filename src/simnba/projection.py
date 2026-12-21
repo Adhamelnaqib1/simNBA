@@ -66,7 +66,8 @@ def oncourt_shares(stints: pd.DataFrame) -> pd.DataFrame:
 
     ``share_o`` is the player's on-court offence possessions over the team's; ``share_d``
     likewise for defence. Shares sum to 5 per team-season and side. Columns: season, team_id,
-    player_id, share_o, share_d.
+    player_id, share_o, share_d, team_poss_o, team_poss_d (the team-season totals, used by
+    ``project_teams`` to weight the league-average opponent).
     """
     parts = []
     for me, other in _SIDES:
@@ -90,7 +91,8 @@ def oncourt_shares(stints: pd.DataFrame) -> pd.DataFrame:
     on = on.merge(tot, on=keys, how="left")
     on["share_o"] = on["poss_o"] / on["t_o"]
     on["share_d"] = on["poss_d"] / on["t_d"]
-    return on[[*keys, "player_id", "share_o", "share_d"]]
+    on = on.rename(columns={"t_o": "team_poss_o", "t_d": "team_poss_d"})
+    return on[[*keys, "player_id", "share_o", "share_d", "team_poss_o", "team_poss_d"]]
 
 
 def rating_noise_sd(stints: pd.DataFrame) -> dict[str, float]:
@@ -148,9 +150,13 @@ def project_teams(
 ) -> pd.DataFrame:
     """Project team-season ORtg, DRtg and net from on-court shares and RAPM effects.
 
-    Point: ``ortg_hat = level + home/2 + sum(share_o * o_rapm)``, ``drtg_hat = level + home/2 -
-    sum(share_d * d_rapm)``, ``net_hat = ortg_hat - drtg_hat``. A player missing from
-    ``rapm_table`` contributes 0 (the ridge prior) and adds to ``unseen_share_o/_d``.
+    With O_T = sum(share_o * o_rapm) and D_T = sum(share_d * d_rapm), and O-bar / D-bar their
+    means over the season's teams weighted by team offensive / defensive possessions (the
+    ``team_poss_*`` columns of ``oncourt_shares``), each team faces a league-average opponent:
+    ``ortg_hat = level + home/2 + O_T - D-bar``, ``drtg_hat = level + home/2 + O-bar - D_T``,
+    ``net_hat = ortg_hat - drtg_hat`` (possession-weighted mean net is 0 per season). O-bar and
+    D-bar are recomputed inside every draw. A player missing from ``rapm_table`` contributes 0
+    (the ridge prior); ``unseen_share_o/_d`` are the unseen on-court shares / 5 (0 to 1).
 
     ``draws_o`` / ``draws_d`` are B x len(draw_players) bootstrap draws of the o/d effects; NaN
     means the player was absent from that draw and his point estimate is used. For each draw the
@@ -169,14 +175,29 @@ def project_teams(
     eff_d = _effects(players, point_d, draws_d, draw_players)
     base = level + home / 2.0
     so, sd = sh_o.to_numpy(), sh_d.to_numpy()
-    ortg = base + eff_o @ so.T  # B x T
-    drtg = base - eff_d @ sd.T
-    sims = {"ortg": ortg, "drtg": drtg, "net": ortg - drtg}
+    tp = shares.drop_duplicates(keys).set_index(keys).loc[sh_o.index]
+    w_o = tp["team_poss_o"].to_numpy(dtype="float64")
+    w_d = tp["team_poss_d"].to_numpy(dtype="float64")
+    season = sh_o.index.get_level_values("season").to_numpy()
 
-    p_o = np.array([point_o.get(p, 0.0) for p in players])
-    p_d = np.array([point_d.get(p, 0.0) for p in players])
-    hat = {"ortg": base + so @ p_o, "drtg": base - sd @ p_d}
-    hat["net"] = hat["ortg"] - hat["drtg"]
+    def vs_league(team_sum: FloatArray, w: FloatArray) -> FloatArray:
+        """Possession-weighted mean of ``team_sum`` (rows are draws) within each season."""
+        mean = np.zeros_like(team_sum)
+        for s_ in np.unique(season):
+            cols = season == s_
+            mean[:, cols] = (team_sum[:, cols] @ w[cols] / w[cols].sum())[:, None]
+        return mean
+
+    def ratings(o_eff: FloatArray, d_eff: FloatArray) -> dict[str, FloatArray]:
+        o_t, d_t = o_eff @ so.T, d_eff @ sd.T  # rows: draws, columns: teams
+        ortg = base + o_t - vs_league(d_t, w_d)
+        drtg = base + vs_league(o_t, w_o) - d_t
+        return {"ortg": ortg, "drtg": drtg, "net": ortg - drtg}
+
+    sims = ratings(eff_o, eff_d)
+    p_o = np.array([point_o.get(p, 0.0) for p in players])[None, :]
+    p_d = np.array([point_d.get(p, 0.0) for p in players])[None, :]
+    hat = {r: v[0] for r, v in ratings(p_o, p_d).items()}
 
     rng = np.random.default_rng(seed)
     out = sh_o.index.to_frame(index=False)
@@ -186,8 +207,8 @@ def project_teams(
         out[f"{r}_lo"] = np.percentile(noisy, 2.5, axis=0)
         out[f"{r}_hi"] = np.percentile(noisy, 97.5, axis=0)
     seen = np.array([p in point_o for p in players])
-    out["unseen_share_o"] = so[:, ~seen].sum(axis=1)
-    out["unseen_share_d"] = sd[:, ~seen].sum(axis=1)
+    out["unseen_share_o"] = so[:, ~seen].sum(axis=1) / 5.0
+    out["unseen_share_d"] = sd[:, ~seen].sum(axis=1) / 5.0
     cols = ["season", "team_id"]
     for r in _RATINGS:
         cols += [f"{r}_hat", f"{r}_lo", f"{r}_hi"]
