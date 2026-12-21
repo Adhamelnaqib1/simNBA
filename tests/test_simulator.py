@@ -126,6 +126,26 @@ def test_usage_adjustment_missing_player_gives_zero_and_is_counted() -> None:
     assert n_missing == 1
 
 
+def test_rescaled_usage_sums_to_one_within_each_lineup() -> None:
+    # With g(u) = u - 0.2 and a_i = S / (2 u_i) (S = sum of the five usages), each term is
+    # u'_i a_i 2 (u'_i - u_i) = u'_i - u_i, so U = 100 (sum u' - S) and sum u' = 1 gives
+    # U = 100 (1 - S) for every lineup, whatever the individual usages.
+    rng = np.random.default_rng(5)
+    u = rng.uniform(0.1, 0.35, size=(6, 5))
+    s = u.sum(axis=1)
+    usage = pd.DataFrame(
+        {
+            "player_id": np.arange(30),
+            "usg": u.ravel(),
+            "a": (s[:, None] / (2.0 * u)).ravel(),
+        }
+    )
+    fives = [tuple(range(5 * i, 5 * i + 5)) for i in range(6)]
+    got, n_missing = usage_adjustment(_lineups(*fives), usage, _curve())
+    assert n_missing == 0
+    np.testing.assert_allclose(got, 100.0 * (1.0 - s), atol=1e-9)
+
+
 # ---------------------------------------------------------------- simulate_games
 
 SEASON = "2023-24"
@@ -356,3 +376,82 @@ def test_reliability_bins_partition_the_games() -> None:
     assert out.loc[3, "n"] == len(sub)
     assert out.loc[3, "mean_pred"] == pytest.approx(sub["p"].mean())
     assert out.loc[3, "observed"] == pytest.approx(sub["home_win"].mean())
+
+
+# ---------------------------------------------------------------- input validation
+
+
+def test_tilt_rejects_malformed_pi() -> None:
+    mu = np.array([1.0])
+    for bad in (
+        np.array([0.5, 0.3, 0.2]),  # wrong length
+        np.array([0.45, 0.10, 0.28, 0.14, np.nan]),
+        np.array([0.45, 0.10, 0.28, 0.14, np.inf]),
+        np.array([0.55, 0.10, 0.28, 0.14, -0.07]),  # negative mass, sums to 1
+        np.array([0.4, 0.1, 0.28, 0.14, 0.03]),  # sums to 0.95
+    ):
+        with pytest.raises(ValueError, match="pi"):
+            tilt(bad, mu)
+
+
+def test_simulate_games_rejects_malformed_pi() -> None:
+    games, lineups, o, d, players = _world()
+    with pytest.raises(ValueError, match="pi"):
+        simulate_games(games, lineups, o, d, players, 110.0, 0.0, PI * 2, PACE, n_sims=10)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_simulate_games_rejects_non_finite_level_or_home(bad: float) -> None:
+    games, lineups, o, d, players = _world()
+    with pytest.raises(ValueError, match="level"):
+        _run(games, lineups, o, d, players, n_sims=10, level=bad)
+    with pytest.raises(ValueError, match="home"):
+        _run(games, lineups, o, d, players, n_sims=10, home=bad)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -1.0])
+def test_simulate_games_rejects_bad_lineup_weight(bad: float) -> None:
+    games, lineups, o, d, players = _world()
+    lineups.loc[0, "weight"] = bad
+    with pytest.raises(ValueError, match="weight"):
+        _run(games, lineups, o, d, players, n_sims=10)
+
+
+def test_simulate_games_rejects_team_with_zero_total_weight() -> None:
+    games, lineups, o, d, players = _world()
+    lineups.loc[(lineups["team_id"] == 1) & (lineups["side"] == "o"), "weight"] = 0.0
+    with pytest.raises(ValueError, match="weight"):
+        _run(games, lineups, o, d, players, n_sims=10)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_simulate_games_rejects_non_finite_usage_adjustment_when_used(bad: float) -> None:
+    games, lineups, o, d, players = _world()
+    lineups.loc[(lineups["side"] == "o").idxmax(), "u_adj"] = bad
+    with pytest.raises(ValueError, match="u_adj"):
+        _run(games, lineups, o, d, players, n_sims=10, use_usage=True)
+    # ignored (as documented) when usage is switched off
+    _run(games, lineups, o, d, players, n_sims=10, use_usage=False)
+
+
+def test_missing_pace_key_names_the_season_and_team() -> None:
+    games, lineups, o, d, players = _world()
+    with pytest.raises(ValueError, match=r"pace.*2023-24.*2"):
+        simulate_games(
+            games, lineups, o, d, players, 110.0, 0.0, PI, {(SEASON, 1): 100.0}, n_sims=10
+        )
+
+
+def test_score_probs_identical_predictor_gives_nan_z_not_a_crash() -> None:
+    frame = _tiny_frame().assign(twin=[0.5, 0.5, 0.5, 0.5])
+    out = score_probs(frame, ["ref", "twin"], reference="ref")
+    row = out[(out["season"] == "2023-24") & (out["predictor"] == "twin")].iloc[0]
+    assert row["brier_diff"] == 0.0
+    assert math.isnan(row["z"])
+
+
+@pytest.mark.parametrize("bad", [np.nan, -0.1, 1.1])
+def test_reliability_rejects_nan_or_out_of_range_probabilities(bad: float) -> None:
+    frame = pd.DataFrame({"p": [0.2, 0.5, bad], "home_win": [0, 1, 1]})
+    with pytest.raises(ValueError, match="probabilit"):
+        reliability(frame, "p")

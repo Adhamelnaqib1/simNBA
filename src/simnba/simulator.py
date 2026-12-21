@@ -30,6 +30,7 @@ _NEWTON_STEPS = 50
 _NEWTON_TOL = 1e-10
 REGULATION_MINUTES = 48
 OVERTIME_MINUTES = 5
+_PI_SUM_TOL = 1e-9
 _THETA_BOUND = 200.0  # bisection bracket for the tilt parameter; far beyond any reachable mean
 
 _STINT_COLS = (
@@ -85,6 +86,15 @@ def _tilted(log_pi: FloatArray, theta: FloatArray) -> FloatArray:
     return np.asarray(w / w.sum(axis=1, keepdims=True), dtype="float64")
 
 
+def _check_pi(pi: FloatArray) -> None:
+    if pi.shape != (MAX_POINTS + 1,):
+        raise ValueError(f"pi must have length {MAX_POINTS + 1}, got shape {pi.shape}")
+    if not np.isfinite(pi).all() or (pi < 0).any():
+        raise ValueError("pi must be finite and non-negative")
+    if abs(pi.sum() - 1.0) > _PI_SUM_TOL:
+        raise ValueError(f"pi must sum to 1, got {pi.sum()}")
+
+
 def tilt(pi: FloatArray, mu: FloatArray) -> FloatArray:
     """Exponential tilt p_k proportional to pi_k exp(theta k) with sum_k k p_k = mu exactly.
 
@@ -94,6 +104,7 @@ def tilt(pi: FloatArray, mu: FloatArray) -> FloatArray:
     is the mean of pi. ``mu`` must lie in the open interval (min k, max k) with pi_k > 0.
     """
     pi = np.asarray(pi, dtype="float64")
+    _check_pi(pi)
     mu = np.asarray(mu, dtype="float64")
     support = np.flatnonzero(pi > 0)
     if len(support) < 2:
@@ -322,13 +333,25 @@ def simulate_games(
         raise ValueError("o_draws and d_draws must have the same shape")
     if n_sims < 1:
         raise ValueError("n_sims must be positive")
+    for name, value in (("level", level), ("home", home)):
+        if not np.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value}")
+    weight = lineups["weight"].to_numpy(dtype="float64")
+    if not np.isfinite(weight).all() or (weight < 0).any():
+        raise ValueError("lineup weight must be finite and non-negative")
+    if use_usage:
+        u_adj = lineups.loc[lineups["side"] == "o", "u_adj"].to_numpy(dtype="float64")
+        if not np.isfinite(u_adj).all():
+            raise ValueError("lineups u_adj must be finite on offence rows (use_usage=True)")
+    pi = np.asarray(pi, dtype="float64")
+    _check_pi(pi)
     n_draws = o_draws.shape[0]
     index = pd.Index(list(players))
     pads = {
         "o": np.hstack([o_draws, np.zeros((n_draws, 1))]),
         "d": np.hstack([d_draws, np.zeros((n_draws, 1))]),
     }
-    table = _points_table(np.asarray(pi, dtype="float64"))
+    table = _points_table(pi)
     grouped = {k: g for k, g in lineups.groupby(["season", "team_id", "side"], sort=False)}
     cache: dict[tuple[str, int, str], _Side] = {}
 
@@ -348,6 +371,9 @@ def simulate_games(
     ):  # fmt: skip
         season, h, a = str(season_raw), int(home_id), int(away_id)
         rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(int(game_id),)))
+        for team in (h, a):
+            if (season, team) not in pace:
+                raise ValueError(f"pace has no entry for (season {season}, team_id {team})")
         n = _round_half_up((pace[(season, h)] + pace[(season, a)]) / 2.0)
         n_ot = max(1, _round_half_up(n * OVERTIME_MINUTES / REGULATION_MINUTES))
         sides = (
@@ -457,7 +483,7 @@ def score_probs(frame: pd.DataFrame, cols: Sequence[str], reference: str) -> pd.
                     "brier_diff": float(d.mean()),
                     "se_game": se_game,
                     "se_team": float("nan") if is_ref else _clustered_se(d, teams),
-                    "z": float("nan") if is_ref else float(d.mean()) / se_game,
+                    "z": float("nan") if is_ref or se_game == 0 else float(d.mean()) / se_game,
                 }
             )
     return pd.DataFrame(rows)
@@ -470,6 +496,8 @@ def reliability(frame: pd.DataFrame, col: str, bins: int = 10) -> pd.DataFrame:
     """
     _check_columns(frame, (col, "home_win"), "frame")
     p = frame[col].to_numpy(dtype="float64")
+    if not ((p >= 0) & (p <= 1)).all():  # also False for NaN
+        raise ValueError(f"column {col!r} has NaN or out-of-range probabilities")
     y = frame["home_win"].to_numpy(dtype="float64")
     which = np.minimum((p * bins).astype("int64"), bins - 1)
     rows = []
