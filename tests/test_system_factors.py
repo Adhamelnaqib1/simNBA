@@ -1270,11 +1270,21 @@ def _prior_systems() -> pd.DataFrame:
             base = {"season": season, "team_id": team, "side": side, "tier": "box", "coach": coach}
             rows.append({**base, "unit": "segment", "segment": 0, "axis_1": sign * a})
             rows.append({**base, "unit": "team_season", "segment": 1, "axis_1": sign * (a + 100)})
-        for season, team, a in [("2022-23", 13, 204.0), ("2023-24", 13, 209.0), ("2023-24", 11, 211.0)]:
+        for season, team, a in [
+            ("2022-23", 13, 204.0),
+            ("2023-24", 13, 209.0),
+            ("2023-24", 11, 211.0),
+        ]:
             rows.append(
                 {
-                    "season": season, "team_id": team, "side": side, "tier": "full",
-                    "unit": "team_season", "segment": 1, "coach": "x", "axis_1": sign * a,
+                    "season": season,
+                    "team_id": team,
+                    "side": side,
+                    "tier": "full",
+                    "unit": "team_season",
+                    "segment": 1,
+                    "coach": "x",
+                    "axis_1": sign * a,
                 }  # fmt: skip
             )
     frame = pd.DataFrame(rows)

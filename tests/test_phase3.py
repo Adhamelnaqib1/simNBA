@@ -1704,3 +1704,57 @@ def test_usage_band_zero_sentence_is_singular_for_one_decile() -> None:
         [0.1, 0.9], np.array([0.1, 0.9]), np.array([-2.0, -1.0]), np.array([-1.0, 1.0]), anchor=0.5
     )
     assert "at the 90% usage decile:" in text
+
+
+# ---------------------------------------------------------------- --axis-source and --B-factors 0
+
+
+def _factors_cli(world: Any, name: str, *extra: str) -> tuple[Path, Path, Path]:
+    assert phase3.main(world.argv(name, "--parts", "factors", *extra)) == 0
+    return out_dir(world, name), models_dir(world, name), world.root / name / "phase3.md"
+
+
+def test_own_axis_source_is_the_default_and_is_recorded(run: Any) -> None:
+    world, _ = run
+    summary = json.loads((out_dir(world) / "phase3_summary.json").read_text())
+    assert summary["parts"]["factors"]["axis_source"] == "own"
+    assert summary["parts"]["factors"]["prior_source_counts"] is None
+    for tier in ("box", "full"):
+        meta = json.loads((models_dir(world) / f"factors_{tier}_pts.json").read_text())
+        assert meta["axis_source"] == "own"
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "each team-season's own axes" in text
+
+
+def test_prior_axis_source_fits_on_prior_axes_and_reports_the_counts(run: Any) -> None:
+    world, _ = run
+    out, models, report = _factors_cli(world, "prior", "--axis-source", "prior")
+    f = json.loads((out / "phase3_summary.json").read_text())["parts"]["factors"]
+    assert f["axis_source"] == "prior"
+    counts = f["prior_source_counts"]
+    assert set(counts) == {"box", "full"} and set(counts["box"]) == {"O", "D"}
+    assert counts["box"]["O"]["none"] > 0  # the first training season has no earlier axes
+    assert counts["box"]["O"]["coach_segment"] > 0
+    assert set(counts["full"]["O"]) <= {"team_fallback", "none"}  # never box segments
+    for tier in ("box", "full"):
+        meta = json.loads((models / f"factors_{tier}_pts.json").read_text())
+        assert meta["axis_source"] == "prior"
+    own = json.loads((models_dir(world) / "factors_box_pts.json").read_text())
+    prior = json.loads((models / "factors_box_pts.json").read_text())
+    assert prior["n_units"] < own["n_units"]  # the first season's units are missing_axes
+    assert prior["n_excluded"]["missing_axes"] > 0 == own["n_excluded"]["missing_axes"]
+    assert "prior-season axes" in report.read_text() and "coach_segment" in report.read_text()
+
+
+def test_zero_factor_bootstrap_runs_and_renders_without_intervals(run: Any) -> None:
+    world, _ = run
+    out, models, report = _factors_cli(world, "b0", "--B-factors", "0")
+    table = pd.read_parquet(out / "factor_table.parquet")
+    assert table["w_lo"].isna().all() and table["beta"].notna().all()
+    assert json.loads((models / "factors_box_pts.json").read_text())["B"] == 0
+    assert "System factors (box)" in report.read_text()
+
+
+def test_axis_source_rejects_unknown_values() -> None:
+    with pytest.raises(SystemExit):
+        phase3.main(["--axis-source", "future"])
