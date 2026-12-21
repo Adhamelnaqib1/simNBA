@@ -199,12 +199,29 @@
 - **Reviewer:** `reviewer` (statistical disclosures)
 - **Skills for the brief:** superpowers:test-driven-development, data:validate-data
 
+### T10 — Final-review report fixes (added 2026-12-21)
+- **Files:** `src/simnba/phase4.py`, `tests/test_phase4.py`
+- **Shared resources:** none (renderer only; report regenerated with `--report-only`)
+- **Depends on:** T9
+- **Acceptance criteria:**
+  - [ ] The projection headline is built from every pooled rating row and every per-season loss (beats/ties/loses), so ties and losses are in the first line (§12).
+  - [ ] Benchmarks section: one computed or static sentence that benchmarks use the box M1 possession count while G/H use stint possessions, so the two are not directly comparable.
+  - [ ] "calibrated" is reworded to "no evidence of miscalibration at n = …"; the simulator headline gets the clause that it sees actual held-out lineups and pace, which R1 does not, and that R2 has the same information.
+  - [ ] R2 disclosure: hca and σ are fitted against in-sample season ratings, so R2 is over-confident out of sample.
+  - [ ] Wording: the home term is named as the pooled RAPM's 2023-24 (TRAIN_LAST) home term, and R1's intercept is not called a mean.
+  - [ ] Each change is pinned by a test, and `--report-only` stays byte-identical.
+- **Tests:** `uv run pytest -q tests/test_phase4.py`; full gate
+- **Model:** sonnet (implementer)
+- **Reviewer:** `reviewer` (scoped)
+- **Skills for the brief:** superpowers:test-driven-development, superpowers:verification-before-completion
+
 ## Dependency analysis
 - T1 edits system_factors.py and phase3.py; T2 edits rapm.py; T3, T4, T5 create new modules. Disjoint files and resources: **independent**, one wave (cap 4, so the scheduler splits it).
 - T6 consumes T1's flag: **sequential**.
 - T4 and T5 consume only the draw-array shape that T2 defines in this plan (interface fixed here), so they run beside T2; T7 wires the real function: **sequential** after T2–T6.
 - T8 consumes T7: **sequential**.
 - T9 (added after T8) changes the renderer in phase4.py, which T7 created, and needs T8's outputs: **sequential** after T8.
+- T10 (final-review fix) edits the same renderer: **sequential** after T9.
 - No live API access anywhere.
 
 ## Execution waves
@@ -215,6 +232,7 @@
 | 3 | T7 Phase 4 runner and report | W2 |
 | 4 | T8 Run Phase 4 | W3 |
 | 5 | T9 Report disclosures from the T8 output validation (added 2026-12-21) | W4 |
+| 6 | T10 Final-review report fixes (added 2026-12-21) | W5 |
 
 ## Live API budget
 None.
