@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 
 from simnba import era_data, era_segments, era_translate, phase5, three_point
+from simnba.benchmarks import _wilson
 from simnba.exposure import COUNT_STATS
 
 N_PLAYERS = 120
@@ -137,6 +138,82 @@ def test_widening_sentence_handles_none_and_all() -> None:
     every = phase5.widening_sentence(_interval_models({"fga": 0.0, "ast": 0.0}))
     assert every.startswith("The fitted distance coefficient is exactly 0 for all 2 stats: ")
     assert "gap 0 (D6)" in every
+
+
+def _rise_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """One stat, one pair per distance tertile; sigma² = const + gap·g + distance·D + inv·h."""
+    models = pd.DataFrame(
+        {"stat": ["a"], "const": [0.5], "gap": [0.1], "distance": [0.2], "inv_minutes": [0.01]}
+    )
+    gap = np.array([0.0, 2.0, 5.0])
+    distance = np.array([0.0, 1.0, 2.0])
+    min_s = np.array([1000.0, 1000.0, 1000.0])
+    min_t = np.array([1000.0, 1000.0, 500.0])
+    h = 1000.0 / min_s + 1000.0 / min_t
+    sigma = np.sqrt(0.5 + 0.1 * gap + 0.2 * distance + 0.01 * h)
+    units = pd.DataFrame(
+        {
+            "stat": "a",
+            "gap": gap.astype(int),
+            "distance": distance,
+            "min_s": min_s,
+            "min_t": min_t,
+            "sigma": sigma,
+        }
+    )
+    return units, models
+
+
+def test_variance_rise_splits_the_rise_into_terms_that_sum_to_the_total() -> None:
+    units, models = _rise_inputs()
+    rise = phase5.variance_rise(units, models)
+    # High tertile is the last pair, low is the first: gap 5·0.1, distance 2·0.2, minutes 0.01·1.
+    assert rise["season gap"] == pytest.approx(0.5)
+    assert rise["distance"] == pytest.approx(0.4)
+    assert rise["minutes"] == pytest.approx(0.01)
+    assert rise["stat mix"] == pytest.approx(0.0)
+    assert rise["total"] == pytest.approx(0.91)
+    parts = rise["season gap"] + rise["distance"] + rise["minutes"] + rise["stat mix"]
+    assert parts == pytest.approx(rise["total"], abs=1e-12)
+
+
+def test_rise_sentence_names_the_largest_positive_term() -> None:
+    rise = {"season gap": -0.1, "distance": 0.3, "minutes": 0.2, "stat mix": 0.0, "total": 0.4}
+    assert phase5.rise_sentence(rise) == (
+        "Mean sigma² changes by +0.400 from the low to the high era-distance tertile: season gap "
+        "-0.100, distance +0.300, minutes +0.200, stat mix +0.000. The largest positive term in "
+        "the sigma² rise is distance (+0.300)."
+    )
+    none = {"season gap": -0.1, "distance": 0.0, "minutes": -0.2, "stat mix": 0.0, "total": -0.3}
+    assert phase5.largest_term_sentence(none) == "No term in the sigma² rise is positive."
+
+
+def test_grid_sentence_excludes_non_finite_bic_and_takes_the_best_of_the_rest() -> None:
+    grid = pd.DataFrame(
+        {
+            "k": [2, 3, 4, 5],
+            "cov_type": ["full", "tied", "diag", "full"],
+            "bic": [9.0, np.inf, 7.5, 8.0],
+        }
+    )
+    assert phase5.grid_sentence(grid) == (
+        "Excluded: 1 of 4 grid configurations (non-finite BIC). The best of the rest is K = 4 "
+        "(diag)."
+    )
+
+
+def test_large_volume_coverage_keeps_pairs_with_at_least_100_target_attempts() -> None:
+    units = pd.DataFrame(
+        {
+            "fg3a_t": [99.0, 100.0, 150.0, 400.0],
+            "y": [0.1, 0.2, 0.3, 0.9],
+            "lo": [0.0] * 4,
+            "hi": [0.5] * 4,
+        }
+    )
+    n, coverage, _, _ = phase5.large_volume_coverage(units)
+    assert n == 3
+    assert coverage == pytest.approx(2 / 3)
 
 
 # ------------------------------------------------------------------ synthetic league
@@ -743,3 +820,74 @@ def test_k_at_the_grid_edge_stops_the_run(
     monkeypatch.setattr(era_segments, "K_MAX", 2)
     with pytest.raises(RuntimeError, match="grid edge"):
         phase5.main(_argv(world, tmp_path))
+
+
+def _sections(run: Path) -> dict[str, str]:
+    """Report text split on its ``## `` headings (heading text without the marker)."""
+    parts = (run / "phase5.md").read_text().split("\n## ")
+    return {part.split("\n", 1)[0].removeprefix("## "): part for part in parts[1:]}
+
+
+def _used_translation_units(run: Path) -> pd.DataFrame:
+    units = _read(run, "translation_units")
+    return units[units["pred_b2"].notna()]
+
+
+def test_summary_carries_the_wilson_caveat_and_the_largest_rise_term(run: Path) -> None:
+    summary = _sections(run)["Summary"]
+    translation = _read(run, "translation_summary")
+    pairs, players = translation["n_pairs"].max(), translation["n_players"].max()
+    rise = phase5.variance_rise(_used_translation_units(run), _read(run, "interval_models"))
+    assert f"many pairs share a player ({pairs} pairs from {players} players)" in summary
+    assert phase5.largest_term_sentence(rise) in summary
+
+
+def test_translation_section_splits_the_sigma_rise_into_terms_that_sum_to_the_total(
+    run: Path,
+) -> None:
+    rise = phase5.variance_rise(_used_translation_units(run), _read(run, "interval_models"))
+    parts = rise["season gap"] + rise["distance"] + rise["minutes"] + rise["stat mix"]
+    assert parts == pytest.approx(rise["total"], abs=1e-9)
+    assert phase5.rise_sentence(rise) in _sections(run)["Translation back-test"]
+
+
+def test_three_point_section_says_the_interval_does_not_widen_and_gives_100_attempt_coverage(
+    run: Path,
+) -> None:
+    section = _sections(run)["3-point skill"]
+    summary = _sections(run)["Summary"]
+    no_widening = (
+        "The 3P interval has no era-distance or season-gap term, so it does not widen with era "
+        "distance itself."
+    )
+    assert no_widening in section
+    assert no_widening in summary
+    units = _read(run, "three_units")
+    big = units[units["fg3a_t"] >= 100]
+    hits = int(((big["y"] >= big["lo"]) & (big["y"] <= big["hi"])).sum())
+    lo, hi = _wilson(hits, len(big))
+    expected = f"{hits / len(big):.3f} [{lo:.3f}, {hi:.3f}] for the {len(big)} pairs"
+    assert expected in section
+    assert "100 is a reporting bin only" in section
+
+
+def test_worked_example_states_the_four_limits(run: Path) -> None:
+    section = _sections(run)["Worked example: 1995-96 Bulls"]
+    for phrase in (
+        "not a forecast that he would shoot that much",
+        "each stat is mapped alone",
+        "gap 0 leaves out the uncertainty from the years between seasons",
+        "target minutes are set equal to source minutes (D6)",
+        "3P% interval is for the player's skill",
+        "observed rate",
+    ):
+        assert phrase in section, phrase
+
+
+def test_eras_section_counts_the_excluded_bic_configurations(run: Path) -> None:
+    assert phase5.grid_sentence(_read(run, "era_bic")) in _sections(run)["Eras"]
+
+
+def test_disclosure_names_both_hypothetical_settings(run: Path) -> None:
+    disclosures = _sections(run)["Disclosures"]
+    assert "gap 0 and target minutes equal to source minutes" in disclosures
