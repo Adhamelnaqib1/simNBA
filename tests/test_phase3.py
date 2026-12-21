@@ -7,6 +7,7 @@ points are wrapped by recording spies (the leakage check).
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import shutil
@@ -1761,3 +1762,91 @@ def test_zero_factor_bootstrap_runs_and_renders_without_intervals(run: Any) -> N
 def test_axis_source_rejects_unknown_values() -> None:
     with pytest.raises(SystemExit):
         phase3.main(["--axis-source", "future"])
+
+
+def _raise(*args: Any, **kwargs: Any) -> Any:
+    raise RuntimeError("part failed")
+
+
+def _stub_run_parts(monkeypatch: pytest.MonkeyPatch, commit: str) -> None:
+    """Replace every heavy step of ``run_parts`` with a stub that returns small counts."""
+    monkeypatch.setattr(phase3, "git_commit", lambda: commit)
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", lambda path: None)
+    monkeypatch.setattr(phase3, "_load_phase2", lambda phase2_dir: (None, None, 1.0))
+    monkeypatch.setattr(phase3, "load_factor_data", lambda *a, **k: None)
+    monkeypatch.setattr(phase3, "run_factors", lambda *a, **k: {"n_rows": 7})
+    monkeypatch.setattr(phase3, "run_usage", lambda *a, **k: {"n_rows": 5})
+    monkeypatch.setattr(phase3, "run_rapm", lambda *a, **k: {"n_rows": 3})
+
+
+def _run_parts_args(tmp_path: Path, seed: int) -> argparse.Namespace:
+    db = tmp_path / "simnba.duckdb"
+    duckdb.connect(str(db)).close()
+    return argparse.Namespace(
+        rotation_unavailable=tmp_path / "rotation_unavailable.csv",
+        outputs_dir=tmp_path / "outputs",
+        seed=seed,
+        phase2_dir=tmp_path / "phase2",
+        db=db,
+        processed_dir=tmp_path / "processed",
+        models_dir=tmp_path / "models",
+        B_factors=3,
+        B_usage=3,
+        B_rapm=3,
+        axis_source="roles",
+        rebuild_stints=False,
+    )
+
+
+def test_run_parts_saves_part_one_before_part_two_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    monkeypatch.setattr(phase3, "run_usage", _raise)
+    args = _run_parts_args(tmp_path, seed=7)
+    summary_path = args.outputs_dir / phase3.SUMMARY_FILE
+    summary_path.parent.mkdir(parents=True)
+    old = {"heldout_seasons": [], "parts": {"factors": {"seed": 42, "git_commit": "old-commit"}}}
+    summary_path.write_text(json.dumps(old))
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        phase3.run_parts(args, ["factors", "usage"], stats=["pts"])
+
+    saved = json.loads(summary_path.read_text())["parts"]
+    assert saved["factors"]["seed"] == 7
+    assert saved["factors"]["git_commit"] == "new-commit"
+    assert saved["factors"]["n_rows"] == 7
+    assert "usage" not in saved
+
+
+def test_run_parts_keeps_the_old_summary_byte_identical_when_part_one_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    monkeypatch.setattr(phase3, "run_factors", _raise)
+    args = _run_parts_args(tmp_path, seed=7)
+    summary_path = args.outputs_dir / phase3.SUMMARY_FILE
+    summary_path.parent.mkdir(parents=True)
+    summary_path.write_text(json.dumps({"parts": {"usage": {"git_commit": "old-commit"}}}))
+    before = summary_path.read_bytes()
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        phase3.run_parts(args, ["factors", "usage"], stats=["pts"])
+
+    assert summary_path.read_bytes() == before
+
+
+def test_run_parts_full_run_records_every_part_with_its_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    args = _run_parts_args(tmp_path, seed=7)
+
+    phase3.run_parts(args, ["factors", "usage", "rapm"], stats=["pts"])
+
+    saved = json.loads((args.outputs_dir / phase3.SUMMARY_FILE).read_text())
+    assert saved["heldout_seasons"] == list(phase3.TARGETS)
+    assert set(saved["parts"]) == {"factors", "usage", "rapm"}
+    for part in saved["parts"].values():
+        assert part["seed"] == 7
+        assert part["git_commit"] == "new-commit"
