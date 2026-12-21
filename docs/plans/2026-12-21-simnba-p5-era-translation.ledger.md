@@ -38,3 +38,6 @@ Decision: T4 M1. The L-BFGS-B bounds _LOGIT_BOUNDS, _SLOPE_BOUNDS, _LOG_KAPPA_BO
 Task T4: fix round 1 report accepted (commit 69cbe09; I1 red 3 failed with raises -> pass, then 19 passed; full 1287 passed, 23 skipped; M2 ValueError on fractional fg3a_t; M3 comment). Scoped re-review dispatched (same reviewer).
 Finding: T4 implementer (resumed) loaded only superpowers:test-driven-development before its audit; data:statistical-analysis and engineering:testing-strategy were loaded only in fix round 1. CLAUDE.md §5 defect, disclosed; the review's independent M5 check (gradient by hand, mutation spot-check, coverage 0.9605) stands in for the missed guidance.
 Task T4: complete (branch feat/simnba-p5-t4, commits 8254a2c..69cbe09, review approved after 1 fix round (reviewer); reviewer mutation check 3/3 caught)
+Merge: T1 3a311bb, T2 f59b900, T3 a1ebf93, T4 4bf3998 into feat/simnba-p5 (no conflicts)
+Wave 1: merged into feat/simnba-p5 (4bf3998), integration gate green (1377 passed, 3 skipped with DB; ruff, format, mypy clean); worktrees t1-t4 removed, task branches deleted (-d)
+Stop (user instruction 2026-12-21 "after wave 1 finishes stop"): wave 2 (T5 runner) not started; waiting for the user.
