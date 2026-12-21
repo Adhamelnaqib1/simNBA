@@ -327,6 +327,94 @@ def sim_season_losses(scores: pd.DataFrame) -> str:
     return f"Per-season losses (z <= -{TIE_Z}): " + "; ".join(lost) + "."
 
 
+def _verdict(diff: float, se: float) -> str:
+    """'beats' / 'ties' / 'loses to' by the report's tie rule (same as ``verdict_clause``)."""
+    if _usable(se):
+        if abs(diff) < TIE_Z * se:
+            return "ties"
+    elif diff == 0:
+        return "ties"
+    return "beats" if diff > 0 else "loses to"
+
+
+def _verdict_group(ratings: list[str], verdict: str, baselines: tuple[str, ...]) -> str:
+    """'net and ortg_c beat B1 and B1s' (verb agrees with the number of ratings)."""
+    names = ", ".join(ratings[:-1]) + (" and " if len(ratings) > 1 else "") + ratings[-1]
+    verb = (
+        verdict if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(verdict, "lose to")
+    )
+    return f"{names} {verb} {' and '.join(baselines)}"
+
+
+def projection_headline(val: pd.DataFrame) -> str:
+    """Headline over every pooled rating against B1 and B1s, plus every per-season loss.
+
+    Pooled rows are grouped by verdict. A per-season raw ortg/drtg loss is called a level effect
+    only when its matching ``_c`` rating does not lose (z above -TIE_Z), which is computed here.
+    """
+    base = val[val["predictor"].isin(("B1", "B1s"))]
+    pooled = base[base["target_season"] == "both"]
+    verdicts: dict[tuple[str, str], str] = {}
+    for r in pooled.to_dict("records"):
+        verdicts[(str(r["rating"]), str(r["predictor"]))] = _verdict(
+            float(r["mse_diff"]), float(r["se"])
+        )
+    groups: list[str] = []
+    for verdict in ("beats", "ties", "loses to"):
+        by_baselines: dict[tuple[str, ...], list[str]] = {}
+        for rating in RATINGS:
+            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == verdict)
+            if names:
+                by_baselines.setdefault(names, []).append(rating)
+        groups += [_verdict_group(rs, verdict, bs) for bs, rs in by_baselines.items()]
+    pooled_text = "; ".join(groups) if groups else "no pooled rating rows"
+    z_of = {
+        (str(r["target_season"]), str(r["rating"]), str(r["predictor"])): float(r["z"])
+        for r in base.to_dict("records")
+    }
+    lost = []
+    for r in base[base["target_season"] != "both"].to_dict("records"):
+        season, rating, name, z = (
+            str(r["target_season"]),
+            str(r["rating"]),
+            str(r["predictor"]),
+            r["z"],
+        )
+        if rating not in RATINGS or not (np.isfinite(z) and z <= -TIE_Z):
+            continue
+        detail = f"z {z:+.1f}"
+        c_z = z_of.get((season, f"{rating}_c", name), float("nan"))
+        if rating in ("ortg", "drtg") and np.isfinite(c_z):
+            reading = "a level effect" if c_z > -TIE_Z else "not a level effect"
+            detail += f"; {rating}_c z {c_z:+.1f}, {reading}"
+        lost.append(f"{season} {rating} loses to {name} ({detail})")
+    season_text = (
+        "per season, " + "; ".join(lost)
+        if lost
+        else f"per season, no per-season loss (no season-rating row has z <= -{TIE_Z})"
+    )
+    return (
+        f"Projection headline (both held-out seasons, pooled): {pooled_text}. "
+        f"{season_text[0].upper()}{season_text[1:]}."
+    )
+
+
+def simulator_information_clause(both: pd.DataFrame) -> str:
+    """The information caveat on the simulator's edge, worded from the R1 and R2 verdicts."""
+    by_pred = _by_predictor(both)
+    r1, r2 = by_pred["r1"], by_pred["r2"]
+    edge = (
+        "its edge"
+        if _verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
+        else "any edge"
+    )
+    word = _verdict(float(r2["brier_diff"]), float(r2["se_game"]))
+    return (
+        "The simulator sees the actual held-out lineups and pace, which R1 does not, so part of "
+        f"{edge} over R1 is information; R2 uses the same information and the simulator {word} R2."
+    )
+
+
 def coverage_lines(cov: pd.DataFrame) -> list[str]:
     """Per rating: interval coverage against the nominal 0.95 with a Wilson 95% interval.
 
@@ -455,7 +543,7 @@ def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
                 f"(raw z {r['z']:.1f}, _c z {c_z:+.1f})"
             )
     mostly_not: list[str] = []
-    majority: list[str] = []
+    half_or_more: list[str] = []
     for season in seasons:
         for rating in ("ortg", "drtg"):
             if not _model_wilson_low(val, season, rating):
@@ -469,7 +557,7 @@ def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
                 f"{_fmt(centred, '.2f')} for _c, level share {100 * share:.0f}%)"
             )
             covered.append(cell)
-            (majority if share >= 0.5 else mostly_not).append(f"{season} {rating}")
+            (half_or_more if share >= 0.5 else mostly_not).append(f"{season} {rating}")
     loss_line = (
         "Raw-level losses (z <= -1.96) where the matching _c rating ties or beats the same "
         "baseline, so the loss is the level offset: " + "; ".join(explained) + "."
@@ -486,19 +574,19 @@ def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
     cover_reading = []
     if mostly_not:
         cover_reading.append(
-            "mostly not level (level share below the plain-language majority of 0.5): "
+            "mostly not level (level share under half): "
             + ", ".join(mostly_not)
             + "; there the under-coverage is not a level effect and the intervals are too "
             "narrow on their own"
         )
-    if majority:
+    if half_or_more:
         cover_reading.append(
-            "about half or more level (level share at least 0.5): "
-            + ", ".join(majority)
+            "half or more level (level share 0.5 or more): "
+            + ", ".join(half_or_more)
             + "; there the offset accounts for that share of the raw MSE"
         )
     if cover_reading:
-        cover_line += " Reading by the majority split: " + "; ".join(cover_reading) + "."
+        cover_line += " Reading by the half split: " + "; ".join(cover_reading) + "."
     return [
         "Raw-level offset (mean over teams of actual - projected; `_c` is a rating minus its "
         "season mean over teams, so the `_c` ratings ignore a league-wide level shift and raw "
@@ -535,7 +623,13 @@ def sim_level_lines(proj: pd.DataFrame, pi_mean: float, actual_ppp: float) -> li
     return out
 
 
-def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float, r2_hca: float) -> list[str]:
+def margin_lines(
+    games: pd.DataFrame,
+    proj: pd.DataFrame,
+    home: float,
+    r2_hca: float,
+    r2_train: Sequence[str],
+) -> list[str]:
     """Per season: the home term explains the simulated mean margin; home-win shares vs observed.
 
     Expected margin from the home term = home points per 100 possessions x mean possessions per
@@ -548,7 +642,8 @@ def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float, r2_hca: f
         poss = float((p["poss_o"] / p["games"]).mean())
         out.append(
             f"{season}: mean simulated margin {g['margin_mean'].mean():.2f} against actual "
-            f"{g['margin'].mean():.2f}; the RAPM home term {home:.2f} per 100 possessions x "
+            f"{g['margin'].mean():.2f}; the pooled RAPM's {TRAIN_LAST} home term {home:.2f} per "
+            "100 possessions x "
             f"{poss:.1f} possessions per team per game = {home * poss / 100:.2f} expected "
             f"from the home term alone; mean predicted home-win share {g['sim'].mean():.3f} "
             f"(sim), {g['r1'].mean():.3f} (r1), {g['r2'].mean():.3f} (r2) against observed "
@@ -560,12 +655,12 @@ def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float, r2_hca: f
     observed = float(games["home_win"].mean())
     r12 = float((games["r1"].mean() + games["r2"].mean()) / 2)
     out.append(
-        f"Cause of the mean-margin gap: the RAPM home term (fitted on the training seasons) "
+        f"Cause of the mean-margin gap: the pooled RAPM's {TRAIN_LAST} home term "
         f"{home:.2f} per 100 possessions, {term:.2f} points per game, "
         f"{'exceeds' if term > edge else 'is below'} the held-out home edge {edge:.2f}, so the "
         f"simulated mean margin {simulated:.2f} is too {'high' if simulated > edge else 'low'} "
-        f"by about {abs(simulated - edge):.2f}. R1's intercept and R2's hca {r2_hca:.2f} are "
-        "their training-period means, which is why they "
+        f"by about {abs(simulated - edge):.2f}. R1's intercept and R2's hca are fitted on "
+        f"{r2_train[0]} to {r2_train[-1]} (R2's hca {r2_hca:.2f}), which is why they "
         f"{'over' if r12 > observed else 'under'}-predict home wins (mean predicted "
         f"{r12:.3f} against observed {observed:.3f})."
     )
@@ -608,14 +703,18 @@ def calibration_stat_lines(games: pd.DataFrame) -> list[str]:
     y = games["home_win"].to_numpy(dtype="float64")
     out = [
         "Calibration statistic (Spiegelhalter z on the pooled held-out games; |z| < "
-        f"{TIE_Z} is calibrated, otherwise miscalibrated):"
+        f"{TIE_Z} reads as no evidence of miscalibration, otherwise miscalibrated):"
     ]
     for col in CALIBRATED:
         z = spiegelhalter_z(y, games[col].to_numpy(dtype="float64"))
         if not np.isfinite(z):
             out.append(f"{col}: z not estimable.")
             continue
-        verdict = "calibrated" if abs(z) < TIE_Z else "miscalibrated"
+        verdict = (
+            f"no evidence of miscalibration at n = {len(games)}"
+            if abs(z) < TIE_Z
+            else "miscalibrated"
+        )
         out.append(f"{col}: z {z:+.2f} ({verdict}).")
     return out
 
@@ -1250,6 +1349,9 @@ def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
                     f"{b['games_excluded']['train']}, held-out {b['games_excluded']['heldout']}.",
                     f"Held-out team-seasons {b['n_heldout_team_seasons']}, of which "
                     f"{b['n_heldout_benchmark']} are benchmark teams.",
+                    "Possession counts: the benchmarks use the box possession count (plan M1), "
+                    "while the projection and the simulator use stint possessions, so benchmark "
+                    "floors and projected ratings are not directly comparable.",
                 ]
             ),
             "Percentiles of season-centred stats and axes (floor = benchmark p10, typical = p50):",
@@ -1287,11 +1389,7 @@ def _projection_section(s: Mapping[str, Any], out: Path) -> str:
 
     unseen = p["unseen_share_o_mean"]
     cov_n = both[(both["predictor"] == "model") & ~both["rating"].str.endswith("_c")]
-    head = _by_predictor(both[(both["rating"] == "net") & (both["predictor"] != "model")])
-    headline = "Projection headline (net rating, both held-out seasons): " + " ".join(
-        f"The model {verdict_clause(float(r['mse_diff']), float(r['se']), name, 'MSE')}."
-        for name, r in head.items()
-    )
+    headline = projection_headline(val)
     val_rows = [
         [
             r.target_season,
@@ -1382,6 +1480,7 @@ def _sim_section(
             f"The simulator {clause}; team-clustered SE {_fmt_diff(se_team)} "
             f"(z {_fmt(z_team, '.1f')})."
         )
+    clauses.append(simulator_information_clause(both))
     covered = 100 * (1 - m["no_usage_possession_share"])
     clauses.append(
         f"The usage rescale acts on only {covered:.1f}% of offence possessions: the other "
@@ -1438,7 +1537,7 @@ def _sim_section(
                     f"(hca {m['r2_hca']:.2f}, sigma {m['r2_sigma']:.2f}).",
                     sim_season_losses(scores),
                     sd_sentence,
-                    *margin_lines(games, proj, home, r2_hca),
+                    *margin_lines(games, proj, home, r2_hca, sim_model["r1_r2_train_seasons"]),
                     margin_interval_line(games),
                     *sim_level_lines(proj, m["pi_mean"], m["actual_ppp"]),
                     train_sentence,
@@ -1463,6 +1562,9 @@ def _sim_section(
                     "uses draw s mod B); a player the RAPM never saw contributes 0.",
                     "R2 uses the projection's net rating (same information as the simulator's "
                     "ratings) and the game's possession count.",
+                    "R2's hca and sigma are fitted on training games against the same season's "
+                    "ratings, which contain those games, so sigma is optimistic and R2 is "
+                    "over-confident out of sample.",
                 ]
             ),
             "Scores (brier_diff = predictor minus simulator, positive favours the simulator; "

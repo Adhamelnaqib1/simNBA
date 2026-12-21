@@ -295,6 +295,69 @@ def test_projection_losses_say_none_when_there_are_none() -> None:
     assert "no per-season losses" in phase4.projection_season_losses(val)
 
 
+def _both_rows(rows: list[tuple[str, str, float, float]]) -> pd.DataFrame:
+    """Pooled rows: (rating, predictor, mse_diff, se)."""
+    return _val_rows([("both", r, p, d, se) for r, p, d, se in rows])
+
+
+def test_projection_headline_groups_pooled_ratings_by_verdict_and_lists_losses() -> None:
+    pooled = _both_rows(
+        [(r, b, 5.0, 2.0) for r in ("net", "ortg_c") for b in ("B1", "B1s")]  # beat
+        + [(r, b, 1.0, 3.0) for r in ("drtg_c", "ortg", "drtg") for b in ("B1", "B1s")]  # tie
+    )
+    seasons = _val_rows(
+        [
+            ("2025-26", "drtg", "B1", -7.4, 3.4),  # loses z -2.2
+            ("2025-26", "drtg_c", "B1", 0.6, 3.0),  # _c ties: a level effect
+            ("2025-26", "ortg", "B1s", -8.0, 3.0),  # loses z -2.7
+            ("2025-26", "ortg_c", "B1s", -9.0, 3.0),  # _c loses too: not a level effect
+            ("2024-25", "net", "B1", -9.0, 3.0),  # net loses, no _c companion
+        ]
+    )
+    text = phase4.projection_headline(pd.concat([pooled, seasons]))
+    assert "net and ortg_c beat B1 and B1s" in text
+    assert "drtg_c, ortg and drtg tie B1 and B1s" in text
+    assert "2025-26 drtg loses to B1 (z -2.2; drtg_c z +0.2, a level effect)" in text
+    assert "2025-26 ortg loses to B1s (z -2.7; ortg_c z -3.0, not a level effect)" in text
+    assert "2024-25 net loses to B1 (z -3.0)" in text
+
+
+def test_projection_headline_splits_a_rating_whose_baselines_differ() -> None:
+    pooled = _both_rows(
+        [("net", "B1", 5.0, 2.0), ("net", "B1s", 1.0, 3.0), ("drtg", "B1", -9.0, 2.0),
+         ("drtg", "B1s", -9.0, 2.0)]
+    )  # fmt: skip
+    text = phase4.projection_headline(pooled)
+    assert "net beats B1" in text and "net ties B1s" in text
+    assert "drtg loses to B1 and B1s" in text
+
+
+def test_projection_headline_says_so_when_no_season_loses() -> None:
+    pooled = _both_rows([(r, b, 5.0, 2.0) for r in ("net", "drtg") for b in ("B1", "B1s")])
+    season = _val_rows([("2025-26", "net", "B1", 1.0, 3.0)])
+    text = phase4.projection_headline(pd.concat([pooled, season]))
+    assert "net and drtg beat B1 and B1s" in text
+    assert "no per-season loss" in text and "loses to" not in text
+
+
+def test_simulator_information_clause_follows_the_computed_verdicts() -> None:
+    both = pd.DataFrame(
+        [
+            {"predictor": "r1", "brier_diff": 0.02, "se_game": 0.005},
+            {"predictor": "r2", "brier_diff": 0.001, "se_game": 0.005},
+        ]
+    )
+    text = phase4.simulator_information_clause(both)
+    assert "sees the actual held-out lineups and pace, which R1 does not" in text
+    assert "part of its edge over R1 is information" in text
+    assert "R2 uses the same information and the simulator ties R2" in text
+    both.loc[0, "brier_diff"] = 0.0
+    both.loc[1, "brier_diff"] = 0.03
+    text = phase4.simulator_information_clause(both)
+    assert "part of any edge over R1 is information" in text
+    assert "the simulator beats R2" in text
+
+
 def _score_rows(rows: list[tuple[str, str, float, float]]) -> pd.DataFrame:
     """sim_scores rows: (season, predictor, brier_diff, se_game)."""
     return pd.DataFrame(
@@ -440,7 +503,8 @@ def test_raw_level_lines_find_raw_losses_and_coverage_drops_that_the_c_rating_do
     assert "Raw coverage below nominal, with the share of raw MSE that is level offset" in text
     assert "2025-26 ortg (offset +3.00, RMSE 5.00 raw against 4.00 for _c, level share 36%)" in text
     assert "2025-26 drtg (" not in text and "no saved interval" in text
-    assert "mostly not level" in text and "majority" in text
+    assert "mostly not level (level share under half)" in text
+    assert "majority" not in text
     assert "too narrow on their own" in text
 
 
@@ -455,7 +519,7 @@ def test_raw_level_lines_say_when_the_offset_accounts_for_the_majority() -> None
     )  # fmt: skip
     text = "\n".join(phase4.raw_level_lines(proj, model))
     # 25 = 9 + 16: the level share is 16 / 25 = 64%
-    assert "level share 64%" in text and "about half or more level" in text
+    assert "level share 64%" in text and "half or more level" in text
     assert "the offset accounts for that share" in text
     assert "mostly not level" not in text
 
@@ -496,13 +560,17 @@ def test_margin_lines_attribute_the_mean_margin_to_the_home_term() -> None:
     )  # n = 100 possessions per team per game
     games = _games("2024-25", [4.0, -2.0, 6.0, 2.0], [2.0, 2.0, 2.0, 2.0], [1, 0, 1, 1],
                    [0.6, 0.6, 0.6, 0.6])  # fmt: skip
-    text = "\n".join(phase4.margin_lines(games, proj, home=2.0, r2_hca=1.5))
+    text = "\n".join(
+        phase4.margin_lines(games, proj, home=2.0, r2_hca=1.5, r2_train=["2021-22", "2023-24"])
+    )
     assert "home term 2.00 per 100" in text and "2.00 expected" in text  # 2.0 * 100 / 100
     assert "mean simulated margin 2.00" in text and "actual 2.50" in text
     assert "predicted home-win share 0.600" in text and "observed 0.750" in text
     # actual mean margin 2.50 exceeds the home term's 2.00, so the simulation is too LOW by 0.50
     assert "is below the held-out home edge" in text and "too low by about 0.50" in text
-    assert "R2's hca 1.50" in text and "training-period mean" in text
+    assert "the pooled RAPM's 2023-24 home term 2.00" in text
+    assert "R1's intercept and R2's hca are fitted on 2021-22 to 2023-24" in text
+    assert "R2's hca 1.50" in text and "training-period" not in text
     assert "under-predict home wins" in text  # 0.600 predicted against 0.750 observed
 
 
@@ -530,7 +598,7 @@ def test_spiegelhalter_z_matches_a_hand_computation() -> None:
     assert math.isnan(phase4.spiegelhalter_z(np.array([1.0, 0.0]), np.array([0.5, 0.5])))
 
 
-def test_calibration_stat_lines_name_calibrated_and_miscalibrated() -> None:
+def test_calibration_stat_lines_say_no_evidence_or_miscalibrated() -> None:
     games = _games(
         "2024-25", [0.0] * 6, [0.0] * 6, [1, 0, 0, 1, 1, 0], [0.8, 0.6, 0.3, 0.5, 0.7, 0.4]
     )
@@ -538,7 +606,8 @@ def test_calibration_stat_lines_name_calibrated_and_miscalibrated() -> None:
     text = "\n".join(phase4.calibration_stat_lines(games))
     sim_line = next(x for x in text.split("\n") if x.startswith("sim"))
     r2_line = next(x for x in text.split("\n") if x.startswith("r2"))
-    assert "calibrated" in sim_line and "miscalibrated" not in sim_line
+    assert "no evidence of miscalibration at n = 6" in sim_line
+    assert "miscalibrated" not in sim_line and "(calibrated)" not in sim_line
     assert "miscalibrated" in r2_line and "Spiegelhalter" in text
     flat = _games("2024-25", [0.0] * 2, [0.0] * 2, [1, 0], [0.5, 0.5])
     nan_line = next(x for x in phase4.calibration_stat_lines(flat) if x.startswith("sim"))
@@ -802,6 +871,12 @@ def test_end_to_end_writes_every_output_and_report_is_reproducible(
         "Raw-level offset", "expected points per 100", "Margin interval check",
         "Spiegelhalter", "R1 and R2 are fitted",
         "Raw coverage below nominal, with the share of raw MSE that is level offset",
+        "Projection headline (both held-out seasons, pooled)",
+        "box possession count (plan M1)", "stint possessions",
+        "the pooled RAPM's 2023-24 home term", "are fitted on 2022-23 to 2023-24",
+        "no evidence of miscalibration at n =",
+        "sees the actual held-out lineups and pace, which R1 does not",
+        "R2's hca and sigma are fitted on training games against the same season's ratings",
     ):  # fmt: skip
         assert needle in report, needle
     root = ET.fromstring((tmp_path / "cal.svg").read_text())
