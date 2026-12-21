@@ -280,3 +280,5 @@ Task T21: complete (branch feat/simnba-p3-t21, commits 62bd313..b0eadb4, review 
 Merge: feat/simnba-p3-t21 into feat/simnba-p3 (189944f); gate green (1153 passed, 1 skipped with DB; ruff, format, mypy clean)
 Wave 11: complete; T21 merged (189944f)
 Wave 12: T22 started (one invocation --parts factors,usage,rapm, no --rebuild-stints, seed 42, canonical paths; script scratchpad/t22_run.sh session 560459591877)
+Wave 12: T22 run exit 0 (1,920 s, commit 903a224; one invocation factors,usage,rapm, no --rebuild-stints). All 19 seasons 2007-08…2025-26 "cached", rotation coverage 100%, Partial none, Pending none. Pre-run snapshot of models/outputs/report: scratchpad/pre_t22 (session 560459591877).
+T22 output check dispatched (reviewer, opus, data:validate-data; brief scratchpad/brief_T22_check.md)
