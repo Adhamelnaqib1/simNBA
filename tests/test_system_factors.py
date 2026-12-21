@@ -1246,3 +1246,125 @@ def test_real_fga_box_design_converges_at_the_lowest_grid_lambda() -> None:
         design.x, design.y, design.offset, design.penalized, lam, x0=sf.rate_start(design)
     )
     assert fit.converged
+
+
+# ---------------------------------------------------------------- prior-season axes
+
+# (season, team_id, head coach, segment axis_1 on side O)
+_PRIOR_SEGMENTS = [
+    ("2021-22", 10, "Z", 1.0),
+    ("2022-23", 12, "Z", 2.0),  # Z moved teams: this is his latest segment before 2023-24
+    ("2023-24", 13, "Z", 3.0),
+    ("2024-25", 14, "Z", 4.0),
+    ("2022-23", 11, "Q", 5.0),
+    ("2023-24", 11, "NEW", 6.0),  # no earlier segment for NEW
+    ("2024-25", 11, "R", 7.0),  # no earlier segment for R
+]
+
+
+def _prior_systems() -> pd.DataFrame:
+    """Box segments + team-seasons (own axis = segment axis + 100) and a few full-tier rows."""
+    rows: list[dict[str, Any]] = []
+    for side, sign in (("O", 1.0), ("D", -1.0)):
+        for season, team, coach, a in _PRIOR_SEGMENTS:
+            base = {"season": season, "team_id": team, "side": side, "tier": "box", "coach": coach}
+            rows.append({**base, "unit": "segment", "segment": 0, "axis_1": sign * a})
+            rows.append({**base, "unit": "team_season", "segment": 1, "axis_1": sign * (a + 100)})
+        for season, team, a in [("2022-23", 13, 204.0), ("2023-24", 13, 209.0), ("2023-24", 11, 211.0)]:
+            rows.append(
+                {
+                    "season": season, "team_id": team, "side": side, "tier": "full",
+                    "unit": "team_season", "segment": 1, "coach": "x", "axis_1": sign * a,
+                }  # fmt: skip
+            )
+    frame = pd.DataFrame(rows)
+    frame["axis_2"] = np.nan  # a higher axis the model lacks stays NaN, never filled
+    return frame
+
+
+def _ts(frame: pd.DataFrame, tier: str, season: str, team: int, side: str) -> pd.Series:
+    sel = frame[
+        (frame["tier"] == tier) & (frame["unit"] == "team_season") & (frame["season"] == season)
+        & (frame["team_id"] == team) & (frame["side"] == side)
+    ]  # fmt: skip
+    assert len(sel) == 1
+    return sel.iloc[0]
+
+
+def test_prior_axes_coach_who_moved_teams_gets_his_latest_earlier_segment() -> None:
+    out = sf.prior_axes(_prior_systems(), "box")
+    for side, sign in (("O", 1.0), ("D", -1.0)):
+        row = _ts(out, "box", "2023-24", 13, side)
+        assert row["prior_source"] == "coach_segment"
+        assert row["axis_1"] == sign * 2.0  # not his own 2023-24 segment (3.0) nor 103.0
+    assert math.isnan(_ts(out, "box", "2023-24", 13, "O")["axis_2"])
+
+
+def test_prior_axes_new_head_coach_gets_the_teams_previous_season() -> None:
+    out = sf.prior_axes(_prior_systems(), "box")
+    row = _ts(out, "box", "2023-24", 11, "O")
+    assert (row["prior_source"], row["axis_1"]) == ("team_fallback", 105.0)
+    assert _ts(out, "box", "2023-24", 11, "D")["axis_1"] == -105.0
+
+
+def test_prior_axes_first_season_is_none_nan_and_counted_as_missing_axes() -> None:
+    systems = _prior_systems()
+    out = sf.prior_axes(systems, "box")
+    row = _ts(out, "box", "2021-22", 10, "O")
+    assert row["prior_source"] == "none" and math.isnan(row["axis_1"])
+    # build_design excludes exactly the first season's units, as missing_axes, never filled.
+    w = make_world()
+    base = sf.build_design(w.exposure, w.ages, w.roles, w.systems, "pts")
+    prior = sf.build_design(w.exposure, w.ages, w.roles, sf.prior_axes(w.systems, "box"), "pts")
+    first = int((w.exposure["season"] == SEASONS[0]).sum())
+    assert base.n_excluded["missing_axes"] == 0 and first > 0
+    assert prior.n_excluded["missing_axes"] == first
+    assert SEASONS[0] not in prior.seasons
+
+
+def test_prior_axes_never_leaves_a_team_season_with_its_own_axes() -> None:
+    systems = _prior_systems()
+    out = sf.prior_axes(systems, "box")
+    ts = (out["tier"] == "box") & (out["unit"] == "team_season")
+    assert out.loc[ts, "prior_source"].isin(["coach_segment", "team_fallback", "none"]).all()
+    same = out.loc[ts, "axis_1"].to_numpy() == systems.loc[ts, "axis_1"].to_numpy()
+    assert not same.any()
+
+
+def test_prior_axes_full_tier_never_uses_box_segments_and_leaves_other_rows() -> None:
+    systems = _prior_systems()
+    out = sf.prior_axes(systems, "full")
+    row = _ts(out, "full", "2023-24", 13, "O")
+    # Z's box segment (2.0) is another PCA basis; the full tier uses the team's previous season.
+    assert (row["prior_source"], row["axis_1"]) == ("team_fallback", 204.0)
+    none = _ts(out, "full", "2023-24", 11, "O")  # team 11 has no full 2022-23 row
+    assert none["prior_source"] == "none" and math.isnan(none["axis_1"])
+    assert not (out.loc[out["tier"] == "full", "prior_source"] == "coach_segment").any()
+    rest = out["tier"] != "full"
+    assert out.loc[rest, "prior_source"].isna().all()
+    pd.testing.assert_frame_equal(out.loc[rest].drop(columns="prior_source"), systems.loc[rest])
+
+
+def test_prior_axes_agree_with_the_validation_lookup() -> None:
+    from simnba import factor_validation as fv
+
+    systems = _prior_systems()
+    out = sf.prior_axes(systems, "box")
+    units = pd.DataFrame({"team_id": [14, 11], "new_coach": ["Z", "R"]})
+    for side in ("O", "D"):
+        axes, source = fv._system_axes(units, systems, side, ["axis_1"], "2023-24")
+        for team, ax, src in zip(units["team_id"], axes["axis_1"], source, strict=True):
+            row = _ts(out, "box", "2024-25", int(team), side)
+            assert (row["axis_1"], row["prior_source"]) == (ax, src)
+
+
+def test_zero_bootstrap_draws_give_nan_intervals_not_a_crash(world: World) -> None:
+    fit = sf.fit_system_factors(_design(world), lams=[10.0, 100.0], B=0)
+    assert fit.B == 0 and fit.boot.shape == (0, len(fit.design.terms)) and fit.n_boot_failed == 0
+    ident = sf.identification(
+        world.exposure, world.roles, world.systems, train=SEASONS, system_tier="box"
+    )
+    table = sf.factor_table([fit], ident)
+    assert len(table) == len(fit.design.terms)
+    assert table[["w_lo", "w_hi", "w_at_plus1_lo", "w_at_minus1_hi"]].isna().all().all()
+    assert np.isfinite(table["beta"]).all()
