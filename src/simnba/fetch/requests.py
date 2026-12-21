@@ -37,9 +37,9 @@ def _check(tier: Tier, season: str, allowed: tuple[Tier, ...], kind: str) -> Non
 
 
 # A row of the season table: tier, endpoint, and params as (name, values). The planner
-# makes one request per combination of values, the first param varying slowest. Param order is
-# part of the cache key, so each row lists params in the order the endpoint takes them. The
-# season param is always first and is added by season_requests.
+# makes one request per combination of values, the first param varying slowest. Param names and
+# values form the cache key, so changing one triggers a new download; order is kept only so the
+# request lists stay stable. The season param is always first and is added by season_requests.
 _ParamSpec = tuple[tuple[str, tuple[Value, ...]], ...]
 _SeasonRow = tuple[Tier, str, _ParamSpec]
 

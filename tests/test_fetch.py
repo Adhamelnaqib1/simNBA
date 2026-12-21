@@ -116,7 +116,7 @@ def test_season_requests_match_golden_2023_24() -> None:
 
 
 def test_season_cache_keys_match_golden_2023_24() -> None:
-    """Cache keys (and so the raw-cache file names) are unchanged, value types included."""
+    """Cache keys (and so the raw-cache file names) are unchanged."""
     golden = _golden_season_rows()
     for tier in SEASON_TIERS:
         expected = [
