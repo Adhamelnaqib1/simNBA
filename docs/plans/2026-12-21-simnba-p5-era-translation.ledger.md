@@ -41,3 +41,5 @@ Task T4: complete (branch feat/simnba-p5-t4, commits 8254a2c..69cbe09, review ap
 Merge: T1 3a311bb, T2 f59b900, T3 a1ebf93, T4 4bf3998 into feat/simnba-p5 (no conflicts)
 Wave 1: merged into feat/simnba-p5 (4bf3998), integration gate green (1377 passed, 3 skipped with DB; ruff, format, mypy clean); worktrees t1-t4 removed, task branches deleted (-d)
 Stop (user instruction 2026-12-21 "after wave 1 finishes stop"): wave 2 (T5 runner) not started; waiting for the user.
+Resume: user said "continue phase 5 execution" on 2026-12-22; the stop after wave 1 is lifted. plan_waves re-run, exit 0, waves unchanged.
+Wave 2: dispatched T5 (implementer, worktree /Users/a/simNBA-worktrees/t5, branch feat/simnba-p5-t5 from 0ffd45e)
