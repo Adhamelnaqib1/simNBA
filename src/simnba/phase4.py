@@ -364,13 +364,13 @@ def unseen_lines(diagnostics: Sequence[Mapping[str, Any]]) -> list[str]:
             clause = "direction not estimable"
         elif corr < 0:
             clause = (
-                "negative: teams with more unseen minutes did worse than projected "
-                "(newcomers at RAPM 0 are over-projected)"
+                "negative: teams with more unseen minutes did worse than projected, "
+                "consistent with newcomers at RAPM 0 being over-projected"
             )
         else:
             clause = (
-                "positive: teams with more unseen minutes did better than projected "
-                "(newcomers at RAPM 0 are under-projected)"
+                "positive: teams with more unseen minutes did better than projected, "
+                "consistent with newcomers at RAPM 0 being under-projected"
             )
         out.append(
             f"Residual (actual - projected net) against the unseen offence share, "
@@ -379,6 +379,212 @@ def unseen_lines(diagnostics: Sequence[Mapping[str, Any]]) -> list[str]:
             f"unit share; {clause} (descriptive only, no test)."
         )
     return out
+
+
+def _season_ortg_drtg(g: pd.DataFrame) -> dict[str, float]:
+    """One season's raw-level figures from its projection rows (two sides, both from saved data)."""
+    w = g["poss_o"].to_numpy(dtype="float64")
+    return {
+        "off_ortg": float((g["ortg_actual"] - g["ortg_hat"]).mean()),
+        "off_drtg": float((g["drtg_actual"] - g["drtg_hat"]).mean()),
+        "league": float(g["pts_o"].sum() * 100.0 / g["poss_o"].sum()),
+        "level": float(np.average(g["ortg_hat"], weights=w)),
+        "unseen": float(g["unseen_share_o"].mean()),
+    }
+
+
+def _model_wilson_low(val: pd.DataFrame, season: str, rating: str) -> bool:
+    """True when the model's per-season coverage of ``rating`` has a Wilson 95% upper end < 0.95."""
+    row = val[
+        (val["predictor"] == "model") & (val["target_season"] == season) & (val["rating"] == rating)
+    ]
+    if row.empty or not np.isfinite(row["coverage"].iloc[0]):
+        return False
+    n = int(row["n"].iloc[0])
+    return _wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
+
+
+def _model_rmse(val: pd.DataFrame, season: str, rating: str) -> float:
+    row = val[
+        (val["predictor"] == "model") & (val["target_season"] == season) & (val["rating"] == rating)
+    ]
+    return float(row["rmse"].iloc[0]) if not row.empty else float("nan")
+
+
+def _tied_or_better_in_c(val: pd.DataFrame, season: str, rating: str, baseline: str) -> bool:
+    row = val[
+        (val["target_season"] == season)
+        & (val["rating"] == f"{rating}_c")
+        & (val["predictor"] == baseline)
+    ]
+    return not row.empty and bool(row["z"].iloc[0] > -TIE_Z)
+
+
+def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
+    """Disclosure of the raw ortg/drtg level offset and which raw results it explains.
+
+    Offset = mean over teams of actual - projected. ``_c`` ratings subtract the season mean over
+    teams, so they ignore a league-wide level shift. The cross-check between raw and ``_c``
+    results is computed from the validation table, not asserted.
+    """
+    seasons = sorted(proj["season"].unique())
+    fig = {s: _season_ortg_drtg(proj[proj["season"] == s]) for s in seasons}
+    offsets = "; ".join(
+        f"{s} ortg {fig[s]['off_ortg']:+.2f}, drtg {fig[s]['off_drtg']:+.2f}" for s in seasons
+    )
+    levels = [
+        f"{s}: league points per 100 possessions (stint count) {fig[s]['league']:.2f}; the "
+        f"projection's own league level (possession-weighted mean ortg_hat) {fig[s]['level']:.2f}; "
+        f"mean unseen offence share {fig[s]['unseen']:.3f}."
+        for s in seasons
+    ]
+    per_season = val[(val["predictor"] != "model") & (val["target_season"] != "both")]
+    explained, covered = [], []
+    for r in per_season.to_dict("records"):
+        rating = str(r["rating"])
+        if rating not in ("ortg", "drtg") or not (np.isfinite(r["z"]) and r["z"] <= -TIE_Z):
+            continue
+        if _tied_or_better_in_c(val, str(r["target_season"]), rating, str(r["predictor"])):
+            c_z = val[
+                (val["target_season"] == r["target_season"])
+                & (val["rating"] == f"{rating}_c")
+                & (val["predictor"] == r["predictor"])
+            ]["z"].iloc[0]
+            explained.append(
+                f"{r['target_season']} {rating} vs {r['predictor']} "
+                f"(raw z {r['z']:.1f}, _c z {c_z:+.1f})"
+            )
+    for season in seasons:
+        for rating in ("ortg", "drtg"):
+            if _model_wilson_low(val, season, rating):
+                raw, centred = (_model_rmse(val, season, r) for r in (rating, f"{rating}_c"))
+                covered.append(
+                    f"{season} {rating} (offset {fig[season]['off_' + rating]:+.2f}, "
+                    f"RMSE {_fmt(raw, '.2f')} raw against {_fmt(centred, '.2f')} for _c)"
+                )
+    loss_line = (
+        "Raw-level losses (z <= -1.96) where the matching _c rating ties or beats the same "
+        "baseline, so the loss is the level offset: " + "; ".join(explained) + "."
+        if explained
+        else "Raw-level losses: no raw-rating loss has a matching _c rating that ties or beats "
+        "the baseline."
+    )
+    cover_line = (
+        "Raw coverage drops (Wilson 95% upper end below 0.95; the _c ratings have no saved "
+        "interval, so their coverage is not available and RMSE shows how much of the raw error "
+        "is level): " + "; ".join(covered) + "."
+        if covered
+        else "Raw coverage drops: no raw ortg or drtg coverage has a Wilson 95% upper end below "
+        "0.95."
+    )
+    return [
+        "Raw-level offset (mean over teams of actual - projected; `_c` is a rating minus its "
+        "season mean over teams, so the `_c` ratings ignore a league-wide level shift and raw "
+        f"ortg and drtg do not): {offsets}.",
+        *levels,
+        "Cause: players the RAPM never saw count as 0, below the average seen player, so the "
+        "projected level falls as the unseen share rises. The last training season's league "
+        "level is not saved in the outputs and is not shown.",
+        loss_line,
+        cover_line,
+    ]
+
+
+def sim_level_lines(proj: pd.DataFrame, pi_mean: float, actual_ppp: float) -> list[str]:
+    """The simulator's expected points per 100 possessions (without usage) against the actual."""
+    out = []
+    for season, g in proj.groupby("season", sort=True):
+        fig = _season_ortg_drtg(g)
+        out.append(
+            f"{season}: the simulator's expected points per 100 possessions excluding the usage "
+            f"term (possession-weighted mean ortg_hat) {fig['level']:.2f}; actual "
+            f"{fig['league']:.2f}; gap {fig['level'] - fig['league']:+.2f}."
+        )
+    out.append(
+        "The gap has the same cause as the raw-level offset in the projection section: players "
+        "the RAPM never saw count as 0."
+    )
+    out.append(
+        f"Points per possession: the training points distribution has mean {pi_mean:.3f} "
+        f"against {actual_ppp:.3f} actual in the held-out stints; the tilt moves each "
+        "possession's mean to its lineup's mu, so the distribution supplies the spread around "
+        "that mean."
+    )
+    return out
+
+
+def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float) -> list[str]:
+    """Per season: the home term explains the simulated mean margin; home-win shares vs observed.
+
+    Expected margin from the home term = home points per 100 possessions x mean possessions per
+    team per game / 100 (the level and the ratings cancel between the two teams on average).
+    """
+    out = []
+    for season, g in games.groupby("season", sort=True):
+        p = proj[proj["season"] == season]
+        poss = float((p["poss_o"] / p["games"]).mean())
+        out.append(
+            f"{season}: mean simulated margin {g['margin_mean'].mean():.2f} against actual "
+            f"{g['margin'].mean():.2f}; the RAPM home term {home:.2f} per 100 possessions x "
+            f"{poss:.1f} possessions per team per game = {home * poss / 100:.2f} expected "
+            f"from the home term alone; mean predicted home-win share {g['sim'].mean():.3f} "
+            f"(sim), {g['r1'].mean():.3f} (r1), {g['r2'].mean():.3f} (r2) against observed "
+            f"{g['home_win'].mean():.3f}."
+        )
+    return out
+
+
+def margin_interval_line(games: pd.DataFrame) -> str:
+    """Coverage of the 95% margin intervals with a Wilson interval and its verdict."""
+    inside = (games["margin_lo"] <= games["margin"]) & (games["margin"] <= games["margin_hi"])
+    n, k = len(games), int(inside.sum())
+    lo, hi = _wilson(k, n)
+    if hi < NOMINAL_COVERAGE:
+        verdict = "the margin intervals are too narrow"
+    elif lo > NOMINAL_COVERAGE:
+        verdict = "the margin intervals are too wide"
+    else:
+        verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+    return (
+        "Margin interval check (actual margin inside the simulator's 95% interval): "
+        f"coverage {k / n:.2f} (Wilson 95% {_ci(lo, hi)}, n {n}): {verdict}. Possessions "
+        "are simulated as independent draws from pi, which does not match the observed spread "
+        "(plan risk 3)."
+    )
+
+
+def spiegelhalter_z(y: np.ndarray, p: np.ndarray) -> float:
+    """Spiegelhalter's z for binary outcomes: sum((y-p)(1-2p)) / sqrt(sum((1-2p)^2 p(1-p)))."""
+    var = float(np.sum((1 - 2 * p) ** 2 * p * (1 - p)))
+    if var <= 0:
+        return float("nan")
+    return float(np.sum((y - p) * (1 - 2 * p)) / np.sqrt(var))
+
+
+def calibration_stat_lines(games: pd.DataFrame) -> list[str]:
+    """Spiegelhalter z of the simulator, R1 and R2 on the pooled held-out games."""
+    y = games["home_win"].to_numpy(dtype="float64")
+    out = [
+        "Calibration statistic (Spiegelhalter z on the pooled held-out games; |z| < "
+        f"{TIE_Z} is calibrated, otherwise miscalibrated):"
+    ]
+    for col in CALIBRATED:
+        z = spiegelhalter_z(y, games[col].to_numpy(dtype="float64"))
+        verdict = "calibrated" if abs(z) < TIE_Z else "miscalibrated"
+        out.append(f"{col}: z {_fmt(z, '+.2f')} ({verdict}).")
+    return out
+
+
+def training_games_without_stints(
+    phase3_outputs_dir: Path, seasons: Sequence[str]
+) -> tuple[int, int] | None:
+    """(game-log games, stint games) over ``seasons`` from Phase 3's stint checks, or None."""
+    path = phase3_outputs_dir / "stint_checks.parquet"
+    if not path.exists():
+        return None
+    checks = pd.read_parquet(path)
+    sel = checks[checks["season"].isin(list(seasons))]
+    return int(sel["n_log_games"].sum()), int(sel["n_games"].sum())
 
 
 # ------------------------------------------------------------------ calibration SVG
@@ -1052,6 +1258,7 @@ def _projection_section(s: Mapping[str, Any], out: Path) -> str:
                     "(last season) and B1s (2023-24 for both targets) see none of them.",
                     *[line(r) for r in RATINGS],
                     projection_season_losses(val),
+                    *raw_level_lines(proj, val),
                     *coverage_lines(cov_n),
                     f"Interval ingredients: B = {p['B']} bootstrap draws plus season sampling "
                     "noise (SD "
@@ -1075,8 +1282,16 @@ def _projection_section(s: Mapping[str, Any], out: Path) -> str:
     )
 
 
-def _sim_section(s: Mapping[str, Any], out: Path, svg_link: str) -> str:
+def _sim_section(
+    s: Mapping[str, Any], out: Path, svg_link: str, models_dir: Path, phase3_outputs_dir: Path
+) -> str:
     m = s["parts"]["sim"]
+    sim_model_path = models_dir / "sim.json"
+    if not sim_model_path.exists():
+        raise FileNotFoundError(f"{sim_model_path} not found; the report needs the sim model")
+    home = float(json.loads(sim_model_path.read_text())["home"])
+    games = _read(out, "sim_games.parquet")
+    proj = _read(out, "projection.parquet")
     scores = _read(out, "sim_scores.parquet")
     rel = _read(out, "sim_reliability.parquet")
     both = scores[scores["season"] == "both"]
@@ -1129,10 +1344,18 @@ def _sim_section(s: Mapping[str, Any], out: Path, svg_link: str) -> str:
         f" the actual ({direction}). Mean simulated margin {m['mean_margin_sim']:.2f} against "
         f"actual {m['mean_margin_actual']:.2f}."
     )
-    ppp_sentence = (
-        f"Points per possession: the training points distribution has mean {m['pi_mean']:.3f} "
-        f"against {m['actual_ppp']:.3f} actual in the held-out stints; the tilt fixes each "
-        "possession's mean, so only the spread comes from the distribution."
+    train_seasons = m["r1_r2_train_seasons"]
+    counts = training_games_without_stints(phase3_outputs_dir, train_seasons)
+    train_sentence = (
+        f"R1 and R2 are fitted on the games of {len(train_seasons)} training seasons, "
+        f"{train_seasons[0]} to {train_seasons[-1]}; "
+        + (
+            f"the game log has {counts[0]:,} games of those seasons and {counts[1]:,} have stints "
+            f"({counts[0] - counts[1]} without stints, not used)."
+            if counts
+            else "the number of those games without stints is not in the saved outputs and is "
+            "not counted."
+        )
     )
     missing = ", ".join(f"{k}: {v}" for k, v in m["n_games_no_stints"].items())
     return "\n\n".join(
@@ -1150,7 +1373,10 @@ def _sim_section(s: Mapping[str, Any], out: Path, svg_link: str) -> str:
                     f"(hca {m['r2_hca']:.2f}, sigma {m['r2_sigma']:.2f}).",
                     sim_season_losses(scores),
                     sd_sentence,
-                    ppp_sentence,
+                    *margin_lines(games, proj, home),
+                    margin_interval_line(games),
+                    *sim_level_lines(proj, m["pi_mean"], m["actual_ppp"]),
+                    train_sentence,
                     f"Counts: {m['n_clipped']} possessions with mu clipped into the reachable "
                     f"range; {m['n_unresolved']} simulations still tied after the overtime cap; "
                     f"{m['n_lineups_no_usage']} of {m['n_offence_lineups']} offence lineups have "
@@ -1191,14 +1417,21 @@ def _sim_section(s: Mapping[str, Any], out: Path, svg_link: str) -> str:
                 score_rows,
             ),  # fmt: skip
             f"![Calibration of home-win probabilities]({svg_link})",
+            _bullets(calibration_stat_lines(games)),
             "Reliability (10 equal-width bins):",
             _md_table(["predictor", "bin", "range", "n", "mean predicted", "observed"], rel_rows),
         ]
     )
 
 
-def render_report(outputs_dir: Path, svg_link: str) -> str:
-    """Render the Phase 4 report from ``outputs_dir`` alone (byte-identical for equal inputs)."""
+def render_report(
+    outputs_dir: Path, svg_link: str, models_dir: Path, phase3_outputs_dir: Path
+) -> str:
+    """Render the Phase 4 report from saved files alone (byte-identical for equal inputs).
+
+    Reads ``outputs_dir`` plus the sim model's home term from ``models_dir`` and, when present,
+    Phase 3's stint checks from ``phase3_outputs_dir``.
+    """
     path = outputs_dir / SUMMARY_FILE
     if not path.exists():
         raise FileNotFoundError(f"{path} not found; run the parts first (without --report-only)")
@@ -1231,7 +1464,7 @@ def render_report(outputs_dir: Path, svg_link: str) -> str:
     if "projection" in ran:
         sections.append(_projection_section(s, outputs_dir))
     if "sim" in ran:
-        sections.append(_sim_section(s, outputs_dir, svg_link))
+        sections.append(_sim_section(s, outputs_dir, svg_link, models_dir, phase3_outputs_dir))
     return "\n\n".join([*header, *sections]) + "\n"
 
 
@@ -1320,7 +1553,7 @@ def main(argv: list[str] | None = None) -> int:
         svg = calibration_svg({c: rel[rel["predictor"] == c] for c in CALIBRATED})
         args.svg.parent.mkdir(parents=True, exist_ok=True)
         args.svg.write_text(svg)
-    text = render_report(args.outputs_dir, svg_link)
+    text = render_report(args.outputs_dir, svg_link, args.models_dir, args.phase3_outputs_dir)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(text)
     print(args.report)

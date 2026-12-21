@@ -366,6 +366,160 @@ def test_unseen_direction_clause_follows_the_sign() -> None:
     assert "positive: teams with more unseen minutes did better than projected" in pos[0]
 
 
+def test_unseen_wording_is_hedged() -> None:
+    neg = phase4.unseen_lines(
+        [{"target_season": "2024-25", "n": 30, "mean_unseen_share_o": 0.15,
+          "corr": -0.2, "slope": -7.0}]
+    )  # fmt: skip
+    assert "consistent with newcomers at RAPM 0 being over-projected" in neg[0]
+    assert "(newcomers at RAPM 0 are over-projected)" not in neg[0]
+
+
+def _proj(
+    season: str, hat: tuple[float, float], act: tuple[float, float], d_hat: tuple[float, float],
+    d_act: tuple[float, float], unseen: tuple[float, float] = (0.1, 0.3),
+) -> pd.DataFrame:  # fmt: skip
+    """Two teams with 1000 and 3000 possessions; pts_o follows the actual ortg."""
+    poss = np.array([1000.0, 3000.0])
+    return pd.DataFrame(
+        {
+            "season": season, "team_id": [1, 2], "poss_o": poss,
+            "pts_o": np.array(act) * poss / 100, "ortg_hat": hat, "ortg_actual": act,
+            "drtg_hat": d_hat, "drtg_actual": d_act, "unseen_share_o": unseen, "games": 80,
+        }
+    )  # fmt: skip
+
+
+def test_raw_level_lines_give_offset_league_level_and_projection_level() -> None:
+    proj = pd.concat(
+        [
+            _proj("2024-25", (108, 116), (110, 120), (97, 108), (100, 110)),
+            _proj("2025-26", (112, 112), (111, 111), (110, 110), (108, 108)),
+        ]
+    )
+    text = "\n".join(phase4.raw_level_lines(proj, _val_rows([("2024-25", "net", "B1", 1.0, 1.0)])))
+    # 2024-25: ortg offset mean(2, 4) = +3.00, drtg mean(3, 2) = +2.50
+    assert "ortg +3.00" in text and "drtg +2.50" in text
+    # league actual (1100 + 3600) * 100 / 4000 = 117.50; projection level (108 + 348) / 4 = 114.00
+    assert "117.50" in text and "114.00" in text
+    # 2025-26: projected above actual, so the offset is negative
+    assert "ortg -1.00" in text and "drtg -2.00" in text
+    assert "mean unseen offence share 0.200" in text
+    assert "`_c`" in text and "season mean" in text
+    assert "count as 0" in text and "last training season" in text
+
+
+def test_raw_level_lines_find_raw_losses_and_coverage_drops_that_the_c_rating_does_not_have() -> (
+    None
+):
+    proj = _proj("2025-26", (112, 112), (115, 115), (110, 110), (110, 110))
+    val = _val_rows(
+        [
+            ("2025-26", "ortg", "B1", -7.4, 3.4),  # raw loss, z -2.18
+            ("2025-26", "ortg_c", "B1", 1.0, 3.0),  # _c ties
+            ("2025-26", "drtg", "B1", -7.4, 3.4),  # raw loss, but _c also loses
+            ("2025-26", "drtg_c", "B1", -9.0, 3.0),
+            ("2025-26", "ortg", "B1s", 2.0, 3.0),  # no loss
+        ]
+    )
+    model = pd.DataFrame(
+        [
+            {"target_season": "2025-26", "rating": r, "predictor": "model", "n": 30,
+             "coverage": c, "mse_diff": np.nan, "se": np.nan, "z": np.nan, "rmse": 3.0}
+            for r, c in (("ortg", 0.60), ("ortg_c", np.nan), ("drtg", 0.95), ("drtg_c", np.nan))
+        ]
+    )  # fmt: skip
+    text = "\n".join(phase4.raw_level_lines(proj, pd.concat([val, model])))
+    assert "2025-26 ortg vs B1" in text and "_c rating ties or beats" in text
+    assert "2025-26 drtg vs B1" not in text  # its _c rating also loses
+    # only raw ortg has a Wilson upper end below 0.95 (0.60 on n 30); offset 115 - 112 = +3.00
+    assert "2025-26 ortg (offset +3.00, RMSE 3.00 raw against 3.00 for _c)" in text
+    assert "2025-26 drtg (" not in text and "no saved interval" in text
+
+
+def test_raw_level_lines_say_none_when_no_raw_loss_is_explained() -> None:
+    proj = _proj("2025-26", (112, 112), (112, 112), (110, 110), (110, 110))
+    text = "\n".join(phase4.raw_level_lines(proj, _val_rows([("2025-26", "ortg", "B1", 1.0, 1.0)])))
+    assert "no raw-rating loss" in text and "Raw coverage drops: no raw" in text
+
+
+def test_sim_level_lines_compare_expected_points_with_actual_and_name_the_cause() -> None:
+    proj = _proj("2024-25", (108, 116), (110, 120), (97, 108), (100, 110))
+    text = "\n".join(phase4.sim_level_lines(proj, pi_mean=1.05, actual_ppp=1.10))
+    assert "114.00" in text and "117.50" in text and "-3.50" in text  # level, actual, gap
+    assert "excluding the usage term" in text
+    assert "same cause" in text
+    assert "1.050" in text and "1.100" in text and "lineup's mu" in text
+    assert "only the spread comes from the distribution" not in text
+
+
+def _games(season: str, margin: list[float], mean: list[float], win: list[int],
+           p: list[float]) -> pd.DataFrame:  # fmt: skip
+    return pd.DataFrame(
+        {
+            "season": season, "margin": margin, "margin_mean": mean,
+            "margin_lo": np.array(mean) - 5.0, "margin_hi": np.array(mean) + 5.0,
+            "home_win": win, "sim": p, "r1": p, "r2": p,
+        }
+    )  # fmt: skip
+
+
+def test_margin_lines_attribute_the_mean_margin_to_the_home_term() -> None:
+    proj = _proj("2024-25", (108, 116), (110, 120), (97, 108), (100, 110)).assign(
+        poss_o=[8000.0, 8000.0], games=80
+    )  # n = 100 possessions per team per game
+    games = _games("2024-25", [4.0, -2.0, 6.0, 2.0], [2.0, 2.0, 2.0, 2.0], [1, 0, 1, 1],
+                   [0.6, 0.6, 0.6, 0.6])  # fmt: skip
+    text = "\n".join(phase4.margin_lines(games, proj, home=2.0))
+    assert "home term 2.00 per 100" in text and "2.00 expected" in text  # 2.0 * 100 / 100
+    assert "mean simulated margin 2.00" in text and "actual 2.50" in text
+    assert "predicted home-win share 0.600" in text and "observed 0.750" in text
+
+
+def test_margin_interval_line_reports_wilson_coverage_and_verdict() -> None:
+    n = 100
+    margin = [0.0] * 60 + [9.0] * 40  # 60 inside the +-5 interval around a mean of 0
+    games = _games("2024-25", margin, [0.0] * n, [1] * n, [0.5] * n)
+    text = phase4.margin_interval_line(games)
+    assert "coverage 0.60" in text and "Wilson 95%" in text and "too narrow" in text
+    assert "independent draws" in text and "risk 3" in text
+    wide = _games("2024-25", [0.0] * n, [0.0] * n, [1] * n, [0.5] * n)
+    assert "too wide" in phase4.margin_interval_line(wide)
+    ok = _games("2024-25", [0.0] * 95 + [9.0] * 5, [0.0] * n, [1] * n, [0.5] * n)
+    line = phase4.margin_interval_line(ok)
+    assert "too narrow" not in line and "too wide" not in line and "consistent with 0.95" in line
+
+
+def test_spiegelhalter_z_matches_a_hand_computation() -> None:
+    p = np.array([0.8, 0.6, 0.3, 0.5])
+    y = np.array([1.0, 0.0, 0.0, 1.0])
+    # numerator -0.12; denominator sqrt(0.0576 + 0.0096 + 0.0336 + 0) = sqrt(0.1008)
+    assert phase4.spiegelhalter_z(y, p) == pytest.approx(-0.12 / math.sqrt(0.1008))
+    assert math.isnan(phase4.spiegelhalter_z(np.array([1.0, 0.0]), np.array([0.5, 0.5])))
+
+
+def test_calibration_stat_lines_name_calibrated_and_miscalibrated() -> None:
+    games = _games(
+        "2024-25", [0.0] * 6, [0.0] * 6, [1, 0, 0, 1, 1, 0], [0.8, 0.6, 0.3, 0.5, 0.7, 0.4]
+    )
+    games["r2"] = [0.99, 0.99, 0.99, 0.01, 0.01, 0.99]  # confidently wrong
+    text = "\n".join(phase4.calibration_stat_lines(games))
+    sim_line = next(x for x in text.split("\n") if x.startswith("sim"))
+    r2_line = next(x for x in text.split("\n") if x.startswith("r2"))
+    assert "calibrated" in sim_line and "miscalibrated" not in sim_line
+    assert "miscalibrated" in r2_line and "Spiegelhalter" in text
+
+
+def test_training_games_without_stints_counts_from_stint_checks(tmp_path: Path) -> None:
+    pd.DataFrame(
+        {"season": ["2007-08", "2008-09", "2009-10", "2010-11"],
+         "n_log_games": [10, 100, 100, 100], "n_games": [10, 98, 99, 90]}
+    ).to_parquet(tmp_path / "stint_checks.parquet")  # fmt: skip
+    got = phase4.training_games_without_stints(tmp_path, ["2008-09", "2009-10"])
+    assert got == (200, 197)
+    assert phase4.training_games_without_stints(tmp_path / "missing", ["2008-09"]) is None
+
+
 # ---------------------------------------------------------------- synthetic league
 
 N_TEAMS = 6
