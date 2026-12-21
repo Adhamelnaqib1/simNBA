@@ -28,3 +28,8 @@ Parked (Minor): T1 era_data.py:75-89 check_era_seasons does not de-duplicate or 
 Task T2: complete (branch feat/simnba-p5-t2, commits 089853e..bdd6a6a, review approved first pass (reviewer); reviewer's own mutation spot-check: 4/4 caught)
 Parked (Minor): T2 era_segments.py:185-189 DP prefix sums on globally centred data (plan says prefix sums of S); segment SSE is mean-invariant, brute force agrees 20/20; only exact float ties could differ
 Parked (Minor): T2 commit order shows code before tests (no red run in history); mutation evidence accepted per the restart incident
+Task T3: complete (branch feat/simnba-p5-t3, commit 99147bd, review approved first pass (reviewer); rewritten module read line by line against M2-M4, D5, D6: no deviation; NNLS recovery const 0.0959 / gap 0.0212 / distance 0.2967 / inv_minutes 0.5055 vs 0.10/0.02/0.30/0.50)
+Parked (Minor): T3 test_era_translate.py:190-222 NNLS recovery uses h ~ U(0.05,1) with min = 2000/h (varying ω), not the plan's "weights 1, h uniform 0…1"; the plan's setup cannot be built through fit_interval_model; weighted NNLS stays unbiased
+Parked (Minor): T3 era_translate.py:377,382,528,541,593 a season missing from refs raises bare KeyError, not ValueError (cannot happen on real data)
+Parked (Minor): T3 module and tests in one commit
+Decision: T3 follow-up carried into brief_T5.md: translate_hypothetical(member=True) needs the rate bit-identical to the reference value (member_midrank uses ==), so phase5.py must take it from rates() output, never recompute it. — Cost if wrong: a ValueError in the worked example.
