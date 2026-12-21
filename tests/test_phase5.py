@@ -916,7 +916,7 @@ def test_translation_section_splits_the_sigma_rise_into_terms_that_sum_to_the_to
     assert phase5.rise_sentence(rise) in _sections(run)["Translation back-test"]
 
 
-def test_three_point_section_says_the_interval_does_not_widen_and_gives_100_attempt_coverage(
+def test_three_point_section_states_the_drift_and_gives_100_attempt_coverage(
     run: Path,
 ) -> None:
     section = _sections(run)["3-point skill"]
