@@ -210,12 +210,25 @@ class _PointsTable:
     step: float
     cdf: FloatArray  # (N_GRID, MAX_POINTS) cumulative probability of < k+1 points
 
+    @property
+    def mu_max(self) -> float:
+        return self.mu_min + self.step * (N_GRID - 1)
+
 
 def _points_table(pi: FloatArray) -> _PointsTable:
     support = np.flatnonzero(pi > 0)
     grid = np.linspace(support[0] + GRID_MARGIN, support[-1] - GRID_MARGIN, N_GRID)
     cdf = np.cumsum(tilt(pi, grid), axis=1)[:, :MAX_POINTS]
     return _PointsTable(float(grid[0]), float(grid[1] - grid[0]), cdf)
+
+
+def _interp_cdf(table: _PointsTable, mu: FloatArray) -> FloatArray:
+    """Cumulative probabilities of < 1..4 points at ``mu`` (clipped into the grid), linearly
+    interpolated between grid rows."""
+    x = (np.clip(mu, table.mu_min, table.mu_max) - table.mu_min) / table.step
+    i = np.minimum(x.astype("int64"), N_GRID - 2)
+    w = (x - i)[..., None]
+    return np.asarray(table.cdf[i] * (1.0 - w) + table.cdf[i + 1] * w)
 
 
 def _build_side(
@@ -250,13 +263,8 @@ def _play_possessions(
                        len(dfn.cum_weight) - 1)  # fmt: skip
     b = b_idx[:, None]
     mu = (base + off.sums[b, off_l] - dfn.sums[b, def_l] + off.u_adj[off_l]) / 100.0
-    lo = table.mu_min
-    hi = table.mu_min + table.step * (N_GRID - 1)
-    n_clipped = int(((mu < lo) | (mu > hi)).sum())
-    x = (np.clip(mu, lo, hi) - lo) / table.step
-    i = np.minimum(x.astype("int64"), N_GRID - 2)
-    w = (x - i)[..., None]
-    cdf = table.cdf[i] * (1.0 - w) + table.cdf[i + 1] * w
+    n_clipped = int(((mu < table.mu_min) | (mu > table.mu_max)).sum())
+    cdf = _interp_cdf(table, mu)
     # u >= cdf_k counts the outcomes below u; ties at a zero-mass boundary resolve upward
     points = (rng.random(shape)[..., None] >= cdf).sum(axis=2)
     return points.sum(axis=1).astype("float64"), n_clipped

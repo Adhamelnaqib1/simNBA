@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from simnba.simulator import (
+    _interp_cdf,
+    _points_table,
     fit_margin_normal,
     fit_rating_logistic,
     lineup_table,
@@ -523,3 +525,26 @@ def test_simulation_s_uses_rapm_draw_s_mod_b() -> None:
     assert abs(out.loc[0, "margin_mean"] - 10.0) < 1.0
     odd = _run(games, lineups, o, d, players, n_sims=3999)  # draw 0 gets one more sim than 1
     assert abs(odd.loc[0, "margin_mean"] - 10.0) < 1.0
+
+
+def test_interpolated_cdf_reproduces_the_requested_mean_between_grid_points() -> None:
+    # Grid spacing is ~1e-3 in mu, so a table lookup without interpolation is off by up to
+    # ~1e-3 in the mean; interpolation brings it below 1e-5. E[X] = 4 - sum_k P(X < k + 1).
+    table = _points_table(PI)
+    mu = table.mu_min + table.step * (np.arange(0.0, 3500.0, 37.0) + 0.5)  # mid-cell
+    got = 4.0 - _interp_cdf(table, mu).sum(axis=1)
+    np.testing.assert_allclose(got, mu, atol=1e-5)
+
+
+def test_overtimes_play_n_times_five_over_forty_eight_possessions() -> None:
+    # Every possession is clipped to ~4 points, so regulation ties almost always and sims go
+    # to overtime until the 20-overtime cap. Possessions played per sim are therefore bounded
+    # by 2 (n + 20 n_ot); doubling the overtime length would break the bound.
+    games, lineups, o, d, players = _world()
+    pace = {(SEASON, 1): 48.0, (SEASON, 2): 48.0}  # n = 48, n_ot = round(5) = 5
+    n_sims = 200
+    out = simulate_games(
+        games, lineups, o, d, players, 1000.0, 0.0, PI, pace, n_sims=n_sims, use_usage=False
+    )
+    clipped = out.loc[0, "n_clipped"]
+    assert 2 * 48 * n_sims < clipped <= 2 * n_sims * (48 + 20 * 5)
