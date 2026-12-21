@@ -49,3 +49,5 @@ Decision: the four T5 choices are accepted (reviewer ruling): coverage and widen
 Task T5: fix round 1 report accepted (commits 5baec4a, e8071d8; red run 7 failed for I2/M1; all 15 listed mutations and M2 caught; 27 task tests; 1404 passed, 3 skipped with DB; ruff, format, mypy clean). Scoped re-review dispatched (same reviewer).
 Task T5: complete (branch feat/simnba-p5-t5, commits 707f8a4..e8071d8, review approved after 1 fix round (reviewer); reviewer mutation check 18/18 plus 6/6 on the new text)
 Parked (Minor): T5 widening_sentence says "the interval does not widen"; exact for sigma only, the per-36 width can still change with the target season's distribution
+Wave 2: merged into feat/simnba-p5 (0165884), integration gate green (1404 passed, 3 skipped with DB; ruff, format, mypy clean); worktree t5 removed, task branch deleted (-d)
+Wave 3: T6 run started from 0165884 (orchestrator)
