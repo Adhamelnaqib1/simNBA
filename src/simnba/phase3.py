@@ -849,6 +849,9 @@ def run_rapm(
             n_skipped = float(len(got.skipped))
         elif not carried.empty:  # a cache file keeps the record of its earlier build
             kept, n_skipped = carried, float(carried["n_games"].sum())
+        elif prior_path.exists() and got.status == "cached":
+            # a cached season with no record in an existing skip file had no skipped games
+            kept, n_skipped = None, 0.0
         else:
             kept, n_skipped = None, float("nan")
         listed_rows += [
@@ -1065,6 +1068,17 @@ def rmse_sentence(validation: pd.DataFrame) -> str:
     )
 
 
+def _paired_gain(units: pd.DataFrame, worse: str, better: str) -> tuple[float, float, float]:
+    """Mean of ``units[worse] - units[better]``, its player-clustered SE (CR1) and z.
+
+    z is NaN without a usable SE.
+    """
+    diff = (units[worse] - units[better]).to_numpy(dtype=float)
+    se = _clustered_se(diff, units["player_id"].to_numpy())
+    mean = float(diff.mean())
+    return mean, se, (mean / se if _usable(se) else float("nan"))
+
+
 def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, float]:
     """Mean paired deviance difference (baseline minus ablation), its clustered SE and z.
 
@@ -1072,40 +1086,59 @@ def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, flo
     deviance column, ``dev_b1`` or ``dev_b2``. Positive favours the ablation. The SE is
     clustered by player, as in the factor validation (CR1). z is NaN without a usable SE.
     """
-    diff = (units[baseline] - units["dev_ablation"]).to_numpy(dtype=float)
-    se = _clustered_se(diff, units["player_id"].to_numpy())
-    mean = float(diff.mean())
-    return mean, se, (mean / se if _usable(se) else float("nan"))
+    return _paired_gain(units, baseline, "dev_ablation")
+
+
+def _gain_verdict(diff: float, se: float) -> str:
+    """ "beats", "ties" or "loses to" by the verdict rule; without a usable SE the sign decides."""
+    if not _usable(se):
+        return "ties" if diff == 0 else ("beats" if diff > 0 else "loses to")
+    if abs(diff) < TIE_Z * se:
+        return "ties"
+    return "beats" if diff > 0 else "loses to"
+
+
+def _gain_text(verb: str, name: str, diff: float, se: float, z: float) -> str:
+    ztext = f"clustered z {z:.1f}" if _usable(se) else "clustered z n/a"
+    if verb == "ties":
+        return f"ties {name} (difference {_fmt_diff(diff)}; {ztext})"
+    return f"{verb} {name} by {_fmt_diff(abs(diff))} ({ztext})"
 
 
 def gain_source_sentence(units: pd.DataFrame) -> str:
-    """Whether the no-system ablation alone explains the model's gain over B1 and B2.
+    """Where the model's gain over carry-over comes from: the ablation, or the style terms.
 
-    Compares the ablation with each baseline on pooled held-out deviance (tie rule as in
-    ``verdict_clause``: within 1.96 clustered SE is a tie). If it beats both, the model's gain
-    over carry-over comes from the player, season and age structure, not the style terms.
+    Compares the no-system ablation with B1 and B2, and the model with the ablation, on pooled
+    held-out deviance per unit (tie rule as in ``verdict_clause``: within 1.96 clustered SE is a
+    tie; SEs clustered by player). "Not the style terms" is said only when the ablation beats
+    both baselines and the model does not beat the ablation; when it does, the sentence gives
+    what the style terms add on top.
     """
     clauses, beaten = [], 0
     for baseline, column in (("B1", "dev_b1"), ("B2", "dev_b2")):
         diff, se, z = ablation_gain(units, column)
-        ztext = f"clustered z {z:.1f}" if _usable(se) else "clustered z n/a"
-        if _beats(diff, se):
-            clauses.append(f"beats {baseline} by {_fmt_diff(diff)} ({ztext})")
-            beaten += 1
-        elif _usable(se) and abs(diff) < TIE_Z * se:
-            clauses.append(f"ties {baseline} (difference {_fmt_diff(diff)}; {ztext})")
-        else:
-            clauses.append(f"loses to {baseline} by {_fmt_diff(abs(diff))} ({ztext})")
-    tail = (
-        "so the model's gain over carry-over comes from the player, season and age structure, "
-        "not the style terms."
-        if beaten == 2
-        else "so this structure alone does not account for the model's gain over both baselines."
-    )
-    return (
+        verb = _gain_verdict(diff, se)
+        beaten += verb == "beats"
+        clauses.append(_gain_text(verb, baseline, diff, se, z))
+    head = (
         f"The no-system ablation alone {' and '.join(clauses)} in mean Poisson deviance per unit "
-        f"over all held-out stat-units (SE clustered by player), {tail}"
+        "over all held-out stat-units (SE clustered by player)"
     )
+    m_diff, m_se, m_z = _paired_gain(units, "dev_ablation", "dev_model")
+    m_verb = _gain_verdict(m_diff, m_se)
+    vs_ablation = _gain_text(m_verb, "the ablation", m_diff, m_se, m_z)
+    if m_verb == "beats":
+        m_ztext = f"clustered z {m_z:.1f}" if _usable(m_se) else "clustered z n/a"
+        return (
+            f"{head}. The full model {vs_ablation}, so the style terms add {_fmt_diff(m_diff)} "
+            f"per unit ({m_ztext}) over the ablation."
+        )
+    if beaten == 2:
+        return (
+            f"{head}, and the full model {vs_ablation}, so the model's gain over carry-over "
+            "comes from the player, season and age structure, not the style terms."
+        )
+    return f"{head}, so the ablation does not beat both baselines; the full model {vs_ablation}."
 
 
 def target_verdict_line(validation: pd.DataFrame) -> str:
@@ -1846,9 +1879,10 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         parts.append(
             f"### {season}\n\nλ = {meta['lam']:.4g} ({meta['lam_edge'] or 'interior'}); rows "
             f"{meta['n_rows']}; dropped for zero possessions {meta['n_dropped_zero_poss']} rows, "
-            f"{meta['pts_dropped_zero_poss']} points. B = {meta['B']}: "
+            f"{meta['pts_dropped_zero_poss']} points. "
             f"{failed['n_below_B']} of {failed['n_players']} players have fewer than "
-            f"B = {meta['B']} bootstrap draws, {failed['n_zero']} have none.\n\n"
+            f"B = {meta['B']} bootstrap draws and "
+            f"{_plural(failed['n_zero'], 'has', 'have')} none.\n\n"
             + _top_bottom(_read(out, f"rapm_{season}.parquet"), True)
         )
     check_rows = [
@@ -1958,9 +1992,10 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "**Own-contribution feedback.** In training, each unit's own team-season style axes "
             "include the player's own counting stats (the box style features are team totals of "
             "the modelled stats), so a style β mixes the system's effect on the player with the "
-            "player's effect on the system. Validation predicts from head-coach-prior axes, which "
-            "do not contain the player. A leave-player-out or coach-prior-axis sensitivity fit "
-            "is a Phase 4 follow-up, and the style β should not feed Phase 4 until it runs.",
+            "player's effect on the system. Validation predicts from prior-season (coach or team) "
+            "axes, which never contain the player's target-season stats. A leave-player-out or "
+            "coach-prior-axis sensitivity fit is a Phase 4 follow-up, and the style β should not "
+            "feed Phase 4 until it runs.",
             "**Per-SD factors.** Phase 2 axes are raw PCA scores, so exp(β) is the factor per "
             "unit of the axis. The report's factors are per SD of the axis: exp(±β·sd) with "
             "sd the SD (ddof 1) of the axis over the distinct training team-seasons of the "

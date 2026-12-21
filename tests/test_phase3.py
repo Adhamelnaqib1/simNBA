@@ -564,7 +564,9 @@ def test_report_renders_per_season_intervals_and_draw_failures(run: Any) -> None
     text = (world.root / "run" / "phase3.md").read_text()
     section = text[text.index("### 2022-23") : text.index("### 2023-24")]
     assert "net 95%" in section  # intervals in the per-season top/bottom tables
-    assert "fewer than B = 3 bootstrap draws" in section
+    assert "have fewer than B = 3 bootstrap draws" in section
+    assert section.count("B = 3") == 1  # B is stated once
+    assert "have none" in section or "has none" in section
 
 
 def test_draw_failure_counts() -> None:
@@ -1005,6 +1007,8 @@ def test_skipped_rows_are_carried_forward_for_cached_seasons(run: Any, tmp_path:
     checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
     assert checks.loc["2023-24", "status"] == "cached"
     assert checks.loc["2023-24", "n_skipped_games"] == 3
+    # a cached season with no record in an existing skip file had none skipped: 0, not n/a
+    assert checks.loc["2022-23", "n_skipped_games"] == 0
     kept = pd.read_parquet(out / "stint_skipped.parquet")
     assert kept.to_dict("records") == [
         {"season": "2023-24", "reason": "no valid stint", "n_games": 3}
@@ -1343,20 +1347,23 @@ def test_target_line_gives_a_verdict_and_signed_z_per_target() -> None:
     )
 
 
-def _gain_units(shift_b1: float, shift_b2: float, n: int = 400, seed: int = 0) -> pd.DataFrame:
+def _gain_units(
+    shift_b1: float, shift_b2: float, n: int = 400, seed: int = 0, model_gain: float = 0.0
+) -> pd.DataFrame:
     """One unit per player; B1 - ablation = shift_b1 + noise, B2 - ablation = shift_b2 + noise."""
     rng = np.random.default_rng(seed)
-    base = rng.gamma(2.0, 2.0, size=n)
-    ablation = base + 1.0
+    ablation = rng.gamma(2.0, 2.0, size=n) + 1.0
+    dev_b1 = ablation + shift_b1 + rng.normal(0, 0.2, n)
+    dev_b2 = ablation + shift_b2 + rng.normal(0, 0.2, n)
     return pd.DataFrame(
         {
             "stat": "pts",
             "target_season": "2024-25",
             "player_id": np.arange(n),
             "team_id": 1,
-            "dev_model": base,
-            "dev_b1": ablation + shift_b1 + rng.normal(0, 0.2, n),
-            "dev_b2": ablation + shift_b2 + rng.normal(0, 0.2, n),
+            "dev_model": ablation - model_gain + 0.2 * (-1.0) ** np.arange(n),  # mean-zero noise
+            "dev_b1": dev_b1,
+            "dev_b2": dev_b2,
             "dev_ablation": ablation,
         }
     )
@@ -1367,19 +1374,40 @@ def test_gain_source_sentence_when_the_ablation_beats_both_baselines() -> None:
     assert text.startswith("The no-system ablation alone beats B1 by ")
     assert "and beats B2 by" in text and "clustered z" in text
     assert "player, season and age structure, not the style terms" in text
+    assert "ties the ablation" in text  # the model does not beat the ablation
+
+
+def test_gain_source_sentence_when_the_model_beats_the_ablation() -> None:
+    text = phase3.gain_source_sentence(_gain_units(1.0, 1.0, model_gain=1.0))
+    assert "not the style terms" not in text
+    assert "the style terms add " in text and "over the ablation." in text
+    assert "beats the ablation by" in text and "clustered z" in text
+
+
+def test_gain_source_sentence_when_the_model_loses_to_the_ablation() -> None:
+    text = phase3.gain_source_sentence(_gain_units(1.0, 1.0, model_gain=-1.0))
+    assert "loses to the ablation" in text and "not the style terms" in text
+
+
+def test_gain_source_sentence_zero_difference_without_se_ties() -> None:
+    same = pd.DataFrame(
+        {"player_id": [1, 2], "dev_model": 1.0, "dev_b1": 1.0, "dev_b2": 1.0, "dev_ablation": 1.0}
+    )
+    text = phase3.gain_source_sentence(same)
+    assert "ties B1" in text and "ties B2" in text and "loses" not in text
 
 
 def test_gain_source_sentence_when_the_ablation_only_ties() -> None:
     text = phase3.gain_source_sentence(_gain_units(0.0, 0.0))
     assert "ties B1" in text and "ties B2" in text
     assert "not the style terms" not in text
-    assert "does not account for" in text
+    assert "does not beat both baselines" in text
 
 
 def test_gain_source_sentence_when_the_ablation_loses() -> None:
     text = phase3.gain_source_sentence(_gain_units(-1.0, -1.0))
     assert "loses to B1" in text and "loses to B2" in text
-    assert "does not account for" in text
+    assert "does not beat both baselines" in text
 
 
 def test_ablation_gain_is_the_player_clustered_paired_difference() -> None:
@@ -1664,6 +1692,8 @@ def test_report_carries_the_factor_and_usage_disclosures(run: Any) -> None:
     assert "Against the chosen basis" in text
     assert "The 95% band of g includes 0" in text
     assert "**Own-contribution feedback.**" in text and "Phase 4 follow-up" in text
+    assert "never contain the player's target-season stats" in text
+    assert "do not contain the player" not in text
     assert "LeagueDash in-season age from 1996-97" in text
     assert "D features overlap across the tiers" in text
     assert "stable system effects" not in text
