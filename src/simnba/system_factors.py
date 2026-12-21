@@ -272,7 +272,8 @@ def prior_axes(systems_assign: pd.DataFrame, system_tier: str) -> pd.DataFrame:
             cand = cand[cand["_year"] < cand["year"]]
             cand = cand.sort_values(["row", "_year", "segment", "team_id_seg"])
             found["coach_segment"] = cand.drop_duplicates("row", keep="last").set_index("row")
-        prev = own.dropna(subset=cols).assign(_year=year.loc[own.dropna(subset=cols).index] + 1)
+        complete = own.dropna(subset=cols)
+        prev = complete.assign(_year=year.loc[complete.index] + 1)
         cand = unit.merge(
             prev[["_year", "team_id", *cols]],
             left_on=["year", "team_id"],
