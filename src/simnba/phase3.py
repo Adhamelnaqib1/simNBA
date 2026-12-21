@@ -100,6 +100,7 @@ DEFAULT_REPORT = REPORTS_GENERATED_DIR / "phase3.md"
 SUMMARY_FILE = "phase3_summary.json"
 PARTS = ("factors", "usage", "rapm")
 AXIS_SOURCES = ("own", "prior")
+
 # Seasons are fixed by the plan before any fitting. They are module-level so tests can shrink
 # the ranges; the functions read them at call time.
 TRAIN_LAST = "2023-24"
