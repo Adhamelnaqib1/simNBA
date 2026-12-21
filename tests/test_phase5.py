@@ -412,6 +412,13 @@ def test_report_has_every_heading_and_disclosure(run: Path) -> None:
     assert phase5.three_headline(_read(run, "three_summary").iloc[0].to_dict()) in summary
 
 
+def test_report_prints_three_point_counts_as_integers(run: Path) -> None:
+    text = (run / "phase5.md").read_text()
+    row = _read(run, "three_summary").to_dict("records")[0]
+    assert f"Back-test: {row['n_pairs']} held-out cross-era pairs, {row['n_players']} " in text
+    assert f"n_b1_fallback = {row['n_b1_fallback']} pairs" in text
+
+
 def test_report_only_is_byte_identical_and_needs_no_database(run: Path, tmp_path: Path) -> None:
     again = tmp_path / "again.md"
     code = phase5.main(

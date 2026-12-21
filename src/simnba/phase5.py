@@ -549,7 +549,8 @@ def _read(out: Path, name: str) -> pd.DataFrame:
 
 
 def _one_row(out: Path, name: str) -> dict[str, Any]:
-    return {str(k): v for k, v in _read(out, name).iloc[0].to_dict().items()}
+    # to_dict("records") keeps counts as integers; iloc[0] would upcast them to float.
+    return {str(k): v for k, v in _read(out, name).to_dict("records")[0].items()}
 
 
 def _load(path: Path) -> dict[str, Any]:
