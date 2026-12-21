@@ -7,6 +7,9 @@ Everything here is a pure function: no database, no file IO. The Phase 4 runner 
 and calls these.
 """
 
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
@@ -17,6 +20,11 @@ FloatArray = npt.NDArray[np.float64]
 
 MAX_POINTS = 4  # a one-possession row scores 0..4 points (and-one three, rare four-point play)
 _BISECT_STEPS = 100
+N_GRID = 4001  # mu grid for the tilted-CDF table (spacing ~1e-3, interpolation error ~1e-7)
+GRID_MARGIN = 1e-3  # grid stops this far inside the open mu range; mu beyond it is clipped
+MAX_OVERTIMES = 20
+REGULATION_MINUTES = 48
+OVERTIME_MINUTES = 5
 _THETA_BOUND = 200.0  # bisection bracket for the tilt parameter; far beyond any reachable mean
 
 _STINT_COLS = (
@@ -164,3 +172,205 @@ def usage_adjustment(
         ).reshape(uk.shape)
         out[known] = 100.0 * (scaled * ak * 2.0 * gain).sum(axis=1)
     return out, int((~known).sum())
+
+
+# ---------------------------------------------------------------- game simulation
+
+
+@dataclass(frozen=True)
+class _Side:
+    """One team-season-side's lineups: sampling CDF, per-draw RAPM sums and usage adjustment."""
+
+    cum_weight: FloatArray  # normalised cumulative weights
+    sums: FloatArray  # (B, n_lineups) sum of the five players' draws
+    u_adj: FloatArray
+
+
+@dataclass(frozen=True)
+class _PointsTable:
+    """Tilted CDFs on a mu grid for inverse-CDF sampling of possession points."""
+
+    mu_min: float
+    step: float
+    cdf: FloatArray  # (N_GRID, MAX_POINTS) cumulative probability of < k+1 points
+
+
+def _points_table(pi: FloatArray) -> _PointsTable:
+    support = np.flatnonzero(pi > 0)
+    grid = np.linspace(support[0] + GRID_MARGIN, support[-1] - GRID_MARGIN, N_GRID)
+    cdf = np.cumsum(tilt(pi, grid), axis=1)[:, :MAX_POINTS]
+    return _PointsTable(float(grid[0]), float(grid[1] - grid[0]), cdf)
+
+
+def _build_side(
+    rows: pd.DataFrame, draws_pad: FloatArray, index: pd.Index, use_usage: bool
+) -> _Side:
+    weight = rows["weight"].to_numpy(dtype="float64")
+    if len(rows) == 0 or weight.sum() <= 0:
+        raise ValueError("a team has no lineup weight for this season and side")
+    members = index.get_indexer(pd.Index(rows[list(_PLAYER_COLS)].to_numpy().ravel())).reshape(
+        -1, 5
+    )
+    # members of -1 (a player outside `players`) pick the zero pad column: they contribute 0
+    sums = draws_pad[:, members].sum(axis=2)
+    u_adj = rows["u_adj"].to_numpy(dtype="float64") if use_usage else np.zeros(len(rows))
+    return _Side(np.cumsum(weight) / weight.sum(), sums, u_adj)
+
+
+def _play_possessions(
+    rng: np.random.Generator,
+    n_poss: int,
+    off: _Side,
+    dfn: _Side,
+    base: float,
+    b_idx: npt.NDArray[np.int64],
+    table: _PointsTable,
+) -> tuple[FloatArray, int]:
+    """Points scored over ``n_poss`` possessions in each simulation, and the clipped count."""
+    shape = (len(b_idx), n_poss)
+    off_l = np.minimum(np.searchsorted(off.cum_weight, rng.random(shape), side="right"),
+                       len(off.cum_weight) - 1)  # fmt: skip
+    def_l = np.minimum(np.searchsorted(dfn.cum_weight, rng.random(shape), side="right"),
+                       len(dfn.cum_weight) - 1)  # fmt: skip
+    b = b_idx[:, None]
+    mu = (base + off.sums[b, off_l] - dfn.sums[b, def_l] + off.u_adj[off_l]) / 100.0
+    lo = table.mu_min
+    hi = table.mu_min + table.step * (N_GRID - 1)
+    n_clipped = int(((mu < lo) | (mu > hi)).sum())
+    x = (np.clip(mu, lo, hi) - lo) / table.step
+    i = np.minimum(x.astype("int64"), N_GRID - 2)
+    w = (x - i)[..., None]
+    cdf = table.cdf[i] * (1.0 - w) + table.cdf[i + 1] * w
+    # u >= cdf_k counts the outcomes below u; ties at a zero-mass boundary resolve upward
+    points = (rng.random(shape)[..., None] >= cdf).sum(axis=2)
+    return points.sum(axis=1).astype("float64"), n_clipped
+
+
+def _play_game(
+    rng: np.random.Generator,
+    n_poss: int,
+    b_idx: npt.NDArray[np.int64],
+    sides: tuple[tuple[_Side, _Side], tuple[_Side, _Side]],
+    base: tuple[float, float],
+    table: _PointsTable,
+) -> tuple[FloatArray, int]:
+    """Home minus away points over ``n_poss`` possessions each, and the clipped count.
+
+    ``sides`` holds (offence, defence) lineups of the home then the away team; ``base`` is the
+    level (plus home advantage for the home offence) of each offence.
+    """
+    (h_off, h_def), (a_off, a_def) = sides
+    home_pts, c1 = _play_possessions(rng, n_poss, h_off, a_def, base[0], b_idx, table)
+    away_pts, c2 = _play_possessions(rng, n_poss, a_off, h_def, base[1], b_idx, table)
+    return home_pts - away_pts, c1 + c2
+
+
+def _round_half_up(x: float) -> int:
+    return int(np.floor(x + 0.5))
+
+
+def _check_draws(name: str, draws: FloatArray, n_players: int) -> None:
+    if draws.ndim != 2 or draws.shape[1] != n_players:
+        raise ValueError(f"{name} must be B x len(players) = (B, {n_players}), got {draws.shape}")
+    if np.isnan(draws).any():
+        raise ValueError(f"{name} contains NaN: fill absent draws with point estimates")
+
+
+def simulate_games(
+    games: pd.DataFrame,
+    lineups: pd.DataFrame,
+    o_draws: FloatArray,
+    d_draws: FloatArray,
+    players: Sequence[int],
+    level: float,
+    home: float,
+    pi: FloatArray,
+    pace: Mapping[tuple[str, int], float],
+    *,
+    n_sims: int = 2000,
+    seed: int = 42,
+    use_usage: bool = True,
+) -> pd.DataFrame:
+    """Simulate each game ``n_sims`` times, possession by possession.
+
+    Simulation s uses RAPM draw b = s mod B. Each possession samples one offence lineup of the
+    offence team ("o" rows, weighted) and one defence lineup of the other team ("d" rows), sets
+    mu = (level + home [offence is home] + sum O - sum D + u_adj) / 100 (D draws are positive
+    for good defence, so they are subtracted), clips mu into the tilt's reachable range (counted)
+    and draws points from the tilt of ``pi`` by inverse CDF on a mu grid. Each team plays
+    round((pace_home + pace_away) / 2) possessions; a tie plays round(n 5/48) (at least 1) more
+    each, repeated up to 20 overtimes; sims still tied count half a win (counted).
+
+    Randomness: one stream per game, ``SeedSequence(seed, spawn_key=(int(game_id),))`` (the same
+    object ``SeedSequence(seed).spawn`` gives for child int(game_id)), so a game's result does
+    not depend on which other games are in the call. ``games`` needs game_id (numeric string),
+    season, home_team_id, away_team_id; ``lineups`` is ``lineup_table`` output plus u_adj.
+    Output rows follow ``games``; the seed is in ``attrs["seed"]``.
+    """
+    _check_columns(games, ("game_id", "season", "home_team_id", "away_team_id"), "games")
+    _check_columns(lineups, ("season", "team_id", "side", "weight", *_PLAYER_COLS), "lineups")
+    if use_usage:
+        _check_columns(lineups, ("u_adj",), "lineups")
+    _check_draws("o_draws", o_draws, len(players))
+    _check_draws("d_draws", d_draws, len(players))
+    if o_draws.shape != d_draws.shape:
+        raise ValueError("o_draws and d_draws must have the same shape")
+    if n_sims < 1:
+        raise ValueError("n_sims must be positive")
+    n_draws = o_draws.shape[0]
+    index = pd.Index(list(players))
+    pads = {
+        "o": np.hstack([o_draws, np.zeros((n_draws, 1))]),
+        "d": np.hstack([d_draws, np.zeros((n_draws, 1))]),
+    }
+    table = _points_table(np.asarray(pi, dtype="float64"))
+    grouped = {k: g for k, g in lineups.groupby(["season", "team_id", "side"], sort=False)}
+    cache: dict[tuple[str, int, str], _Side] = {}
+
+    def side(season: str, team: int, which: str) -> _Side:
+        key = (season, team, which)
+        if key not in cache:
+            if key not in grouped:
+                raise ValueError(f"no lineups for season {season}, team {team}, side {which}")
+            cache[key] = _build_side(grouped[key], pads[which], index, use_usage)
+        return cache[key]
+
+    b_idx = np.arange(n_sims, dtype="int64") % n_draws
+    rows = []
+    for game_id, season_raw, home_id, away_id in zip(
+        games["game_id"], games["season"], games["home_team_id"], games["away_team_id"],
+        strict=True,
+    ):  # fmt: skip
+        season, h, a = str(season_raw), int(home_id), int(away_id)
+        rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(int(game_id),)))
+        n = _round_half_up((pace[(season, h)] + pace[(season, a)]) / 2.0)
+        n_ot = max(1, _round_half_up(n * OVERTIME_MINUTES / REGULATION_MINUTES))
+        sides = (
+            (side(season, h, "o"), side(season, h, "d")),
+            (side(season, a, "o"), side(season, a, "d")),
+        )
+
+        margin, n_clipped = _play_game(rng, n, b_idx, sides, (level + home, level), table)
+        for _ in range(MAX_OVERTIMES):
+            tied = np.flatnonzero(margin == 0)
+            if len(tied) == 0:
+                break
+            extra, c = _play_game(rng, n_ot, b_idx[tied], sides, (level + home, level), table)
+            margin[tied] += extra
+            n_clipped += c
+        unresolved = int((margin == 0).sum())
+        lo, hi = np.percentile(margin, [2.5, 97.5])
+        rows.append(
+            {
+                "game_id": game_id,
+                "p_home": float(((margin > 0).sum() + 0.5 * unresolved) / n_sims),
+                "margin_mean": float(margin.mean()),
+                "margin_lo": float(lo),
+                "margin_hi": float(hi),
+                "n_clipped": n_clipped,
+                "n_unresolved": unresolved,
+            }
+        )
+    out = pd.DataFrame(rows)
+    out.attrs["seed"] = seed
+    return out

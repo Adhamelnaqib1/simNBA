@@ -4,7 +4,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simnba.simulator import lineup_table, points_distribution, tilt, usage_adjustment
+from simnba.simulator import (
+    lineup_table,
+    points_distribution,
+    simulate_games,
+    tilt,
+    usage_adjustment,
+)
 from simnba.usage_curve import UsageCurve
 
 PI = np.array([0.45, 0.10, 0.28, 0.14, 0.03])
@@ -110,3 +116,152 @@ def test_usage_adjustment_missing_player_gives_zero_and_is_counted() -> None:
     u, n_missing = usage_adjustment(_lineups((1, 2, 3, 4, 5), (1, 2, 3, 4, 99)), usage, _curve())
     assert u[1] == 0.0 and u[0] != 0.0
     assert n_missing == 1
+
+
+# ---------------------------------------------------------------- simulate_games
+
+SEASON = "2023-24"
+
+
+def _world(
+    o_edge: float = 0.0, n_lineups: int = 2
+) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray, list[int]]:
+    """Two teams (ids 1, 2), each with ``n_lineups`` units; team 1's players carry O = o_edge."""
+    rows = []
+    for team in (1, 2):
+        for j in range(n_lineups):
+            ids = [team * 100 + j * 5 + i for i in range(5)]
+            for side in ("o", "d"):
+                rows.append((SEASON, team, side, *ids, 10.0 + j, 0.0))
+    lineups = pd.DataFrame(
+        rows, columns=["season", "team_id", "side", "p1", "p2", "p3", "p4", "p5", "weight", "u_adj"]
+    )
+    players = sorted({int(x) for c in ["p1", "p2", "p3", "p4", "p5"] for x in lineups[c]})
+    o = np.zeros((4, len(players)))
+    for k, pid in enumerate(players):
+        if pid < 200:
+            o[:, k] = o_edge / 5  # five players sum to o_edge
+    games = pd.DataFrame(
+        {"game_id": ["0022300001"], "season": [SEASON], "home_team_id": [1], "away_team_id": [2]}
+    )
+    return games, lineups, o, np.zeros_like(o), players
+
+
+PACE = {(SEASON, 1): 100.0, (SEASON, 2): 100.0}
+
+
+def _run(games: pd.DataFrame, lineups: pd.DataFrame, o: np.ndarray, d: np.ndarray,
+         players: list[int], **kw: object) -> pd.DataFrame:  # fmt: skip
+    args: dict[str, object] = {"level": 110.0, "home": 0.0, "n_sims": 4000}
+    args.update(kw)
+    return simulate_games(games, lineups, o, d, players, pi=PI, pace=PACE, **args)  # type: ignore[arg-type]
+
+
+def test_equal_teams_on_neutral_court_split_evenly() -> None:
+    games, lineups, o, d, players = _world()
+    out = _run(games, lineups, o, d, players)
+    se = np.sqrt(0.25 / 4000)
+    assert abs(out.loc[0, "p_home"] - 0.5) < 3 * se
+    assert abs(out.loc[0, "margin_mean"]) < 3 * 12 / np.sqrt(4000)  # margin SD is ~ 12
+
+
+def _pmf(mu: float, n: int) -> np.ndarray:
+    """Points pmf over n possessions by repeated convolution of the tilted per-possession pmf."""
+    one = tilt(PI, np.array([mu]))[0]
+    out = np.array([1.0])
+    for _ in range(n):
+        out = np.convolve(out, one)
+    return out
+
+
+def _exact_p_home(mu_home: float, mu_away: float, n: int, n_ot: int) -> float:
+    def margin_probs(m: int) -> tuple[float, float]:
+        h, a = _pmf(mu_home, m), _pmf(mu_away, m)
+        diff = np.convolve(h, a[::-1])  # index j <-> margin j - (len(a) - 1)
+        zero = len(a) - 1
+        return float(diff[zero + 1 :].sum()), float(diff[zero])
+
+    win, tie = margin_probs(n)
+    win_ot, tie_ot = margin_probs(n_ot)
+    # repeated overtimes: P(home wins | tie) = win_ot / (1 - tie_ot); 20-OT cap is ~tie_ot**20
+    return win + tie * win_ot / (1 - tie_ot)
+
+
+def test_planted_offence_edge_matches_exact_convolution() -> None:
+    games, lineups, o, d, players = _world(o_edge=3.0)
+    n_sims = 6000
+    out = _run(games, lineups, o, d, players, n_sims=n_sims)
+    exact = _exact_p_home(1.13, 1.10, n=100, n_ot=10)
+    se = np.sqrt(exact * (1 - exact) / n_sims)
+    assert 0.55 < exact < 0.75  # the planted edge matters
+    assert abs(out.loc[0, "p_home"] - exact) < 3 * se
+    assert out.loc[0, "n_clipped"] == 0 and out.loc[0, "n_unresolved"] == 0
+
+
+def test_defence_draws_are_subtracted() -> None:
+    games, lineups, o, d, players = _world()
+    d_good = np.zeros_like(d)
+    for k, pid in enumerate(players):
+        if pid < 200:
+            d_good[:, k] = 3.0 / 5  # home defence is good: the away offence scores less
+    base = _run(games, lineups, o, d, players)
+    out = _run(games, lineups, o, d_good, players)
+    assert out.loc[0, "p_home"] > base.loc[0, "p_home"] + 0.04
+
+
+def test_usage_adjustment_applies_only_when_requested() -> None:
+    games, lineups, o, d, players = _world()
+    lineups = lineups.assign(u_adj=np.where(lineups["team_id"] == 1, 3.0, 0.0))
+    on = _run(games, lineups, o, d, players, use_usage=True)
+    off = _run(games, lineups, o, d, players, use_usage=False)
+    assert on.loc[0, "p_home"] > 0.55  # +3 per 100 is worth ~ +8 points of win probability
+    assert abs(off.loc[0, "p_home"] - 0.5) < 3 * np.sqrt(0.25 / 4000)
+
+
+def test_same_seed_is_identical_and_splitting_games_gives_same_rows() -> None:
+    games, lineups, o, d, players = _world(o_edge=1.0)
+    games = pd.DataFrame(
+        {
+            "game_id": ["0022300001", "0022300002", "0022300003"],
+            "season": SEASON,
+            "home_team_id": [1, 2, 1],
+            "away_team_id": [2, 1, 2],
+        }
+    )
+    whole = _run(games, lineups, o, d, players, n_sims=500)
+    pd.testing.assert_frame_equal(whole, _run(games, lineups, o, d, players, n_sims=500))
+    split = pd.concat(
+        [
+            _run(games.iloc[:1], lineups, o, d, players, n_sims=500),
+            _run(games.iloc[1:], lineups, o, d, players, n_sims=500),
+        ],
+        ignore_index=True,
+    )
+    pd.testing.assert_frame_equal(whole, split)
+    assert whole.attrs["seed"] == 42
+    other = _run(games, lineups, o, d, players, n_sims=500, seed=7)
+    assert not np.allclose(whole["margin_mean"], other["margin_mean"])
+
+
+def test_nan_draws_raise() -> None:
+    games, lineups, o, d, players = _world()
+    o[1, 0] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        _run(games, lineups, o, d, players, n_sims=10)
+
+
+def test_unreachable_mu_is_clipped_and_counted() -> None:
+    games, lineups, o, d, players = _world()
+    out = _run(games, lineups, o, d, players, level=1000.0, n_sims=50)
+    # every regulation possession of both teams (more in the overtimes of tied sims)
+    assert out.loc[0, "n_clipped"] >= 50 * 100 * 2
+    assert out.loc[0, "p_home"] == pytest.approx(0.5, abs=0.3)
+
+
+def test_output_columns_and_interval_order() -> None:
+    games, lineups, o, d, players = _world()
+    out = _run(games, lineups, o, d, players, n_sims=300)
+    assert list(out.columns) == [
+        "game_id", "p_home", "margin_mean", "margin_lo", "margin_hi", "n_clipped", "n_unresolved",
+    ]  # fmt: skip
+    assert out.loc[0, "margin_lo"] <= out.loc[0, "margin_mean"] <= out.loc[0, "margin_hi"]
