@@ -28,3 +28,7 @@ Task T4: complete (branch feat/simnba-fixes-t4, commit c284b06, review approved 
 Parked (Minor): T4 season sort before the tie rule is untested; stray blank line phase2.py:1089
 Task T3: fix round 1 report accepted (commit fc8b611, tests only; 4 mutations now fail; suite 1381 passed, 3 skipped with DB); scoped re-review dispatched (same reviewer)
 Task T3: complete (branch feat/simnba-fixes-t3, commits cbafe02..fc8b611, review approved after 1 fix round (reviewer-routine); 5/5 mutations caught)
+Merge: T1 2d73ad4, T3 da5b683, T4 69e3740, T5 2180fd0 into feat/simnba-fixes (no conflicts)
+Wave 1: merged into feat/simnba-fixes (2180fd0), integration gate green (1398 passed, 3 skipped with DB; ruff, format, mypy clean; only the two T4 sentences differ from the reference renders); worktrees removed, task branches deleted (-d)
+Decision: the refactor gate's phase2.md reference is now the render at 2180fd0. reports/generated/phase2.md in the main folder keeps the old two sentences until this branch is merged and the report is re-rendered. — Cost if wrong: none, the report is regenerated.
+Wave 2: dispatched T9, T11, T15 (implementer, worktrees simNBA-worktrees/fx-t<ID>)
