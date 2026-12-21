@@ -478,7 +478,8 @@ def fit_system_factors(
     The default grid is `information_grid(design)`: 11 log-spaced values, (median_j I_j / 2) *
     10**c for c = -3..2, where I_j is the within-player Fisher information of penalized column j
     at the player-rate start (see its docstring). It only brackets the choice (`lam_at_edge`
-    reports a grid-edge hit); explicit `lams` override it. `B=0` skips the bootstrap (empty `boot`, NaN intervals).
+    reports a grid-edge hit); explicit `lams` override it.
+    `B=0` skips the bootstrap (empty `boot`, NaN intervals).
     Raises RuntimeError if the full fit does not converge.
     """
     grid = information_grid(design) if lams is None else np.asarray(lams, dtype=float)
