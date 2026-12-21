@@ -19,7 +19,7 @@ import duckdb
 import pandas as pd
 
 from simnba.config import season_start_year
-from simnba.games import PLAYED_PREDICATE
+from simnba.games import PLAYED_PREDICATE, check_seasons
 
 _PLAYER_LOG = "raw_leaguegamelog__p"
 _TEAM_LOG = "raw_leaguegamelog__t"
@@ -50,15 +50,6 @@ _TEAM_GAME_CTE = f"""
 """
 
 
-def _validate(seasons: Sequence[str]) -> list[str]:
-    """Return ``seasons`` as a list after checking it is non-empty and well formed."""
-    if not seasons:
-        raise ValueError("seasons must not be empty")
-    for season in seasons:
-        season_start_year(season)
-    return list(seasons)
-
-
 def _require_all(frame: pd.DataFrame, seasons: list[str], what: str) -> None:
     """Raise ValueError if any requested season has no rows in ``frame``."""
     absent = [s for s in seasons if s not in set(frame["season"])]
@@ -77,7 +68,7 @@ def team_game_poss(
 
     Raises ValueError for empty or malformed seasons, or a season with no such games.
     """
-    wanted = _validate(seasons)
+    wanted = check_seasons(seasons)
     out = con.execute(
         f"WITH {_TEAM_GAME_CTE} SELECT * FROM team_game ORDER BY season, game_id, team_id",
         [coef, wanted, wanted],
@@ -94,7 +85,7 @@ def excluded_team_games(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) 
     with defined team stats but no player-log row with ``min > 0``, which the exposure join
     would otherwise drop silently. Only teams with at least one such game appear.
     """
-    wanted = _validate(seasons)
+    wanted = check_seasons(seasons)
     return con.execute(
         f"""
         SELECT season, team_id,
@@ -135,7 +126,7 @@ def player_exposure(
 
     Raises ValueError for empty or malformed seasons, or a season with no played games.
     """
-    wanted = _validate(seasons)
+    wanted = check_seasons(seasons)
     any_null = " OR ".join(f"p.{s} IS NULL" for s in COUNT_STATS)
     cols = ", ".join(f"p.{s}" for s in COUNT_STATS)
     sums = ", ".join(f"sum({s}) FILTER (WHERE NOT has_null) AS {s}" for s in COUNT_STATS)
@@ -181,7 +172,7 @@ def player_age(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.Dat
     start year minus the roster birth year (plan M2). A player with neither is absent. A roster
     listing a player with different birth years within a season raises ValueError.
     """
-    wanted = _validate(seasons)
+    wanted = check_seasons(seasons)
     dash = con.execute(
         f"""
         -- min(age): a traded player's per-team rows should agree; take one deterministically
