@@ -49,3 +49,8 @@ def test_tiers_order() -> None:
 )
 def test_tier_available(tier: config.Tier, season: str, expected: bool) -> None:
     assert config.tier_available(tier, season) is expected
+
+
+def test_season_start_year_rejects_trailing_newline() -> None:
+    with pytest.raises(ValueError):
+        config.season_start_year("2023-24\n")

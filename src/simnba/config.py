@@ -55,7 +55,7 @@ def season_str(start_year: int) -> str:
 
 def season_start_year(season: str) -> int:
     """Return the start year of ``season``; ValueError if malformed or the suffix is wrong."""
-    match = _SEASON_RE.match(season)
+    match = _SEASON_RE.fullmatch(season)
     if match is None:
         raise ValueError(f"invalid season {season!r}; expected YYYY-YY, e.g. 2023-24")
     start = int(match.group(1))
