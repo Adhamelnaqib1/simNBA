@@ -31,3 +31,4 @@ Finding (gate caveats, T1 reviewer): prior axes reduce, not remove, player→sys
 Task T4: fix round 1 report accepted (commit 40491bd; 3-team unbalanced derivation test; all 5 mutations fail it; ValueError on missing columns; 1146 passed, 22 skipped; ruff, format, mypy clean). Scoped re-review dispatched (same reviewer).
 Task T4: complete (branch feat/simnba-p4-t4, commits 4e775d6..40491bd, scoped re-review approved after 1 fix round (reviewer, opus); all 5 mutations caught)
 Parked (Minor): T4 m4 Sonnet trailer on 4e775d6, 8f42d19; duplicate "shares" entry in the column check (projection.py:170).
+Task T1: fix round 1 report accepted (commits 8acca66, 4f984db, 9a5244a, 2a06961, 787a736, f858728; mutations precedence 2 failed, latest-earlier fallback 2 failed, tie-break 3 failed; 1144 passed, 22 skipped; ruff, format, mypy clean). Scoped re-review dispatched (same reviewer).
