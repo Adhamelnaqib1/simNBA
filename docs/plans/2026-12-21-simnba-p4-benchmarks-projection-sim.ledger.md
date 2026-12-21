@@ -34,3 +34,5 @@ Parked (Minor): T4 m4 Sonnet trailer on 4e775d6, 8f42d19; duplicate "shares" ent
 Task T1: fix round 1 report accepted (commits 8acca66, 4f984db, 9a5244a, 2a06961, 787a736, f858728; mutations precedence 2 failed, latest-earlier fallback 2 failed, tie-break 3 failed; 1144 passed, 22 skipped; ruff, format, mypy clean). Scoped re-review dispatched (same reviewer).
 Task T1: complete (branch feat/simnba-p4-t1, commits 59fd820..f858728, scoped re-review approved after 1 fix round (reviewer, opus); reviewer re-applied all 3 mutations, each caught)
 Parked (Minor): T1 no fixture separates tie-break key order (segment before team_id); 2 real coach-seasons have >1 segment and round-0 real check had 0 mismatches. M3 commit hygiene of 59fd820/788cda0 (Sonnet trailer, 788cda0 no body).
+Wave 1: merged into feat/simnba-p4 (T2 0f9dc3e, T3 fc53cc2, T4 439f78a, T1 c98fd22), integration gate green (1190 passed, 3 skipped with DB; ruff, format, mypy clean); worktrees t1–t4 removed, task branches deleted
+Wave 2: dispatched T5 (implementer, worktree /Users/a/simNBA-worktrees/t5, branch feat/simnba-p4-t5); T6 gate run started by the orchestrator (feat/simnba-p4 @ HEAD)
