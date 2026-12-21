@@ -68,3 +68,7 @@ Task T7: complete (branch feat/simnba-p4-t7, commits ddc569e..16d3872, scoped re
 Parked (Minor): T7 m8 team_id not abbreviations in top/bottom table; private benchmarks._wilson import; test-only f-string SQL with constant seasons; old part summaries persist in merged JSON (as phase3); Sonnet trailers.
 Wave 3: T7 merged into feat/simnba-p4 (bd367be), integration gate green (1272 passed, 3 skipped with DB; ruff, format, mypy clean); t7 worktree removed, branch deleted
 Wave 4: T8 run started by the orchestrator (feat/simnba-p4 @ bd367be; B=100, n_sims=2000, seed 42; every path explicit to /Users/a/simNBA)
+Wave 4: T8 run exit 0 in 631 s (feat/simnba-p4 @ b621af1, code bd367be; seed 42, B=100, n_sims 2000; outputs /Users/a/simNBA/{outputs,models}/phase4, report reports/generated/phase4.md and phase4_calibration.svg; --report-only re-render byte-identical by cmp).
+  Projection, net (n 60): RMSE 4.42; beats B1 5.53 (z 2.1) and B1s 6.32 (z 2.7). ortg_c beats both. drtg_c, ortg and drtg tie. Per season, 2025-26 raw drtg loses to B1 (z −2.2). Coverage 0.62–0.68 vs 0.95 (too narrow).
+  Sim (2,454 games): Brier 0.2239; beats R1 0.2340 (z 4.5, team z 2.8); ties R2 0.2247 (z 0.9); ties usage ablation (z 1.3). Margin SD 15.13 actual vs 16.63 implied (10% too wide). Mean margin 2.18 sim vs 1.68 actual.
+Task T8: output validation dispatched (reviewer, opus, data:validate-data)
