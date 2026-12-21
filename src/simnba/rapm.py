@@ -430,7 +430,12 @@ def predict_offence(fit: RapmFit, stints: pd.DataFrame) -> pd.DataFrame:
 
 
 def _score(
-    name: str, margin: FloatArray, pred: FloatArray, pbar: FloatArray, model_sq: FloatArray | None
+    name: str,
+    margin: FloatArray,
+    pred: FloatArray,
+    pbar: FloatArray,
+    games: npt.NDArray[Any],
+    model_sq: FloatArray | None,
 ) -> tuple[dict[str, Any], FloatArray]:
     sq = (margin - pred) ** 2
     rmse = float(np.sqrt(np.average(sq, weights=pbar)))
@@ -438,19 +443,32 @@ def _score(
         "predictor": name,
         "rmse": rmse,
         "n_stints": len(margin),
+        "n_games": len(np.unique(games)),
         "poss": float(pbar.sum()),
         "rmse_diff": np.nan,
         "se_diff": np.nan,
+        "se_diff_iid": np.nan,
     }
     if model_sq is not None:
-        # d = baseline sq. error - model sq. error, weighted by p-bar; delta method for the RMSE:
+        # d_u = baseline sq. error - model sq. error for stint u, weighted by p-bar_u. The
+        # weighted mean dbar = sum(p d) / sum(p) is the MSE difference; its score for stint u is
+        # z_u = p_u (d_u - dbar). iid SE: sqrt(sum z_u^2) / sum(p). Game-clustered SE (CR1):
+        # sqrt(G / (G - 1) * sum_g (sum_{u in g} z_u)^2) / sum(p), since stints of one game share
+        # their lineups and opponents. The delta method turns an MSE SE into an RMSE SE:
         # d(rmse) = d(mse) / (rmse_base + rmse_model), as in usage_curve.validate_usage_curve.
         d = sq - model_sq
         d_mean = float(np.average(d, weights=pbar))
-        se_mse = float(np.sqrt(np.sum(pbar**2 * (d - d_mean) ** 2)) / np.sum(pbar))
+        z = pbar * (d - d_mean)
+        by_game = np.bincount(np.unique(games, return_inverse=True)[1], weights=z)
+        g = len(by_game)
+        se_iid = float(np.sqrt(np.sum(z**2)) / np.sum(pbar))
+        se_cluster = (
+            float(np.sqrt(g / (g - 1) * np.sum(by_game**2)) / np.sum(pbar)) if g > 1 else np.nan
+        )
         rmse_model = float(np.sqrt(np.average(model_sq, weights=pbar)))
         row["rmse_diff"] = rmse - rmse_model
-        row["se_diff"] = se_mse / (rmse + rmse_model)
+        row["se_diff"] = se_cluster / (rmse + rmse_model)
+        row["se_diff_iid"] = se_iid / (rmse + rmse_model)
     return row, sq
 
 
@@ -465,7 +483,9 @@ def validate_rapm(
     (columns ``team_id, net``, the previous season's net rating per 100; a team missing from it
     adds 0 and is counted; a duplicate ``team_id`` raises ValueError). Rows ``model, B1, B2``;
     ``rmse_diff`` is baseline RMSE minus model RMSE (positive favours RAPM) with its paired
-    delta-method standard error ``se_diff``.
+    delta-method standard error ``se_diff``, clustered by game (CR1; the stints of a game are
+    correlated). The per-stint score is p-bar times the centred squared-error difference, so
+    the SE matches the p-bar-weighted RMSE; the independence SE is kept as ``se_diff_iid``.
     Held-out seasons use the latest training season's level and home terms; the model row's
     ``n_season_fallback`` counts those stints.
     Raises ValueError if a stint season is one the fit was trained on.
@@ -479,6 +499,7 @@ def validate_rapm(
     keep = ((heldout_stints["home_poss"] + heldout_stints["away_poss"]) > 0).to_numpy()
     stints = heldout_stints.loc[keep].reset_index(drop=True)
     margin, pbar = _margins(stints)
+    games = stints["game_id"].to_numpy()
     home, home_unseen = _side_prediction(fit, stints, _HOME, _AWAY, 1.0)
     away, away_unseen = _side_prediction(fit, stints, _AWAY, _HOME, 0.0)
     net = team_prev_net.set_index("team_id")["net"]
@@ -487,10 +508,10 @@ def validate_rapm(
     missing = h_net.isna().to_numpy() | a_net.isna().to_numpy()
     b1 = np.full(len(margin), fit.train_mean_margin)
     b2 = b1 + h_net.fillna(0.0).to_numpy() - a_net.fillna(0.0).to_numpy()
-    model_row, model_sq = _score("model", margin, home - away, pbar, None)
+    model_row, model_sq = _score("model", margin, home - away, pbar, games, None)
     rows = [model_row]
     for name, pred in (("B1", b1), ("B2", b2)):
-        rows.append(_score(name, margin, pred, pbar, model_sq)[0])
+        rows.append(_score(name, margin, pred, pbar, games, model_sq)[0])
     out = pd.DataFrame(rows)
     seen = set(int(v) for v in fit.table["player_id"])
     used = np.concatenate([stints[c].to_numpy(dtype="int64") for c in _HOME + _AWAY])

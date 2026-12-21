@@ -540,6 +540,144 @@ def test_every_output_and_model_file_exists(run: Any) -> None:
     assert {"net_rapm", "net_lo", "net_hi", "poss_o", "low_info"} <= set(rapm.columns)
 
 
+def test_per_season_rapm_tables_carry_bootstrap_intervals(run: Any) -> None:
+    world, spy = run
+    summary = json.loads((out_dir(world) / "phase3_summary.json").read_text())
+    for season in ("2022-23", "2023-24"):
+        table = pd.read_parquet(out_dir(world) / f"rapm_{season}.parquet")
+        want = {"o_lo", "o_hi", "d_lo", "d_hi", "net_lo", "net_hi", "n_draws_present"}
+        assert want <= set(table.columns), season
+        assert table["net_lo"].notna().any()
+        meta = json.loads((models_dir(world) / f"rapm_{season}.json").read_text())
+        assert meta["B"] == 3  # the passed --B-rapm, not 0
+        counts = summary["parts"]["rapm"]["draw_failures"][season]
+        assert counts["n_players"] == len(table)
+        assert counts["n_below_B"] == int((table["n_draws_present"] < 3).sum())
+        assert counts["n_zero"] == int((table["n_draws_present"] == 0).sum())
+    assert "pooled" in summary["parts"]["rapm"]["draw_failures"]
+    # one bootstrap per training season plus the pooled fit
+    assert spy.first_run["bootstrap_rapm"] == 3
+
+
+def test_report_renders_per_season_intervals_and_draw_failures(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    section = text[text.index("### 2022-23") : text.index("### 2023-24")]
+    assert "net 95%" in section  # intervals in the per-season top/bottom tables
+    assert "have fewer than B = 3 bootstrap draws" in section
+    assert section.count("B = 3") == 1  # B is stated once
+    assert "have none" in section or "has none" in section
+
+
+def test_draw_failure_counts() -> None:
+    table = pd.DataFrame({"n_draws_present": [3, 3, 2, 0, 1]})
+    assert phase3.draw_failures(table, B=3) == {"n_players": 5, "n_below_B": 3, "n_zero": 1}
+
+
+def _pooled_table(rows: list[tuple[float, float, float, float, int]]) -> pd.DataFrame:
+    """(poss_o, poss_d, net_lo, net_hi, n_draws_present) per player."""
+    return pd.DataFrame(
+        [
+            dict(player_id=i, poss_o=po, poss_d=pd_, net_lo=lo, net_hi=hi, n_draws_present=n)
+            for i, (po, pd_, lo, hi, n) in enumerate(rows)
+        ]
+    )
+
+
+def test_interval_width_sentence_gives_median_width_by_exposure_band() -> None:
+    table = _pooled_table(
+        [
+            (100, 100, 0.0, 1.0, 100),  # < 500, width 1
+            (300, 300, 0.0, 3.0, 100),  # < 500, width 3
+            (1000, 1000, 0.0, 3.0, 100),  # 500-2k, width 3
+            (1000, 1000, 0.0, 5.0, 100),  # 500-2k, width 5
+            (5000, 5000, 0.0, 6.0, 90),  # 2k-10k, width 6, 10 draws missing
+            (20000, 20000, 0.0, 2.0, 100),  # >= 10k, width 2
+            (50, 50, np.nan, np.nan, 0),  # < 500, no draw at all
+        ]
+    )
+    text = phase3.interval_width_sentence(table, B=100)
+    assert "< 500: 2.00 (n 3)" in text  # NaN width is not in the median but is counted
+    assert "500–2k: 4.00 (n 2)" in text
+    assert "2k–10k: 6.00 (n 1)" in text
+    assert "≥ 10k: 2.00" in text
+    assert "2 players have fewer than B = 100 draws" in text and "1 has none" in text
+    assert "spread of the shrunken estimate" in text
+    assert "not uncertainty about the player's true effect" in text
+
+
+def test_interval_width_sentence_handles_an_empty_band_and_no_failures() -> None:
+    table = _pooled_table([(1000, 1000, 0.0, 2.0, 5), (20000, 20000, 0.0, 1.0, 5)])
+    text = phase3.interval_width_sentence(table, B=5)
+    assert "< 500: n/a (n 0)" in text
+    assert "0 players have fewer than B = 5 draws" in text and "0 have none" in text
+
+
+def test_rapm_verdict_names_the_clustered_se() -> None:
+    val = pd.DataFrame(
+        {
+            "predictor": ["model", "B1", "B2"],
+            "rmse": [10.0, 9.0, 9.5],
+            "rmse_diff": [np.nan, 1.0, 0.5],
+            "se_diff": [np.nan, 0.1, 0.1],
+        }
+    )
+    assert "SE clustered by game" in phase3.rapm_verdict(val)
+    assert "SE clustered by game" not in phase3.rapm_verdict(None)
+
+
+def test_home_term_sentence_is_computed_from_the_season_terms() -> None:
+    text = phase3.home_term_sentence({"2021-22": 1.0, "2022-23": 3.0, "2023-24": 2.0})
+    assert "1.000 to 3.000" in text and "noisy" in text
+    assert "no SE is computed" in text
+    assert "2023-24 level and home terms" in text and "2.000" in text
+    assert "SD" not in phase3.home_term_sentence({"2023-24": 2.0})  # one season: no spread
+
+
+def test_skip_reason_note_flags_team_zero_games_as_complete_rotations() -> None:
+    skipped = pd.DataFrame(
+        {
+            "season": ["2020-21", "2020-21", "2021-22", "2021-22"],
+            "reason": [
+                "event from team 0, expected 1 or 2",
+                "event from team 0, expected 3 or 4",
+                "no stint with 5 + 5 players",
+                "rotation unavailable at source",
+            ],
+            "n_games": [1, 1, 4, 1],
+        }
+    )
+    note = phase3.skip_reason_note(skipped)
+    assert note is not None and "2 games" in note and "event from team 0" in note
+    assert "complete rotations" in note and "Excess Timeout Turnover" in note
+    assert phase3.skip_reason_note(skipped.iloc[2:]) is None
+
+
+def test_undetermined_fts_total_counts_each_game_once() -> None:
+    stints = pd.DataFrame(
+        {
+            "game_id": ["a", "a", "a", "b", "b"],
+            "n_ft_undetermined": [2, 2, 2, 3, 3],
+        }
+    )
+    assert phase3.undetermined_fts(stints) == 5
+
+
+def test_report_has_stint_coverage_undetermined_fts_and_level_caption(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "games with stints / played games" in text
+    assert "undetermined free throws" in text
+    assert "games without stints" in text
+    assert "prediction for a lineup whose player effects are all 0" in text
+    assert "not the league offensive rating" in text
+    assert "home terms are noisy" in text
+    checks = pd.read_parquet(out_dir(world) / "stint_checks.parquet")
+    assert (checks["n_ft_undetermined"].dropna() == 0).all()
+    assert "spread of the shrunken estimate" in text
+    assert "bootstrap draws" in text
+
+
 CV_COLUMNS = [
     "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
     "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
@@ -869,6 +1007,8 @@ def test_skipped_rows_are_carried_forward_for_cached_seasons(run: Any, tmp_path:
     checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
     assert checks.loc["2023-24", "status"] == "cached"
     assert checks.loc["2023-24", "n_skipped_games"] == 3
+    # a cached season with no record in an existing skip file had none skipped: 0, not n/a
+    assert checks.loc["2022-23", "n_skipped_games"] == 0
     kept = pd.read_parquet(out / "stint_skipped.parquet")
     assert kept.to_dict("records") == [
         {"season": "2023-24", "reason": "no valid stint", "n_games": 3}
@@ -1142,11 +1282,17 @@ def test_tie_rule_uses_the_stored_clustered_se() -> None:
     assert "ties B1" in line and "ties the no-system ablation" in line
 
 
-def _rmse_frame(model: dict[str, float], b1: dict[str, float], b2: dict[str, float]) -> Any:
+def _rmse_frame(
+    model: dict[str, float],
+    b1: dict[str, float],
+    b2: dict[str, float],
+    ablation: dict[str, float] | None = None,
+) -> Any:
     rows = []
     for stat in model:
         diffs = {"B1": (1.0, 1.0), "B2": (1.0, 1.0), "ablation": (1.0, 1.0)}
-        rmse = {"model": model[stat], "B1": b1[stat], "B2": b2[stat], "ablation": 0.0}
+        abl = model[stat] if ablation is None else ablation[stat]  # default: equal, not lower
+        rmse = {"model": model[stat], "B1": b1[stat], "B2": b2[stat], "ablation": abl}
         rows += val_rows(stat, "both", diffs, rmse)
     return pd.DataFrame(rows)
 
@@ -1158,14 +1304,29 @@ def test_rmse_sentence_names_every_stat_worse_than_a_baseline() -> None:
         {"a": 2.0, "b": 1.0, "c": 4.0},
     )
     assert phase3.rmse_sentence(frame) == (
-        "On RMSE the model is worse than B1 for a and worse than B2 for b."
+        "On RMSE the model is worse than B1 for a and worse than B2 for b. "
+        "The no-system ablation has a lower RMSE than the model for no stat."
+    )
+
+
+def test_rmse_sentence_names_the_stats_where_the_ablation_has_lower_rmse() -> None:
+    frame = _rmse_frame(
+        {"a": 1.0, "b": 2.0, "c": 3.0},
+        {"a": 2.0, "b": 3.0, "c": 4.0},
+        {"a": 2.0, "b": 3.0, "c": 4.0},
+        ablation={"a": 0.9, "b": 2.0, "c": 2.5},
+    )
+    assert phase3.rmse_sentence(frame) == (
+        "On RMSE the model is not worse than B1 or B2 for any stat. "
+        "The no-system ablation has a lower RMSE than the model for a, c."
     )
 
 
 def test_rmse_sentence_when_nothing_is_worse() -> None:
     frame = _rmse_frame({"a": 1.0}, {"a": 2.0}, {"a": 1.0})
     assert phase3.rmse_sentence(frame) == (
-        "On RMSE the model is not worse than B1 or B2 for any stat."
+        "On RMSE the model is not worse than B1 or B2 for any stat. "
+        "The no-system ablation has a lower RMSE than the model for no stat."
     )
 
 
@@ -1186,6 +1347,128 @@ def test_target_line_gives_a_verdict_and_signed_z_per_target() -> None:
     )
 
 
+def _gain_units(
+    shift_b1: float, shift_b2: float, n: int = 400, seed: int = 0, model_gain: float = 0.0
+) -> pd.DataFrame:
+    """One unit per player; B1 - ablation = shift_b1 + noise, B2 - ablation = shift_b2 + noise."""
+    rng = np.random.default_rng(seed)
+    ablation = rng.gamma(2.0, 2.0, size=n) + 1.0
+    dev_b1 = ablation + shift_b1 + rng.normal(0, 0.2, n)
+    dev_b2 = ablation + shift_b2 + rng.normal(0, 0.2, n)
+    return pd.DataFrame(
+        {
+            "stat": "pts",
+            "target_season": "2024-25",
+            "player_id": np.arange(n),
+            "team_id": 1,
+            "dev_model": ablation - model_gain + 0.2 * (-1.0) ** np.arange(n),  # mean-zero noise
+            "dev_b1": dev_b1,
+            "dev_b2": dev_b2,
+            "dev_ablation": ablation,
+        }
+    )
+
+
+def test_gain_source_sentence_when_the_ablation_beats_both_baselines() -> None:
+    text = phase3.gain_source_sentence(_gain_units(1.0, 1.0))
+    assert text.startswith("The no-system ablation alone beats B1 by ")
+    assert "and beats B2 by" in text and "clustered z" in text
+    assert "player, season and age structure, not the style terms" in text
+    assert "ties the ablation" in text  # the model does not beat the ablation
+
+
+def test_gain_source_sentence_when_the_model_beats_the_ablation() -> None:
+    text = phase3.gain_source_sentence(_gain_units(1.0, 1.0, model_gain=1.0))
+    assert "not the style terms" not in text
+    assert "the style terms add " in text and "over the ablation." in text
+    assert "beats the ablation by" in text and "clustered z" in text
+
+
+def test_gain_source_sentence_when_the_model_loses_to_the_ablation() -> None:
+    text = phase3.gain_source_sentence(_gain_units(1.0, 1.0, model_gain=-1.0))
+    assert "loses to the ablation" in text and "not the style terms" in text
+
+
+def test_gain_source_sentence_zero_difference_without_se_ties() -> None:
+    same = pd.DataFrame(
+        {"player_id": [1, 2], "dev_model": 1.0, "dev_b1": 1.0, "dev_b2": 1.0, "dev_ablation": 1.0}
+    )
+    text = phase3.gain_source_sentence(same)
+    assert "ties B1" in text and "ties B2" in text and "loses" not in text
+
+
+def test_gain_source_sentence_when_the_ablation_only_ties() -> None:
+    text = phase3.gain_source_sentence(_gain_units(0.0, 0.0))
+    assert "ties B1" in text and "ties B2" in text
+    assert "not the style terms" not in text
+    assert "does not beat both baselines" in text
+
+
+def test_gain_source_sentence_when_the_ablation_loses() -> None:
+    text = phase3.gain_source_sentence(_gain_units(-1.0, -1.0))
+    assert "loses to B1" in text and "loses to B2" in text
+    assert "does not beat both baselines" in text
+
+
+def test_ablation_gain_is_the_player_clustered_paired_difference() -> None:
+    rng = np.random.default_rng(1)
+    n_players, per = 40, 10
+    player = np.repeat(np.arange(n_players), per)
+    offset = rng.normal(0, 1.0, n_players)[player]  # shared within a player: correlated units
+    ablation = rng.gamma(2.0, 2.0, n_players * per)
+    units = pd.DataFrame(
+        {
+            "stat": "pts",
+            "player_id": player,
+            "dev_b1": ablation + 0.3 + offset,
+            "dev_b2": ablation,
+            "dev_ablation": ablation,
+        }
+    )
+    diff, se, z = phase3.ablation_gain(units, "dev_b1")
+    assert diff == pytest.approx(float((units["dev_b1"] - units["dev_ablation"]).mean()))
+    d = (units["dev_b1"] - units["dev_ablation"]).to_numpy()
+    per_player = pd.Series(d - d.mean()).groupby(player).sum().to_numpy()
+    g = n_players
+    assert se == pytest.approx(np.sqrt(g / (g - 1) * np.sum(per_player**2)) / len(d))
+    assert z == pytest.approx(diff / se)
+    iid = phase3.ablation_gain(units.assign(player_id=np.arange(len(units))), "dev_b1")[2]
+    assert abs(z) < abs(iid)  # clustering widens the SE when a player's units move together
+
+
+def test_usage_basis_sentence_ties_each_basis_to_the_chosen_one() -> None:
+    cv = {"linear": 1.0010e-3, "quadratic": 1.0004e-3, "spline": 1.0000e-3}
+    se = {"linear": 1.0e-7, "quadratic": 4.0e-7, "spline": 0.0}
+    text = phase3.usage_basis_sentence(cv, se, "spline")
+    assert "linear" in text and "z 10.0" in text and "not tied" in text
+    assert "quadratic" in text and "z 1.0" in text and "tied" in text
+    assert "spline" in text and "chosen" in text
+    tied = phase3.usage_basis_sentence({**cv, "linear": 1.0000008e-3}, se, "spline")
+    assert "not tied" not in tied and "the three bases are tied" in tied
+
+
+def test_usage_basis_sentence_without_a_usable_se() -> None:
+    text = phase3.usage_basis_sentence(
+        {"linear": 2.0, "quadratic": 1.0, "spline": 1.0},
+        {"linear": 0.0, "quadratic": float("nan"), "spline": 0.0},
+        "spline",
+    )
+    assert "z n/a" in text
+
+
+def test_usage_band_zero_sentence_lists_the_deciles_whose_band_includes_zero() -> None:
+    grid = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
+    quantiles = [0.1, 0.3, 0.5, 0.7, 0.9]
+    g_lo = np.array([-0.02, 0.0, -0.02, -0.01, -0.03])
+    g_hi = np.array([-0.01, 0.0, -0.01, 0.02, 0.01])
+    text = phase3.usage_band_zero_sentence(quantiles, grid, g_lo, g_hi, anchor=0.2)
+    # 30% is the anchor (g = 0 by construction); 10% and 50% exclude 0; 70% and 90% include it.
+    assert "70%, 90%" in text and "50%, 70%" not in text
+    assert "10%" not in text and "30%" not in text and "50%" not in text
+    none = phase3.usage_band_zero_sentence(quantiles, grid, g_lo - 1, g_hi - 1, anchor=0.3)
+    assert "at no decile" in none
+
+
 def _agree(o: list[float], d: list[float]) -> Any:
     rows = [
         dict(stat=f"o{i}", side="O", n_units=10, r=r, sd_box=1.0, sd_full=1.0)
@@ -1204,7 +1487,9 @@ def test_tier_agreement_sentence_claims_only_what_the_thresholds_support() -> No
         "Box and full-tier style multipliers agree for D stats (r 0.62–0.92) but not for O "
         "stats (r 0.03–0.46); "
     )
-    assert "not stable system effects" in both
+    assert "stable system effects" not in both
+    assert "stl, blk and dreb rates" in both and "not independent evidence" in both
+    assert "depend on the axis basis" in both
     weak_d = phase3.tier_agreement_sentence(_agree([0.03, 0.46], [0.42, 0.92]))
     assert "agree for D" not in weak_d and "r 0.42–0.92" in weak_d and "r 0.03–0.46" in weak_d
     assert "do not agree for O stats" in weak_d
@@ -1274,18 +1559,88 @@ def test_report_carries_the_new_factor_sentences_and_columns(run: Any) -> None:
     assert "reporting threshold" in text and "0.5" in text
 
 
-def test_main_term_table_uses_three_decimals_and_marks_intervals_excluding_one() -> None:
-    def row(stat: str, lo: float, hi: float) -> dict[str, Any]:
-        return dict(
-            system_tier="box", main_term=True, stat=stat, r=0, j=1, w_at_minus1=1.0,
-            w_at_plus1=1.0004, w_lo=lo, w_hi=hi, n_movers=50, flagged=False,
-        )  # fmt: skip
+def _main_row(stat: str, lo: float, hi: float, sd: float = 1.0) -> dict[str, Any]:
+    return dict(
+        system_tier="box", main_term=True, stat=stat, r=0, j=1, axis_sd=sd,
+        w_at_minus1=1.0, w_at_minus1_lo=1 / hi**sd, w_at_minus1_hi=1 / lo**sd,
+        w_at_plus1=1.0004**sd, w_at_plus1_lo=lo**sd, w_at_plus1_hi=hi**sd,
+        w_lo=lo, w_hi=hi, n_movers=50, flagged=False,
+    )  # fmt: skip
 
-    table = pd.DataFrame([row("straddles", 0.9996, 1.0004), row("excludes", 1.0004, 1.0123)])
+
+def test_main_term_table_uses_three_decimals_and_marks_intervals_excluding_one() -> None:
+    table = pd.DataFrame(
+        [_main_row("straddles", 0.9996, 1.0004), _main_row("excludes", 1.0004, 1.0123)]
+    )
     text = phase3._main_term_table(table, "box")
     lines = {ln.split("|")[1].strip(): ln for ln in text.splitlines()[2:]}
     assert "[1.000, 1.012]" in lines["excludes"] and "excl. 1" in lines["excludes"]
     assert "[1.000, 1.000]" in lines["straddles"] and "excl. 1" not in lines["straddles"]
+
+
+def test_main_term_table_shows_per_sd_intervals_and_the_axis_sd() -> None:
+    table = pd.DataFrame([_main_row("pts", 1.01, 1.05, sd=2.0)])
+    text = phase3._main_term_table(table, "box")
+    header, _, row = text.splitlines()[:3]
+    assert "axis SD" in header and "w at -1 SD" in header and "w at +1 SD" in header
+    cells = [c.strip() for c in row.split("|")[1:-1]]
+    assert "2.000" in cells  # the axis SD
+    assert "[1.020, 1.103]" in row  # (1.01**2, 1.05**2) at +1 SD
+    assert f"[{1 / 1.05**2:.3f}, {1 / 1.01**2:.3f}]" in row  # mapped, not 1/hi, 1/lo per unit
+
+
+def test_excl_one_flag_is_computed_from_the_per_sd_interval() -> None:
+    # Per-unit interval straddles 1 by construction; the per-SD interval (the table's) is
+    # what the flag follows, and the two agree when sd > 0 (monotone map).
+    row = _main_row("pts", 0.99, 1.01, sd=3.0)
+    assert "excl. 1" not in phase3._main_term_table(pd.DataFrame([row]), "box")
+    row = _main_row("pts", 1.0001, 1.01, sd=3.0)
+    assert "excl. 1" in phase3._main_term_table(pd.DataFrame([row]), "box")
+
+
+def test_axis_sd_sentence_prints_every_axis_sd_by_side() -> None:
+    ident = pd.DataFrame(
+        {
+            "system_tier": ["box"] * 4 + ["full"],
+            "side": ["O", "O", "D", "D", "O"],
+            "r": [0] * 5,
+            "j": [1, 2, 1, 2, 1],
+            "axis_sd": [1.2345, 1.0712, 1.5, 1.16, 9.0],
+        }
+    )
+    text = phase3.axis_sd_sentence(ident, "box")
+    assert "per SD of the axis (training SD over system units)" in text
+    assert "O: axis 1 1.234, axis 2 1.071" in text
+    assert "D: axis 1 1.500, axis 2 1.160" in text
+    assert "9.000" not in text
+
+
+def test_ident_table_labels_shift_in_sd_units_and_prints_axis_sd() -> None:
+    ident = pd.DataFrame(
+        [
+            dict(system_tier="box", side="O", r=0, j=1, n_movers=30, axis_shift_raw=1.0,
+                 axis_sd=2.0, axis_shift_sd=0.5, exposure_mass=0.5, flagged=False)
+        ]
+    )  # fmt: skip
+    text = phase3._ident_table(ident, "box")
+    header = text.splitlines()[0]
+    assert "axis SD" in header and "axis shift (SD units)" in header
+    assert "axis shift (axis units)" in header
+    row = text.splitlines()[2]
+    assert "0.500" in row and "2.000" in row
+
+
+def test_report_labels_factors_per_sd_of_the_axis(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "per SD of the axis (training SD over system units)" in text
+    assert "interval excludes 1 at full precision (rounded endpoints may show 1.000)" in text
+    table = pd.read_parquet(out_dir(world) / "factor_table.parquet")
+    assert {"axis_sd", "w_per_unit", "w_at_plus1_lo", "w_at_minus1_hi"} <= set(table.columns)
+    assert (table["w_at_plus1"] == np.exp(table["beta"] * table["axis_sd"])).all()
+    ident = pd.read_parquet(out_dir(world) / "identification.parquet")
+    assert {"axis_sd", "axis_shift_raw", "axis_shift_sd"} <= set(ident.columns)
+    assert (ident["axis_sd"] > 0).all()
 
 
 def test_usage_table_uses_scientific_notation_for_mse_columns(run: Any) -> None:
@@ -1327,3 +1682,25 @@ def test_fit_table_lists_all_zero_player_units_among_the_exclusions(run: Any) ->
     text = phase3._fit_table(per_stat, phase3.cv_diagnostics(cv))
     pts = next(ln for ln in text.splitlines() if ln.startswith("| pts |"))
     assert "all_zero_player 7" in pts
+
+
+def test_report_carries_the_factor_and_usage_disclosures(run: Any) -> None:
+    world, _ = run
+    text = (world.root / "run" / "phase3.md").read_text()
+    assert "The no-system ablation alone " in text
+    assert "The no-system ablation has a lower RMSE than the model for " in text
+    assert "Against the chosen basis" in text
+    assert "The 95% band of g includes 0" in text
+    assert "**Own-contribution feedback.**" in text and "Phase 4 follow-up" in text
+    assert "never contain the player's target-season stats" in text
+    assert "do not contain the player" not in text
+    assert "LeagueDash in-season age from 1996-97" in text
+    assert "D features overlap across the tiers" in text
+    assert "stable system effects" not in text
+
+
+def test_usage_band_zero_sentence_is_singular_for_one_decile() -> None:
+    text = phase3.usage_band_zero_sentence(
+        [0.1, 0.9], np.array([0.1, 0.9]), np.array([-2.0, -1.0]), np.array([-1.0, 1.0]), anchor=0.5
+    )
+    assert "at the 90% usage decile:" in text

@@ -27,7 +27,7 @@ import json
 import math
 import re
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +50,7 @@ from simnba.config import (
 from simnba.exposure import COUNT_STATS, player_age, player_exposure, team_game_poss
 from simnba.factor_validation import (
     AblationFit,
+    _clustered_se,
     fit_ablation,
     heldout_movers,
     validate_factors_detailed,
@@ -132,6 +133,10 @@ TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95
 _BASELINES = ("B1", "B2", "ablation")
 AGREE_R = 0.5  # box/full agreement is claimed or denied against this r (a reporting threshold)
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
+_EXCL_ONE = "95% interval excludes 1 at full precision (rounded endpoints may show 1.000)."
+# Reporting bins for the interval-width sentence (not model parameters): the plan's low-info
+# label at LOW_INFO_POSS, then two wider bins.
+_POSS_BANDS = (LOW_INFO_POSS, 2000.0, 10000.0)
 _TOP = 15  # rows shown at each end of a RAPM table; the parquet has every player
 
 
@@ -584,22 +589,28 @@ def tier_agreement_sentence(agree: pd.DataFrame) -> str:
     """Computed sentence on box/full agreement of the unit multipliers, by side.
 
     Claims "agree" for D stats only if their minimum r is at least ``AGREE_R``, and "do not
-    agree" for O stats only if their maximum r is below it; otherwise it states the ranges.
+    agree" for O stats only if their maximum r is below it; otherwise it states the ranges. It
+    does not read agreement as evidence of a stable system effect: the D features overlap
+    across the two tiers, so D-side agreement is partly mechanical.
     """
     d_r, o_r = agree[agree["side"] == "D"]["r"], agree[agree["side"] == "O"]["r"]
     d_ok = bool(len(d_r)) and bool(d_r.min() >= AGREE_R)
     o_bad = bool(len(o_r)) and bool(o_r.max() < AGREE_R)
     d_text = f"agree for D stats ({_range(d_r)})" if d_ok else f"have {_range(d_r)} for D stats"
     head = "Box and full-tier style multipliers "
+    overlap = (
+        " The D features overlap across the tiers (stl, blk and dreb rates are in both), so "
+        "D-side agreement is not independent evidence of a system effect."
+    )
     if d_ok and o_bad:
         return (
             f"{head}{d_text} but not for O stats ({_range(o_r)}); the offensive style terms "
-            "depend on the axis basis and are not stable system effects."
+            f"depend on the axis basis.{overlap}"
         )
     o_text = (
         f"do not agree for O stats ({_range(o_r)})" if o_bad else f"have {_range(o_r)} for O stats"
     )
-    return f"{head}{d_text} and {o_text}."
+    return f"{head}{d_text} and {o_text}.{overlap}"
 
 
 def run_factors(
@@ -735,6 +746,17 @@ def _rapm_model_json(
     }
 
 
+def undetermined_fts(stints: pd.DataFrame) -> float:
+    """Free throws whose foul-time stint could not be determined, summed over games.
+
+    ``stints`` stores the count per game, repeated on each of the game's stints, so each game is
+    counted once. NaN when the cached stints predate the column.
+    """
+    if "n_ft_undetermined" not in stints.columns:
+        return float("nan")
+    return float(stints.groupby("game_id")["n_ft_undetermined"].first().sum())
+
+
 def _stint_check_row(
     con: duckdb.DuckDBPyConnection,
     season: str,
@@ -754,7 +776,7 @@ def _stint_check_row(
     }
     keys = ("n_games", "n_stints", "n_skipped_games", "n_points_mismatch", "n_points_unmatched",
             "n_team_games", "poss_diff_mean", "poss_abs_diff_mean", "poss_abs_diff_median",
-            "poss_abs_diff_p95")  # fmt: skip
+            "poss_abs_diff_p95", "n_ft_undetermined")  # fmt: skip
     if got.stints is None:
         return row | dict.fromkeys(keys, nan)
     stints = got.stints
@@ -772,6 +794,7 @@ def _stint_check_row(
         "poss_abs_diff_mean": float(diag["abs_diff"].mean()),
         "poss_abs_diff_median": float(diag["abs_diff"].median()),
         "poss_abs_diff_p95": float(diag["abs_diff"].quantile(0.95)),
+        "n_ft_undetermined": undetermined_fts(stints),
     }
 
 
@@ -826,6 +849,9 @@ def run_rapm(
             n_skipped = float(len(got.skipped))
         elif not carried.empty:  # a cache file keeps the record of its earlier build
             kept, n_skipped = carried, float(carried["n_games"].sum())
+        elif prior_path.exists() and got.status == "cached":
+            # a cached season with no record in an existing skip file had no skipped games
+            kept, n_skipped = None, 0.0
         else:
             kept, n_skipped = None, float("nan")
         listed_rows += [
@@ -885,14 +911,18 @@ def run_rapm(
         summary["validation_note"] = (
             f"partial: {held_check['n_covered_games']}/{held_check['n_log_games']} games"
         )
+    draw_failed: dict[str, dict[str, int]] = {}
     for season, frame in sorted(training.items()):
         timings: dict[str, float] = {}
         with _timed(timings, "fit"):
             fit = fit_rapm(frame, seed=seed)
-        _write_parquet(fit.table, outputs_dir / f"rapm_{season}.parquet")
+            bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
+        merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
+        draw_failed[season] = draw_failures(merged, B)
+        _write_parquet(merged, outputs_dir / f"rapm_{season}.parquet")
         _write_json(
             models_dir / f"rapm_{season}.json",
-            _rapm_model_json(fit, B=0, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+            _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
         )
     if training:
         pooled_stints = pd.concat([training[s] for s in sorted(training)], ignore_index=True)
@@ -900,10 +930,11 @@ def run_rapm(
         with _timed(timings, "fit"):
             pooled = fit_rapm(pooled_stints, seed=seed)
             bounds = bootstrap_rapm(pooled_stints, pooled, B=B, seed=seed)
-        _write_parquet(
-            pooled.table.merge(bounds, on="player_id", how="left", validate="one_to_one"),
-            outputs_dir / "rapm_pooled.parquet",
+        merged_pooled = pooled.table.merge(
+            bounds, on="player_id", how="left", validate="one_to_one"
         )
+        draw_failed["pooled"] = draw_failures(merged_pooled, B)
+        _write_parquet(merged_pooled, outputs_dir / "rapm_pooled.parquet")
         _write_json(
             models_dir / "rapm_pooled.json",
             _rapm_model_json(pooled, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
@@ -915,8 +946,23 @@ def run_rapm(
             validation = validate_rapm(pooled, stints[held], prev)
             _write_parquet(validation, outputs_dir / "rapm_validation.parquet")
             summary["validation"] = {"season": held, "previous_net_season": TRAIN_LAST}
+    summary["draw_failures"] = draw_failed
     summary["wall_seconds"] = round(time.perf_counter() - start, 2)
     return summary
+
+
+def draw_failures(table: pd.DataFrame, B: int) -> dict[str, int]:
+    """Bootstrap draw failures of a RAPM table: players with fewer than B draws, and with none.
+
+    A player absent from a resampled set of games has no estimate in that draw, so
+    ``n_draws_present`` can fall below B (see ``rapm.bootstrap_rapm``).
+    """
+    present = table["n_draws_present"]
+    return {
+        "n_players": len(table),
+        "n_below_B": int((present < B).sum()),
+        "n_zero": int((present == 0).sum()),
+    }
 
 
 # ------------------------------------------------------------------ report: verdict lines
@@ -1000,7 +1046,8 @@ def factor_verdict(validation: pd.DataFrame) -> str:
 
 
 def rmse_sentence(validation: pd.DataFrame) -> str:
-    """Name each stat whose model RMSE (both targets) is above B1's or B2's."""
+    """Name each stat whose model RMSE (both targets) is above B1's or B2's, and each stat where
+    the no-system ablation's RMSE is below the model's."""
     both = validation[(validation["target_season"] == "both") & (validation["stat"] != "pooled")]
     model = both[both["predictor"] == "model"].set_index("stat")["rmse"]
     clauses = []
@@ -1009,9 +1056,89 @@ def rmse_sentence(validation: pd.DataFrame) -> str:
         worse = [str(stat) for stat in model.index if model[stat] > base[stat]]
         if worse:
             clauses.append(f"worse than {baseline} for {', '.join(worse)}")
-    if not clauses:
-        return "On RMSE the model is not worse than B1 or B2 for any stat."
-    return "On RMSE the model is " + " and ".join(clauses) + "."
+    first = (
+        "On RMSE the model is " + " and ".join(clauses) + "."
+        if clauses
+        else "On RMSE the model is not worse than B1 or B2 for any stat."
+    )
+    ablation = both[both["predictor"] == "ablation"].set_index("stat")["rmse"]
+    lower = [str(stat) for stat in model.index if ablation[stat] < model[stat]]
+    return f"{first} The no-system ablation has a lower RMSE than the model for " + (
+        f"{', '.join(lower)}." if lower else "no stat."
+    )
+
+
+def _paired_gain(units: pd.DataFrame, worse: str, better: str) -> tuple[float, float, float]:
+    """Mean of ``units[worse] - units[better]``, its player-clustered SE (CR1) and z.
+
+    z is NaN without a usable SE.
+    """
+    diff = (units[worse] - units[better]).to_numpy(dtype=float)
+    se = _clustered_se(diff, units["player_id"].to_numpy())
+    mean = float(diff.mean())
+    return mean, se, (mean / se if _usable(se) else float("nan"))
+
+
+def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, float]:
+    """Mean paired deviance difference (baseline minus ablation), its clustered SE and z.
+
+    ``units`` is ``factor_validation_units.parquet`` (one row per stat-unit); ``baseline`` is the
+    deviance column, ``dev_b1`` or ``dev_b2``. Positive favours the ablation. The SE is
+    clustered by player, as in the factor validation (CR1). z is NaN without a usable SE.
+    """
+    return _paired_gain(units, baseline, "dev_ablation")
+
+
+def _gain_verdict(diff: float, se: float) -> str:
+    """ "beats", "ties" or "loses to" by the verdict rule; without a usable SE the sign decides."""
+    if not _usable(se):
+        return "ties" if diff == 0 else ("beats" if diff > 0 else "loses to")
+    if abs(diff) < TIE_Z * se:
+        return "ties"
+    return "beats" if diff > 0 else "loses to"
+
+
+def _gain_text(verb: str, name: str, diff: float, se: float, z: float) -> str:
+    ztext = f"clustered z {z:.1f}" if _usable(se) else "clustered z n/a"
+    if verb == "ties":
+        return f"ties {name} (difference {_fmt_diff(diff)}; {ztext})"
+    return f"{verb} {name} by {_fmt_diff(abs(diff))} ({ztext})"
+
+
+def gain_source_sentence(units: pd.DataFrame) -> str:
+    """Where the model's gain over carry-over comes from: the ablation, or the style terms.
+
+    Compares the no-system ablation with B1 and B2, and the model with the ablation, on pooled
+    held-out deviance per unit (tie rule as in ``verdict_clause``: within 1.96 clustered SE is a
+    tie; SEs clustered by player). "Not the style terms" is said only when the ablation beats
+    both baselines and the model does not beat the ablation; when it does, the sentence gives
+    what the style terms add on top.
+    """
+    clauses, beaten = [], 0
+    for baseline, column in (("B1", "dev_b1"), ("B2", "dev_b2")):
+        diff, se, z = ablation_gain(units, column)
+        verb = _gain_verdict(diff, se)
+        beaten += verb == "beats"
+        clauses.append(_gain_text(verb, baseline, diff, se, z))
+    head = (
+        f"The no-system ablation alone {' and '.join(clauses)} in mean Poisson deviance per unit "
+        "over all held-out stat-units (SE clustered by player)"
+    )
+    m_diff, m_se, m_z = _paired_gain(units, "dev_ablation", "dev_model")
+    m_verb = _gain_verdict(m_diff, m_se)
+    vs_ablation = _gain_text(m_verb, "the ablation", m_diff, m_se, m_z)
+    if m_verb == "beats":
+        m_ztext = f"clustered z {m_z:.1f}" if _usable(m_se) else "clustered z n/a"
+        return (
+            f"{head}. The full model {vs_ablation}, so the style terms add {_fmt_diff(m_diff)} "
+            f"per unit ({m_ztext}) over the ablation."
+        )
+    if beaten == 2:
+        return (
+            f"{head}, and the full model {vs_ablation}, so the model's gain over carry-over "
+            "comes from the player, season and age structure, not the style terms."
+        )
+    return f"{head}, so the ablation does not beat both baselines; the full model {vs_ablation}."
 
 
 def target_verdict_line(validation: pd.DataFrame) -> str:
@@ -1048,7 +1175,72 @@ def rapm_verdict(validation: pd.DataFrame | None, pending_note: str | None = Non
         verdict_clause(float(by[b]["rmse_diff"]), float(by[b]["se_diff"]), b, "RMSE points per 100")
         for b in ("B1", "B2")
     ]
-    return "RAPM " + "; ".join(clauses) + " on held-out stint margin."
+    return "RAPM " + "; ".join(clauses) + " on held-out stint margin (SE clustered by game)."
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def interval_width_sentence(table: pd.DataFrame, B: int) -> str:
+    """Median net-interval width by possession band, draw failures and what the intervals mean.
+
+    Possessions are (poss_o + poss_d) / 2, as the low-information flag uses. The bands are
+    reporting bins (``_POSS_BANDS``). A player with no draw has no interval and is left out of
+    the median but counted in ``n``.
+    """
+    poss = (table["poss_o"] + table["poss_d"]) / 2
+    width = table["net_hi"] - table["net_lo"]
+    edges = [-np.inf, *_POSS_BANDS, np.inf]
+    labels = [
+        f"< {_POSS_BANDS[0]:.0f}",
+        f"{_POSS_BANDS[0]:.0f}–{_POSS_BANDS[1] / 1000:.0f}k",
+        f"{_POSS_BANDS[1] / 1000:.0f}k–{_POSS_BANDS[2] / 1000:.0f}k",
+        f"≥ {_POSS_BANDS[2] / 1000:.0f}k",
+    ]
+    cells = []
+    for label, lo, hi in zip(labels, edges[:-1], edges[1:], strict=True):
+        in_band = (poss >= lo) & (poss < hi)
+        median = width[in_band].median()
+        cells.append(f"{label}: {_fmt(median, '.2f') if np.isfinite(median) else 'n/a'} "
+                     f"(n {int(in_band.sum())})")  # fmt: skip
+    failed = draw_failures(table, B)
+    below, none = failed["n_below_B"], failed["n_zero"]
+    return (
+        "Median width of the pooled net 95% interval by possessions per player "
+        f"((O + D) / 2): {'; '.join(cells)}. "
+        f"{_plural(below, 'player has', 'players have')} fewer than B = {B} draws "
+        f"(absent from some resampled sets of games) and {none} {'has' if none == 1 else 'have'} "
+        "none. Intervals of low-information players describe the spread of the shrunken "
+        "estimate across game resamples, not uncertainty about the player's true effect: the "
+        "ridge pulls a thinly observed player toward 0, which narrows the interval."
+    )
+
+
+def home_term_sentence(home: Mapping[str, float]) -> str:
+    """Per-season home terms are noisy; held-out seasons borrow the latest training season's."""
+    values = np.array(list(home.values()), dtype=float)
+    latest = max(home, key=season_start_year)
+    spread = f" (SD {_fmt(values.std(ddof=1))})" if len(values) > 1 else ""
+    return (
+        f"Per-season home terms are noisy: across {len(values)} training seasons they range from "
+        f"{_fmt(values.min())} to {_fmt(values.max())}{spread}, each rests on one season of "
+        "stints and no SE is computed for the level or home terms. The held-out seasons use "
+        f"the {latest} level and home terms (home {_fmt(home[latest])})."
+    )
+
+
+def skip_reason_note(skipped: pd.DataFrame) -> str | None:
+    """Note that games skipped for "event from team 0" have complete rotations, or None."""
+    n = int(skipped.loc[skipped["reason"].str.startswith("event from team 0"), "n_games"].sum())
+    if not n:
+        return None
+    return (
+        f'{_plural(n, "game", "games")} skipped as "event from team 0" have complete '
+        "rotations: the event is an Excess Timeout Turnover logged with team_id 0 (T10 output "
+        "validation), which the stint builder does not resolve, so they are dropped although "
+        "no rotation data is missing."
+    )
 
 
 def usage_verdict(validation: pd.DataFrame) -> str:
@@ -1056,6 +1248,63 @@ def usage_verdict(validation: pd.DataFrame) -> str:
     diff = _by_predictor(validation.rename(columns={"model": "predictor"}))["difference"]
     clause = verdict_clause(float(diff["rmse"]), float(diff["se"]), "carry-over", "RMSE")
     return f"The usage curve {clause} on held-out player-seasons."
+
+
+def usage_basis_sentence(
+    cv_mse: Mapping[str, float], cv_diff_se: Mapping[str, float], chosen: str
+) -> str:
+    """Each other basis against the chosen one on CV MSE: paired z, "tied" inside 1.96.
+
+    ``cv_diff_se`` is the paired SE of the MSE difference over CV folds (0 for the chosen
+    basis). A basis with no usable SE has z n/a and is not called tied.
+    """
+    parts, all_tied = [], True
+    for basis in BASES:
+        if basis == chosen:
+            continue
+        diff, se = cv_mse[basis] - cv_mse[chosen], cv_diff_se[basis]
+        if _usable(se):
+            z = diff / se
+            tied = abs(z) < TIE_Z
+            parts.append(
+                f"{basis} ({'tied' if tied else 'not tied'}: MSE {diff:+.2e}, paired z {z:.1f})"
+            )
+            all_tied &= tied
+        else:
+            parts.append(f"{basis} (MSE {diff:+.2e}, paired z n/a)")
+            all_tied = False
+    lead = "the three bases are tied" if all_tied else "bases differ"
+    return (
+        f"Against the chosen basis {chosen} on CV MSE, {lead} (tied means |z| < {TIE_Z}): "
+        + "; ".join(parts)
+        + "."
+    )
+
+
+def usage_band_zero_sentence(
+    quantiles: Sequence[float],
+    grid: Sequence[float],
+    g_lo: Sequence[float],
+    g_hi: Sequence[float],
+    anchor: float,
+) -> str:
+    """Usage deciles whose 95% band of g includes 0, the curve's value at the anchor usage.
+
+    The anchor's own decile is left out: g is 0 there by construction. Only the deciles the
+    report tabulates (quantiles that are multiples of 10%) are considered.
+    """
+    includes = [
+        f"{q:.0%}"
+        for q, x, lo, hi in zip(quantiles, grid, g_lo, g_hi, strict=True)
+        if abs(q * 10 - round(q * 10)) < 1e-9 and abs(x - anchor) > 1e-12 and lo <= 0 <= hi
+    ]
+    if not includes:
+        return "The 95% band of g includes 0 at no decile other than the anchor."
+    return (
+        f"The 95% band of g includes 0 (its value at the anchor usage) at the "
+        f"{', '.join(includes)} usage {'decile' if len(includes) == 1 else 'deciles'}: there "
+        "the curve is not distinguishable from its level at the anchor."
+    )
 
 
 def usage_range_sentence(slope_by_basis: Mapping[str, float]) -> str:
@@ -1201,27 +1450,45 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) ->
 
 
 def _main_term_table(table: pd.DataFrame, tier: str) -> str:
+    """Main terms with per-SD factors and intervals; "excl. 1" follows the per-SD interval."""
     sel = table[(table["system_tier"] == tier) & table["main_term"]]
     rows = []
     for r in sel.to_dict("records"):
-        w_lo, w_hi = r["w_lo"], r["w_hi"]
         flags = [f"fewer than {MIN_MOVERS} movers"] if r["flagged"] else []
-        if w_lo > 1 or w_hi < 1:
+        if r["w_at_plus1_lo"] > 1 or r["w_at_plus1_hi"] < 1:
             flags.append("excl. 1")
-        flag = "; ".join(flags)
         rows.append(
             [
                 r["stat"],
                 f"R{r['r']}",
                 f"axis {r['j']}",
-                f"{_fmt(r['w_at_minus1'])} {_ci(1 / w_hi, 1 / w_lo, '.3f')}",
-                f"{_fmt(r['w_at_plus1'])} {_ci(w_lo, w_hi, '.3f')}",
+                _fmt(r["axis_sd"]),
+                f"{_fmt(r['w_at_minus1'])} {_ci(r['w_at_minus1_lo'], r['w_at_minus1_hi'], '.3f')}",
+                f"{_fmt(r['w_at_plus1'])} {_ci(r['w_at_plus1_lo'], r['w_at_plus1_hi'], '.3f')}",
                 r["n_movers"],
-                flag,
+                "; ".join(flags),
             ]  # fmt: skip
         )
     return _md_table(
-        ["stat", "role", "axis", "w at -1 SD", "w at +1 SD", "n_movers", "flags"], rows
+        ["stat", "role", "axis", "axis SD", "w at -1 SD", "w at +1 SD", "n_movers", "flags"], rows
+    )
+
+
+def axis_sd_sentence(ident: pd.DataFrame, tier: str) -> str:
+    """Caption naming the per-SD unit and printing each axis's training SD, by side."""
+    sel = ident[ident["system_tier"] == tier].drop_duplicates(["side", "j"])
+    sides = []
+    for side in ("O", "D"):
+        axes = sel[sel["side"] == side].sort_values("j")
+        if len(axes):
+            listed = ", ".join(
+                f"axis {r['j']} {_fmt(r['axis_sd'])}" for r in axes.to_dict("records")
+            )
+            sides.append(f"{side}: {listed}")
+    return (
+        "Factors are per SD of the axis (training SD over system units). System units are the "
+        "team-seasons of the fit's training seasons; Phase 2 axes are raw PCA scores, so one "
+        f"axis unit is not one SD. Axis SDs: {'; '.join(sides)}."
     )
 
 
@@ -1233,6 +1500,8 @@ def _ident_table(ident: pd.DataFrame, tier: str) -> str:
             f"R{r['r']}",
             f"axis {r['j']}",
             r["n_movers"],
+            _fmt(r["axis_sd"]),
+            _fmt(r["axis_shift_raw"]),
             _fmt(r["axis_shift_sd"]),
             _fmt(r["exposure_mass"]),
             "FLAGGED" if r["flagged"] else "",
@@ -1240,9 +1509,10 @@ def _ident_table(ident: pd.DataFrame, tier: str) -> str:
         for r in sel.to_dict("records")
     ]
     return _md_table(
-        ["side", "role", "axis", "n_movers", "axis shift SD", "exposure mass", f"< {MIN_MOVERS}"],
+        ["side", "role", "axis", "n_movers", "axis SD", "axis shift (axis units)",
+         "axis shift (SD units)", "exposure mass", f"< {MIN_MOVERS}"],
         rows,
-    )
+    )  # fmt: skip
 
 
 def _validation_table(val: pd.DataFrame) -> str:
@@ -1299,6 +1569,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
     parts = [
         "## 1. System factors (box)",
         factor_verdict(val),
+        gain_source_sentence(_read(out, "factor_validation_units.parquet")),
         rmse_sentence(val),
         target_verdict_line(val),
         f"Tiers: {', '.join(f['tiers'])}. Training seasons {f['train_seasons'][0]} to "
@@ -1308,10 +1579,14 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         "SEs are clustered by player: a player's stats and seasons are correlated.",
         tier_agreement_sentence(agree),
         "### Main terms\n\n"
-        f"Roles covering at least 80% of training exposure, w = exp(beta) per SD of the team style "
-        f"axis, with 95% player-cluster bootstrap intervals; terms with fewer than {MIN_MOVERS} "
-        'movers are flagged (a reporting threshold only). "excl. 1" marks a term whose 95% '
-        "interval excludes 1.\n\n" + _main_term_table(table, "box"),
+        "Roles covering at least 80% of training exposure, with 95% player-cluster bootstrap "
+        f"intervals; terms with fewer than {MIN_MOVERS} movers are flagged (a reporting "
+        'threshold only). "excl. 1" marks a term whose '
+        + _EXCL_ONE
+        + "\n\n"
+        + axis_sd_sentence(ident, "box")
+        + "\n\n"
+        + _main_term_table(table, "box"),
         "### Identification\n\n" + _ident_table(ident, "box"),
         "### Per-stat fit diagnostics\n\n"
         + _fit_table(f["per_stat"], diag)
@@ -1378,7 +1653,11 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
             )  # fmt: skip
             + "\n\n"
             + tier_agreement_sentence(agree),
-            '### Main terms\n\n"excl. 1" marks a term whose 95% interval excludes 1.\n\n'
+            '### Main terms\n\n"excl. 1" marks a term whose '
+            + _EXCL_ONE
+            + "\n\n"
+            + axis_sd_sentence(ident, "full")
+            + "\n\n"
             + _main_term_table(table, "full"),
             "### Identification\n\n" + _ident_table(ident, "full"),
             "### Per-stat fit diagnostics\n\n"
@@ -1468,8 +1747,13 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
                 ["basis", "slope per usage point", "CV MSE", "MSE − chosen", "paired SE"], per_basis
             ),
             usage_range_sentence(band["slope_by_basis"]),
+            usage_basis_sentence(curve.cv_mse, curve.cv_diff_se, curve.basis),
             "### Band at usage deciles\n\n"
-            + _md_table(["usage quantile", "usage", "g (anchored)", "95% band of g"], decile_rows),
+            + _md_table(["usage quantile", "usage", "g (anchored)", "95% band of g"], decile_rows)
+            + "\n\n"
+            + usage_band_zero_sentence(
+                GRID_QUANTILES, band["grid"], band["g_lo"], band["g_hi"], anchor
+            ),
             f"### Headline beside the {sens.train_seasons[0]}+ sensitivity fit\n\n"
             + _md_table(["", "headline", "sensitivity"], side),
             f"### Validation: {pair[0]} to {pair[1]}\n\nThe model predicts the change in "
@@ -1481,6 +1765,14 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             f"over {u['k_seasons'][0]} to {u['k_seasons'][1]} and applied to every season.",
         ]
     )
+
+
+def _stint_coverage(check: Mapping[Hashable, Any]) -> str:
+    """Games with stints over played games, as "n/N (share)"; n/a for a season with no stints."""
+    n, total = check["n_games"], check["n_log_games"]
+    if not np.isfinite(n) or not total:
+        return "n/a"
+    return f"{int(n)}/{int(total)} ({n / total:.1%})"
 
 
 def _rapm_rows(table: pd.DataFrame, intervals: bool) -> list[list[object]]:
@@ -1540,7 +1832,12 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             "rating. `rmse_diff` is baseline minus model RMSE (positive favours RAPM). "
             f"{fallback} of the model's {_by_predictor(val)['model']['n_stints']} held-out "
             "stints use the latest training season's level and home terms, because the "
-            "held-out season has none of its own.\n\n"
+            "held-out season has none of its own. "
+            + home_term_sentence(json.loads((models / "rapm_pooled.json").read_text())["home"])
+            + " The SE is clustered by game (`se_diff`; `se_diff_iid` treats stints as "
+            "independent). Per stint, d is the baseline's squared error minus the model's, "
+            "weighted by p-bar like the RMSE; the SE is that weighted mean's CR1 SE, then the "
+            "delta method for the RMSE.\n\n"
             + _md_table(
                 list(val.columns),
                 [
@@ -1565,19 +1862,28 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
                 ]
             )
             + "\n\n"
+            + "A season's level is the prediction for a lineup whose player effects are all 0, "
+            "not the league offensive rating.\n\n"
             + _md_table(["season", "level", "home offence"], level_rows)
             + "\n\n"
             + _top_bottom(pooled, True),
             "Bootstrap intervals are percentile intervals of the shrunken estimator. In synthetic "
-            "tests they covered about 93% at nominal 95% (B=100), so they are slightly narrow.",
+            "tests they covered about 93% at nominal 95% (B=100), so they are slightly narrow. "
+            "They describe the spread of the shrunken estimate, not uncertainty about a "
+            "player's true effect, and so say least about the players seen least.",
+            interval_width_sentence(pooled, r["B"]),
         ]
     for season in r["fitted_seasons"]:
         meta = json.loads((models / f"rapm_{season}.json").read_text())
+        failed = r["draw_failures"][season]
         parts.append(
             f"### {season}\n\nλ = {meta['lam']:.4g} ({meta['lam_edge'] or 'interior'}); rows "
             f"{meta['n_rows']}; dropped for zero possessions {meta['n_dropped_zero_poss']} rows, "
-            f"{meta['pts_dropped_zero_poss']} points.\n\n"
-            + _top_bottom(_read(out, f"rapm_{season}.parquet"), False)
+            f"{meta['pts_dropped_zero_poss']} points. "
+            f"{failed['n_below_B']} of {failed['n_players']} players have fewer than "
+            f"B = {meta['B']} bootstrap draws and "
+            f"{_plural(failed['n_zero'], 'has', 'have')} none.\n\n"
+            + _top_bottom(_read(out, f"rapm_{season}.parquet"), True)
         )
     check_rows = [
         [
@@ -1585,9 +1891,16 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             c["status"],
             f"{c['n_covered_games']}/{c['n_log_games']} ({c['coverage']:.1%}"
             + (f"; {c['n_unavailable']} unavailable at source)" if c["n_unavailable"] else ")"),
+            _stint_coverage(c),
             *(
                 _fmt(c[k], ".0f")
-                for k in ("n_games", "n_skipped_games", "n_points_mismatch", "n_points_unmatched")
+                for k in (
+                    "n_games",
+                    "n_skipped_games",
+                    "n_points_mismatch",
+                    "n_points_unmatched",
+                    "n_ft_undetermined",
+                )
             ),
             *(
                 _fmt(c[k], ".2f")
@@ -1597,20 +1910,29 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         for c in checks.to_dict("records")
     ]
     total = int(checks["n_points_mismatch"].sum())
+    with_stints = checks[checks["n_games"].notna()]
+    n_none = int((with_stints["n_log_games"] - with_stints["n_games"]).sum())
     parts.append(
         "### Stint checks\n\nStint points (kept plus excluded) must equal the game-log final "
         f"score for every game: **{total} mismatching games** in total (the gate is 0). "
+        "Rotation coverage counts a game as covered when it has rotation rows or a recorded "
+        "skip; stint coverage is the games that have stints. Across the seasons with stints, "
+        f"{n_none} of {int(with_stints['n_log_games'].sum())} played games are games without "
+        "stints (skipped by the builder; games unavailable at source are not in the "
+        "denominator). "
         "Possession difference is stint possessions minus the M1 formula per team-game "
         "(a diagnostic, not a threshold).\n\n"
         + _md_table(
             [
                 "season",
                 "status",
-                "coverage (covered/log games)",
+                "rotation coverage (covered/log games)",
+                "games with stints / played games",
                 "games",
                 "skipped games",
                 "points mismatches",
                 "unmatched",
+                "undetermined free throws",
                 "mean diff",
                 "median abs diff",
                 "p95 abs diff",
@@ -1619,9 +1941,11 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         )  # fmt: skip
     )
     if not skipped.empty:
+        note = skip_reason_note(skipped)
         parts.append(
             "Skipped games by reason:\n\n"
             + _md_table(["season", "reason", "games"], skipped.to_numpy(dtype=object).tolist())
+            + (f"\n\n{note}" if note else "")
         )
     if not listed.empty:
         lines = [
@@ -1661,7 +1985,26 @@ def _notes_section(s: Mapping[str, Any]) -> str:
             "along a fg3a_share / fta_per_fga direction that sits outside the box O axes. "
             "Held-out factor validation for fg3a and fta may be affected.",
             "**Ageing.** Linear age is not in the GLM or the usage curve, because of the "
-            "age–period–cohort identity. Only the curvature a₂ is fitted.",
+            "age–period–cohort identity. Only the curvature a₂·age² is fitted: linear age is "
+            "absorbed by the player and season effects. Age is the LeagueDash in-season age from "
+            "1996-97 and the season start year minus the birth year before, so the definition "
+            "shifts at 1996-97.",
+            "**Own-contribution feedback.** In training, each unit's own team-season style axes "
+            "include the player's own counting stats (the box style features are team totals of "
+            "the modelled stats), so a style β mixes the system's effect on the player with the "
+            "player's effect on the system. Validation predicts from prior-season (coach or team) "
+            "axes, which never contain the player's target-season stats. A leave-player-out or "
+            "coach-prior-axis sensitivity fit is a Phase 4 follow-up, and the style β should not "
+            "feed Phase 4 until it runs.",
+            "**Per-SD factors.** Phase 2 axes are raw PCA scores, so exp(β) is the factor per "
+            "unit of the axis. The report's factors are per SD of the axis: exp(±β·sd) with "
+            "sd the SD (ddof 1) of the axis over the distinct training team-seasons of the "
+            "fit; intervals map monotonically (w_lo^sd, w_hi^sd). The axis shift of movers is "
+            "in the same SD units.",
+            f"**RAPM reporting bins.** The interval-width bands (under {_POSS_BANDS[0]:.0f}, "
+            f"{_POSS_BANDS[0]:.0f}–{_POSS_BANDS[1]:.0f}, {_POSS_BANDS[1]:.0f}–"
+            f"{_POSS_BANDS[2]:.0f}, {_POSS_BANDS[2]:.0f}+ possessions) are reporting bins, not "
+            "fitted quantities.",
             "**Verdict rule.** A verdict says 'ties' when the mean paired difference is within "
             "1.96 SE of zero (two-sided 95%); otherwise it says 'beats' or 'loses'. SEs of the "
             "factor validation are clustered by player (G/(G−1) small-sample factor); the "

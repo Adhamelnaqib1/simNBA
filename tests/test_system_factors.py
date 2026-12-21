@@ -204,7 +204,7 @@ def test_recovery_intervals_have_the_right_shape(recovered: sf.FactorFit) -> Non
 # percentile interval covered the planted terms 90.7% of the time at B=40 (a B=40 percentile
 # interval sits near the 2nd order statistic, so ~90% is its ceiling) and 92.3% at B=200;
 # bootstrap SD matched the Monte Carlo SD (ratio 1.00) and shrinkage bias was ~0.17 SD.
-# Seeds 0-7, used here, are an unlucky draw (36/48 = 0.75). This bound only catches gross
+# Seeds 0-7, used here, are an unlucky draw (38/48 = 0.79). This bound only catches gross
 # breakage (a halved bootstrap SD gives ~0.63).
 MIN_COVERAGE_RATE = 0.70
 N_COVERAGE_WORLDS = 8
@@ -708,6 +708,8 @@ def test_identification_counts_movers_coaches_and_shift_sd() -> None:
         "j",
         "side",
         "n_movers",
+        "axis_shift_raw",
+        "axis_sd",
         "axis_shift_sd",
         "exposure_mass",
         "flagged",
@@ -719,10 +721,13 @@ def test_identification_counts_movers_coaches_and_shift_sd() -> None:
     assert row.loc[("O", 1, 1), "n_movers"] == 1
     # p1: axes 0 and 4 with equal weight; p2: 0 (w=1000) and 2 (w=3000), own mean 1.5.
     expected = math.sqrt((1000 * 4 + 1000 * 4 + 1000 * 2.25 + 3000 * 0.25) / 6000)
-    assert row.loc[("O", 0, 1), "axis_shift_sd"] == pytest.approx(expected)
-    assert row.loc[("D", 0, 1), "axis_shift_sd"] == pytest.approx(0.0)
-    assert row.loc[("D", 0, 2), "axis_shift_sd"] == pytest.approx(expected / 2)
-    assert row.loc[("O", 1, 1), "axis_shift_sd"] == pytest.approx(2.0)  # 4 vs 4 -> p5: A=0,B=4
+    assert row.loc[("O", 0, 1), "axis_shift_raw"] == pytest.approx(expected)
+    assert row.loc[("D", 0, 1), "axis_shift_raw"] == pytest.approx(0.0)
+    assert row.loc[("D", 0, 2), "axis_shift_raw"] == pytest.approx(expected / 2)
+    assert row.loc[("O", 1, 1), "axis_shift_raw"] == pytest.approx(2.0)  # p5: A=0, B=4
+    # axis_shift_sd is the raw shift in units of the axis's training SD.
+    shift_sd = row["axis_shift_raw"] / row["axis_sd"]
+    assert row["axis_shift_sd"].to_numpy() == pytest.approx(shift_sd.to_numpy(), nan_ok=True)
     assert row["flagged"].all()  # all below the 20-mover reporting threshold
     assert set(ident["system_tier"]) == {"box"}
     assert ident.attrs["n_team_seasons_no_coach"] == 0
@@ -737,7 +742,7 @@ def test_coach_comes_from_box_segments_whatever_the_system_tier() -> None:
     box = sf.identification(exposure, roles, both, train=train, system_tier="box")
     fulltier = sf.identification(exposure, roles, both, train=train, system_tier="full")
     assert set(fulltier["system_tier"]) == {"full"}
-    cols = ["side", "r", "j", "n_movers", "axis_shift_sd"]
+    cols = ["side", "r", "j", "n_movers", "axis_shift_raw", "axis_sd", "axis_shift_sd"]
     pd.testing.assert_frame_equal(box[cols], fulltier[cols])
     assert fulltier.set_index(["side", "r", "j"]).loc[("O", 0, 1), "n_movers"] == 2  # coach mover
 
@@ -773,6 +778,72 @@ def test_identification_ignores_heldout_and_non_training_seasons() -> None:
     # p9 (C in 2020-21, E in 2022-23) becomes a mover only when 2022-23 is a training season.
     assert wide.set_index(["side", "r", "j"]).loc[("O", 0, 1), "n_movers"] == 3
     assert narrow.set_index(["side", "r", "j"]).loc[("O", 0, 1), "n_movers"] == 2
+
+
+def test_axis_sd_is_the_sd_over_distinct_training_team_seasons() -> None:
+    exposure, roles, systems = _ident_frames()
+    train = ["2020-21", "2021-22"]
+    ident = sf.identification(exposure, roles, systems, train=train).set_index(["side", "r", "j"])
+    # Distinct (season, team) units with a role and the side's axes, one row each: several
+    # players share a team-season, which must not be counted twice. O axis_1 per team-season.
+    o_axis = np.array([0.0, 2.0, 4.0, 1.0, 1.0, 0.0, 0.0])  # A20 A21 B21 C20 C21 D20 D21
+    assert ident.loc[("O", 0, 1), "axis_sd"] == pytest.approx(o_axis.std(ddof=1))
+    d_axis_2 = o_axis / 2  # the D side's axis_2 is axis / 2 on the same team-seasons
+    assert ident.loc[("D", 0, 2), "axis_sd"] == pytest.approx(d_axis_2.std(ddof=1))
+    assert ident.loc[("D", 0, 1), "axis_sd"] == pytest.approx(0.0)
+    # The SD is per (side, axis): the same for every role.
+    assert ident.loc[("O", 1, 1), "axis_sd"] == ident.loc[("O", 0, 1), "axis_sd"]
+
+
+def test_axis_sd_excludes_heldout_and_non_training_seasons() -> None:
+    exposure, roles, systems = _ident_frames()
+    train = ["2020-21", "2021-22"]
+    base = sf.identification(exposure, roles, systems, train=train)
+    # A held-out 2024-25 unit on an extreme axis score must not move the SD.
+    extra_unit = pd.DataFrame(
+        {"player_id": [1], "season": ["2024-25"], "team_id": ["Z"], "poss": [1000]}
+    )
+    extra_role = pd.DataFrame(
+        {
+            "season": ["2024-25"],
+            "player_id": [1],
+            "tier": ["full"],
+            "best_tier": ["full"],
+            "modern_p_0": [1.0],
+            "modern_p_1": [0.0],
+        }
+    )
+    extra_sys = pd.DataFrame(
+        [
+            {
+                "season": "2024-25",
+                "team_id": "Z",
+                "side": side,
+                "tier": "box",
+                "unit": "team_season",
+                "segment": 0,
+                "coach": "z",
+                "axis_1": 1000.0,
+                "axis_2": np.nan if side == "O" else 1000.0,
+            }
+            for side in ("O", "D")
+        ]
+    )
+    with_heldout = sf.identification(
+        pd.concat([exposure, extra_unit], ignore_index=True),
+        pd.concat([roles, extra_role], ignore_index=True),
+        pd.concat([systems, extra_sys], ignore_index=True),
+        train=train,
+    )
+    key = ["side", "r", "j"]
+    pd.testing.assert_series_equal(
+        base.set_index(key)["axis_sd"], with_heldout.set_index(key)["axis_sd"]
+    )
+    wide = sf.identification(exposure, roles, systems, train=[*train, "2022-23"])
+    assert (
+        wide.set_index(key).loc[("O", 0, 1), "axis_sd"]
+        != base.set_index(key).loc[("O", 0, 1), "axis_sd"]
+    )
 
 
 # ---------------------------------------------------------------- factor_table
@@ -831,6 +902,8 @@ def test_factor_table_columns_percentiles_and_main_terms() -> None:
             "j": [1, 1, 1],
             "side": ["O"] * 3,
             "n_movers": [30, 12, 3],
+            "axis_shift_raw": [1.0, 0.9, 0.5],
+            "axis_sd": [1.0, 1.0, 1.0],
             "axis_shift_sd": [1.0, 0.9, 0.5],
             "exposure_mass": [0.55, 0.30, 0.15],
             "flagged": [False, True, True],
@@ -844,11 +917,16 @@ def test_factor_table_columns_percentiles_and_main_terms() -> None:
         "r",
         "j",
         "beta",
-        "w_per_sd",
+        "w_per_unit",
         "w_lo",
         "w_hi",
+        "axis_sd",
         "w_at_minus1",
+        "w_at_minus1_lo",
+        "w_at_minus1_hi",
         "w_at_plus1",
+        "w_at_plus1_lo",
+        "w_at_plus1_hi",
         "n_movers",
         "mass",
         "flagged",
@@ -859,17 +937,68 @@ def test_factor_table_columns_percentiles_and_main_terms() -> None:
     assert t.loc[0, "stat"] == "pts" and t.loc[0, "side"] == "O"
     assert t.loc[0, "system_tier"] == "box"
     assert t.loc[0, "beta"] == pytest.approx(0.2)
-    assert t.loc[0, "w_per_sd"] == pytest.approx(math.exp(0.2))
+    assert t.loc[0, "w_per_unit"] == pytest.approx(math.exp(0.2))
     lo, hi = np.nanpercentile(np.exp(boot[:, 0]), [2.5, 97.5])
     assert t.loc[0, "w_lo"] == pytest.approx(lo) and t.loc[0, "w_hi"] == pytest.approx(hi)
     assert t.loc[1, "w_at_minus1"] == pytest.approx(math.exp(0.3))
     assert t.loc[1, "w_at_plus1"] == pytest.approx(math.exp(-0.3))
-    assert t.loc[2, "w_per_sd"] == pytest.approx(1.0)
+    assert t.loc[2, "w_per_unit"] == pytest.approx(1.0)
     assert list(t["n_movers"]) == [30, 12, 3]
     assert list(t["mass"]) == [0.55, 0.30, 0.15]
     assert list(t["flagged"]) == [False, True, True]
     # Fewest roles reaching 80% of exposure: 0.55 + 0.30 = 0.85.
     assert list(t["main_term"]) == [True, True, False]
+
+
+def test_factor_table_factors_are_per_sd_of_the_axis() -> None:
+    """w at +-1 SD is exp(+-beta*sd) and the intervals map monotonically (final review C1)."""
+    rng = np.random.default_rng(1)
+    coefs = [0.2, -0.3, 0.0]
+    boot = rng.normal(coefs, 0.05, size=(60, 3))
+    fit = _hand_fit("pts", "O", coefs, boot)
+    sds = [2.0, 0.5, 1.5]
+    ident = pd.DataFrame(
+        {
+            "r": [0, 1, 2],
+            "j": [1, 1, 1],
+            "side": ["O"] * 3,
+            "n_movers": [30, 30, 30],
+            "axis_shift_raw": [1.0, 1.0, 1.0],
+            "axis_sd": sds,
+            "axis_shift_sd": [0.5, 2.0, 1 / 1.5],
+            "exposure_mass": [0.6, 0.3, 0.1],
+            "flagged": [False] * 3,
+        }
+    )
+    t = sf.factor_table([fit], ident).set_index("r")
+    assert list(t["axis_sd"]) == sds
+    for r, (beta, sd) in enumerate(zip(coefs, sds, strict=True)):
+        row = t.loc[r]
+        assert row["w_per_unit"] == pytest.approx(math.exp(beta))
+        assert row["w_at_plus1"] == pytest.approx(math.exp(beta * sd))
+        assert row["w_at_minus1"] == pytest.approx(math.exp(-beta * sd))
+        assert row["w_at_plus1_lo"] == pytest.approx(row["w_lo"] ** sd)
+        assert row["w_at_plus1_hi"] == pytest.approx(row["w_hi"] ** sd)
+        assert row["w_at_minus1_lo"] == pytest.approx(1 / row["w_hi"] ** sd)
+        assert row["w_at_minus1_hi"] == pytest.approx(1 / row["w_lo"] ** sd)
+        assert row["w_at_minus1_lo"] <= row["w_at_minus1_hi"]
+    assert t.loc[0, "w_at_plus1"] == pytest.approx(math.exp(2 * 0.2))  # SD 2 -> exp(2 beta)
+
+
+def test_factor_table_requires_axis_sd() -> None:
+    fit = _hand_fit("pts", "O", [0.0, 0.0, 0.0], np.zeros((3, 3)))
+    ident = pd.DataFrame(
+        {
+            "r": [0, 1, 2],
+            "j": [1, 1, 1],
+            "side": ["O"] * 3,
+            "n_movers": [1, 1, 1],
+            "exposure_mass": [0.4, 0.3, 0.3],
+            "flagged": [True] * 3,
+        }
+    )
+    with pytest.raises(ValueError, match="axis_sd"):
+        sf.factor_table([fit], ident)
 
 
 def test_factor_table_main_term_uses_fewest_roles() -> None:
@@ -880,6 +1009,8 @@ def test_factor_table_main_term_uses_fewest_roles() -> None:
             "j": [1, 1, 1],
             "side": ["O"] * 3,
             "n_movers": [1, 1, 1],
+            "axis_shift_raw": [1.0, 1.0, 1.0],
+            "axis_sd": [1.0, 1.0, 1.0],
             "axis_shift_sd": [1.0, 1.0, 1.0],
             "exposure_mass": [0.10, 0.85, 0.05],
             "flagged": [True] * 3,
@@ -896,9 +1027,20 @@ def test_factor_table_merges_by_side_and_stacks_fits() -> None:
     rows = []
     for side, movers in (("O", 5), ("D", 9)):
         for r in range(3):
-            rows.append((r, 1, side, movers, 1.0, 1 / 3, True))
+            rows.append((r, 1, side, movers, 1.0, 1.0, 1.0, 1 / 3, True))
     ident = pd.DataFrame(
-        rows, columns=["r", "j", "side", "n_movers", "axis_shift_sd", "exposure_mass", "flagged"]
+        rows,
+        columns=[
+            "r",
+            "j",
+            "side",
+            "n_movers",
+            "axis_shift_raw",
+            "axis_sd",
+            "axis_shift_sd",
+            "exposure_mass",
+            "flagged",
+        ],
     )
     tab = sf.factor_table([f_o, f_d], ident)
     assert len(tab) == 6
@@ -915,6 +1057,8 @@ def test_factor_table_rejects_missing_identification() -> None:
             "j": [1],
             "side": ["O"],
             "n_movers": [1],
+            "axis_shift_raw": [1.0],
+            "axis_sd": [1.0],
             "axis_shift_sd": [1.0],
             "exposure_mass": [1.0],
             "flagged": [True],
