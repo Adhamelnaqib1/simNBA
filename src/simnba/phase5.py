@@ -64,11 +64,7 @@ _GAP_BINS = ("1", "2-3", "4-6", "7+")
 _DISTANCE_BINS = ("low", "mid", "high")
 # Reporting bin only: pairs with fewer target-season attempts have wide binomial noise.
 MIN_TARGET_ATTEMPTS = 100
-RISE_TERMS = ("season gap", "distance", "minutes", "stat mix")
-NO_WIDENING_3P = (
-    "The 3P interval has no era-distance or season-gap term, so it does not widen with era "
-    "distance itself."
-)
+RISE_TERMS = ("distance", "minutes", "stat mix")
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -104,6 +100,37 @@ def _distance_tertiles(distance: np.ndarray) -> tuple[float, float, list[np.ndar
     """Upper edges of the distance tertiles and the low, mid and high masks (shared by tables)."""
     q1, q2 = np.quantile(distance, [1 / 3, 2 / 3])
     return q1, q2, [distance <= q1, (distance > q1) & (distance <= q2), distance > q2]
+
+
+def three_coverage_distance(units: pd.DataFrame) -> pd.DataFrame:
+    """3P back-test coverage by era-distance tertile, for all pairs and for large-volume pairs.
+
+    The tertile edges come from all held-out units, so both groups share the same bins.
+    """
+    distance = units["distance"].to_numpy(dtype=np.float64)
+    q1, q2, masks = _distance_tertiles(distance)
+    edges = [q1, q2, distance.max()]
+    large = units["fg3a_t"].to_numpy(dtype=np.float64) >= MIN_TARGET_ATTEMPTS
+    groups = (
+        ("all pairs", np.ones(len(units), dtype=bool)),
+        (f"at least {MIN_TARGET_ATTEMPTS} target 3PA", large),
+    )
+    rows = []
+    for group, subset in groups:
+        for i, (label, mask) in enumerate(zip(_DISTANCE_BINS, masks, strict=True)):
+            n, coverage, lo, hi = _covered(units[mask & subset])
+            rows.append(
+                {
+                    "group": group,
+                    "bin": label,
+                    "n": n,
+                    "coverage": coverage,
+                    "coverage_lo": lo,
+                    "coverage_hi": hi,
+                    "max_distance": edges[i],
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 def widening_tables(units: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -225,8 +252,21 @@ def coverage_clause(summary: pd.DataFrame) -> str:
     )
 
 
+def three_widening_sentence(c: float) -> str:
+    """Whether the 3P interval widens with era distance, from the fitted drift c3 (M5b)."""
+    if c <= 0.0:
+        return (
+            "The fitted 3P skill drift is 0, so the 3P interval does not widen with era distance."
+        )
+    return (
+        f"The 3P interval widens with era distance through the fitted skill drift (c3 = "
+        f"{_fmt(c, '.5f')} per unit era distance, M5b); at distance 0 it is the translated "
+        "posterior interval."
+    )
+
+
 def widening_sentence(models: pd.DataFrame) -> str:
-    """Which stats' intervals do not widen with era distance itself (coefficient exactly 0)."""
+    """Which stats' intervals do not widen with era distance itself (distance coefficient 0)."""
     zero = [str(s) for s in models.loc[models["distance"] == 0.0, "stat"]]
     total = len(models)
     if not zero:
@@ -237,9 +277,10 @@ def widening_sentence(models: pd.DataFrame) -> str:
     which = f"all {total} stats" if len(zero) == total else ", ".join(zero)
     return (
         f"The fitted distance coefficient is exactly 0 for {which}: for these stats the interval "
-        "does not widen with era distance itself, and any rise across the distance tertiles comes "
-        "from the other terms (season gap, minutes). This matters for hypothetical translations, "
-        "which use gap 0 (D6)."
+        "does not widen with era distance itself. Any rise across the distance tertiles comes "
+        "from the other terms, which the sigma² split in the translation section reports. This "
+        "matters for hypothetical translations, which set target minutes equal to source minutes "
+        "(D6)."
     )
 
 
@@ -255,9 +296,9 @@ def large_volume_clause(units: pd.DataFrame) -> str:
 def variance_rise(units: pd.DataFrame, models: pd.DataFrame) -> dict[str, float]:
     """Rise of mean sigma² from the low to the high distance tertile, split by model term.
 
-    Each pair's sigma² is its stat's const + gap·g + distance·D + inv_minutes·h (T3), so the
-    four terms add up to the total. The constant is per stat, so its rise is a change in stat mix
-    across the tertiles. Pooled over stats; ``units`` must hold the pairs the tables use.
+    Each pair's sigma² is its stat's const + distance·D + inv_minutes·h (M3b), so the three terms
+    and the constant add up to the total. The constant is per stat, so its rise is a change in stat
+    mix across the tertiles. Pooled over stats; ``units`` must hold the pairs the tables use.
     """
     coef = models.set_index("stat").loc[units["stat"].to_numpy()]
     h = (
@@ -266,7 +307,6 @@ def variance_rise(units: pd.DataFrame, models: pd.DataFrame) -> dict[str, float]
     )
     terms = pd.DataFrame(
         {
-            "season gap": coef["gap"].to_numpy() * units["gap"].to_numpy(),
             "distance": coef["distance"].to_numpy() * units["distance"].to_numpy(),
             "minutes": coef["inv_minutes"].to_numpy() * h,
             "stat mix": coef["const"].to_numpy(),
@@ -312,7 +352,8 @@ def grid_sentence(grid: pd.DataFrame) -> str:
 def _wilson_note(pairs: str, players: str) -> str:
     return (
         "Wilson treats pairs as independent, but many pairs share a player "
-        f"({pairs} pairs from {players} players), so these intervals are too narrow."
+        f"({pairs} pairs from {players} players), so the Wilson intervals are too narrow and the "
+        "count of stats below nominal may be overstated."
     )
 
 
@@ -378,6 +419,13 @@ def _define_eras(features: pd.DataFrame, seed: int, n_perm: int) -> _Eras:
     )
 
 
+def _season_distances(z: pd.DataFrame) -> pd.DataFrame:
+    """Season x season era distance table, built once from the standardised features."""
+    seasons = [str(season) for season in z.index]
+    dist = [[era_translate.era_distance(z, s, [t]) for t in seasons] for s in seasons]
+    return pd.DataFrame(dist, index=seasons, columns=seasons)
+
+
 def _translate_stats(
     box: pd.DataFrame,
     train: frozenset[int],
@@ -392,7 +440,7 @@ def _translate_stats(
         r = era_translate.rates(box, stat)
         refs = era_translate.build_refs(r, train)
         errors = era_translate.training_errors(r, refs, train, eras.z)
-        models[stat] = era_translate.fit_interval_model(errors, stat)
+        models[stat] = era_translate.fit_interval_model(errors, stat, eras.by_season)
         units.append(
             era_translate.backtest_units(
                 r, refs, heldout, eras.by_season, eras.z, pace, models[stat], stat
@@ -407,13 +455,16 @@ class _ThreeFit:
     model: three_point.ThreePointModel
     ablation: three_point.ThreePointModel
     posterior: pd.DataFrame
+    drift: three_point.SkillDrift
 
 
-def _fit_three(box: pd.DataFrame, train: frozenset[int]) -> _ThreeFit:
+def _fit_three(box: pd.DataFrame, train: frozenset[int], distances: pd.DataFrame) -> _ThreeFit:
     prior = three_point.fit_ft_prior(box, train)
     model = three_point.fit_three_point(box, prior, train)
     ablation = three_point.fit_three_point(box, prior, train, use_ft=False)
-    return _ThreeFit(prior, model, ablation, three_point.posterior(box, prior, model))
+    post = three_point.posterior(box, prior, model)
+    drift = three_point.fit_drift(post, model, train, distances)
+    return _ThreeFit(prior, model, ablation, post, drift)
 
 
 def _worked_example(
@@ -485,15 +536,20 @@ def _worked_example(
     post = {int(x["player_id"]): x for x in season_post.to_dict("records")}
     for target, seasons in targets:
         a_target = three.model.target_intercept(seasons)
+        distance = era_translate.era_distance(eras.z, EXAMPLE_SEASON, seasons)
+        drift_var = three.drift.c * distance
         for player in players:
             p = post[int(player["player_id"])]
-            translated = three_point.translate_pct(
-                np.array([p["median"], p["lo"], p["hi"]], dtype=np.float64),
+            point, lo, hi = three_point.translate_interval(
+                p["median"],
+                p["lo"],
+                p["hi"],
                 three.model.a[EXAMPLE_SEASON],
                 a_target,
+                drift_var,
             )
             observed = p["fg3m_p"] / p["fg3a_p"] if p["fg3a_p"] > 0 else np.nan
-            add(player, FG3_STAT, target, [float(observed), *map(float, translated)])
+            add(player, FG3_STAT, target, [float(observed), point, lo, hi])
     return pd.DataFrame(rows)
 
 
@@ -525,13 +581,14 @@ def run(args: argparse.Namespace) -> None:
     heldout = era_data.heldout_players(ids, seed=args.seed)
     train = frozenset(ids) - heldout
     eras = _define_eras(features, args.seed, args.n_perm)
+    distances = _season_distances(eras.z)
     models, units = _translate_stats(box, train, heldout, eras, pace.set_index("season")["pace"])
     summary_rows = pd.DataFrame(
         [translation_summary_row(s, units[units["stat"] == s]) for s in COUNT_STATS]
     )
     by_distance, by_gap = widening_tables(units[units["pred_b2"].notna()])
 
-    three = _fit_three(box, train)
+    three = _fit_three(box, train, distances)
     by_rate, by_era = three_point.width_tables(three.posterior, train, eras.by_season)
     three_units = three_point.backtest_units(
         box,
@@ -541,6 +598,8 @@ def run(args: argparse.Namespace) -> None:
         heldout,
         eras.by_season,
         features.set_index("season")["fg3_pct"],
+        three.drift,
+        distances,
         seed=args.seed,
         n_draws=args.n_draws,
     )
@@ -558,7 +617,15 @@ def run(args: argparse.Namespace) -> None:
         "heldout_players": pd.DataFrame({"player_id": sorted(heldout)}),
         "interval_models": pd.DataFrame(
             [
-                {"stat": s, **m.coef, "n_pairs": m.n_pairs, "mean_e": m.mean_e, "rho": m.rho}
+                {
+                    "stat": s,
+                    **m.coef,
+                    "q95": m.q95,
+                    "n_pairs": m.n_pairs,
+                    "n_cross": m.n_cross,
+                    "mean_e": m.mean_e,
+                    "rho": m.rho,
+                }
                 for s, m in models.items()
             ]
         ),
@@ -568,6 +635,7 @@ def run(args: argparse.Namespace) -> None:
         "translation_coverage_gap": by_gap,
         "three_posterior": three.posterior,
         "three_units": three_units,
+        "three_coverage_distance": three_coverage_distance(three_units),
         "three_summary": pd.DataFrame([three_summary_row(three_units)]),
         "three_width_rate": by_rate,
         "three_width_era": by_era,
@@ -640,10 +708,16 @@ def _write_models(
         meta(0)
         | {
             "stats": {
-                s: {"coef": m.coef, "n_pairs": m.n_pairs, "mean_e": m.mean_e, "rho": m.rho}
+                s: {
+                    "coef": m.coef,
+                    "q95": m.q95,
+                    "n_pairs": m.n_pairs,
+                    "n_cross": m.n_cross,
+                    "mean_e": m.mean_e,
+                    "rho": m.rho,
+                }
                 for s, m in models.items()
             },
-            "Z95": era_translate.Z95,
             "MINUTES_UNIT": era_translate.MINUTES_UNIT,
             "note": "Quantile references are not stored: rebuild them from the player-season box "
             "table, excluding the ids in heldout_players.parquet.",
@@ -661,6 +735,12 @@ def _write_models(
             "ablation": {"a": three.ablation.a, "kappa": three.ablation.kappa},
             "nll": three.model.nll,
             "n_rows": three.model.n_rows,
+            "drift": {
+                "c": three.drift.c,
+                "nll": three.drift.nll,
+                "nll_zero": three.drift.nll_zero,
+                "n_pairs": three.drift.n_pairs,
+            },
         },
     )
 
@@ -711,7 +791,7 @@ def _translation_counts(summary: pd.DataFrame) -> str:
     )
 
 
-def _summary_section(s: Mapping[str, Any], out: Path) -> str:
+def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, Any]) -> str:
     summary = _read(out, "translation_summary")
     sigma = _read(out, "translation_coverage_distance")["mean_sigma"].tolist()
     three = _one_row(out, "three_summary")
@@ -735,7 +815,9 @@ def _summary_section(s: Mapping[str, Any], out: Path) -> str:
             f"the high era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
             f"{largest_term_sentence(_rise(out))} {widening}",
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
-            f"covers {_fmt(three['coverage'])} of held-out pairs. {NO_WIDENING_3P}",
+            f"covers {_fmt(three['coverage'])} of held-out pairs "
+            f"({large_volume_clause(_read(out, 'three_units'))}). "
+            f"{three_widening_sentence(three_model['drift']['c'])}",
         ]
     )
 
@@ -918,18 +1000,31 @@ def _translation_section(out: Path) -> str:
             f"Stat counts, {_translation_counts(summary)}.",
             "Coverage intervals in the table above and the pooled tables below (per stat): "
             + _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"])),
-            "Interval model, sigma² = const + gap·g + distance·D + inv_minutes·h (fitted on "
-            "training players; mean_e and rho are diagnostics):",
+            "Interval model, sigma² = const + distance·D + inv_minutes·h, fitted by Gaussian ML on "
+            "training players (all pairs, equal weight). q95 is the 95th percentile of |e|/sigma "
+            "over the cross-era training pairs (n_cross), so it is learned, not the normal 1.96 "
+            "(M3b). mean_e and rho are diagnostics:",
             _md_table(
-                ["stat", "const", "gap", "distance", "inv_minutes", "n_pairs", "mean_e", "rho"],
+                [
+                    "stat",
+                    "const",
+                    "distance",
+                    "inv_minutes",
+                    "q95",
+                    "n_pairs",
+                    "n_cross",
+                    "mean_e",
+                    "rho",
+                ],
                 [
                     [
                         r.stat,
                         _fmt(r.const, ".4f"),
-                        _fmt(r.gap, ".4f"),
                         _fmt(r.distance, ".4f"),
                         _fmt(r.inv_minutes, ".4f"),
+                        _fmt(r.q95, ".3f"),
                         r.n_pairs,
+                        r.n_cross,
                         _fmt(r.mean_e),
                         _fmt(r.rho),
                     ]
@@ -949,6 +1044,7 @@ def _translation_section(out: Path) -> str:
 
 def _three_section(out: Path, model: Mapping[str, Any]) -> str:
     three = _one_row(out, "three_summary")
+    drift = model["drift"]
     large = large_volume_clause(_read(out, "three_units"))
     eras = _read(out, "eras")
     mu = [p["mu"] for p in model["ft_prior"].values()]
@@ -978,6 +1074,9 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
                     f"{_fmt(min(kappa), '.1f')} to {_fmt(max(kappa), '.1f')}.",
                     f"3P model: b = {_fmt(model['b'])}, kappa = {_fmt(model['kappa'], '.1f')} "
                     f"({model['n_rows']} training player-seasons).",
+                    f"Skill drift c3 = {_fmt(drift['c'], '.5f')} per unit era distance, fitted by "
+                    f"maximum likelihood on {drift['n_pairs']} training pairs (log-likelihood gain "
+                    f"{_fmt(drift['nll_zero'] - drift['nll'], '.1f')} over no drift, M5b).",
                 ]
             ),
             "Season intercepts a_s by era:",
@@ -1003,7 +1102,7 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
             _bullets(
                 [
                     *(f"The model {v}." for v in verdicts),
-                    NO_WIDENING_3P,
+                    three_widening_sentence(drift["c"]),
                     f"95% predictive coverage {_fmt(three['coverage'])} (Wilson "
                     f"{_interval(three['coverage_lo'], three['coverage_hi'])}) for all pairs, and "
                     f"{large}. Few target attempts "
@@ -1015,6 +1114,21 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
                     "where B1 is the source season's league 3P%.",
                     "Pace-only (B2) equals B1 for a percentage.",
                 ]
+            ),
+            "Predictive 95% coverage by era-distance tertile (upper edges in max_distance):",
+            _md_table(
+                ["group", "distance", "n", "coverage", "Wilson 95%", "max distance"],
+                [
+                    [
+                        r["group"],
+                        r["bin"],
+                        r["n"],
+                        _fmt(r["coverage"]),
+                        _interval(r["coverage_lo"], r["coverage_hi"]),
+                        _fmt(r["max_distance"]),
+                    ]
+                    for r in _read(out, "three_coverage_distance").to_dict("records")
+                ],
             ),
             "Posterior 95% width by source 3PA per 36 (training player-seasons):",
             _md_table(
@@ -1049,8 +1163,8 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
                 "forecast that he would shoot that much.",
                 "Each stat is mapped alone, so fga, fg3a, 3P% and pts in one row may not fit "
                 "together.",
-                "Gap 0 leaves out the uncertainty from the years between seasons, and target "
-                "minutes are set equal to source minutes (D6).",
+                "The box intervals have no season-gap term, so the years between seasons add no "
+                "width; target minutes are set equal to source minutes (D6).",
                 "The 3P% interval is for the player's skill; the other stats' intervals are for a "
                 "season's observed rate.",
             ]
@@ -1095,17 +1209,24 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "is mapped on its own, so translated pts are not forced to agree with translated "
             "fga/fta.",
             "Back-test errors include ageing and regression to the mean (D5; the `rho` "
-            "diagnostic). Hypothetical translations (the worked example) set gap 0 and target "
-            "minutes equal to source minutes (D6); that setting is not separately validated.",
+            "diagnostic). Hypothetical translations (the worked example) set target minutes equal "
+            "to source minutes (D6). The back-test uses the same interval formula with each pair's "
+            "own minutes, so it checks that formula, not the equal-minutes shortcut itself.",
             "Rejected alternative: per-season GLM effects (D1, age–period–cohort).",
             "The rule-change seasons are unverified recall (D7).",
             f"{s['heldout_share']:.0%} of players are held out. League features and pace use all "
             "players (D4). 2024-25 and 2025-26 are not used.",
-            "3P model: shared κ and b, two-stage FT covariate (D8).",
+            "3P model: shared κ and b, two-stage FT covariate (D8); first-stage FT uncertainty is "
+            "not propagated into the 3P interval.",
             "Phase 2's emerging 3PA-vs-FTA trade-off (a within-season team covariance) is not "
             "modelled. Quantile mapping does not model cross-stat dependence.",
             "Era count from GMM BIC because plain BIC on contiguous segments does not stop on "
             "trending data (D3).",
+            "The interval method was changed after a first run (T6) on the same held-out players. "
+            "Its form was chosen by 5-fold cross-validation on training players only (plan: "
+            "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22), so the "
+            "held-out coverage here is a second look, not a fresh test. The distance term also "
+            "carries ageing between seasons, not only era change.",
         ]
     )
 
@@ -1129,7 +1250,7 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
         "\n\n".join(
             [
                 "# Phase 5 report: era definition, translation and 3-point skill",
-                _summary_section(s, outputs_dir),
+                _summary_section(s, outputs_dir, three_model),
                 _data_section(s, outputs_dir),
                 _eras_section(s, outputs_dir, era_model),
                 _translation_section(outputs_dir),

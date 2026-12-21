@@ -124,8 +124,9 @@ def test_widening_sentence_names_the_stats_with_a_zero_distance_coefficient() ->
     text = phase5.widening_sentence(_interval_models({"fga": 0.0, "ast": 0.1, "pts": 0.0}))
     assert text.startswith("The fitted distance coefficient is exactly 0 for fga, pts: ")
     assert "does not widen with era distance itself" in text
-    assert "(season gap, minutes)" in text
-    assert "gap 0 (D6)" in text
+    assert "sigma² split in the translation section" in text
+    assert "season gap" not in text
+    assert "target minutes equal to source minutes (D6)" in text
     assert "ast" not in text
 
 
@@ -137,24 +138,21 @@ def test_widening_sentence_handles_none_and_all() -> None:
     )
     every = phase5.widening_sentence(_interval_models({"fga": 0.0, "ast": 0.0}))
     assert every.startswith("The fitted distance coefficient is exactly 0 for all 2 stats: ")
-    assert "gap 0 (D6)" in every
+    assert "target minutes equal to source minutes (D6)" in every
 
 
 def _rise_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """One stat, one pair per distance tertile; sigma² = const + gap·g + distance·D + inv·h."""
-    models = pd.DataFrame(
-        {"stat": ["a"], "const": [0.5], "gap": [0.1], "distance": [0.2], "inv_minutes": [0.01]}
-    )
-    gap = np.array([0.0, 2.0, 5.0])
+    """One stat, one pair per distance tertile; sigma² = const + distance·D + inv·h (M3b)."""
+    models = pd.DataFrame({"stat": ["a"], "const": [0.5], "distance": [0.2], "inv_minutes": [0.01]})
     distance = np.array([0.0, 1.0, 2.0])
     min_s = np.array([1000.0, 1000.0, 1000.0])
     min_t = np.array([1000.0, 1000.0, 500.0])
     h = 1000.0 / min_s + 1000.0 / min_t
-    sigma = np.sqrt(0.5 + 0.1 * gap + 0.2 * distance + 0.01 * h)
+    sigma = np.sqrt(0.5 + 0.2 * distance + 0.01 * h)
     units = pd.DataFrame(
         {
             "stat": "a",
-            "gap": gap.astype(int),
+            "gap": np.array([0, 2, 5]),
             "distance": distance,
             "min_s": min_s,
             "min_t": min_t,
@@ -167,25 +165,61 @@ def _rise_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
 def test_variance_rise_splits_the_rise_into_terms_that_sum_to_the_total() -> None:
     units, models = _rise_inputs()
     rise = phase5.variance_rise(units, models)
-    # High tertile is the last pair, low is the first: gap 5·0.1, distance 2·0.2, minutes 0.01·1.
-    assert rise["season gap"] == pytest.approx(0.5)
+    # High tertile is the last pair, low is the first: distance 2·0.2, minutes (3 - 2)·0.01.
     assert rise["distance"] == pytest.approx(0.4)
     assert rise["minutes"] == pytest.approx(0.01)
     assert rise["stat mix"] == pytest.approx(0.0)
-    assert rise["total"] == pytest.approx(0.91)
-    parts = rise["season gap"] + rise["distance"] + rise["minutes"] + rise["stat mix"]
+    assert rise["total"] == pytest.approx(0.41)
+    assert set(rise) == {"distance", "minutes", "stat mix", "total"}
+    parts = rise["distance"] + rise["minutes"] + rise["stat mix"]
     assert parts == pytest.approx(rise["total"], abs=1e-12)
 
 
 def test_rise_sentence_names_the_largest_positive_term() -> None:
-    rise = {"season gap": -0.1, "distance": 0.3, "minutes": 0.2, "stat mix": 0.0, "total": 0.4}
+    rise = {"distance": 0.3, "minutes": 0.2, "stat mix": 0.0, "total": 0.5}
     assert phase5.rise_sentence(rise) == (
-        "Mean sigma² changes by +0.400 from the low to the high era-distance tertile: season gap "
-        "-0.100, distance +0.300, minutes +0.200, stat mix +0.000. The largest positive term in "
-        "the sigma² rise is distance (+0.300)."
+        "Mean sigma² changes by +0.500 from the low to the high era-distance tertile: distance "
+        "+0.300, minutes +0.200, stat mix +0.000. The largest positive term in the sigma² rise "
+        "is distance (+0.300)."
     )
-    none = {"season gap": -0.1, "distance": 0.0, "minutes": -0.2, "stat mix": 0.0, "total": -0.3}
+    none = {"distance": 0.0, "minutes": -0.2, "stat mix": 0.0, "total": -0.2}
     assert phase5.largest_term_sentence(none) == "No term in the sigma² rise is positive."
+
+
+def test_three_coverage_distance_splits_large_volume_pairs_by_distance_tertile() -> None:
+    # Hand-built units: the synthetic league never reaches 100 target attempts, so the >= 100
+    # group is checked here on a frame that has such pairs.
+    n = 12
+    distance = np.arange(n, dtype=float)
+    fg3a_t = np.where(np.arange(n) % 2 == 0, 150.0, 40.0)
+    y = np.full(n, 0.35)
+    lo = np.where(np.arange(n) % 3 == 0, 0.5, 0.2)  # misses y on every third pair
+    hi = np.full(n, 0.5)
+    units = pd.DataFrame({"distance": distance, "fg3a_t": fg3a_t, "y": y, "lo": lo, "hi": hi})
+    table = phase5.three_coverage_distance(units)
+    assert table["group"].unique().tolist() == ["all pairs", "at least 100 target 3PA"]
+    all_rows = table[table["group"] == "all pairs"].reset_index(drop=True)
+    assert all_rows["n"].tolist() == [4, 4, 4]
+    assert all_rows["max_distance"].tolist() == [
+        pytest.approx(np.quantile(distance, 1 / 3)),
+        pytest.approx(np.quantile(distance, 2 / 3)),
+        11.0,
+    ]
+    large = table[table["group"] != "all pairs"].reset_index(drop=True)
+    # Even pairs (150 attempts) fall in tertiles 0-3, 4-7, 8-11: 2, 2 and 2 of them.
+    assert large["n"].tolist() == [2, 2, 2]
+    covered = (y >= lo) & (y <= hi)
+    assert large.loc[0, "coverage"] == pytest.approx(covered[[0, 2]].mean())
+    assert large.loc[1, "coverage"] == pytest.approx(covered[[4, 6]].mean())
+
+
+def test_three_widening_sentence_depends_on_the_fitted_drift() -> None:
+    assert phase5.three_widening_sentence(0.0) == (
+        "The fitted 3P skill drift is 0, so the 3P interval does not widen with era distance."
+    )
+    text = phase5.three_widening_sentence(0.00676)
+    assert text.startswith("The 3P interval widens with era distance through the fitted skill")
+    assert "c3 = 0.00676 per unit era distance" in text
 
 
 def test_grid_sentence_excludes_non_finite_bic_and_takes_the_best_of_the_rest() -> None:
@@ -364,10 +398,11 @@ OUTPUT_COLUMNS = {
     "interval_models": [
         "stat",
         "const",
-        "gap",
         "distance",
         "inv_minutes",
+        "q95",
         "n_pairs",
+        "n_cross",
         "mean_e",
         "rho",
     ],
@@ -393,7 +428,25 @@ OUTPUT_COLUMNS = {
     "translation_coverage_distance": ["bin", "n", "coverage", "coverage_lo", "mean_sigma"],
     "translation_coverage_gap": ["bin", "n", "coverage", "coverage_hi", "mean_sigma"],
     "three_posterior": ["season", "player_id", "alpha", "beta", "median", "lo", "hi"],
-    "three_units": ["player_id", "y", "pred_model", "pred_ablation", "pred_b1", "lo", "hi"],
+    "three_units": [
+        "player_id",
+        "y",
+        "distance",
+        "pred_model",
+        "pred_ablation",
+        "pred_b1",
+        "lo",
+        "hi",
+    ],
+    "three_coverage_distance": [
+        "group",
+        "bin",
+        "n",
+        "coverage",
+        "coverage_lo",
+        "coverage_hi",
+        "max_distance",
+    ],
     "three_summary": [
         "n_pairs",
         "n_players",
@@ -445,9 +498,9 @@ def test_every_output_and_model_is_written(run: Path) -> None:
     keys = {
         "era_model": "features mean sd eigenvalues null_q95 q loadings k cov_type breakpoints "
         "seed n_perm tiers train_seasons git_commit",
-        "translation_model": "stats Z95 MINUTES_UNIT note seed tiers train_seasons git_commit",
-        "three_point": "ft_prior a b kappa x_mean ablation nll n_rows seed tiers train_seasons "
-        "git_commit",
+        "translation_model": "stats MINUTES_UNIT note seed tiers train_seasons git_commit",
+        "three_point": "ft_prior a b kappa x_mean ablation nll n_rows drift seed tiers "
+        "train_seasons git_commit",
     }
     for name, wanted in keys.items():
         assert set(wanted.split()) <= set(_json(run / "models" / f"{name}.json")), name
@@ -489,8 +542,10 @@ def _interval_model(run: Path, stat: str) -> era_translate.IntervalModel:
         stat=stat,
         coef={term: float(row[term]) for term in era_translate.VAR_TERMS},
         n_pairs=int(row["n_pairs"]),
+        n_cross=int(row["n_cross"]),
         mean_e=float(row["mean_e"]),
         rho=float(row["rho"]),
+        q95=float(row["q95"]),
     )
 
 
@@ -502,10 +557,12 @@ def test_held_out_players_stay_out_of_every_fit(run: Path, truth: _Truth) -> Non
     r = era_translate.rates(box, "pts")
     refs = era_translate.build_refs(r, train)
     errors = era_translate.training_errors(r, refs, train, truth.z)
-    fitted = era_translate.fit_interval_model(errors, "pts")
+    fitted = era_translate.fit_interval_model(errors, "pts", truth.eras)
     saved = _interval_model(run, "pts")
     assert saved.n_pairs == fitted.n_pairs
+    assert saved.n_cross == fitted.n_cross
     assert saved.coef == pytest.approx(fitted.coef, rel=1e-9, abs=1e-12)
+    assert saved.q95 == pytest.approx(fitted.q95, rel=1e-9)
     units = _read(run, "translation_units")
     units = units[units["stat"] == "pts"]
     source = r.set_index(["season", "player_id"])
@@ -524,6 +581,9 @@ def test_held_out_players_stay_out_of_every_fit(run: Path, truth: _Truth) -> Non
         assert (entry["mu"], entry["kappa"]) == pytest.approx((mu, kappa), rel=1e-9), season
     model = three_point.fit_three_point(box, prior, train)
     assert saved_three["a"] == pytest.approx(model.a, rel=1e-9)
+    post_fit = three_point.posterior(box, prior, model)
+    drift = three_point.fit_drift(post_fit, model, train, phase5._season_distances(truth.z))
+    assert saved_three["drift"]["c"] == pytest.approx(drift.c, rel=1e-9, abs=1e-12)  # type: ignore[index]
     assert saved_three["n_rows"] == int((box["player_id"].isin(train) & (box["fg3a_p"] >= 1)).sum())
     post = _read(run, "three_posterior")
     wide = post[post["player_id"].isin(train) & (post["min_fg3_p"] > 0)]
@@ -631,7 +691,9 @@ def test_worked_example_values_use_training_references(run: Path, truth: _Truth)
     example = _read(run, "example_chi_1995_96")
     post = _read(run, "three_posterior")
     post = post[post["season"] == EXAMPLE_SEASON].set_index("player_id")
-    a: Any = _json(run / "models" / "three_point.json")["a"]
+    three_json: Any = _json(run / "models" / "three_point.json")
+    a: Any = three_json["a"]
+    drift_c = float(three_json["drift"]["c"])
     for stat in COUNT_STATS:
         r = era_translate.rates(truth.box, stat)
         refs = era_translate.build_refs(r, truth.train)
@@ -658,14 +720,15 @@ def test_worked_example_values_use_training_references(run: Path, truth: _Truth)
                 ), (stat, target, pid)
     for target, seasons in targets.items():
         a_target = float(np.mean([a[x] for x in seasons]))
+        drift_var = drift_c * era_translate.era_distance(truth.z, EXAMPLE_SEASON, seasons)
         rows = example[(example["stat"] == "fg3_pct") & (example["target"] == target)]
         for row in rows.to_dict("records"):
             p = post.loc[row["player_id"]]
-            wanted_pct = three_point.translate_pct(
-                [p["median"], p["lo"], p["hi"]], a[EXAMPLE_SEASON], a_target
+            wanted_pct = three_point.translate_interval(
+                p["median"], p["lo"], p["hi"], a[EXAMPLE_SEASON], a_target, drift_var
             )
             assert [row["point"], row["lo"], row["hi"]] == pytest.approx(
-                wanted_pct.tolist(), abs=1e-12
+                list(wanted_pct), abs=1e-12
             ), (target, row["player_id"])
 
 
@@ -719,6 +782,7 @@ DISCLOSURE_KEYWORDS = [
     "two-stage",
     "3PA-vs-FTA",
     "plain BIC",
+    "5-fold cross-validation",
 ]
 
 
@@ -728,7 +792,7 @@ def test_report_has_every_heading_and_disclosure(run: Path) -> None:
     disclosures = text.split("## Disclosures")[1].split("## Provenance")[0]
     for keyword in DISCLOSURE_KEYWORDS:
         assert keyword in disclosures, keyword
-    assert disclosures.count("\n- ") == 10
+    assert disclosures.count("\n- ") == 11
     summary = text.split("## Summary")[1].split("## Data and tiers")[0]
     bullets = [line[2:] for line in summary.splitlines() if line.startswith("- ")]
     translation = _read(run, "translation_summary")
@@ -847,7 +911,7 @@ def test_translation_section_splits_the_sigma_rise_into_terms_that_sum_to_the_to
     run: Path,
 ) -> None:
     rise = phase5.variance_rise(_used_translation_units(run), _read(run, "interval_models"))
-    parts = rise["season gap"] + rise["distance"] + rise["minutes"] + rise["stat mix"]
+    parts = rise["distance"] + rise["minutes"] + rise["stat mix"]
     assert parts == pytest.approx(rise["total"], abs=1e-9)
     assert phase5.rise_sentence(rise) in _sections(run)["Translation back-test"]
 
@@ -857,14 +921,33 @@ def test_three_point_section_says_the_interval_does_not_widen_and_gives_100_atte
 ) -> None:
     section = _sections(run)["3-point skill"]
     summary = _sections(run)["Summary"]
-    no_widening = (
-        "The 3P interval has no era-distance or season-gap term, so it does not widen with era "
-        "distance itself."
-    )
-    assert no_widening in section
-    assert no_widening in summary
+    drift_c = float(_json(run / "models" / "three_point.json")["drift"]["c"])  # type: ignore[index]
+    widening = phase5.three_widening_sentence(drift_c)
+    assert widening in section
+    assert widening in summary
+    assert "season-gap" not in widening
     assert phase5.large_volume_clause(_read(run, "three_units")) in section
+    assert phase5.large_volume_clause(_read(run, "three_units")) in summary
     assert "100 is a reporting bin only" in section
+
+
+def test_three_point_coverage_by_distance_is_recomputed_from_the_saved_units(run: Path) -> None:
+    units = _read(run, "three_units")
+    table = _read(run, "three_coverage_distance")
+    large_label = f"at least {phase5.MIN_TARGET_ATTEMPTS} target 3PA"
+    edges = table.loc[table["group"] == "all pairs", "max_distance"].to_numpy()
+    d = units["distance"].to_numpy()
+    bins = [d <= edges[0], (d > edges[0]) & (d <= edges[1]), d > edges[1]]
+    large = units["fg3a_t"].to_numpy() >= phase5.MIN_TARGET_ATTEMPTS
+    for group, subset in (("all pairs", np.ones(len(units), dtype=bool)), (large_label, large)):
+        rows = table[table["group"] == group].to_dict("records")
+        assert len(rows) == 3
+        for mask, row in zip(bins, rows, strict=True):
+            sub = units[mask & subset]
+            assert row["n"] == len(sub)
+            if len(sub):
+                covered = (sub["y"] >= sub["lo"]) & (sub["y"] <= sub["hi"])
+                assert row["coverage"] == pytest.approx(covered.mean())
 
 
 def test_worked_example_states_the_four_limits(run: Path) -> None:
@@ -872,7 +955,7 @@ def test_worked_example_states_the_four_limits(run: Path) -> None:
     for phrase in (
         "not a forecast that he would shoot that much",
         "Each stat is mapped alone",
-        "Gap 0 leaves out the uncertainty from the years between seasons",
+        "The box intervals have no season-gap term",
         "target minutes are set equal to source minutes (D6)",
         "The 3P% interval is for the player's skill",
         "observed rate",
@@ -886,4 +969,5 @@ def test_eras_section_counts_the_excluded_bic_configurations(run: Path) -> None:
 
 def test_disclosure_names_both_hypothetical_settings(run: Path) -> None:
     disclosures = _sections(run)["Disclosures"]
-    assert "gap 0 and target minutes equal to source minutes" in disclosures
+    assert "target minutes equal to source minutes (D6)" in disclosures
+    assert "gap 0" not in disclosures
