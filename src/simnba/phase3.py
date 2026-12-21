@@ -2153,8 +2153,10 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 axis_source=args.axis_source,
                 **common,
             )
+            _write_json(summary_path, summary)
         if "usage" in parts:
             summary["parts"]["usage"] = stamp | run_usage(con, B=args.B_usage, **common)
+            _write_json(summary_path, summary)
         if "rapm" in parts:
             summary["parts"]["rapm"] = stamp | run_rapm(
                 con,
@@ -2165,9 +2167,9 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 unavailable=unavailable,
                 **common,
             )
+            _write_json(summary_path, summary)
     finally:
         con.close()
-    _write_json(summary_path, summary)
 
 
 def main(argv: list[str] | None = None) -> int:

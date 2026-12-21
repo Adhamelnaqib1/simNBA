@@ -1674,6 +1674,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
             t0 = time.perf_counter()
             result = run_benchmarks(con, systems, coef, args.outputs_dir)
             summary["parts"]["benchmarks"] = stamp(time.perf_counter() - t0) | result
+            _write_json(summary_path, summary)
         if "projection" in parts or "sim" in parts:
             t0 = time.perf_counter()
             inputs = _RapmInputs(args)
@@ -1682,13 +1683,14 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
             t0 = time.perf_counter()
             result = run_projection(inputs, args, gate, commit)
             summary["parts"]["projection"] = stamp(time.perf_counter() - t0, setup) | result
+            _write_json(summary_path, summary)
         if "sim" in parts and inputs is not None:
             t0 = time.perf_counter()
             result = run_sim(con, inputs, args, gate, commit)
             summary["parts"]["sim"] = stamp(time.perf_counter() - t0, setup) | result
+            _write_json(summary_path, summary)
     finally:
         con.close()
-    _write_json(summary_path, summary)
 
 
 def main(argv: list[str] | None = None) -> int:
