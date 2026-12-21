@@ -82,6 +82,7 @@ from simnba.system_factors import (
     factor_table,
     fit_system_factors,
     identification,
+    prior_axes,
 )
 from simnba.usage_curve import (
     BASES,
@@ -98,6 +99,7 @@ DEFAULT_MODELS_DIR = ROOT / "models/phase3"
 DEFAULT_REPORT = REPORTS_GENERATED_DIR / "phase3.md"
 SUMMARY_FILE = "phase3_summary.json"
 PARTS = ("factors", "usage", "rapm")
+AXIS_SOURCES = ("own", "prior")
 
 # Seasons are fixed by the plan before any fitting. They are module-level so tests can shrink
 # the ranges; the functions read them at call time.
@@ -407,6 +409,7 @@ class FitSettings:
     B: int
     models_dir: Path
     commit: str
+    axis_source: str = "own"
 
 
 @dataclass(frozen=True)
@@ -448,7 +451,7 @@ def _load_phase2(phase2_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame, float]:
 
 
 def _factor_model_json(
-    fit: FactorFit, tiers: Sequence[str], commit: str, wall: float
+    fit: FactorFit, tiers: Sequence[str], commit: str, wall: float, axis_source: str = "own"
 ) -> dict[str, Any]:
     d = fit.design
     return {
@@ -463,6 +466,7 @@ def _factor_model_json(
         "stat": d.stat,
         "side": d.side,
         "system_tier": d.system_tier,
+        "axis_source": axis_source,
         "alpha": fit.alpha(),
         "delta": fit.delta(),
         "age2": fit.age2(),
@@ -519,7 +523,7 @@ def _fit_factor_tier(
                 ablations[stat] = fit_ablation(design)
         fits[stat] = fit
         cv_tables.append(fit.cv_table.assign(stat=stat, system_tier=tier)[_CV_COLUMNS])
-        meta = _factor_model_json(fit, tiers, cfg.commit, timings["fit"])
+        meta = _factor_model_json(fit, tiers, cfg.commit, timings["fit"], cfg.axis_source)
         _write_json(cfg.models_dir / f"factors_{tier}_{stat}.json", meta)
         per_stat[stat] = {
             key: meta[key]
@@ -613,6 +617,35 @@ def tier_agreement_sentence(agree: pd.DataFrame) -> str:
     return f"{head}{d_text} and {o_text}.{overlap}"
 
 
+def prior_source_counts(
+    exposure: pd.DataFrame, prior: pd.DataFrame, tier: str, first: str
+) -> dict[str, dict[str, int]]:
+    """Count `prior_source` per side over the tier's training team-seasons that have exposure."""
+    teams = exposure[exposure["season"].isin(_train_range(first))][["season", "team_id"]]
+    rows = prior[(prior["tier"] == tier) & (prior["unit"] == "team_season")]
+    used = rows.merge(teams.drop_duplicates(), on=["season", "team_id"])
+    return {
+        str(side): {str(k): int(n) for k, n in g["prior_source"].value_counts().items()}
+        for side, g in used.groupby("side")
+    }
+
+
+def axis_source_sentence(f: Mapping[str, Any]) -> str:
+    """One sentence saying which axes the factor designs used (counts for "prior")."""
+    if f.get("axis_source", "own") != "prior":
+        return "Design axes: each team-season's own axes (`--axis-source own`)."
+    parts = []
+    for tier, by_side in f["prior_source_counts"].items():
+        for side, counts in sorted(by_side.items()):
+            text = ", ".join(f"{k} {n}" for k, n in sorted(counts.items()))
+            parts.append(f"{tier} {side}: {text}")
+    return (
+        "Design axes: prior-season axes (`--axis-source prior`). Box: the head coach's latest "
+        "earlier segment, else the team's previous season; the full and pbp tiers use only the "
+        "team's previous season. Training team-seasons by source: " + "; ".join(parts) + "."
+    )
+
+
 def run_factors(
     inputs: FactorInputs,
     roles: pd.DataFrame,
@@ -625,12 +658,23 @@ def run_factors(
     models_dir: Path,
     commit: str,
     coef: float,
+    axis_source: str = "own",
 ) -> dict[str, Any]:
-    """Fit the main (box) and sensitivity (full) system-factor models; validate the main one."""
+    """Fit the main (box) and sensitivity (full) system-factor models; validate the main one.
+
+    `axis_source` "own" designs each fit on the team-season's own axes; "prior" on
+    `prior_axes` (axes known before the season). Movers and validation always use `systems`
+    (validation builds its own prior axes).
+    """
+    if axis_source not in AXIS_SOURCES:
+        raise ValueError(f"axis_source must be one of {AXIS_SOURCES}, got {axis_source!r}")
     start = time.perf_counter()
-    cfg = FitSettings(stats, seed, B, models_dir, commit)
+    cfg = FitSettings(stats, seed, B, models_dir, commit, axis_source)
+    prior = axis_source == "prior"
+    box_systems = prior_axes(systems, "box") if prior else systems
+    full_systems = prior_axes(systems, "full") if prior else systems
     fits, ablations, ident, table, per_stat, cv = _fit_factor_tier(
-        inputs, roles, systems, tier="box", first=EXPOSURE_FIRST, cfg=cfg, ablate=True
+        inputs, roles, box_systems, tier="box", first=EXPOSURE_FIRST, cfg=cfg, ablate=True
     )
     # Held-out rows are used only here, by the movers and the validation.
     last = inputs.exposure[inputs.exposure["season"].isin([TRAIN_LAST, *TARGETS])]
@@ -639,7 +683,7 @@ def run_factors(
         fits, ablations, movers, roles, systems, inputs.ages, inputs.team_pace
     )
     s_fits, _, s_ident, s_table, s_per_stat, s_cv = _fit_factor_tier(
-        inputs, roles, systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
+        inputs, roles, full_systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
     )
     _write_parquet(
         pd.concat([table, s_table], ignore_index=True), outputs_dir / "factor_table.parquet"
@@ -660,6 +704,17 @@ def run_factors(
         "sensitivity_tiers": TIERS_FACTORS_FULL,
         "stats": list(stats),
         "B": B,
+        "axis_source": axis_source,
+        "prior_source_counts": (
+            {
+                "box": prior_source_counts(inputs.exposure, box_systems, "box", EXPOSURE_FIRST),
+                "full": prior_source_counts(
+                    inputs.exposure, full_systems, "full", SENSITIVITY_FIRST
+                ),
+            }
+            if prior
+            else None
+        ),
         "possession_coef": coef,
         "train_seasons": _train_range(EXPOSURE_FIRST),
         "sensitivity_train_seasons": _train_range(SENSITIVITY_FIRST),
@@ -1575,12 +1630,14 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         f"Tiers: {', '.join(f['tiers'])}. Training seasons {f['train_seasons'][0]} to "
         f"{f['train_seasons'][-1]}; held-out movers in {', '.join(TARGETS)}; B = {f['B']}; "
         f"possession coefficient c = {_fmt(f['possession_coef'])}.",
+        axis_source_sentence(f),
         *([edge] if edge else []),
         "SEs are clustered by player: a player's stats and seasons are correlated.",
         tier_agreement_sentence(agree),
         "### Main terms\n\n"
-        "Roles covering at least 80% of training exposure, with 95% player-cluster bootstrap "
-        f"intervals; terms with fewer than {MIN_MOVERS} movers are flagged (a reporting "
+        "Roles covering at least 80% of training exposure, "
+        + ("with 95% player-cluster bootstrap intervals" if f["B"] else "B = 0: no intervals")
+        + f"; terms with fewer than {MIN_MOVERS} movers are flagged (a reporting "
         'threshold only). "excl. 1" marks a term whose '
         + _EXCL_ONE
         + "\n\n"
@@ -2087,7 +2144,14 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
         if "factors" in parts:
             inputs = load_factor_data(con, coef, first=EXPOSURE_FIRST, last=EXPOSURE_LAST)
             summary["parts"]["factors"] = stamp | run_factors(
-                inputs, roles, systems, stats=stats, B=args.B_factors, coef=coef, **common
+                inputs,
+                roles,
+                systems,
+                stats=stats,
+                B=args.B_factors,
+                coef=coef,
+                axis_source=args.axis_source,
+                **common,
             )
         if "usage" in parts:
             summary["parts"]["usage"] = stamp | run_usage(con, B=args.B_usage, **common)
@@ -2130,6 +2194,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--phase2-dir", type=Path, default=PHASE2_OUTPUTS_DIR)
     parser.add_argument("--db", type=Path, default=DUCKDB_PATH)
     parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
+    parser.add_argument(
+        "--axis-source",
+        choices=AXIS_SOURCES,
+        default="own",
+        help="style axes of the factor designs: the unit's own team-season, or prior-season",
+    )
     parser.add_argument("--B-factors", type=int, default=200)
     parser.add_argument("--B-rapm", type=int, default=100)
     parser.add_argument("--B-usage", type=int, default=200)

@@ -217,6 +217,79 @@ def _team_season_coach(systems_assign: pd.DataFrame) -> pd.Series:
     return first.set_index(["season", "team_id"])["coach"]
 
 
+def prior_axes(systems_assign: pd.DataFrame, system_tier: str) -> pd.DataFrame:
+    """A copy of `systems_assign` whose `system_tier` team-season axes are prior-season axes.
+
+    A team-season's own axes are PCA scores of totals that include its players' own stats, so a
+    fit on them mixes system -> player with player -> system. Each team-season row (both sides)
+    of `system_tier` instead gets the axes known before the season, with the source in the new
+    column `prior_source` (NaN on every other row, whose axes are untouched):
+
+    - "coach_segment": the head coach's latest box-tier segment (same side, any team) in a
+      season strictly before the team-season's, with all the tier's axes present; ties within a
+      season go to the later segment, then the larger team_id (as `factor_validation`'s
+      `_system_axes`). Box tier only: the full and pbp tiers' axes are other PCA bases, so
+      segments of another tier are never mixed in. The head coach is `_team_season_coach`.
+    - "team_fallback": the same team's `system_tier` team-season axes of the previous season.
+    - "none": axes stay NaN, so `build_design` excludes the unit as `missing_axes`.
+
+    No row ever keeps its own season's axes. Axis columns without data on the tier and side
+    (higher axes the model lacks) are NaN throughout, as in `_axis_table`.
+    """
+    out = systems_assign.copy()
+    out["prior_source"] = None
+    axis_all = [c for _, c in _numbered(out.columns, _AXIS_RE)]
+    coach_of = _team_season_coach(systems_assign)
+    for side in ("O", "D"):
+        base = systems_assign[
+            (systems_assign["tier"] == system_tier) & (systems_assign["side"] == side)
+        ]
+        own = base[base["unit"] == "team_season"]
+        if own.empty:
+            continue
+        cols = [c for c in axis_all if own[c].notna().any()]
+        own_idx = own.index
+        year = own["season"].map(season_start_year)
+        unit = pd.DataFrame(
+            {
+                "row": own_idx,
+                "year": year.to_numpy(),
+                "team_id": own["team_id"].to_numpy(),
+                "coach": coach_of.reindex(
+                    pd.MultiIndex.from_frame(own[["season", "team_id"]])
+                ).to_numpy(),
+            }
+        )
+        found: dict[str, pd.DataFrame] = {}
+        if system_tier == _COACH_TIER:
+            seg = base[base["unit"] == "segment"].dropna(subset=["coach", *cols])
+            seg = seg.assign(_year=seg["season"].map(season_start_year).astype("int64"))
+            cand = unit.dropna(subset=["coach"]).merge(
+                seg[["coach", "_year", "segment", "team_id", *cols]],
+                on="coach",
+                suffixes=("", "_seg"),
+            )
+            cand = cand[cand["_year"] < cand["year"]]
+            cand = cand.sort_values(["row", "_year", "segment", "team_id_seg"])
+            found["coach_segment"] = cand.drop_duplicates("row", keep="last").set_index("row")
+        complete = own.dropna(subset=cols)
+        prev = complete.assign(_year=year.loc[complete.index] + 1)
+        cand = unit.merge(
+            prev[["_year", "team_id", *cols]],
+            left_on=["year", "team_id"],
+            right_on=["_year", "team_id"],
+        )
+        found["team_fallback"] = cand.set_index("row")
+        out.loc[own_idx, axis_all] = np.nan
+        out.loc[own_idx, "prior_source"] = "none"
+        for source in ("team_fallback", "coach_segment"):  # later assignment wins
+            if source in found:
+                hit = found[source]
+                out.loc[hit.index, cols] = hit[cols]
+                out.loc[hit.index, "prior_source"] = source
+    return out
+
+
 def build_design(
     exposure: pd.DataFrame,
     ages: pd.DataFrame,
@@ -406,8 +479,9 @@ def fit_system_factors(
     The default grid is `information_grid(design)`: 11 log-spaced values, (median_j I_j / 2) *
     10**c for c = -3..2, where I_j is the within-player Fisher information of penalized column j
     at the player-rate start (see its docstring). It only brackets the choice (`lam_at_edge`
-    reports a grid-edge hit); explicit `lams` override it. Raises RuntimeError if the full fit
-    does not converge.
+    reports a grid-edge hit); explicit `lams` override it.
+    `B=0` skips the bootstrap (empty `boot`, NaN intervals).
+    Raises RuntimeError if the full fit does not converge.
     """
     grid = information_grid(design) if lams is None else np.asarray(lams, dtype=float)
     start = rate_start(design)
@@ -427,18 +501,21 @@ def fit_system_factors(
     if not fit.converged:
         raise RuntimeError(f"full fit for {design.stat} did not converge at lambda={best}")
     cols = list(range(design.term_start, design.term_start + len(design.terms)))
-    boot = glm.cluster_bootstrap(
-        design.x,
-        design.y,
-        design.offset,
-        design.penalized,
-        design.groups_player,
-        best,
-        B=B,
-        seed=seed,
-        cols=cols,
-        full_fit=fit,
-    )
+    if B == 0:  # no bootstrap: the intervals are NaN (see `factor_table`), never a crash
+        boot = np.empty((0, len(cols)))
+    else:
+        boot = glm.cluster_bootstrap(
+            design.x,
+            design.y,
+            design.offset,
+            design.penalized,
+            design.groups_player,
+            best,
+            B=B,
+            seed=seed,
+            cols=cols,
+            full_fit=fit,
+        )
     at_best = int(table.loc[table["lam"] == best, "n_nonconverged"].iloc[0])
     if at_best:
         warnings.warn(
