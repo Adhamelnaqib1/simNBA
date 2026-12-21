@@ -33,6 +33,7 @@ from simnba.config import (
     REPORTS_GENERATED_DIR,
     TIERS,
     Tier,
+    season_start_year,
     tier_available,
 )
 from simnba.fetch.requests import (
@@ -54,7 +55,6 @@ OVERTIME_S = 300
 PLAYERS_ON_COURT = 5
 NO_DATA = "no data"
 _SAFE_NAME = re.compile(r"^[a-z0-9_]+$")
-_SEASON = re.compile(r"^\d{4}-\d{2}$")
 
 Row = dict[str, Any]
 
@@ -390,16 +390,29 @@ def non_chronological_games(pbp: pd.DataFrame | None) -> list[str]:
     return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
 
 
-def render_non_chronological(ids: Sequence[str]) -> str:
-    """Count and capped list of games with non-chronological action_number."""
+def shared_clock_rows(pbp: pd.DataFrame | None) -> int:
+    """Number of rows that share ``(game_id, period, clock)`` with another row."""
+    if pbp is None or pbp.empty:
+        return 0
+    return int(pbp.duplicated(subset=["game_id", "period", "clock"], keep=False).sum())
+
+
+def render_non_chronological(ids: Sequence[str], n_shared_clock: int) -> str:
+    """Count and capped list of games with non-chronological action_number, then the clock note."""
     text = f"Games where action_number is not chronological: {len(ids)}"
     if ids:
         text += "\n\n" + "\n".join(f"- {line}" for line in _capped(ids))
+    if n_shared_clock:
+        clock_note = (
+            f"{n_shared_clock:,} rows share a (game, period, clock) with another row, so "
+            "`(period, clock)` does not give a unique order."
+        )
+    else:
+        clock_note = "No rows share a (game, period, clock) with another row in this season's data."
     return (
         text + "\n\nPhase 3 must therefore order events by `action_id`, the unique, chronological "
         "key `(game_id, action_id)`, never by `action_number` or by `(period, clock)`. "
-        "296,891 rows share a (game, period, clock) with another row, so `(period, clock)` "
-        "does not give a unique order."
+        + clock_note
     )
 
 
@@ -425,6 +438,7 @@ def duplicate_action_ids(pbp: pd.DataFrame | None) -> int:
 
 def render_pbp_score(
     res: ScoreCheck,
+    n_shared_clock: int,
     non_chronological: Sequence[str] = (),
     action_id_decreases: Sequence[str] = (),
     n_duplicate_action_ids: int = 0,
@@ -445,7 +459,7 @@ def render_pbp_score(
     if res.not_in_log:
         lines = "\n".join(f"- {line}" for line in _capped(res.not_in_log))
         text += f"\n\nNot in game log ({len(res.not_in_log)}):\n\n{lines}"
-    text += "\n\n" + render_non_chronological(non_chronological)
+    text += "\n\n" + render_non_chronological(non_chronological, n_shared_clock)
     text += (
         f"\n\nGames whose period decreases when ordered by action_id: "
         f"{len(action_id_decreases)} (expected 0)"
@@ -735,6 +749,7 @@ def build_report(
             "PBP score check",
             render_pbp_score(
                 score,
+                shared_clock_rows(pbp),
                 non_chronological_games(pbp),
                 action_id_period_decreases(pbp),
                 duplicate_action_ids(pbp),
@@ -763,8 +778,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coach-csv", type=Path, default=REFERENCE_DIR / "coach_changes.csv")
     parser.add_argument("--out-dir", type=Path, default=REPORTS_GENERATED_DIR)
     args = parser.parse_args(argv)
-    if not _SEASON.fullmatch(args.season):
-        parser.error(f"invalid season {args.season!r}; expected YYYY-YY")
+    try:
+        season_start_year(args.season)
+    except ValueError as exc:
+        parser.error(str(exc))
     con = connect(args.db, args.processed_dir)
     try:
         text = build_report(

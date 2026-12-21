@@ -209,7 +209,7 @@ def test_pbp_score_check_separates_games_not_in_log() -> None:
     assert res.mismatches == []
     assert res.not_in_log == ["gX"]
     assert (res.checked, res.matching) == (1, 1)
-    text = rp.render_pbp_score(res)
+    text = rp.render_pbp_score(res, 0)
     assert "Not in game log (1)" in text and "gX" in text
     assert "Mismatches: 0" in text
 
@@ -226,7 +226,7 @@ def test_non_chronological_games_counts_period_decrease() -> None:
     )
     assert rp.non_chronological_games(p) == ["bad"]
     assert rp.non_chronological_games(None) == []
-    text = rp.render_non_chronological(["bad"])
+    text = rp.render_non_chronological(["bad"], 3)
     assert "Games where action_number is not chronological: 1" in text
     assert "bad" in text
     assert "action_id" in text and "never by `action_number`" in text
@@ -263,7 +263,7 @@ def test_duplicate_action_ids_counts_extra_rows_per_game_pair() -> None:
 
 def test_render_pbp_score_shows_action_id_checks_with_expected() -> None:
     res = rp.pbp_score_check(LOG, pbp([("g1", 1, 4, "100", "90")]))
-    text = rp.render_pbp_score(res, [], ["gBad"], 3)
+    text = rp.render_pbp_score(res, 0, [], ["gBad"], 3)
     assert "Games whose period decreases when ordered by action_id: 1 (expected 0)" in text
     assert "gBad" in text
     assert "Duplicate (game_id, action_id) pairs: 3 (expected 0)" in text
@@ -272,7 +272,45 @@ def test_render_pbp_score_shows_action_id_checks_with_expected() -> None:
 
 def test_pbp_score_check_no_data() -> None:
     assert rp.pbp_score_check(LOG, None).checked == 0
-    assert "no data" in rp.render_pbp_score(rp.pbp_score_check(LOG, None))
+    assert "no data" in rp.render_pbp_score(rp.pbp_score_check(LOG, None), 0)
+
+
+def test_shared_clock_rows_counts_rows_that_share_a_clock_within_a_game() -> None:
+    p = pd.DataFrame(
+        {
+            "game_id": ["g1", "g1", "g1", "g2", "g2"],
+            "period": [1, 1, 1, 1, 1],
+            "clock": ["PT11M00.00S", "PT11M00.00S", "PT10M00.00S", "PT11M00.00S", "PT11M00.00S"],
+        }
+    )
+    # g1 rows 0-1 and g2 rows 3-4 share a clock; g2's clock does not pair with g1's
+    assert rp.shared_clock_rows(p) == 4
+    assert rp.shared_clock_rows(None) == 0
+    assert rp.shared_clock_rows(p.iloc[0:0]) == 0
+
+
+def test_render_non_chronological_states_the_shared_clock_count() -> None:
+    text = rp.render_non_chronological([], 321_941)
+    assert "321,941 rows share a (game, period, clock) with another row" in text
+    zero = rp.render_non_chronological([], 0)
+    assert "No rows share a (game, period, clock) with another row" in zero
+    assert "321,941" not in zero
+
+
+def test_main_rejects_season_with_wrong_suffix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = [
+        "--season", "2023-99", "--raw-dir", str(tmp_path / "raw"),
+        "--processed-dir", str(tmp_path / "proc"), "--db", str(tmp_path / "t.duckdb"),
+        "--fetch-log", str(tmp_path / "log.jsonl"), "--coach-csv", str(tmp_path / "c.csv"),
+        "--out-dir", str(tmp_path / "out"),
+    ]  # fmt: skip
+    with pytest.raises(SystemExit) as exc:
+        rp.main(argv)
+    assert exc.value.code == 2
+    assert "suffix must be 24" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 # ---------------------------------------------------------------- rotation
