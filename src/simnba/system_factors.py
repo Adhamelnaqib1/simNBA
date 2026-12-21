@@ -494,9 +494,8 @@ def identification(
     the system units the fits' designs use. Phase 2 axes are raw PCA scores, so one axis unit
     is not one SD. `exposure_mass` is sum(poss * p_r) as a share of training exposure with a
     role. The 0.5 cut-off and `flagged = n_movers < min_movers` (plan: 20) are reporting
-    thresholds only;
-    nothing is fitted with them. Units need a role and all axes of the side to count; ages are
-    not required here.
+    thresholds only; nothing is fitted with them. Units need a role and all axes of the side to
+    count; ages are not required here.
     """
     _check_not_heldout(train)
     role = _role_table(roles_assign)
