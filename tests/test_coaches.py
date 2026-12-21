@@ -680,3 +680,17 @@ def test_real_csv_rows_corrected_against_bref() -> None:
     was = changes[(changes["season"] == "2023-24") & (changes["team_abbreviation"] == "WAS")]
     assert was["date_kind"].tolist() == ["first_game"]
     assert was["change_date"].dt.strftime("%Y-%m-%d").tolist() == ["2024-01-25"]
+
+
+def test_rejects_impossible_season_and_lists_it(tmp_path: Path) -> None:
+    p = tmp_path / "c.csv"
+    p.write_text(
+        HEADER
+        + "2023-99,FFF,2023-12-01,announced,A,B,fired,exact,\n"  # impossible season suffix
+        + "2023-24,GGG,2023-12-01,sometime,A,B,fired,exact,\n"  # bad date_kind
+    )
+    with pytest.raises(CoachDataError) as exc:
+        load_coach_changes(p)
+    msg = str(exc.value)
+    assert "FFF" in msg and "2023-99" in msg
+    assert "GGG" in msg

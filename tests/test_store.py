@@ -410,3 +410,12 @@ def test_two_seasons_in_one_table(tmp_path: Path) -> None:
     base = row_counts(con)
     assert base["season"].tolist() == ["1996-97", "1997-98"]
     assert base["rows"].tolist() == [5, 5]
+
+
+def test_check_season_rejects_impossible_suffix() -> None:
+    with pytest.raises(ValueError, match="2023-99"):
+        store._check_season("2023-99")
+
+
+def test_check_season_accepts_none() -> None:
+    assert store._check_season("none") == "none"
