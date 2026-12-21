@@ -270,3 +270,4 @@ Decision: fix round 1 to the same implementer: I1, m1, m2, m3, m4, m5, m7 (if it
 Incident (2026-12-21): session restart mid fix round 1; T21 worktree held uncommitted fix-round work (phase3.py, system_factors.py, test_phase3.py; +105/−40) and no report.
 Decision: a fresh implementer (sonnet) takes over fix round 1 in the same worktree and branch, judging and finishing the uncommitted diff (brief scratchpad/brief_T21_fix1.md, session 560459591877). This counts as fix round 1, not a failed review. — why: the old agent cannot be resumed; the diff is useful but unreviewed — cost if wrong: one more fix round.
 Task T21: fix round 1 dispatched (fresh implementer, worktree agent-a61fd549ad4f14301)
+Decision: user instruction 2026-12-21 "finish phase 3 then stop" supersedes the 2026-12-18 instruction for the phase boundary: after the Phase 3 report, stop and wait; do not plan or start Phase 4. — why: user's latest word — cost if wrong: none.
