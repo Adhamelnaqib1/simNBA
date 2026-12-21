@@ -62,6 +62,13 @@ TRANSLATION_BASELINES = (("b1", "raw carry-over"), ("b2", "pace-only"))
 THREE_BASELINES = (("b1", "raw carry-over (B1)"), ("ablation", "the no-FT ablation"))
 _GAP_BINS = ("1", "2-3", "4-6", "7+")
 _DISTANCE_BINS = ("low", "mid", "high")
+# Reporting bin only: pairs with fewer target-season attempts have wide binomial noise.
+MIN_TARGET_ATTEMPTS = 100
+RISE_TERMS = ("season gap", "distance", "minutes", "stat mix")
+NO_WIDENING_3P = (
+    "The 3P interval has no era-distance or season-gap term, so it does not widen with era "
+    "distance itself."
+)
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -93,12 +100,17 @@ def _covered(units: pd.DataFrame) -> tuple[int, float, float, float]:
     return n, k / n, lo, hi
 
 
+def _distance_tertiles(distance: np.ndarray) -> tuple[float, float, list[np.ndarray]]:
+    """Upper edges of the distance tertiles and the low, mid and high masks (shared by tables)."""
+    q1, q2 = np.quantile(distance, [1 / 3, 2 / 3])
+    return q1, q2, [distance <= q1, (distance > q1) & (distance <= q2), distance > q2]
+
+
 def widening_tables(units: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Coverage and mean sigma of the pooled pairs by distance tertile and by season gap."""
     distance = units["distance"].to_numpy(dtype=np.float64)
-    q1, q2 = np.quantile(distance, [1 / 3, 2 / 3])
+    q1, q2, distance_masks = _distance_tertiles(distance)
     years = units["gap"].to_numpy(dtype=np.int64) + 1
-    distance_masks = [distance <= q1, (distance > q1) & (distance <= q2), distance > q2]
     gap_masks = [years == 1, (years >= 2) & (years <= 3), (years >= 4) & (years <= 6), years >= 7]
 
     def table(labels: Sequence[str], masks: Sequence[np.ndarray]) -> pd.DataFrame:
@@ -228,6 +240,72 @@ def widening_sentence(models: pd.DataFrame) -> str:
         "does not widen with era distance itself, and any rise across the distance tertiles comes "
         "from the other terms (season gap, minutes). This matters for hypothetical translations, "
         "which use gap 0 (D6)."
+    )
+
+
+def large_volume_clause(units: pd.DataFrame) -> str:
+    """Coverage over the pairs whose target season has at least ``MIN_TARGET_ATTEMPTS`` 3PA."""
+    n, coverage, lo, hi = _covered(units[units["fg3a_t"] >= MIN_TARGET_ATTEMPTS])
+    return (
+        f"{_fmt(coverage)} {_interval(lo, hi)} for the {n} pairs with at least "
+        f"{MIN_TARGET_ATTEMPTS} target-season 3PA"
+    )
+
+
+def variance_rise(units: pd.DataFrame, models: pd.DataFrame) -> dict[str, float]:
+    """Rise of mean sigma² from the low to the high distance tertile, split by model term.
+
+    Each pair's sigma² is its stat's const + gap·g + distance·D + inv_minutes·h (T3), so the
+    four terms add up to the total. The constant is per stat, so its rise is a change in stat mix
+    across the tertiles. Pooled over stats; ``units`` must hold the pairs the tables use.
+    """
+    coef = models.set_index("stat").loc[units["stat"].to_numpy()]
+    h = (
+        era_translate.MINUTES_UNIT / units["min_s"].to_numpy()
+        + era_translate.MINUTES_UNIT / units["min_t"].to_numpy()
+    )
+    terms = pd.DataFrame(
+        {
+            "season gap": coef["gap"].to_numpy() * units["gap"].to_numpy(),
+            "distance": coef["distance"].to_numpy() * units["distance"].to_numpy(),
+            "minutes": coef["inv_minutes"].to_numpy() * h,
+            "stat mix": coef["const"].to_numpy(),
+            "total": units["sigma"].to_numpy() ** 2,
+        }
+    )
+    _, _, masks = _distance_tertiles(units["distance"].to_numpy(dtype=np.float64))
+    low, high = masks[0], masks[2]
+    return {
+        name: float(terms.loc[high, name].mean() - terms.loc[low, name].mean())
+        for name in (*RISE_TERMS, "total")
+    }
+
+
+def largest_term_sentence(rise: Mapping[str, float]) -> str:
+    """Names the term that raises sigma² the most, or says that no term raises it."""
+    positive = [name for name in RISE_TERMS if rise[name] > 0]
+    if not positive:
+        return "No term in the sigma² rise is positive."
+    name = max(positive, key=lambda term: rise[term])
+    return f"The largest positive term in the sigma² rise is {name} ({_fmt(rise[name], '+.3f')})."
+
+
+def rise_sentence(rise: Mapping[str, float]) -> str:
+    """The sigma² rise, its four terms, and the largest positive term."""
+    parts = ", ".join(f"{name} {_fmt(rise[name], '+.3f')}" for name in RISE_TERMS)
+    return (
+        f"Mean sigma² changes by {_fmt(rise['total'], '+.3f')} from the low to the high "
+        f"era-distance tertile: {parts}. {largest_term_sentence(rise)}"
+    )
+
+
+def grid_sentence(grid: pd.DataFrame) -> str:
+    """How many BIC configurations were excluded for a non-finite BIC, and the best of the rest."""
+    finite = grid[np.isfinite(grid["bic"].to_numpy(dtype=np.float64))]
+    best = finite.nsmallest(1, "bic").iloc[0]
+    return (
+        f"Excluded: {len(grid) - len(finite)} of {len(grid)} grid configurations (non-finite BIC). "
+        f"The best of the rest is K = {int(best['k'])} ({best['cov_type']})."
     )
 
 
@@ -599,6 +677,12 @@ def _one_row(out: Path, name: str) -> dict[str, Any]:
     return {str(k): v for k, v in _read(out, name).to_dict("records")[0].items()}
 
 
+def _rise(out: Path) -> dict[str, float]:
+    """The sigma² rise over the pairs with a defined pace-only baseline, as the tables use."""
+    units = _read(out, "translation_units")
+    return variance_rise(units[units["pred_b2"].notna()], _read(out, "interval_models"))
+
+
 def _load(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f"{path} not found; run without --report-only first")
@@ -637,6 +721,8 @@ def _summary_section(s: Mapping[str, Any], out: Path) -> str:
         verdict_clause(three[f"gain_{base}"], three[f"se_{base}"], name, "(3P%)²")
         for base, name in THREE_BASELINES
     )
+    wilson = _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"]))
+    widening = widening_sentence(_read(out, "interval_models"))
     return "## Summary\n\n" + _bullets(
         [
             f"Era definition has no baseline to lose to. {s['k']} eras (GMM BIC on {s['q']} "
@@ -645,11 +731,11 @@ def _summary_section(s: Mapping[str, Any], out: Path) -> str:
             f"{translation_headline(summary)} Stat counts, {_translation_counts(summary)}. 95% "
             f"intervals cover {_fmt(summary['coverage'].min())} to "
             f"{_fmt(summary['coverage'].max())} of held-out pairs across stats, "
-            f"{coverage_clause(summary)}. Mean interval sigma {rises} from the low to the high "
-            f"era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
-            + widening_sentence(_read(out, "interval_models")),
+            f"{coverage_clause(summary)}. {wilson} Mean interval sigma {rises} from the low to "
+            f"the high era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
+            f"{largest_term_sentence(_rise(out))} {widening}",
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
-            f"covers {_fmt(three['coverage'])} of held-out pairs.",
+            f"covers {_fmt(three['coverage'])} of held-out pairs. {NO_WIDENING_3P}",
         ]
     )
 
@@ -710,6 +796,7 @@ def _eras_section(s: Mapping[str, Any], out: Path, model: Mapping[str, Any]) -> 
                 ["K", "covariance", "BIC"],
                 [[r.k, r.cov_type, _fmt(r.bic, ".2f")] for r in grid.itertuples()],
             ),
+            grid_sentence(_read(out, "era_bic")),
             f"Horn's parallel analysis keeps q = {model['q']} components:",
             _md_table(["component", "eigenvalue", "null 95th", "kept"], eigen),
             "Loadings:",
@@ -850,6 +937,7 @@ def _translation_section(out: Path) -> str:
                 ],
             ),
             widening_sentence(_read(out, "interval_models")),
+            rise_sentence(_rise(out)),
             f"All stats pooled, by era-distance tertile (upper edges {_fmt(edges.iloc[0])}, "
             f"{_fmt(edges.iloc[1])}, {_fmt(edges.iloc[2])}):",
             widening("translation_coverage_distance", "distance"),
@@ -861,6 +949,7 @@ def _translation_section(out: Path) -> str:
 
 def _three_section(out: Path, model: Mapping[str, Any]) -> str:
     three = _one_row(out, "three_summary")
+    large = large_volume_clause(_read(out, "three_units"))
     eras = _read(out, "eras")
     mu = [p["mu"] for p in model["ft_prior"].values()]
     kappa = [p["kappa"] for p in model["ft_prior"].values()]
@@ -914,8 +1003,13 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
             _bullets(
                 [
                     *(f"The model {v}." for v in verdicts),
+                    NO_WIDENING_3P,
                     f"95% predictive coverage {_fmt(three['coverage'])} (Wilson "
-                    f"{_interval(three['coverage_lo'], three['coverage_hi'])}). "
+                    f"{_interval(three['coverage_lo'], three['coverage_hi'])}) for all pairs, and "
+                    f"{large}. Few target attempts "
+                    "mean wide binomial noise in the observed 3P%; "
+                    f"{MIN_TARGET_ATTEMPTS} is a reporting bin only, and the pooled figure mixes "
+                    "pairs with and without that noise. "
                     + _wilson_note(str(three["n_pairs"]), str(three["n_players"])),
                     f"n_b1_fallback = {three['n_b1_fallback']} pairs with no source attempts, "
                     "where B1 is the source season's league 3P%.",
@@ -947,7 +1041,20 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
     blocks = [
         "## Worked example: 1995-96 Bulls",
         f"Source season {s['example_season']}; top players by minutes; rates per 36 minutes and "
-        "3P% as a share. Box features only; hypothetical intervals use gap 0.",
+        "3P% as a share. Box features only. Read the rows with these limits:",
+        _bullets(
+            [
+                "The translation gives a player the volume of whoever holds his rank in the "
+                "target season, so a low-volume shooter can get a large 3PA rate; it is not a "
+                "forecast that he would shoot that much.",
+                "Each stat is mapped alone, so fga, fg3a, 3P% and pts in one row may not fit "
+                "together.",
+                "Gap 0 leaves out the uncertainty from the years between seasons, and target "
+                "minutes are set equal to source minutes (D6).",
+                "The 3P% interval is for the player's skill; the other stats' intervals are for a "
+                "season's observed rate.",
+            ]
+        ),
     ]
     for target, rows in example.groupby("target", sort=False):
         blocks.append(f"### Target: {target}")
@@ -988,7 +1095,8 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "is mapped on its own, so translated pts are not forced to agree with translated "
             "fga/fta.",
             "Back-test errors include ageing and regression to the mean (D5; the `rho` "
-            "diagnostic). Hypothetical intervals use gap 0 and are not separately validated (D6).",
+            "diagnostic). Hypothetical translations (the worked example) set gap 0 and target "
+            "minutes equal to source minutes (D6); that setting is not separately validated.",
             "Rejected alternative: per-season GLM effects (D1, age–period–cohort).",
             "The rule-change seasons are unverified recall (D7).",
             f"{s['heldout_share']:.0%} of players are held out. League features and pace use all "

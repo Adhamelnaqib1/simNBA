@@ -202,7 +202,7 @@ def test_grid_sentence_excludes_non_finite_bic_and_takes_the_best_of_the_rest() 
     )
 
 
-def test_large_volume_coverage_keeps_pairs_with_at_least_100_target_attempts() -> None:
+def test_large_volume_clause_keeps_pairs_with_at_least_100_target_attempts() -> None:
     units = pd.DataFrame(
         {
             "fg3a_t": [99.0, 100.0, 150.0, 400.0],
@@ -211,9 +211,10 @@ def test_large_volume_coverage_keeps_pairs_with_at_least_100_target_attempts() -
             "hi": [0.5] * 4,
         }
     )
-    n, coverage, _, _ = phase5.large_volume_coverage(units)
-    assert n == 3
-    assert coverage == pytest.approx(2 / 3)
+    lo, hi = _wilson(2, 3)
+    assert phase5.large_volume_clause(units) == (
+        f"0.667 [{lo:.3f}, {hi:.3f}] for the 3 pairs with at least 100 target-season 3PA"
+    )
 
 
 # ------------------------------------------------------------------ synthetic league
@@ -862,12 +863,7 @@ def test_three_point_section_says_the_interval_does_not_widen_and_gives_100_atte
     )
     assert no_widening in section
     assert no_widening in summary
-    units = _read(run, "three_units")
-    big = units[units["fg3a_t"] >= 100]
-    hits = int(((big["y"] >= big["lo"]) & (big["y"] <= big["hi"])).sum())
-    lo, hi = _wilson(hits, len(big))
-    expected = f"{hits / len(big):.3f} [{lo:.3f}, {hi:.3f}] for the {len(big)} pairs"
-    assert expected in section
+    assert phase5.large_volume_clause(_read(run, "three_units")) in section
     assert "100 is a reporting bin only" in section
 
 
@@ -875,10 +871,10 @@ def test_worked_example_states_the_four_limits(run: Path) -> None:
     section = _sections(run)["Worked example: 1995-96 Bulls"]
     for phrase in (
         "not a forecast that he would shoot that much",
-        "each stat is mapped alone",
-        "gap 0 leaves out the uncertainty from the years between seasons",
+        "Each stat is mapped alone",
+        "Gap 0 leaves out the uncertainty from the years between seasons",
         "target minutes are set equal to source minutes (D6)",
-        "3P% interval is for the player's skill",
+        "The 3P% interval is for the player's skill",
         "observed rate",
     ):
         assert phrase in section, phrase
