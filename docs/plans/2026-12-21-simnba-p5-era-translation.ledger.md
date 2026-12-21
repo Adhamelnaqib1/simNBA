@@ -72,3 +72,4 @@ Finding: a league-average guess for 3P% scores MSE 0.00286 vs the model's 0.0027
 Finding: only forward translation (past to later) of players who lasted into a second era (261 of 722) is back-tested; modern-to-past is not validated.
 Decision: one close-out task T7 (renderer text only) covers B1–B3, I1, I2, M1 and M2; no refit, no method change. plan_waves exit 0, 4 waves. Cost if wrong: none to the numbers.
 Wave 4: dispatched T7 (implementer, worktree /Users/a/simNBA-worktrees/t7, branch feat/simnba-p5-t7)
+User decision 2026-12-22: "fix the range before phase 6". S1 is cleared for the interval method only: intervals must widen with era distance for the 11 box stats in hypothetical translations and for 3P%. T7 (report wording) continues; its sentences on interval limits are updated by the fix task. The orchestrator prototypes on training players only.
