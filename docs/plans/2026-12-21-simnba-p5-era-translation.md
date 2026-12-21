@@ -548,10 +548,30 @@ Sections in this order, with these exact `##` headings:
   - [ ] Every loss in `translation_summary` (z ≤ −1.96) is named in the report's Summary first sentence.
   - [ ] The 1995-96 Bulls table has 8 players × 12 stats × 2 targets = 192 rows, and every lo ≤ point ≤ hi.
 
+### T7 — Close-out: state the interval limits plainly in the report
+- **Files:** `src/simnba/phase5.py`, `tests/test_phase5.py`
+- **Shared resources:** `reports/generated/phase5.md`
+- **Depends on:** T6
+- **Added 2026-12-22** after the T6 output validation (B1–B3) and the Step 4 whole-branch review (I1, I2, M1, M2). Renderer text only: no formula, method, saved column, output file or refit.
+- **Acceptance criteria:**
+  - [ ] A1. Worked example, beside the tables: (a) the translation gives a player the volume of whoever holds his rank in the target season, so a low-volume shooter can get a large 3PA rate, and it is not a forecast that he would shoot that much; (b) each stat is mapped alone, so fga, fg3a, 3P% and pts in one row may not fit together; (c) gap 0 leaves out the uncertainty from the years between seasons, and target minutes are set equal to source minutes (D6); (d) the 3P% interval is for the player's skill, the other stats' intervals are for a season's observed rate.
+  - [ ] A2. 3-point section and Summary bullet: the 3P interval has no era-distance or season-gap term, so it does not widen with era distance.
+  - [ ] A3. 3-point section: coverage for pairs with at least 100 target-season attempts beside the pooled coverage, computed from `three_units.parquet`, with the reason (few attempts give wide binomial noise). 100 is a reporting bin only.
+  - [ ] A4. Translation section: the rise of mean sigma² from the low to the high distance tertile split into the season-gap, distance and minutes terms, computed from `translation_units.parquet` and `interval_models.parquet`. The Summary bullet names the largest positive term.
+  - [ ] A5. Summary coverage clause: carries the caveat that Wilson is too narrow because pairs share players.
+  - [ ] A6. Hypothetical-interval disclosure: names both D6 settings (gap 0; target minutes = source minutes).
+  - [ ] A7. Eras section: says how many of the grid's configurations were excluded (non-finite BIC) and that the choice is the best of the rest, computed from `era_bic.parquet`.
+  - [ ] Every number is computed from saved files; headlines stay the first sentence of each Summary bullet; `--report-only` stays byte-identical.
+- **Tests:** `uv run pytest -q tests/test_phase5.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer` (scoped re-review; closes T6 and Step 4)
+- **Skills for the brief:** superpowers:test-driven-development, superpowers:verification-before-completion
+
 ## Dependency analysis
 - T1 ∥ T2 ∥ T3 ∥ T4 (independent): disjoint files; none imports another; they exchange frames whose schemas are fixed above (interface-first, so they can run in parallel).
 - T5 → T1, T2, T3, T4 (sequential): the runner imports all four modules.
 - T6 → T5 (sequential): the run needs the runner. T5 and T6 share the output directories, which the dependency already orders.
+- T7 → T6 (sequential): the close-out text answers the T6 validation and the final review.
 
 ## Execution waves
 <!-- Output of: python3 .claude/tools/plan_waves.py docs/plans/2026-12-21-simnba-p5-era-translation.md --max-parallel 4 -->
@@ -560,6 +580,7 @@ Sections in this order, with these exact `##` headings:
 | 1 | T1 Era data access, league features, pace and the player split, T2 Era segmentation: standardise, PCA, K, contiguous eras, candidates, T3 Quantile-mapping translation, interval model and back-test units, T4 3-point skill: FT prior, beta-binomial model, posterior, back-test units | — |
 | 2 | T5 Phase 5 runner and report | W1 |
 | 3 | T6 Run Phase 5 on the real data and validate the outputs | W2 |
+| 4 | T7 Close-out: state the interval limits plainly in the report | W3 |
 
 ---
 
