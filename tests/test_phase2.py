@@ -763,10 +763,10 @@ def test_synergy_censoring_bound_is_per_team_and_play_type(run: Run) -> None:
 
 def test_shares_of_exactly_one_are_disclosed(run: Run) -> None:
     sec = section(run.text(), "## Method notes")
-    assert "exactly 1.0" in sec
-    assert "17" in sec and "2023-24" in sec
-    assert "measured in Phase 2 T5/T6 review" in sec
+    assert "exactly 1.0. They are a censoring artefact" in sec
     assert "only one play type reached 10 possessions" in sec
+    assert "17 in 2023-24" not in sec  # no saved output holds this count
+    assert "measured in Phase 2" not in sec
 
 
 def test_possession_coefficient_is_rendered_with_its_caveat(run: Run) -> None:
@@ -847,8 +847,55 @@ def test_pbp_table_shows_origin_columns_and_sentence(
     sec = section(text, "## PBP unknown-coordinate share")
     assert "(0,0) FGA" in sec and "25.00%" in sec and "| 750 |" in sec
     assert "Shots recorded at exactly (0,0) are classed rim" in sec
-    assert "about a quarter of FGA" in sec
+    assert "their share of FGA is highest in 2007-08 (25.00%)" in sec
     assert "within-season rank transform removes the level shift" in sec
+
+
+@pytest.mark.parametrize(
+    ("shares", "expected"),
+    [
+        ([0.10, 0.30], "highest in 2008-09 (30.00%)"),  # the top season is read from the table
+        ([0.20, 0.20], "highest in 2007-08 (20.00%)"),  # a tie goes to the earliest season
+        ([np.nan, np.nan], None),  # no share to quote: the clause is left out
+    ],
+)
+def test_pbp_origin_sentence_follows_the_table(
+    shares: list[float],
+    expected: str | None,
+    fits: Fits,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r = run_main(tmp_path, monkeypatch, fits, extra=("--system-tiers", "box,pbp,full"))
+    pd.DataFrame(
+        {
+            "season": ["2007-08", "2008-09"],
+            "unknown_fga": [30, 10],
+            "total_fga": [3000, 4000],
+            "share": [0.01, 0.0025],
+            "origin_fga": [300, 400],
+            "origin_share": shares,
+        }
+    ).to_parquet(r.outputs / "pbp_unknown.parquet", index=False)
+    sec = section(report_only(r.outputs, r.report, r.names), "## PBP unknown-coordinate share")
+    assert "Shots recorded at exactly (0,0) are classed rim" in sec
+    assert "within-season rank transform removes the level shift" in sec
+    if expected is None:
+        assert "share of FGA is highest" not in sec and "n/a" in sec
+    else:
+        assert f"their share of FGA is {expected}" in sec
+
+
+def test_coefficient_season_range_follows_the_summary(run: Run, tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    shutil.copytree(run.outputs, out)
+    summary_path = out / "phase2_summary.json"
+    s = json.loads(summary_path.read_text())
+    s["train_seasons"] = s["train_seasons"][:-1]  # drop 2023-24 from the training seasons
+    summary_path.write_text(json.dumps(s))
+    sec = section(report_only(out, tmp_path / "r.md", run.names), "## Method notes")
+    assert "fitted on 1996-97…2022-23 team-seasons" in sec
+    assert "1996-97…2023-24" not in sec
 
 
 def test_old_pbp_file_without_origin_columns_renders_without_the_claim(
