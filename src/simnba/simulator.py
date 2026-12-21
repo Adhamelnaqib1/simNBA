@@ -11,6 +11,8 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from simnba.usage_curve import UsageCurve
+
 FloatArray = npt.NDArray[np.float64]
 
 MAX_POINTS = 4  # a one-possession row scores 0..4 points (and-one three, rare four-point play)
@@ -97,3 +99,68 @@ def tilt(pi: FloatArray, mu: FloatArray) -> FloatArray:
         lo = np.where(below, mid, lo)
         hi = np.where(below, hi, mid)
     return _tilted(log_pi, 0.5 * (lo + hi))
+
+
+# ---------------------------------------------------------------- lineups and usage rescale
+
+_PLAYER_COLS = ("p1", "p2", "p3", "p4", "p5")
+
+
+def lineup_table(stints: pd.DataFrame) -> pd.DataFrame:
+    """Five-man units per (season, team, side) with their possession weights.
+
+    side "o": the unit's own possessions on offence; side "d": the opponent's possessions it
+    defended. Player ids are sorted ascending. Weights are summed over the stints in ``stints``.
+    """
+    _check_columns(stints, _STINT_COLS, "stints")
+    parts = []
+    for team, own_poss, opp_poss in (
+        ("home", "home_poss", "away_poss"),
+        ("away", "away_poss", "home_poss"),
+    ):
+        five = np.sort(stints[[f"{team}_p{i}" for i in range(1, 6)]].to_numpy(), axis=1)
+        for side, poss in (("o", own_poss), ("d", opp_poss)):
+            part = pd.DataFrame(five, columns=list(_PLAYER_COLS))
+            part.insert(0, "side", side)
+            part.insert(0, "team_id", stints[f"{team}_team_id"].to_numpy())
+            part.insert(0, "season", stints["season"].to_numpy())
+            part["weight"] = stints[poss].to_numpy()
+            parts.append(part)
+    keys = ["season", "team_id", "side", *_PLAYER_COLS]
+    table = (
+        pd.concat(parts, ignore_index=True)
+        .groupby(keys, as_index=False)
+        .agg(weight=("weight", "sum"))
+    )
+    return table
+
+
+def usage_adjustment(
+    lineups: pd.DataFrame, usage: pd.DataFrame, curve: UsageCurve
+) -> tuple[FloatArray, int]:
+    """Usage-rescale adjustment U(L) per 100 possessions for each lineup row (CLAUDE.md 14).
+
+    u'_i = u_i / sum_{j in L} u_j sums to 1 over the five; each player's efficiency moves
+    from g(u_i) to g(u'_i) on the fitted curve, weighted by his share of the lineup's
+    shots: U = 100 sum_i u'_i a_i 2 (g(u'_i) - g(u_i)). ``usage`` has player_id, usg (fraction)
+    and a (attempt share of used possessions). A lineup with a player missing from ``usage``
+    gets U = 0; the second return value counts those lineups.
+    """
+    _check_columns(lineups, _PLAYER_COLS, "lineups")
+    _check_columns(usage, ("player_id", "usg", "a"), "usage")
+    if usage["player_id"].duplicated().any():
+        raise ValueError("usage has duplicate player_id rows")
+    table = usage.set_index("player_id")
+    ids = lineups[list(_PLAYER_COLS)].to_numpy()
+    u = table["usg"].reindex(ids.ravel()).to_numpy().reshape(ids.shape)
+    a = table["a"].reindex(ids.ravel()).to_numpy().reshape(ids.shape)
+    known = ~np.isnan(u).any(axis=1) & ~np.isnan(a).any(axis=1)
+    out = np.zeros(len(lineups))
+    if known.any():
+        uk, ak = u[known], a[known]
+        scaled = uk / uk.sum(axis=1, keepdims=True)
+        gain = curve.predict(scaled.ravel()).reshape(scaled.shape) - curve.predict(
+            uk.ravel()
+        ).reshape(uk.shape)
+        out[known] = 100.0 * (scaled * ak * 2.0 * gain).sum(axis=1)
+    return out, int((~known).sum())
