@@ -1634,8 +1634,9 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         "SEs are clustered by player: a player's stats and seasons are correlated.",
         tier_agreement_sentence(agree),
         "### Main terms\n\n"
-        "Roles covering at least 80% of training exposure, with 95% player-cluster bootstrap "
-        f"intervals; terms with fewer than {MIN_MOVERS} movers are flagged (a reporting "
+        "Roles covering at least 80% of training exposure, "
+        + ("with 95% player-cluster bootstrap intervals" if f["B"] else "B = 0: no intervals")
+        + f"; terms with fewer than {MIN_MOVERS} movers are flagged (a reporting "
         'threshold only). "excl. 1" marks a term whose '
         + _EXCL_ONE
         + "\n\n"
