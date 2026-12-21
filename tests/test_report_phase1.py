@@ -214,7 +214,7 @@ def test_pbp_score_check_separates_games_not_in_log() -> None:
     assert "Mismatches: 0" in text
 
 
-def test_non_chronological_games_counts_period_decrease() -> None:
+def test_games_with_period_decrease_on_action_number() -> None:
     p = pbp(
         [
             ("ok", 1, 1, "0", "0"),
@@ -238,7 +238,7 @@ def pbp_ids(rows: list[tuple[str, int, int]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["game_id", "action_id", "period"])
 
 
-def test_action_id_period_decreases_flags_only_bad_games() -> None:
+def test_games_with_period_decrease_on_action_id() -> None:
     p = pbp_ids(
         [
             ("ok", 1, 1),
@@ -278,12 +278,22 @@ def test_pbp_score_check_no_data() -> None:
 def test_shared_clock_rows_counts_rows_that_share_a_clock_within_a_game() -> None:
     p = pd.DataFrame(
         {
-            "game_id": ["g1", "g1", "g1", "g2", "g2"],
-            "period": [1, 1, 1, 1, 1],
-            "clock": ["PT11M00.00S", "PT11M00.00S", "PT10M00.00S", "PT11M00.00S", "PT11M00.00S"],
+            "game_id": ["g1", "g1", "g1", "g1", "g2", "g2", "g2"],
+            "period": [1, 1, 1, 2, 1, 1, 1],
+            "clock": [
+                "PT11M00.00S",
+                "PT11M00.00S",
+                "PT10M00.00S",
+                "PT10M00.00S",
+                "PT11M00.00S",
+                "PT11M00.00S",
+                "PT10M00.00S",
+            ],  # fmt: skip
         }
     )
-    # g1 rows 0-1 and g2 rows 3-4 share a clock; g2's clock does not pair with g1's
+    # Only g1 p1 11:00 (2 rows) and g2 p1 11:00 (2 rows) share a key. The four 10:00 rows
+    # pair with each other only if game_id (g1 p1 and g2 p1) or period (g1 p1 and g1 p2)
+    # is dropped from the key, so a count of 4 pins both key columns.
     assert rp.shared_clock_rows(p) == 4
     assert rp.shared_clock_rows(None) == 0
     assert rp.shared_clock_rows(p.iloc[0:0]) == 0
@@ -311,6 +321,56 @@ def test_main_rejects_season_with_wrong_suffix(
     assert exc.value.code == 2
     assert "suffix must be 24" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def plant_view(proc: Path, table: str, df: pd.DataFrame) -> None:
+    """Write ``df`` as this season's parquet under ``proc/raw/<table>``, as the store does."""
+    root = proc / "raw" / table / f"season={SEASON}"
+    root.mkdir(parents=True)
+    df.to_parquet(root / "data.parquet")
+
+
+def test_build_report_wires_shared_clock_count_and_order_checks(tmp_path: Path) -> None:
+    proc = tmp_path / "proc"
+    plant_view(
+        proc,
+        "leaguegamelog__t",
+        gamelog([("g1", 1, "BOS", "BOS vs. NYK", 100), ("g2", 2, "MIA", "MIA vs. BOS", 90)]).assign(
+            game_date=["2024-01-01", "2024-01-02"]
+        ),
+    )
+    # g1: action_number orders the period 1, 2, 1, so the game fails the action_number check,
+    # while action_id orders it 1, 1, 2 and passes. g1 p1 11:00 pairs twice, g2 p1 11:00 pairs
+    # twice: 4 shared-clock rows.
+    plant_view(
+        proc,
+        "playbyplayv3__playbyplay",
+        pd.DataFrame(
+            {
+                "game_id": ["g1", "g1", "g1", "g2", "g2"],
+                "action_id": [1, 2, 3, 1, 2],
+                "action_number": [1, 3, 2, 1, 2],
+                "period": [1, 1, 2, 1, 1],
+                "clock": ["PT11M00.00S", "PT11M00.00S", "PT12M00.00S"] + ["PT11M00.00S"] * 2,
+                "score_home": ["0"] * 5,
+                "score_away": ["0"] * 5,
+            }
+        ),
+    )
+    csv = tmp_path / "c.csv"
+    csv.write_text(HEADER)
+    con = connect(tmp_path / "t.duckdb", proc)
+    text = rp.build_report(
+        SEASON,
+        cache=RawCache(tmp_path / "raw"),
+        con=con,
+        fetch_log=tmp_path / "none.jsonl",
+        coach_csv=csv,
+        now=NOW,
+    )
+    assert "4 rows share a (game, period, clock) with another row" in text
+    assert "Games where action_number is not chronological: 1" in text
+    assert "Games whose period decreases when ordered by action_id: 0 (expected 0)" in text
 
 
 # ---------------------------------------------------------------- rotation
