@@ -1,0 +1,557 @@
+"""Tests for simnba.three_point (M5: FT prior, beta-binomial 3P model, back-test units)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy.special import expit, logit
+from scipy.stats import beta as beta_dist
+
+from simnba.three_point import (
+    ThreePointModel,
+    backtest_units,
+    fit_beta_binomial_regression,
+    fit_beta_prior,
+    fit_ft_prior,
+    fit_three_point,
+    ft_posterior,
+    posterior,
+    translate_pct,
+    width_tables,
+)
+
+
+def _make_box_row(
+    season: str,
+    player_id: int,
+    fg3m_p: float,
+    fg3a_p: float,
+    min_fg3_p: float,
+    ftm_p: float,
+    fta_p: float,
+    min_ft_p: float = 100.0,
+) -> dict[str, object]:
+    return {
+        "season": season,
+        "player_id": player_id,
+        "player_name": f"Player {player_id}",
+        "minutes": max(min_fg3_p, min_ft_p),
+        "fg3m_p": float(fg3m_p),
+        "fg3a_p": float(fg3a_p),
+        "min_fg3_p": float(min_fg3_p),
+        "ftm_p": float(ftm_p),
+        "fta_p": float(fta_p),
+        "min_ft_p": float(min_ft_p),
+    }
+
+
+def _simple_model(
+    seasons: list[str] | None = None,
+    a: dict[str, float] | None = None,
+    b: float = 0.0,
+    kappa: float = 100.0,
+    x_mean: dict[str, float] | None = None,
+    use_ft: bool = True,
+) -> ThreePointModel:
+    if seasons is None:
+        seasons = ["2010-11", "2020-21"]
+    if a is None:
+        a = {s: float(logit(0.35)) for s in seasons}
+    if x_mean is None:
+        x_mean = {s: 0.0 for s in seasons}
+    return ThreePointModel(
+        seasons=seasons,
+        a=a,
+        b=b,
+        kappa=kappa,
+        x_mean=x_mean,
+        use_ft=use_ft,
+        nll=0.0,
+        n_rows=0,
+        converged=True,
+    )
+
+
+def test_stage1_recovery() -> None:
+    rng = np.random.default_rng(4)
+    mu_true = 0.75
+    kappa_true = 30.0
+    n_players = 400
+    n = np.full(n_players, 150.0)
+    p = rng.beta(mu_true * kappa_true, (1.0 - mu_true) * kappa_true, size=n_players)
+    k = rng.binomial(150, p).astype(np.float64)
+
+    mu_hat, kappa_hat = fit_beta_prior(k, n)
+
+    assert abs(mu_hat - mu_true) <= 0.01
+    assert abs(kappa_hat - kappa_true) / kappa_true <= 0.25
+
+
+def test_fit_beta_prior_validation() -> None:
+    with pytest.raises(ValueError, match="n >= 1"):
+        fit_beta_prior(np.array([0.0, 0.0]), np.array([0.0, 0.0]))
+    with pytest.raises(ValueError, match="n >= 1"):
+        fit_beta_prior(np.array([]), np.array([]))
+    with pytest.raises(ValueError, match="shape"):
+        fit_beta_prior(np.array([1.0, 2.0]), np.array([5.0]))
+    with pytest.raises(ValueError, match="0 <= k <= n"):
+        fit_beta_prior(np.array([6.0]), np.array([5.0]))
+
+
+def test_stage2_recovery() -> None:
+    rng = np.random.default_rng(5)
+    a_true = np.array([-1.0, -0.7, -0.5])
+    b_true = 0.5
+    kappa_true = 150.0
+    n_per_season = 2000
+    n_seasons = len(a_true)
+
+    season_idx = np.repeat(np.arange(n_seasons), n_per_season)
+    x = rng.normal(0.0, 0.5, size=n_seasons * n_per_season)
+    mu = expit(a_true[season_idx] + b_true * x)
+    p = rng.beta(mu * kappa_true, (1.0 - mu) * kappa_true)
+    n = np.full(len(p), 200.0)
+    k = rng.binomial(200, p).astype(np.float64)
+
+    a_hat, b_hat, kappa_hat, nll, converged = fit_beta_binomial_regression(
+        k, n, season_idx, x, n_seasons, use_ft=True
+    )
+
+    assert converged is True
+    assert np.isfinite(nll)
+    assert np.all(np.abs(a_hat - a_true) <= 0.05)
+    assert abs(b_hat - b_true) <= 0.10
+    assert abs(kappa_hat - kappa_true) / kappa_true <= 0.30
+
+
+def test_stage2_ablation_b_is_zero() -> None:
+    rng = np.random.default_rng(7)
+    n_per_season = 300
+    season_idx = np.repeat(np.arange(2), n_per_season)
+    x = rng.normal(0.0, 0.5, size=2 * n_per_season)
+    mu = expit(np.array([-0.8, -0.5])[season_idx] + 0.6 * x)
+    p = rng.beta(mu * 100.0, (1.0 - mu) * 100.0)
+    n = np.full(len(p), 100.0)
+    k = rng.binomial(100, p).astype(np.float64)
+
+    a_hat, b_hat, kappa_hat, nll, converged = fit_beta_binomial_regression(
+        k, n, season_idx, x, 2, use_ft=False
+    )
+
+    assert converged is True
+    assert b_hat == 0.0
+    assert a_hat.shape == (2,)
+    assert kappa_hat > 0.0
+    assert np.isfinite(nll)
+
+
+def test_stage2_missing_season_raises() -> None:
+    k = np.array([10.0, 20.0])
+    n = np.array([30.0, 50.0])
+    season_idx = np.array([0, 2])
+    x = np.array([0.0, 0.1])
+    with pytest.raises(RuntimeError, match="no stage-2 rows"):
+        fit_beta_binomial_regression(k, n, season_idx, x, 3, use_ft=True)
+
+
+def test_posterior_prior_when_zero_attempts_and_width_decreases() -> None:
+    season = "2019-20"
+    mu = 0.36
+    kappa = 200.0
+    ft_prior = {season: (0.78, 40.0)}
+    model = _simple_model(
+        seasons=[season],
+        a={season: float(logit(mu))},
+        b=0.0,
+        kappa=kappa,
+        x_mean={season: float(logit(0.78))},
+        use_ft=True,
+    )
+    box = pd.DataFrame(
+        [
+            _make_box_row(season, 1, 0.0, 0.0, 500.0, 0.0, 0.0),
+            _make_box_row(season, 2, 3.6, 10.0, 500.0, 0.0, 0.0),
+            _make_box_row(season, 3, 180.0, 500.0, 500.0, 0.0, 0.0),
+        ]
+    )
+
+    post = posterior(box, ft_prior, model)
+
+    expected_cols = [
+        "season",
+        "player_id",
+        "fg3a_p",
+        "fg3m_p",
+        "min_fg3_p",
+        "alpha",
+        "beta",
+        "mean",
+        "median",
+        "lo",
+        "hi",
+    ]
+    assert list(post.columns) == expected_cols
+
+    # Row 0 (fg3a_p == 0) must equal the prior Beta(mu*kappa, (1-mu)*kappa).
+    alpha0 = mu * kappa
+    beta0 = (1.0 - mu) * kappa
+    row0 = post.iloc[0]
+    assert row0["alpha"] == pytest.approx(alpha0)
+    assert row0["beta"] == pytest.approx(beta0)
+    assert row0["mean"] == pytest.approx(mu)
+    assert row0["median"] == pytest.approx(float(beta_dist.ppf(0.5, alpha0, beta0)))
+    assert row0["lo"] == pytest.approx(float(beta_dist.ppf(0.025, alpha0, beta0)))
+    assert row0["hi"] == pytest.approx(float(beta_dist.ppf(0.975, alpha0, beta0)))
+
+    widths = (post["hi"] - post["lo"]).to_numpy()
+    assert widths[0] > widths[1] > widths[2]
+
+
+def test_ft_posterior_zero_fta_and_index_alignment() -> None:
+    prior = {"2015-16": (0.76, 50.0)}
+    box = pd.DataFrame(
+        [
+            _make_box_row("2015-16", 10, 0.0, 0.0, 100.0, 0.0, 0.0),
+            _make_box_row("2015-16", 20, 0.0, 0.0, 100.0, 45.0, 50.0),
+        ],
+        index=[101, 202],
+    )
+
+    out = ft_posterior(box, prior)
+
+    assert list(out.index) == [101, 202]
+    assert out.loc[101] == pytest.approx(0.76)
+    expected = (45.0 + 0.76 * 50.0) / (50.0 + 50.0)
+    assert out.loc[202] == pytest.approx(expected)
+
+    with pytest.raises(KeyError, match="2099-00"):
+        ft_posterior(
+            pd.DataFrame([_make_box_row("2099-00", 1, 0, 0, 10, 1, 2)]),
+            prior,
+        )
+
+
+def test_translate_pct_properties() -> None:
+    p = np.array([0.1, 0.25, 0.3, 0.45, 0.6])
+    # Identity when a_source == a_target.
+    np.testing.assert_allclose(translate_pct(p, -0.7, -0.7), p, atol=1e-15)
+
+    # Monotone increasing in p.
+    translated = translate_pct(p, -0.8, -0.5)
+    assert np.all(np.diff(translated) > 0.0)
+
+    # Hand value: expit(logit(0.3) + 0.2).
+    expected = float(expit(logit(0.3) + 0.2))
+    assert float(translate_pct(np.array([0.3]), -0.7, -0.5)[0]) == pytest.approx(
+        expected, abs=1e-15
+    )
+
+
+def test_three_point_model_methods() -> None:
+    model = _simple_model(
+        seasons=["2000-01", "2010-11", "2020-21"],
+        a={"2000-01": -0.8, "2010-11": -0.6, "2020-21": -0.4},
+        b=0.25,
+    )
+    assert model.target_intercept(["2010-11", "2020-21"]) == pytest.approx(-0.5)
+    mu_vals = model.mu(np.array(["2000-01", "2020-21"]), np.array([0.4, -0.8]))
+    np.testing.assert_allclose(mu_vals, expit(np.array([-0.8 + 0.1, -0.4 - 0.2])), atol=1e-15)
+
+    with pytest.raises(ValueError, match="empty"):
+        model.target_intercept([])
+    with pytest.raises(ValueError, match="unknown season"):
+        model.target_intercept(["1999-00"])
+    with pytest.raises(ValueError, match="unknown season"):
+        model.mu(np.array(["1999-00"]), np.array([0.0]))
+    with pytest.raises(ValueError, match="same length"):
+        model.mu(np.array(["2000-01"]), np.array([0.0, 0.1]))
+
+
+def test_width_tables_bins_and_eras() -> None:
+    # Rates: 0, 1.0, 2.0, 6.0, 7.2 for training players; player 99 is held out; player 8 has min 0.
+    post = pd.DataFrame(
+        [
+            ("2000-01", 1, 0.0, 0.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.10, 0.50),  # rate 0, w=0.40
+            ("2000-01", 2, 1.0, 0.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.15, 0.45),  # rate 1, w=0.30
+            ("2010-11", 3, 2.0, 1.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.20, 0.40),  # rate 2, w=0.20
+            ("2010-11", 4, 6.0, 2.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.22, 0.32),  # rate 6, w=0.10
+            ("2010-11", 5, 7.2, 3.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.25, 0.31),  # rate 7.2, w=0.06
+            ("2010-11", 6, 8.0, 4.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.25, 0.29),  # rate 8.0, w=0.04
+            ("2010-11", 8, 5.0, 2.0, 0.0, 1.0, 1.0, 0.3, 0.3, 0.00, 1.00),  # min_fg3_p == 0
+            ("2010-11", 99, 5.0, 2.0, 36.0, 1.0, 1.0, 0.3, 0.3, 0.00, 1.00),  # held out
+        ],
+        columns=[
+            "season",
+            "player_id",
+            "fg3a_p",
+            "fg3m_p",
+            "min_fg3_p",
+            "alpha",
+            "beta",
+            "mean",
+            "median",
+            "lo",
+            "hi",
+        ],
+    )
+    train = frozenset({1, 2, 3, 4, 5, 6, 8})
+    eras = {"2000-01": 1, "2010-11": 2}
+
+    by_rate, by_era = width_tables(post, train, eras)
+
+    assert list(by_rate["rate_bin"]) == ["0", "(0,1]", "(1,3]", "(3,6]", ">6"]
+    assert list(by_rate["n"]) == [1, 1, 1, 1, 2]
+    assert by_rate.loc[by_rate["rate_bin"] == ">6", "mean_width"].item() == pytest.approx(0.05)
+    assert by_rate.loc[by_rate["rate_bin"] == "0", "median_width"].item() == pytest.approx(0.40)
+
+    assert list(by_era["era_id"]) == [1, 2]
+    assert list(by_era["n"]) == [2, 4]
+    assert by_era.loc[by_era["era_id"] == 1, "mean_width"].item() == pytest.approx(0.35)
+    assert by_era.loc[by_era["era_id"] == 2, "mean_width"].item() == pytest.approx(0.10)
+
+
+def test_b1_fallback_and_reproducibility() -> None:
+    s1, s2 = "2005-06", "2015-16"
+    ft_prior = {s1: (0.75, 40.0), s2: (0.76, 40.0)}
+    model = _simple_model(
+        seasons=[s1, s2],
+        a={s1: float(logit(0.34)), s2: float(logit(0.36))},
+        b=0.2,
+        kappa=180.0,
+        x_mean={s1: float(logit(0.75)), s2: float(logit(0.76))},
+    )
+    ablation = _simple_model(
+        seasons=[s1, s2],
+        a={s1: float(logit(0.34)), s2: float(logit(0.36))},
+        b=0.0,
+        kappa=180.0,
+        x_mean={s1: float(logit(0.75)), s2: float(logit(0.76))},
+        use_ft=False,
+    )
+    box = pd.DataFrame(
+        [
+            # Player 20: fg3a_s == 0 -> B1 fallback to league fg3_pct.
+            _make_box_row(s1, 20, 0.0, 0.0, 500.0, 40.0, 50.0),
+            _make_box_row(s2, 20, 40.0, 100.0, 1000.0, 80.0, 100.0),
+            # Player 10: fg3a_s > 0 -> B1 is fg3m_s / fg3a_s.
+            _make_box_row(s1, 10, 20.0, 50.0, 500.0, 70.0, 100.0),
+            _make_box_row(s2, 10, 30.0, 80.0, 800.0, 70.0, 100.0),
+            # Player 10 in s1 again (same-era shouldn't duplicate; target fg3a_t == 0 dropped).
+            _make_box_row(s1, 30, 10.0, 25.0, 300.0, 20.0, 30.0),
+            _make_box_row(s2, 30, 0.0, 0.0, 300.0, 20.0, 30.0),
+        ]
+    )
+    eras = {s1: 1, s2: 2}
+    league_fg3_pct = pd.Series({s1: 0.358, s2: 0.354})
+    heldout = frozenset({10, 20, 30})
+
+    u1 = backtest_units(
+        box, ft_prior, model, ablation, heldout, eras, league_fg3_pct, seed=42, n_draws=1000
+    )
+    u2 = backtest_units(
+        box, ft_prior, model, ablation, heldout, eras, league_fg3_pct, seed=42, n_draws=1000
+    )
+
+    expected_cols = [
+        "player_id",
+        "season_s",
+        "season_t",
+        "era_s",
+        "era_t",
+        "fg3a_s",
+        "fg3m_s",
+        "fg3a_t",
+        "fg3m_t",
+        "y",
+        "pred_model",
+        "pred_ablation",
+        "pred_b1",
+        "b1_fallback",
+        "lo",
+        "hi",
+    ]
+    assert list(u1.columns) == expected_cols
+    # Sorted by (player_id, season_s, season_t).
+    assert list(u1["player_id"]) == [10, 20]
+
+    row10 = u1.iloc[0]
+    assert bool(row10["b1_fallback"]) is False
+    assert row10["pred_b1"] == pytest.approx(20.0 / 50.0)
+    assert row10["y"] == pytest.approx(30.0 / 80.0)
+
+    row20 = u1.iloc[1]
+    assert bool(row20["b1_fallback"]) is True
+    assert row20["pred_b1"] == pytest.approx(0.358)
+    assert row20["y"] == pytest.approx(40.0 / 100.0)
+
+    np.testing.assert_array_equal(u1["lo"].to_numpy(), u2["lo"].to_numpy())
+    np.testing.assert_array_equal(u1["hi"].to_numpy(), u2["hi"].to_numpy())
+
+
+def test_backtest_units_empty() -> None:
+    s1 = "2005-06"
+    ft_prior = {s1: (0.75, 40.0)}
+    model = _simple_model(seasons=[s1], a={s1: -0.6}, x_mean={s1: 1.0})
+    box = pd.DataFrame([_make_box_row(s1, 10, 10.0, 30.0, 500.0, 40.0, 50.0)])
+    u = backtest_units(
+        box,
+        ft_prior,
+        model,
+        model,
+        frozenset({10}),
+        {s1: 1},
+        pd.Series({s1: 0.35}),
+        seed=42,
+        n_draws=200,
+    )
+    assert u.empty
+    assert "b1_fallback" in u.columns
+    assert "pred_ablation" in u.columns
+
+
+def test_predictive_coverage_known_true_params() -> None:
+    rng = np.random.default_rng(6)
+    s1, s2 = "2000-01", "2020-21"
+    a1, a2 = float(logit(0.33)), float(logit(0.37))
+    kappa = 120.0
+    n_pairs = 2000
+    n_s = 150
+    n_t = 200
+
+    # Generate true latent skills from the prior in s1, observe s1, translate to s2, observe s2.
+    mu1 = float(expit(a1))
+    p_s = rng.beta(mu1 * kappa, (1.0 - mu1) * kappa, size=n_pairs)
+    k_s = rng.binomial(n_s, p_s)
+    p_t = translate_pct(p_s, a1, a2)
+    k_t = rng.binomial(n_t, p_t)
+
+    rows = []
+    for i in range(n_pairs):
+        rows.append(_make_box_row(s1, i + 1, float(k_s[i]), float(n_s), 1000.0, 75.0, 100.0))
+        rows.append(_make_box_row(s2, i + 1, float(k_t[i]), float(n_t), 1000.0, 75.0, 100.0))
+    box = pd.DataFrame(rows)
+
+    ft_prior = {s1: (0.75, 50.0), s2: (0.75, 50.0)}
+    model = _simple_model(
+        seasons=[s1, s2],
+        a={s1: a1, s2: a2},
+        b=0.0,
+        kappa=kappa,
+        x_mean={s1: float(logit(0.75)), s2: float(logit(0.75))},
+        use_ft=False,
+    )
+    units = backtest_units(
+        box,
+        ft_prior,
+        model,
+        model,
+        frozenset(range(1, n_pairs + 1)),
+        {s1: 1, s2: 2},
+        pd.Series({s1: 0.33, s2: 0.37}),
+        seed=42,
+        n_draws=2000,
+    )
+    cov = float(((units["y"] >= units["lo"]) & (units["y"] <= units["hi"])).mean())
+    assert 0.93 <= cov <= 0.995
+
+
+def test_heldout_rows_excluded_from_every_fit() -> None:
+    rng = np.random.default_rng(11)
+    seasons = ["2005-06", "2015-16"]
+    rows = []
+    train_ids = set(range(1, 201))
+    heldout_ids = set(range(1001, 1051))
+
+    for s_idx, s in enumerate(seasons):
+        for pid in sorted(train_ids):
+            fta = 120.0
+            ft_p = float(rng.beta(0.76 * 30.0, 0.24 * 30.0))
+            ftm = float(rng.binomial(int(fta), ft_p))
+            fg3a = 150.0
+            base_3p = 0.34 + 0.03 * s_idx
+            fg3_p = float(rng.beta(base_3p * 150.0, (1.0 - base_3p) * 150.0))
+            fg3m = float(rng.binomial(int(fg3a), fg3_p))
+            rows.append(_make_box_row(s, pid, fg3m, fg3a, 1000.0, ftm, fta))
+
+    base_box = pd.DataFrame(rows)
+    ft_base = fit_ft_prior(base_box, train_ids)
+    m_base = fit_three_point(base_box, ft_base, train_ids, use_ft=True)
+
+    # Add extreme held-out rows (0% FT, 100% 3P).
+    extreme_rows = list(rows)
+    for s in seasons:
+        for pid in sorted(heldout_ids):
+            extreme_rows.append(_make_box_row(s, pid, 500.0, 500.0, 2000.0, 0.0, 500.0))
+    ext_box = pd.DataFrame(extreme_rows)
+    ft_ext = fit_ft_prior(ext_box, train_ids)
+    m_ext = fit_three_point(ext_box, ft_ext, train_ids, use_ft=True)
+
+    assert ft_ext == ft_base
+    assert m_ext.a == m_base.a
+    assert m_ext.b == m_base.b
+    assert m_ext.kappa == m_base.kappa
+    assert m_ext.x_mean == m_base.x_mean
+    assert m_ext.nll == m_base.nll
+    assert m_ext.n_rows == m_base.n_rows
+
+
+def test_backtest_interval_follows_m5_draw_procedure() -> None:
+    s1, s2, s3 = "2000-01", "2010-11", "2011-12"
+    a = {s1: float(logit(0.30)), s2: float(logit(0.35)), s3: float(logit(0.36))}
+    ft_prior = {s: (0.75, 40.0) for s in a}
+    x_mean = {s: float(logit(0.75)) for s in a}
+    model = _simple_model(seasons=[s1, s2, s3], a=a, b=0.3, kappa=120.0, x_mean=x_mean)
+    abl_a = {s1: float(logit(0.31)), s2: float(logit(0.34)), s3: float(logit(0.35))}
+    ablation = _simple_model(
+        seasons=[s1, s2, s3], a=abl_a, b=0.0, kappa=120.0, x_mean=x_mean, use_ft=False
+    )
+    box = pd.DataFrame(
+        [
+            _make_box_row(s1, 7, 15.0, 60.0, 800.0, 70.0, 100.0),
+            _make_box_row(s2, 7, 40.0, 110.0, 900.0, 70.0, 100.0),
+            _make_box_row(s3, 7, 50.0, 130.0, 900.0, 70.0, 100.0),
+        ]
+    )
+    eras = {s1: 1, s2: 2, s3: 2}
+    league = pd.Series({s1: 0.3, s2: 0.35, s3: 0.36})
+    n_draws = 500
+    units = backtest_units(
+        box, ft_prior, model, ablation, {7}, eras, league, seed=42, n_draws=n_draws
+    )
+
+    # (s1,s2) and (s1,s3) are cross-era; (s2,s3) is same-era and must be absent.
+    assert list(zip(units["season_s"], units["season_t"], strict=True)) == [(s1, s2), (s1, s3)]
+
+    post = posterior(box, ft_prior, model).set_index("season")
+    post_a = posterior(box, ft_prior, ablation).set_index("season")
+    rng = np.random.default_rng(42)
+    for i, tgt in enumerate([s2, s3]):
+        alpha, beta_p = post.loc[s1, "alpha"], post.loc[s1, "beta"]
+        n_t = int(box.loc[box["season"] == tgt, "fg3a_p"].iloc[0])
+        p_t = translate_pct(rng.beta(alpha, beta_p, size=n_draws), a[s1], a[tgt])
+        k = rng.binomial(n_t, p_t)
+        lo, hi = np.quantile(k / n_t, [0.025, 0.975])
+        assert units["lo"].iloc[i] == pytest.approx(lo)
+        assert units["hi"].iloc[i] == pytest.approx(hi)
+        assert units["pred_model"].iloc[i] == pytest.approx(
+            translate_pct(post.loc[s1, "median"], a[s1], a[tgt])
+        )
+        assert units["pred_ablation"].iloc[i] == pytest.approx(
+            translate_pct(post_a.loc[s1, "median"], abl_a[s1], abl_a[tgt])
+        )
+
+
+def test_posterior_centres_ft_covariate_by_training_mean() -> None:
+    s = "2010-11"
+    ft_prior = {s: (0.75, 40.0)}
+    model = _simple_model(
+        seasons=[s], a={s: float(logit(0.35))}, b=0.5, kappa=100.0, x_mean={s: 1.3}
+    )
+    box = pd.DataFrame([_make_box_row(s, 1, 0.0, 0.0, 100.0, 90.0, 100.0)])
+    post = posterior(box, ft_prior, model)
+
+    ft_post = (90.0 + 0.75 * 40.0) / (100.0 + 40.0)
+    mu = expit(float(logit(0.35)) + 0.5 * (float(logit(ft_post)) - 1.3))
+    assert post["alpha"].iloc[0] == pytest.approx(mu * 100.0)
+    assert post["beta"].iloc[0] == pytest.approx((1.0 - mu) * 100.0)
