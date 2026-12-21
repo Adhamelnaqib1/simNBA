@@ -29,3 +29,5 @@ Task T1: review 1 changes required (reviewer, opus). Code correct: 0 mismatches 
 Decision: T1's missing red run for prior_axes is remedied by I1's mutation-checked tests, not by a retroactive red run — why: the order cannot be reconstructed; mutation failures prove the tests bite — cost if wrong: none beyond the process lapse, recorded here.
 Finding (gate caveats, T1 reviewer): prior axes reduce, not remove, player→system leakage (a player staying on his team contributes his t−1 stats); coach lookback is unbounded; 1985-86 box loses 18 of 23 team-seasons (Phase 2 has no box rows for 1983-85); the full sensitivity fit loses 2013-14.
 Task T4: fix round 1 report accepted (commit 40491bd; 3-team unbalanced derivation test; all 5 mutations fail it; ValueError on missing columns; 1146 passed, 22 skipped; ruff, format, mypy clean). Scoped re-review dispatched (same reviewer).
+Task T4: complete (branch feat/simnba-p4-t4, commits 4e775d6..40491bd, scoped re-review approved after 1 fix round (reviewer, opus); all 5 mutations caught)
+Parked (Minor): T4 m4 Sonnet trailer on 4e775d6, 8f42d19; duplicate "shares" entry in the column check (projection.py:170).
