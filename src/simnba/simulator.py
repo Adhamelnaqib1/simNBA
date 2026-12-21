@@ -13,7 +13,9 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from scipy.special import ndtr
 
+from simnba.factor_validation import _clustered_se
 from simnba.usage_curve import UsageCurve
 
 FloatArray = npt.NDArray[np.float64]
@@ -23,6 +25,9 @@ _BISECT_STEPS = 100
 N_GRID = 4001  # mu grid for the tilted-CDF table (spacing ~1e-3, interpolation error ~1e-7)
 GRID_MARGIN = 1e-3  # grid stops this far inside the open mu range; mu beyond it is clipped
 MAX_OVERTIMES = 20
+PROB_CLIP = 1e-12  # probabilities are clipped to [PROB_CLIP, 1 - PROB_CLIP] for log loss
+_NEWTON_STEPS = 50
+_NEWTON_TOL = 1e-10
 REGULATION_MINUTES = 48
 OVERTIME_MINUTES = 5
 _THETA_BOUND = 200.0  # bisection bracket for the tilt parameter; far beyond any reachable mean
@@ -374,3 +379,110 @@ def simulate_games(
     out = pd.DataFrame(rows)
     out.attrs["seed"] = seed
     return out
+
+
+# ---------------------------------------------------------------- baselines and scoring
+
+
+def fit_rating_logistic(diff: FloatArray, home_win: FloatArray) -> tuple[float, float]:
+    """Unpenalised logistic fit P(home win) = 1 / (1 + exp(-(a + b diff))); returns (a, b).
+
+    Newton-Raphson on the log likelihood. Raises if the fit does not converge (separation).
+    """
+    x = np.column_stack([np.ones(len(diff)), np.asarray(diff, dtype="float64")])
+    y = np.asarray(home_win, dtype="float64")
+    beta = np.zeros(2)
+    for _ in range(_NEWTON_STEPS):
+        p = 1.0 / (1.0 + np.exp(-(x @ beta)))
+        step = np.linalg.solve(x.T @ (x * (p * (1 - p))[:, None]), x.T @ (y - p))
+        beta = beta + step
+        if np.abs(step).max() < _NEWTON_TOL:
+            return float(beta[0]), float(beta[1])
+    raise ValueError("logistic fit did not converge (separation or too few games)")
+
+
+def rating_logistic_prob(a: float, b: float, diff: FloatArray) -> FloatArray:
+    """P(home win) from the fitted rating-only logistic."""
+    return np.asarray(1.0 / (1.0 + np.exp(-(a + b * np.asarray(diff, dtype="float64")))))
+
+
+def fit_margin_normal(pred_margin: FloatArray, margin: FloatArray) -> tuple[float, float]:
+    """Home-court advantage and residual SD: (mean, SD with ddof=1) of margin - pred_margin."""
+    resid = np.asarray(margin, dtype="float64") - np.asarray(pred_margin, dtype="float64")
+    return float(resid.mean()), float(resid.std(ddof=1))
+
+
+def normal_prob(pred_margin: FloatArray, hca: float, sigma: float) -> FloatArray:
+    """P(home win) = Phi((pred_margin + hca) / sigma) for a normal margin."""
+    return np.asarray(ndtr((np.asarray(pred_margin, dtype="float64") + hca) / sigma))
+
+
+def _brier(p: FloatArray, y: FloatArray) -> FloatArray:
+    return np.asarray((p - y) ** 2)
+
+
+def score_probs(frame: pd.DataFrame, cols: Sequence[str], reference: str) -> pd.DataFrame:
+    """Brier score and log loss of each probability column, per season and pooled ("both").
+
+    ``frame`` has season, game_id, home_team_id, home_win (0/1) and one column per predictor.
+    brier_diff = predictor - reference (positive = the reference is better); se_game is the iid
+    SE of the mean paired Brier difference, se_team the CR1 SE clustered by home_team_id, and
+    z = brier_diff / se_game. The reference row has a zero difference and NaN SEs and z.
+    """
+    _check_columns(frame, ("season", "game_id", "home_team_id", "home_win", *cols), "frame")
+    if reference not in cols:
+        raise ValueError(f"reference {reference!r} is not among the predictor columns")
+    rows = []
+    groups = [(str(s), g) for s, g in frame.groupby("season", sort=True)] + [("both", frame)]
+    for season, g in groups:
+        y = g["home_win"].to_numpy(dtype="float64")
+        teams = g["home_team_id"].to_numpy()
+        ref_brier = _brier(g[reference].to_numpy(dtype="float64"), y)
+        for col in cols:
+            p = g[col].to_numpy(dtype="float64")
+            if np.isnan(p).any():
+                raise ValueError(f"column {col!r} has NaN probabilities")
+            q = np.clip(p, PROB_CLIP, 1 - PROB_CLIP)
+            brier = _brier(p, y)
+            d = brier - ref_brier
+            is_ref = col == reference
+            se_game = float("nan") if is_ref else float(d.std(ddof=1) / np.sqrt(len(d)))
+            rows.append(
+                {
+                    "season": season,
+                    "predictor": col,
+                    "brier": float(brier.mean()),
+                    "log_loss": float(-np.mean(y * np.log(q) + (1 - y) * np.log(1 - q))),
+                    "n": len(y),
+                    "brier_diff": float(d.mean()),
+                    "se_game": se_game,
+                    "se_team": float("nan") if is_ref else _clustered_se(d, teams),
+                    "z": float("nan") if is_ref else float(d.mean()) / se_game,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def reliability(frame: pd.DataFrame, col: str, bins: int = 10) -> pd.DataFrame:
+    """Calibration table: equal-width bins on [0, 1] of ``col`` against the home_win share.
+
+    Columns bin, lo, hi, n, mean_pred, observed (NaN in an empty bin). p = 1 is in the last bin.
+    """
+    _check_columns(frame, (col, "home_win"), "frame")
+    p = frame[col].to_numpy(dtype="float64")
+    y = frame["home_win"].to_numpy(dtype="float64")
+    which = np.minimum((p * bins).astype("int64"), bins - 1)
+    rows = []
+    for k in range(bins):
+        hit = which == k
+        rows.append(
+            {
+                "bin": k,
+                "lo": k / bins,
+                "hi": (k + 1) / bins,
+                "n": int(hit.sum()),
+                "mean_pred": float(p[hit].mean()) if hit.any() else float("nan"),
+                "observed": float(y[hit].mean()) if hit.any() else float("nan"),
+            }
+        )
+    return pd.DataFrame(rows)

@@ -1,12 +1,20 @@
 """Tests for simnba.simulator: points distribution, tilt, usage rescale, simulation, scoring."""
 
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from simnba.simulator import (
+    fit_margin_normal,
+    fit_rating_logistic,
     lineup_table,
+    normal_prob,
     points_distribution,
+    rating_logistic_prob,
+    reliability,
+    score_probs,
     simulate_games,
     tilt,
     usage_adjustment,
@@ -265,3 +273,86 @@ def test_output_columns_and_interval_order() -> None:
         "game_id", "p_home", "margin_mean", "margin_lo", "margin_hi", "n_clipped", "n_unresolved",
     ]  # fmt: skip
     assert out.loc[0, "margin_lo"] <= out.loc[0, "margin_mean"] <= out.loc[0, "margin_hi"]
+
+
+# ---------------------------------------------------------------- baselines and scoring
+
+
+def test_logistic_recovers_planted_coefficients_on_20000_games() -> None:
+    rng = np.random.default_rng(1)
+    diff = rng.normal(0.0, 2.0, 20_000)
+    win = (rng.random(20_000) < 1 / (1 + np.exp(-(0.3 + 0.5 * diff)))).astype(float)
+    a, b = fit_rating_logistic(diff, win)
+    # SEs are ~0.015 (a) and ~0.007 (b); the tolerances are about four SEs
+    assert abs(a - 0.3) < 0.06
+    assert abs(b - 0.5) < 0.03
+    np.testing.assert_allclose(
+        rating_logistic_prob(a, b, np.array([0.0, 1.0])),
+        1 / (1 + np.exp(-(a + b * np.array([0.0, 1.0])))),
+    )
+
+
+def test_margin_normal_recovers_planted_mean_and_sd() -> None:
+    rng = np.random.default_rng(2)
+    pred = rng.normal(0.0, 5.0, 20_000)
+    margin = pred + rng.normal(2.5, 11.0, 20_000)
+    hca, sigma = fit_margin_normal(pred, margin)
+    assert abs(hca - 2.5) < 0.1  # SE 0.08
+    assert abs(sigma - 11.0) < 0.2  # SE 0.06
+    assert normal_prob(np.array([0.0]), hca, sigma)[0] == pytest.approx(
+        0.5 * (1 + math.erf(hca / sigma / math.sqrt(2)))
+    )
+
+
+def _tiny_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "season": "2023-24",
+            "game_id": ["a", "b", "c", "d"],
+            "home_team_id": [1, 1, 2, 2],
+            "home_win": [1, 0, 1, 0],
+            "ref": [0.5, 0.5, 0.5, 0.5],
+            "pred": [0.8, 0.4, 0.6, 0.1],
+        }
+    )
+
+
+def test_score_probs_matches_hand_computation() -> None:
+    out = score_probs(_tiny_frame(), ["ref", "pred"], reference="ref")
+    row = out[(out["season"] == "2023-24") & (out["predictor"] == "pred")].iloc[0]
+    assert row["n"] == 4
+    assert row["brier"] == pytest.approx((0.04 + 0.16 + 0.16 + 0.01) / 4)
+    log_loss = -(math.log(0.8) + math.log(0.6) + math.log(0.6) + math.log(0.9)) / 4
+    assert row["log_loss"] == pytest.approx(log_loss)
+    # paired differences pred - ref: -0.21, -0.09, -0.09, -0.24 (mean -0.1575, negative = better)
+    assert row["brier_diff"] == pytest.approx(-0.1575)
+    assert row["se_game"] == pytest.approx(math.sqrt(0.018675 / 3) / 2)
+    # two home-team clusters with deviation sums 0.015 and -0.015: sqrt(2/1 * 0.00045) / 4
+    assert row["se_team"] == pytest.approx(math.sqrt(2 * 0.00045) / 4)
+    assert row["z"] == pytest.approx(-0.1575 / row["se_game"])
+    ref = out[(out["season"] == "2023-24") & (out["predictor"] == "ref")].iloc[0]
+    assert ref["brier"] == pytest.approx(0.25)
+    assert ref["brier_diff"] == 0.0
+
+
+def test_score_probs_has_season_rows_and_both_and_clips_log_loss() -> None:
+    frame = pd.concat([_tiny_frame(), _tiny_frame().assign(season="2024-25")])
+    frame.loc[frame.index[0], "pred"] = 0.0  # a certain miss must not give infinite loss
+    out = score_probs(frame, ["ref", "pred"], reference="ref")
+    assert set(out["season"]) == {"2023-24", "2024-25", "both"}
+    assert np.isfinite(out["log_loss"]).all()
+    both = out[(out["season"] == "both") & (out["predictor"] == "pred")].iloc[0]
+    assert both["n"] == 8
+
+
+def test_reliability_bins_partition_the_games() -> None:
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"p": rng.random(500), "home_win": rng.integers(0, 2, 500)})
+    frame.loc[0, "p"] = 1.0  # the right edge belongs to the last bin
+    out = reliability(frame, "p", bins=10)
+    assert len(out) == 10 and out["n"].sum() == 500
+    assert out.loc[9, "hi"] == 1.0 and out.loc[0, "lo"] == 0.0
+    sub = frame[(frame["p"] >= 0.3) & (frame["p"] < 0.4)]
+    assert out.loc[3, "n"] == len(sub)
+    assert out.loc[3, "mean_pred"] == pytest.approx(sub["p"].mean())
+    assert out.loc[3, "observed"] == pytest.approx(sub["home_win"].mean())
