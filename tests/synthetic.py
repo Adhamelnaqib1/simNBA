@@ -24,3 +24,14 @@ def planted_gaussians(
     labels = rng.choice(k, size=n, p=p).astype(np.int64)
     x = centers[labels] + rng.normal(scale=scale, size=(n, centers.shape[1]))
     return x, labels
+
+
+def planted_centers(d: int, amplitude: float = 1.6) -> NDArray[np.float64]:
+    """Three centres over d features. Every feature separates every pair of centres.
+
+    Feature j of centre k is ``amplitude * ((k + j) % 3 - 1)``, so any 3 consecutive features add
+    6 * amplitude**2 to every squared pairwise distance.
+    """
+    j = np.arange(d)
+    k = np.arange(3)[:, None]
+    return amplitude * (((k + j) % 3) - 1).astype(float)

@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 import pytest
-from conftest import load_fixture
+from conftest import load_fixture, real_duckdb
 
 from simnba import bref_coaches
 from simnba.coaches import (
@@ -20,7 +20,6 @@ from simnba.coaches import (
     load_coach_changes,
     reconcile_coaches,
 )
-from simnba.config import DUCKDB_PATH
 from simnba.nba_client import RawCache, RequestKey
 
 REAL_CSV = Path(__file__).parent.parent / "data" / "reference" / "coach_changes.csv"
@@ -543,17 +542,12 @@ def test_load_bref_coaches_uncached_season_raises(tmp_path: Path) -> None:
 REAL_BREF_ROOT = Path(os.environ.get("SIMNBA_BREF_CACHE", str(bref_coaches.DEFAULT_CACHE_ROOT)))
 
 
-def _real_duckdb() -> Path | None:
-    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
-    return path if path.exists() else None
-
-
 @pytest.mark.skipif(
-    not (REAL_BREF_ROOT / "bref_coaches" / "2023-24").exists() or _real_duckdb() is None,
+    not (REAL_BREF_ROOT / "bref_coaches" / "2023-24").exists() or real_duckdb() is None,
     reason="needs cached BR 2023-24 page and the Phase 1 DuckDB",
 )
 def test_real_2023_24_segments_and_reconcile() -> None:
-    db = _real_duckdb()
+    db = real_duckdb()
     assert db is not None
     con = duckdb.connect(str(db), read_only=True)
     try:

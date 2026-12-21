@@ -19,8 +19,9 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import real_duckdb
 from numpy.typing import NDArray
-from synthetic import planted_gaussians
+from synthetic import planted_centers, planted_gaussians
 from test_pbp_features import make_con as make_pbp_con
 from test_pbp_features import shot as pbp_shot
 
@@ -69,12 +70,6 @@ def make_role_frames() -> dict[Any, pd.DataFrame]:
         f["defined"] = True
         frames[tier] = f[["season", "player_id", "player_name", "minutes", "defined", *cols]]
     return frames
-
-
-def planted_centers(d: int, amplitude: float = 1.6) -> NDArray[np.float64]:
-    j = np.arange(d)
-    k = np.arange(3)[:, None]
-    return amplitude * (((k + j) % 3) - 1).astype(float)
 
 
 def unit_frame(
@@ -1431,22 +1426,17 @@ def test_tiny_held_out_differences_keep_significant_digits(run: Run, tmp_path: P
 # ------------------------------------------------------------------ real data (slow)
 
 
-def _real_duckdb() -> Path | None:
-    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
-    return path if path.exists() else None
-
-
 def _real_bref_cache() -> Path | None:
     path = Path(os.environ.get("SIMNBA_BREF_CACHE", str(bref_coaches.DEFAULT_CACHE_ROOT)))
     return path if path.exists() else None
 
 
 @pytest.mark.skipif(
-    _real_duckdb() is None or _real_bref_cache() is None or os.environ.get("SIMNBA_SLOW") != "1",
+    real_duckdb() is None or _real_bref_cache() is None or os.environ.get("SIMNBA_SLOW") != "1",
     reason="needs the DuckDB store, the Basketball-Reference cache and SIMNBA_SLOW=1",
 )
 def test_real_data_smoke_box_tier(tmp_path: Path) -> None:
-    db, cache = _real_duckdb(), _real_bref_cache()
+    db, cache = real_duckdb(), _real_bref_cache()
     assert db is not None and cache is not None
     argv = [
         "--db",

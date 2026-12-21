@@ -4,12 +4,24 @@ Fixtures are trimmed real stats.nba.com responses (see tests/fixtures/raw/).
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from simnba.config import DUCKDB_PATH
+
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "raw"
+
+
+def real_duckdb() -> Path | None:
+    """Return the real Phase 1 DuckDB store, or ``None`` when it is not on this machine.
+
+    ``SIMNBA_DUCKDB`` overrides the default path. Tests that need real data skip on ``None``.
+    """
+    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
+    return path if path.exists() else None
 
 
 def load_fixture(name: str) -> dict[str, Any]:
