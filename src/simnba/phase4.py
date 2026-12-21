@@ -159,14 +159,22 @@ def baseline_frames(
 
 
 def games_from_stints(stints: pd.DataFrame) -> pd.DataFrame:
-    """One row per game: teams, final points (stint sums), home margin and ``home_win`` (0/1).
+    """One row per game: teams, final points, home margin and ``home_win`` (0/1).
 
-    Stint points equal the final score, so a tie means broken data and raises ValueError.
+    Final points are the stint sums plus, when the stint table carries them, the points of the
+    stints dropped at build time (``excluded_home_pts`` / ``excluded_away_pts``, one per-game
+    value repeated on each row; stints plus excluded equal the game log's final score). A tie
+    means broken data and raises ValueError.
     """
     keys = ["game_id", "season", "home_team_id", "away_team_id"]
     out = stints.groupby(keys, as_index=False, sort=True).agg(
         home_pts=("home_pts", "sum"), away_pts=("away_pts", "sum")
     )
+    for side in ("home", "away"):
+        col = f"excluded_{side}_pts"
+        if col in stints.columns:
+            extra = stints.groupby(keys, sort=True)[col].first().to_numpy()
+            out[f"{side}_pts"] = out[f"{side}_pts"] + extra
     out["margin"] = out["home_pts"] - out["away_pts"]
     if (out["margin"] == 0).any():
         tied = out.loc[out["margin"] == 0, "game_id"].tolist()[:5]
@@ -804,10 +812,10 @@ def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
     rows = [
         [
             stat,
-            _fmt(r.get("benchmark_0.1"), ".2f"),
-            _fmt(r.get("benchmark_0.5"), ".2f"),
-            _fmt(r.get("benchmark_0.9"), ".2f"),
-            _fmt(r.get("all_0.5"), ".2f"),
+            _fmt(r.get("benchmark_0.1"), ".3f"),
+            _fmt(r.get("benchmark_0.5"), ".3f"),
+            _fmt(r.get("benchmark_0.9"), ".3f"),
+            _fmt(r.get("all_0.5"), ".3f"),
         ]
         for stat, r in wide.iterrows()
     ]

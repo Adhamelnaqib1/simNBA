@@ -111,6 +111,18 @@ def test_games_from_stints_sums_points_and_sets_home_win() -> None:
     assert games.loc["0022300002", "home_win"] == 0.0
 
 
+def test_games_from_stints_adds_points_of_excluded_stints_to_the_final_score() -> None:
+    # real stint tables drop stints without 5 + 5 players; their points sit in excluded_* columns
+    # (one per-game value repeated on each row), and only stints + excluded equal the final score
+    rows = _stint_rows("0022300001", [2], [2])
+    for row in rows:
+        row.update(excluded_home_pts=89, excluded_away_pts=93)
+    games = phase4.games_from_stints(pd.DataFrame(rows)).set_index("game_id")
+    assert games.loc["0022300001", "home_pts"] == 91
+    assert games.loc["0022300001", "away_pts"] == 95
+    assert games.loc["0022300001", "home_win"] == 0.0
+
+
 def test_games_from_stints_rejects_a_tie() -> None:
     stints = pd.DataFrame(_stint_rows("0022300001", [2], [2]))
     with pytest.raises(ValueError, match="tied"):
