@@ -286,6 +286,53 @@ Sections in this order, with these exact `##` headings:
 9. Phase 2's emerging 3PA-vs-FTA trade-off (a within-season team covariance) is not modelled. Quantile mapping does not model cross-stat dependence.
 10. Era count from GMM BIC because plain BIC on contiguous segments does not stop on trending data (D3).
 
+### Amendment 2026-12-22: intervals that widen with era distance (replaces M3's fit and interval, extends M5)
+
+**Why.** The first run (T6) met CLAUDE.md §14's "intervals widen with era distance" only through the season gap: with gap 0 (D6), 7 of 11 stats had the same sigma at any distance, and the 3P interval had no distance term. The user asked on 2026-12-22 to fix this before Phase 6 and pre-approved the change.
+
+**How the form was chosen.** 5-fold cross-validation by player on **training players only** (scratch `p5-scratch/proto/`), scored on cross-era pairs. The held-out players were already seen once, in T6; the rerun is a second look and the report says so.
+
+| Variant (box stats) | coverage | pairs < 250 / 250–1000 / > 1000 min | interval score (lower is better) |
+|---|---|---|---|
+| T6 method, real gap | 0.934 | 0.908 / 0.927 / 0.948 | 3.552 |
+| T6 method as used for hypotheticals (gap 0) | **0.858** | 0.867 / 0.845 / 0.864 | 4.025 |
+| no gap, minutes-weighted | 0.930 | 0.905 / 0.921 / 0.945 | 3.587 |
+| no gap, Gaussian ML | 0.939 | 0.938 / 0.932 / 0.943 | 3.590 |
+| **no gap, Gaussian ML, learned multiplier (chosen)** | **0.945** | 0.944 / 0.939 / 0.948 | 3.599 |
+
+Cost, stated plainly: the chosen interval scores 1.3% worse than the T6 method when the real gap is known. Known weakness: coverage by season gap runs from 0.958 (gap 0–2) to 0.928 (gap 10+), since the gap is no longer a term. 3P, targets with ≥ 100 attempts: coverage 0.933 without drift, 0.959 with a distance drift.
+
+**M3b. Box interval (replaces M3's covariates, fit and interval; diagnostics unchanged).**
+- σ² = c₀ + c_D·D + c_h·h, every c ≥ 0. No season-gap term: gap and distance correlate at 0.74, and a hypothetical has no gap. The distance term therefore carries ageing and role change between the seasons too, which makes it wide rather than narrow for a same-age hypothetical.
+- **Fit:** maximum likelihood of e ~ N(0, σ²) on all training pairs, each pair weighted equally, by iteratively reweighted NNLS. Start: NNLS of e² on [1, D, h]. Repeat: NNLS with rows and e² divided by the current σ² (floored at 1e-6, a solver guard) until max|Δc| < 1e-8. More than 200 iterations: `RuntimeError`.
+- **Multiplier:** q95 = `np.quantile(|e| / σ, 0.95)` over the **cross-era** training pairs. It is learned and replaces Z95. No cross-era pairs: `ValueError`.
+- **Interval:** lo = Q_T(Φ(z_s − q95·σ)), hi = Q_T(Φ(z_s + q95·σ)). Back-test pairs use their own D, min_s, min_t; hypotheticals use min_t = min_s and otherwise the **same formula**, so the back-test now validates the hypothetical setting (amends D6).
+
+**M5b. 3P skill drift.**
+- logit(p_T) = logit(p_s) + a_T − a_s + N(0, c₃·D), c₃ ≥ 0. At D = 0 the interval is the posterior's.
+- **Fit c₃** by maximum likelihood on training pairs (s < t, fg3a_t ≥ 1, within or across eras, equal weights). logit(p_s) is taken as normal with mean ψ(α) − ψ(β) and variance ψ₁(α) + ψ₁(β). k_t ~ Binomial(fg3a_t, expit(·)), integrated with 21 Gauss–Hermite nodes (`hermegauss`), log-sum-exp. `scipy.optimize.minimize_scalar`, bounded (0, 1), xatol 1e-6. If the likelihood at 0 is at least as good, c₃ = 0. If c₃ > 0.999: `RuntimeError` (search edge).
+- **Skill interval of a translation:** on the logit scale, with m, l, h = logit(posterior median, lo, hi) + a_T − a_s and s = Z95·sqrt(c₃·D): point = expit(m) (unchanged), lo = expit(m − hypot(m − l, s)), hi = expit(m + hypot(h − m, s)). Checked against 2,000,000 draws: within 0.0002.
+- **Predictive back-test interval:** as M5, plus one standard-normal draw per beta draw. RNG order per unit: `beta(size)`, `standard_normal(size)`, `binomial`.
+- The point predictions, gains and verdicts do not change.
+
+**Reference values (all training players, orchestrator prototype).** Differences in the third decimal are fine; larger ones mean a bug.
+
+| stat | c₀ | c_D | c_h | q95 |
+|---|---|---|---|---|
+| fga | 0.0495 | 0.6744 | 0.0507 | 2.028 |
+| fg3a | 0.1126 | 0.2985 | 0.0356 | 2.044 |
+| fta | 0.0000 | 0.7564 | 0.1121 | 2.029 |
+| ast | 0.0413 | 0.2802 | 0.0655 | 2.039 |
+| oreb | 0.0105 | 0.2434 | 0.1006 | 2.061 |
+| dreb | 0.0918 | 0.1691 | 0.0657 | 2.028 |
+| tov | 0.0615 | 0.5432 | 0.1741 | 1.986 |
+| stl | 0.0641 | 0.2677 | 0.1957 | 1.937 |
+| blk | 0.0159 | 0.1567 | 0.1217 | 2.011 |
+| pf | 0.0397 | 0.4603 | 0.1171 | 1.971 |
+| pts | 0.0000 | 0.7844 | 0.0807 | 2.031 |
+
+c₃ = 0.00676 on 55,754 pairs; log-likelihood gain over no drift 190.3.
+
 ---
 
 ## Shared interfaces (exact frame schemas; wave-1 tasks code against these)
@@ -567,11 +614,43 @@ Sections in this order, with these exact `##` headings:
 - **Reviewer:** `reviewer` (scoped re-review; closes T6 and Step 4)
 - **Skills for the brief:** superpowers:test-driven-development, superpowers:verification-before-completion
 
+### T8 — Intervals that widen with era distance (M3b, M5b)
+- **Files:** `src/simnba/era_translate.py`, `src/simnba/three_point.py`, `src/simnba/phase5.py`, `tests/test_era_translate.py`, `tests/test_three_point.py`, `tests/test_phase5.py`
+- **Shared resources:** `models/phase5/`, `outputs/phase5/`, `reports/generated/phase5.md`
+- **Depends on:** T7
+- One task, not three: the runner and both modules change together through the same signatures (codependent).
+- **Acceptance criteria:**
+  - [ ] `era_translate`: M3b exactly. `VAR_TERMS = ("const", "distance", "inv_minutes")`; `IntervalModel` gains `q95` and `n_cross`; `sigma(distance, min_s, min_t)`; `fit_interval_model(errors, stat, eras)`; `backtest_units` and `translate_hypothetical` use q95. `gap` stays a column of pairs, errors and units (it is reported, not modelled). Module and function docstrings match the new method.
+  - [ ] `three_point`: M5b exactly. `fit_drift(post, model, train_players, distances) -> SkillDrift` (frozen: `c`, `nll`, `nll_zero`, `n_pairs`); `translate_interval(median, lo, hi, a_source, a_target, drift_var) -> (point, lo, hi)`; `backtest_units` takes the drift and `distances` and adds a `distance` column. `distances` is a season × season DataFrame built once in `phase5.py` from `era_translate.era_distance` (the wave-1 modules still do not import each other).
+  - [ ] `phase5`: fits on training players only; `interval_models.parquet` = stat, const, distance, inv_minutes, q95, n_pairs, n_cross, mean_e, rho; new `three_coverage_distance.parquet` (tertiles of distance over the held-out units, for all pairs and for pairs with ≥ 100 target attempts: group, bin, n, coverage, Wilson lo/hi, max_distance); `three_point.json` gains the drift; `translation_model.json` holds q95 per stat instead of Z95. The 3P rows of the worked example use `translate_interval` with D(source, target list).
+  - [ ] Report text follows the new method everywhere. No sentence still says gap 0, "no era-distance term", or names a season-gap variance term. The interval-model formula line, `widening_sentence`, the variance split (distance, minutes, stat mix), worked-example limits, 3-point section, and disclosures 4 and 8 are updated. New disclosure 11: the interval method was changed after a first run on the same held-out players; its form was chosen by cross-validation on training players only, so held-out coverage is a second look; the distance term also carries ageing between seasons.
+  - [ ] T7's parked minors: the Wilson caveat says it is the Wilson intervals that are too narrow, so the count of stats below nominal may be overstated; the Summary 3P bullet gives the ≥ 100-attempt coverage beside the pooled one; `widening_sentence` does not credit minutes with a rise; the fixture has pairs with ≥ 100 attempts and the report number is recomputed in the test.
+  - [ ] Recovery tests: planted (c₀, c_D, c_h) recovered from Gaussian errors, and q95 ≈ 1.96 there but larger for heavy-tailed errors; planted c₃ recovered, and c₃ ≈ 0 when none is planted. Tolerances stated.
+  - [ ] Property tests: sigma strictly rises with distance when c_D > 0; the hypothetical and the back-test give the same interval for the same inputs; the 3P interval at D = 0 equals the translated posterior interval and widens with D; lo ≤ point ≤ hi; held-out players never enter the drift or multiplier fit.
+  - [ ] Point predictions, RMSE, gains and verdicts are identical to T6 on the real data (smoke run); coefficients, q95 and c₃ match the reference values.
+- **Tests:** `uv run pytest -q tests/test_era_translate.py tests/test_three_point.py tests/test_phase5.py`
+- **Model:** sonnet (`implementer`)
+- **Reviewer:** `reviewer`
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, superpowers:verification-before-completion
+
+### T9 — Rerun Phase 5 with the new intervals and validate
+- **Files:** none
+- **Shared resources:** `models/phase5/`, `outputs/phase5/`, `reports/generated/phase5.md`
+- **Depends on:** T8
+- **Acceptance criteria:**
+  - [ ] Runbook T6 command exits 0; the T6 outputs are kept as a copy in `p5-scratch/t6_outputs/`.
+  - [ ] Every point prediction and gain equals T6's; coverage, sigma by distance tertile and the 3P table are recorded in the ledger, shortfalls first. No tuning on the result.
+  - [ ] `--report-only` byte-identical; output validation (`reviewer`), which also closes the Step 4 re-review.
+- **Tests:** the command, then the full gate with and without the DB
+- **Model:** orchestrator
+- **Reviewer:** `reviewer`
+
 ## Dependency analysis
 - T1 ∥ T2 ∥ T3 ∥ T4 (independent): disjoint files; none imports another; they exchange frames whose schemas are fixed above (interface-first, so they can run in parallel).
 - T5 → T1, T2, T3, T4 (sequential): the runner imports all four modules.
 - T6 → T5 (sequential): the run needs the runner. T5 and T6 share the output directories, which the dependency already orders.
 - T7 → T6 (sequential): the close-out text answers the T6 validation and the final review.
+- T8 → T7 and T9 → T8 (sequential): the interval fix rewrites the sentences T7 added; the rerun needs the fix.
 
 ## Execution waves
 <!-- Output of: python3 .claude/tools/plan_waves.py docs/plans/2026-12-21-simnba-p5-era-translation.md --max-parallel 4 -->
@@ -581,6 +660,8 @@ Sections in this order, with these exact `##` headings:
 | 2 | T5 Phase 5 runner and report | W1 |
 | 3 | T6 Run Phase 5 on the real data and validate the outputs | W2 |
 | 4 | T7 Close-out: state the interval limits plainly in the report | W3 |
+| 5 | T8 Intervals that widen with era distance (M3b, M5b) | W4 |
+| 6 | T9 Rerun Phase 5 with the new intervals and validate | W5 |
 
 ---
 
