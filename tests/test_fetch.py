@@ -2,6 +2,7 @@
 
 import inspect
 import io
+import json
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,41 @@ def test_exact_kwargs() -> None:
         "2023-24",
     )
     assert game_requests("pbp", "2023-24", ["0022300001"])[0].endpoint == "PlayByPlayV3"
+
+
+GOLDEN_SEASON_FILE = Path(__file__).parent / "fixtures" / "season_requests_2023-24.json"
+
+
+def _golden_season_rows() -> dict[str, list[list[Any]]]:
+    """Season request lists captured from the planner before its refactor (2023-24)."""
+    golden: dict[str, list[list[Any]]] = json.loads(GOLDEN_SEASON_FILE.read_text())
+    return golden
+
+
+def test_season_requests_match_golden_2023_24() -> None:
+    """Same tiers, same requests, same request order and same param order as before the refactor."""
+    golden = _golden_season_rows()
+    assert list(golden) == list(SEASON_TIERS)
+    for tier in SEASON_TIERS:
+        rows = [[r.endpoint, [list(p) for p in r.params], r.season]
+                for r in season_requests(tier, "2023-24")]  # fmt: skip
+        assert rows == golden[tier], tier
+
+
+def test_season_cache_keys_match_golden_2023_24() -> None:
+    """Cache keys (and so the raw-cache file names) are unchanged, value types included."""
+    golden = _golden_season_rows()
+    for tier in SEASON_TIERS:
+        expected = [
+            RequestKey.make(endpoint, dict(params), season)
+            for endpoint, params, season in golden[tier]
+        ]
+        actual = [
+            RequestKey.make(r.endpoint, r.kwargs(), r.season)
+            for r in season_requests(tier, "2023-24")
+        ]
+        assert actual == expected, tier
+        assert [k.digest() for k in actual] == [k.digest() for k in expected], tier
 
 
 def test_wrong_kind_or_unavailable_raises() -> None:
