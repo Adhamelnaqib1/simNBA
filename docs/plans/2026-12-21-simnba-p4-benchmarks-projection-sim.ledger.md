@@ -93,3 +93,16 @@ Decision: close-out task T9 is renderer-only (phase4.py report + test_phase4.py)
 Plan: T9 added; plan_waves exit 0, wave 5 = T9.
 Wave 5: dispatched T9 (implementer, worktree /Users/a/simNBA-worktrees/t9, branch feat/simnba-p4-t9 from 9275906; brief p4-scratch/brief_T9.md)
 Task T9: implementer report accepted (branch feat/simnba-p4-t9, commit 45ce8c3; red 10 failed; 1282 passed, 3 skipped with DB; ruff, format, mypy clean; real re-render in scratch). Deviations: _c coverage not saved, so raw vs _c RMSE is shown instead; 2023-24 league level omitted (not saved); m1 mean n from poss_o/games; m5 19,116 game-log games from stint_checks (validator said 19,119). Spiegelhalter z: sim −1.48 calibrated, r1 +4.53, r2 +3.85 miscalibrated. Review dispatched (the T8 validator, reviewer opus).
+Task T9: review 1 changes required (reviewer, opus; the T8 validator).
+  Verified: all new numbers match; byte-identity holds; scope is renderer only.
+  I1 (spec gap vs AC1): the raw-coverage line lists the 2024-25 cells, where the offset explains nothing. Fix with the level share = offset²/RMSE_raw² (exact identity raw MSE = _c MSE + offset²): 2024-25 0.1%/0.2%, 2025-26 58%/50%.
+  Minors:
+  - m-a: m5 count wrong. 19,118 played games; 51 without stints (49 skipped at build + 2 without PBP). Reconciled: the 19,119 includes the cancelled 2012-13 BOS–IND game.
+  - m-b: the iid reason printed unconditionally.
+  - m-c: NaN z rendered as miscalibrated.
+  - m-d: m1 conclusion missing.
+  - m-e: new sentences not in the end-to-end needles.
+  - m-f: 2-decimal coverage vs Wilson looks contradictory.
+  - m-g: Sonnet trailer.
+  Fix round 1 sent to the same implementer.
+Finding (T9 review): the 2024-25 projection intervals under-cover (ortg 0.83, drtg 0.83, net 0.63) with essentially no level error (level share ≤ 0.2%), so M3's under-coverage is intrinsic, not only the 2025-26 offset.
