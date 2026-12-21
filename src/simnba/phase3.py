@@ -639,10 +639,9 @@ def axis_source_sentence(f: Mapping[str, Any]) -> str:
             text = ", ".join(f"{k} {n}" for k, n in sorted(counts.items()))
             parts.append(f"{tier} {side}: {text}")
     return (
-        "Design axes: prior-season axes (`--axis-source prior`), the head coach's latest earlier "
-        "segment or else the team's previous season; training team-seasons by source: "
-        + "; ".join(parts)
-        + "."
+        "Design axes: prior-season axes (`--axis-source prior`). Box: the head coach's latest "
+        "earlier segment, else the team's previous season; the full and pbp tiers use only the "
+        "team's previous season. Training team-seasons by source: " + "; ".join(parts) + "."
     )
 
 
