@@ -18,6 +18,7 @@ from scipy import sparse
 
 from simnba import glm
 from simnba import system_factors as sf
+from simnba.config import season_start_year, season_str
 
 N_ROLES = 4
 N_AXES = 3
@@ -1250,25 +1251,37 @@ def test_real_fga_box_design_converges_at_the_lowest_grid_lambda() -> None:
 
 # ---------------------------------------------------------------- prior-season axes
 
-# (season, team_id, head coach, segment axis_1 on side O)
+# (season, team_id, coach, segment index, segment axis_1 on side O). A team-season's head coach
+# is its first segment's coach; its own team-season axis is 100 + that segment's axis.
 _PRIOR_SEGMENTS = [
-    ("2021-22", 10, "Z", 1.0),
-    ("2022-23", 12, "Z", 2.0),  # Z moved teams: this is his latest segment before 2023-24
-    ("2023-24", 13, "Z", 3.0),
-    ("2024-25", 14, "Z", 4.0),
-    ("2022-23", 11, "Q", 5.0),
-    ("2023-24", 11, "NEW", 6.0),  # no earlier segment for NEW
-    ("2024-25", 11, "R", 7.0),  # no earlier segment for R
+    ("2021-22", 10, "Z", 0, 1.0),  # first season: no earlier axes at all -> "none"
+    ("2022-23", 12, "Z", 0, 2.0),  # Z moved teams, and 2022-23 holds two Z segments on
+    ("2022-23", 13, "Z", 0, 2.5),  # different teams: the larger team_id (13) wins the tie
+    ("2023-24", 13, "Z", 0, 3.0),  # has Z's earlier segment AND team 13's 2022-23 axes: segment
+    ("2024-25", 14, "Z", 0, 4.0),
+    ("2022-23", 11, "Q", 0, 5.0),
+    ("2023-24", 11, "NEW", 0, 6.0),  # no earlier segment for NEW: team 11's 2022-23 axes
+    ("2024-25", 11, "R", 0, 7.0),  # no earlier segment for R: team 11's 2023-24 axes
+    ("2022-23", 20, "Y", 0, 8.0),  # Y has two segments on one team: the later segment wins
+    ("2022-23", 20, "Y", 1, 9.0),
+    ("2023-24", 21, "Y", 0, 10.0),
+    ("2023-24", 20, "W", 0, 12.0),  # new coach: team 20's 2022-23 axes (head segment 0 = 8.0)
+    ("2021-22", 30, "V", 0, 11.0),  # team 30 skips 2022-23 ...
+    ("2023-24", 30, "U", 0, 13.0),  # ... so U gets "none", not the latest earlier season
 ]
 
 
 def _prior_systems() -> pd.DataFrame:
-    """Box segments + team-seasons (own axis = segment axis + 100) and a few full-tier rows."""
+    """Box segments + team-seasons and a few full-tier rows, both sides (D is the negated O)."""
     rows: list[dict[str, Any]] = []
     for side, sign in (("O", 1.0), ("D", -1.0)):
-        for season, team, coach, a in _PRIOR_SEGMENTS:
+        head: dict[tuple[str, int], tuple[str, float]] = {}
+        for season, team, coach, seg, a in _PRIOR_SEGMENTS:
             base = {"season": season, "team_id": team, "side": side, "tier": "box", "coach": coach}
-            rows.append({**base, "unit": "segment", "segment": 0, "axis_1": sign * a})
+            rows.append({**base, "unit": "segment", "segment": seg, "axis_1": sign * a})
+            head.setdefault((season, team), (coach, a))  # segments are listed in order
+        for (season, team), (coach, a) in head.items():
+            base = {"season": season, "team_id": team, "side": side, "tier": "box", "coach": coach}
             rows.append({**base, "unit": "team_season", "segment": 1, "axis_1": sign * (a + 100)})
         for season, team, a in [
             ("2022-23", 13, 204.0),
@@ -1306,7 +1319,9 @@ def test_prior_axes_coach_who_moved_teams_gets_his_latest_earlier_segment() -> N
     for side, sign in (("O", 1.0), ("D", -1.0)):
         row = _ts(out, "box", "2023-24", 13, side)
         assert row["prior_source"] == "coach_segment"
-        assert row["axis_1"] == sign * 2.0  # not his own 2023-24 segment (3.0) nor 103.0
+        # Latest earlier segment, tie by team_id (2.5, not 2.0); coach beats the t-1 team axes
+        # (102.5) that team 13 also has; never his own 2023-24 segment (3.0) nor 103.0.
+        assert row["axis_1"] == sign * 2.5
     assert math.isnan(_ts(out, "box", "2023-24", 13, "O")["axis_2"])
 
 
@@ -1355,17 +1370,46 @@ def test_prior_axes_full_tier_never_uses_box_segments_and_leaves_other_rows() ->
     pd.testing.assert_frame_equal(out.loc[rest].drop(columns="prior_source"), systems.loc[rest])
 
 
-def test_prior_axes_agree_with_the_validation_lookup() -> None:
+def test_prior_axes_tie_breaks_and_exact_previous_season_fallback() -> None:
+    out = sf.prior_axes(_prior_systems(), "box")
+    for side, sign in (("O", 1.0), ("D", -1.0)):
+        # Two segments on one team in 2022-23: the later segment (9.0), not 8.0.
+        assert _ts(out, "box", "2023-24", 21, side)["axis_1"] == sign * 9.0
+        # New coach W: the team's 2022-23 team-season axes (108.0) from the head segment.
+        assert _ts(out, "box", "2023-24", 20, side)["axis_1"] == sign * 108.0
+        # Team 30 has no 2022-23 row: exactly t-1 is required, 2021-22 (111.0) is not used.
+        gap = _ts(out, "box", "2023-24", 30, side)
+        assert gap["prior_source"] == "none" and math.isnan(gap["axis_1"])
+
+
+def test_prior_axes_agree_with_the_validation_lookup_on_every_box_unit() -> None:
     from simnba import factor_validation as fv
 
     systems = _prior_systems()
     out = sf.prior_axes(systems, "box")
-    units = pd.DataFrame({"team_id": [14, 11], "new_coach": ["Z", "R"]})
+    coach = sf._team_season_coach(systems)
+    checked = 0
+    sources: set[str] = set()
     for side in ("O", "D"):
-        axes, source = fv._system_axes(units, systems, side, ["axis_1"], "2023-24")
-        for team, ax, src in zip(units["team_id"], axes["axis_1"], source, strict=True):
-            row = _ts(out, "box", "2024-25", int(team), side)
-            assert (row["axis_1"], row["prior_source"]) == (ax, src)
+        ts = out[(out["tier"] == "box") & (out["unit"] == "team_season") & (out["side"] == side)]
+        for season, group in ts.groupby("season"):
+            units = pd.DataFrame(
+                {
+                    "team_id": group["team_id"].to_numpy(),
+                    "new_coach": coach.reindex(
+                        pd.MultiIndex.from_arrays([[season] * len(group), group["team_id"]])
+                    ).to_numpy(),
+                },
+                index=group.index,
+            )
+            train_last = season_str(season_start_year(str(season)) - 1)
+            axes, source = fv._system_axes(units, systems, side, ["axis_1"], train_last)
+            np.testing.assert_array_equal(group["axis_1"].to_numpy(), axes["axis_1"].to_numpy())
+            assert group["prior_source"].tolist() == source.tolist(), (season, side)
+            checked += len(group)
+            sources |= set(source)
+    assert checked == 2 * len({(r[0], r[1]) for r in _PRIOR_SEGMENTS})
+    assert sources == {"coach_segment", "team_fallback", "none"}  # every branch is exercised
 
 
 def test_zero_bootstrap_draws_give_nan_intervals_not_a_crash(world: World) -> None:
