@@ -347,6 +347,11 @@ def load_rotation_unavailable(path: Path) -> pd.DataFrame:
     return frame
 
 
+def _stint_cache_path(processed_dir: Path, season: str) -> Path:
+    """Where ``write_stints`` keeps a season's cached stints."""
+    return processed_dir / "derived" / "stints" / f"season={season}" / "data.parquet"
+
+
 def load_season_stints(
     con: duckdb.DuckDBPyConnection,
     processed_dir: Path,
@@ -377,7 +382,7 @@ def load_season_stints(
             f"{season}: listed as rotation unavailable but rotation rows exist for "
             f"{', '.join(has_rotation)}; fix data/reference/rotation_unavailable.csv"
         )
-    path = processed_dir / "derived" / "stints" / f"season={season}" / "data.parquet"
+    path = _stint_cache_path(processed_dir, season)
     if path.exists() and not rebuild:
         stints = pd.read_parquet(path)
         covered = min(len(set(stints["game_id"].astype(str)) & log) + recorded_skipped, len(log))
@@ -874,6 +879,7 @@ def run_rapm(
     checks: list[dict[str, Any]] = []
     skipped: list[pd.DataFrame] = []
     listed_rows: list[dict[str, str]] = []
+    unrecorded: list[str] = []  # cached partial seasons with no skip record to trust
     listing = unavailable if unavailable is not None else _empty_unavailable()
     evidence = {
         (str(r["season"]), str(r["game_id"])): str(r["evidence"])
@@ -898,6 +904,14 @@ def run_rapm(
             recorded_skipped=int(carried["n_games"].sum()),
             unavailable=set(listing.loc[listing["season"] == season, "game_id"]),
         )
+        # a partial cache file without the skip record cannot be told from a real gap: stop
+        if (
+            got.status == _PARTIAL
+            and not rebuild
+            and not prior_path.exists()
+            and _stint_cache_path(processed_dir, season).exists()
+        ):
+            unrecorded.append(season)
         if got.skipped is not None:  # a fresh build knows its skipped games
             counts = got.skipped.groupby("reason").size().rename("n_games").reset_index()
             kept = counts.assign(season=season)[["season", "reason", "n_games"]]
@@ -933,6 +947,12 @@ def run_rapm(
         checks.append(_stint_check_row(con, season, got, coef, n_skipped))
         if got.stints is not None:
             stints[season] = got.stints
+    if unrecorded:  # raised before any write, so a rerun cannot pass silently
+        raise ValueError(
+            f"cached stints look partial for {', '.join(unrecorded)} but "
+            f"{prior_path} does not exist, so their skipped games are unknown; "
+            "rerun with --rebuild-stints"
+        )
     _write_parquet(pd.DataFrame(checks), outputs_dir / "stint_checks.parquet")
     skipped_table = (
         pd.concat(skipped, ignore_index=True)

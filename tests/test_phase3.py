@@ -963,16 +963,135 @@ def rapm_cli(world: Any, name: str, processed: Path, *extra: str) -> tuple[Path,
     return out_dir(world, name), world.root / name / "phase3.md"
 
 
+PARTIAL_SEASONS = ("2023-24", "2024-25")
+
+
+def _write_partial_cache(world: Any, proc: Path) -> None:
+    """2022-23 cached complete; 2023-24 and 2024-25 cached with 60 of their 120 games."""
+    write_stints(world.stints["2022-23"], proc, "2022-23")
+    for season in PARTIAL_SEASONS:
+        frame = world.stints[season]
+        ids = sorted(frame["game_id"].unique())[:60]
+        write_stints(frame[frame["game_id"].isin(ids)], proc, season)
+
+
+def _with_processed(world: Any, name: str, processed: Path, *extra: str) -> list[str]:
+    argv = world.argv(name, "--parts", "rapm", *extra)
+    argv[argv.index("--processed-dir") + 1] = str(processed)
+    return argv
+
+
+def _write_skip_record(outputs: Path) -> None:
+    """An existing stint_skipped.parquet with no rows, as a run with no skipped games writes."""
+    outputs.mkdir(parents=True)
+    pd.DataFrame({"season": [], "reason": [], "n_games": []}).to_parquet(
+        outputs / "stint_skipped.parquet", index=False
+    )
+
+
+def test_partial_cache_without_skip_record_raises_naming_seasons_before_any_write(
+    run: Any, tmp_path: Path
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    _write_partial_cache(world, proc)
+    argv = _with_processed(world, "norecord", proc)
+    with pytest.raises(ValueError) as err:
+        phase3.main(argv)
+    msg = str(err.value)
+    for season in PARTIAL_SEASONS:
+        assert season in msg
+    assert "2022-23" not in msg
+    assert str(out_dir(world, "norecord") / "stint_skipped.parquet") in msg
+    assert "--rebuild-stints" in msg
+    # the error comes after the loop but before any file is written to the outputs or models
+    assert not out_dir(world, "norecord").exists() or not any(out_dir(world, "norecord").iterdir())
+    models = models_dir(world, "norecord")
+    assert not models.exists() or not any(models.iterdir())
+
+
+def test_partial_cache_with_skip_record_runs_and_reports_partial(run: Any, tmp_path: Path) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    _write_partial_cache(world, proc)
+    _write_skip_record(out_dir(world, "withrecord"))
+    out, _ = rapm_cli(world, "withrecord", proc)
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert list(checks.loc[list(PARTIAL_SEASONS), "status"]) == ["partial", "partial"]
+
+
+def test_rebuild_stints_into_a_new_outputs_folder_runs_on_a_partial_cache(
+    run: Any, tmp_path: Path
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    _write_partial_cache(world, proc)
+    out, _ = rapm_cli(world, "rebuild_new", proc, "--rebuild-stints")
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    # the world's database has no rotation rows, so the rebuild finds the seasons pending
+    assert list(checks.loc[list(PARTIAL_SEASONS), "status"]) == ["pending data", "pending data"]
+
+
+def test_partial_season_from_missing_rotation_is_reported_partial_not_an_error(
+    tmp_path: Path,
+) -> None:
+    con = _store_with_fixture(tmp_path)
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )  # the log has two played games, rotation rows exist for one: no cache file, no record
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    summary = phase3.run_rapm(
+        con,
+        coef=0.44,
+        processed_dir=tmp_path / "proc",
+        seed=42,
+        B=3,
+        outputs_dir=out,
+        models_dir=models,
+        commit="test",
+    )
+    assert summary["partial_seasons"] == {"2023-24": [1, 2]}
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "partial"
+
+
+def test_rebuild_over_a_cache_file_with_missing_rotation_is_partial_not_an_error(
+    tmp_path: Path,
+) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    phase3.load_season_stints(con, proc, "2023-24")  # a complete cache file, no skip record
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )  # rotation now covers one of two played games while the cache file still exists
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    summary = phase3.run_rapm(
+        con,
+        coef=0.44,
+        processed_dir=proc,
+        seed=42,
+        B=3,
+        outputs_dir=out,
+        models_dir=models,
+        commit="test",
+        rebuild=True,
+    )
+    assert summary["partial_seasons"] == {"2023-24": [1, 2]}
+
+
 def test_partial_cached_seasons_are_not_fitted_and_validation_is_pending(
     run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world, _ = run
     proc = tmp_path / "proc"
-    write_stints(world.stints["2022-23"], proc, "2022-23")
-    ids = sorted(world.stints["2023-24"]["game_id"].unique())[:60]
-    write_stints(world.stints["2023-24"][lambda f: f["game_id"].isin(ids)], proc, "2023-24")
-    ids = sorted(world.stints["2024-25"]["game_id"].unique())[:60]
-    write_stints(world.stints["2024-25"][lambda f: f["game_id"].isin(ids)], proc, "2024-25")
+    _write_partial_cache(world, proc)
+    _write_skip_record(out_dir(world, "partial"))
     fitted: list[set[str]] = []
     real_fit = phase3.fit_rapm
     monkeypatch.setattr(
