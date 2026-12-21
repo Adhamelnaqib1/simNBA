@@ -106,3 +106,4 @@ Task T9: review 1 changes required (reviewer, opus; the T8 validator).
   - m-g: Sonnet trailer.
   Fix round 1 sent to the same implementer.
 Finding (T9 review): the 2024-25 projection intervals under-cover (ortg 0.83, drtg 0.83, net 0.63) with essentially no level error (level share ≤ 0.2%), so M3's under-coverage is intrinsic, not only the 2025-26 offset.
+Task T9: fix round 1 report accepted (commit 54e8ad1; red 9 failed; 1284 passed, 3 skipped with DB; ruff, format, mypy clean). I1 level shares 0%/0%/57%/50%; m-a 19,118 played, 51 without stints. Scoped re-review dispatched (same reviewer).
