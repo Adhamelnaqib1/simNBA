@@ -373,19 +373,19 @@ def pbp_score_check(gamelog: pd.DataFrame, pbp: pd.DataFrame | None) -> ScoreChe
     return ScoreCheck(checked, matching, mismatches, sorted(not_in_log))
 
 
-def non_chronological_games(pbp: pd.DataFrame | None) -> list[str]:
-    """Sorted ids of games whose period ever decreases when rows are ordered by action_number.
+def games_with_period_decrease(pbp: pd.DataFrame | None, order_column: str) -> list[str]:
+    """Sorted ids of games whose period ever decreases when rows are ordered by ``order_column``.
 
-    PlayByPlayV3 ``action_number`` is not chronological in some games (corrected or inserted
-    events), so consumers must not rely on it for event order.
+    Used with ``action_number`` (not chronological in some PlayByPlayV3 games, from corrected or
+    inserted events) and with ``action_id``, the order Phase 3 relies on.
     """
     if pbp is None or pbp.empty:
         return []
     df = pbp.assign(
-        an=pd.to_numeric(pbp["action_number"], errors="coerce"),
+        order=pd.to_numeric(pbp[order_column], errors="coerce"),
         pr=pd.to_numeric(pbp["period"], errors="coerce"),
-    ).dropna(subset=["an", "pr"])
-    ordered = df.sort_values(["game_id", "an"], kind="stable")
+    ).dropna(subset=["order", "pr"])
+    ordered = df.sort_values(["game_id", "order"], kind="stable")
     decreased = ordered.groupby("game_id")["pr"].diff() < 0
     return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
 
@@ -414,19 +414,6 @@ def render_non_chronological(ids: Sequence[str], n_shared_clock: int) -> str:
         "key `(game_id, action_id)`, never by `action_number` or by `(period, clock)`. "
         + clock_note
     )
-
-
-def action_id_period_decreases(pbp: pd.DataFrame | None) -> list[str]:
-    """Sorted ids of games whose period ever decreases when rows are ordered by action_id."""
-    if pbp is None or pbp.empty:
-        return []
-    df = pbp.assign(
-        aid=pd.to_numeric(pbp["action_id"], errors="coerce"),
-        pr=pd.to_numeric(pbp["period"], errors="coerce"),
-    ).dropna(subset=["aid", "pr"])
-    ordered = df.sort_values(["game_id", "aid"], kind="stable")
-    decreased = ordered.groupby("game_id")["pr"].diff() < 0
-    return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
 
 
 def duplicate_action_ids(pbp: pd.DataFrame | None) -> int:
@@ -750,8 +737,8 @@ def build_report(
             render_pbp_score(
                 score,
                 shared_clock_rows(pbp),
-                non_chronological_games(pbp),
-                action_id_period_decreases(pbp),
+                games_with_period_decrease(pbp, "action_number"),
+                games_with_period_decrease(pbp, "action_id"),
                 duplicate_action_ids(pbp),
             ),
         ),

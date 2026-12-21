@@ -224,8 +224,8 @@ def test_non_chronological_games_counts_period_decrease() -> None:
             ("bad", 3, 2, "4", "4"),
         ]
     )
-    assert rp.non_chronological_games(p) == ["bad"]
-    assert rp.non_chronological_games(None) == []
+    assert rp.games_with_period_decrease(p, "action_number") == ["bad"]
+    assert rp.games_with_period_decrease(None, "action_number") == []
     text = rp.render_non_chronological(["bad"], 3)
     assert "Games where action_number is not chronological: 1" in text
     assert "bad" in text
@@ -248,10 +248,10 @@ def test_action_id_period_decreases_flags_only_bad_games() -> None:
             ("bad", 3, 2),  # period falls when ordered by action_id
         ]
     )
-    assert rp.action_id_period_decreases(p) == ["bad"]
-    assert rp.action_id_period_decreases(None) == []
+    assert rp.games_with_period_decrease(p, "action_id") == ["bad"]
+    assert rp.games_with_period_decrease(None, "action_id") == []
     # order of rows in the frame must not matter, only action_id
-    assert rp.action_id_period_decreases(p.iloc[::-1]) == ["bad"]
+    assert rp.games_with_period_decrease(p.iloc[::-1], "action_id") == ["bad"]
 
 
 def test_duplicate_action_ids_counts_extra_rows_per_game_pair() -> None:
