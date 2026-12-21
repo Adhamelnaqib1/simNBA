@@ -318,18 +318,15 @@ def fit_rapm(
     )
 
 
-def bootstrap_rapm(
+def bootstrap_rapm_draws(
     stints: pd.DataFrame, fit: RapmFit, *, B: int = 100, seed: int = SEED
-) -> pd.DataFrame:
-    """Percentile intervals (2.5, 97.5) per player from a game bootstrap at ``fit.lam``.
+) -> tuple[FloatArray, FloatArray]:
+    """Game-bootstrap draws of the offence and defence effects at ``fit.lam``.
 
-    These are percentile intervals of the shrunken ridge estimator, so they are centred on the
-    shrunken estimate, not on the truth. On synthetic data with planted effects they covered
-    about 93% of the true effects at B=100 (the estimate-on-truth slope was 0.86).
-
-    Games are resampled with replacement. A game drawn k times multiplies its rows' weights by k,
-    which is the same objective as duplicating the rows. A player absent from a draw has no
-    estimate in it (NaN, not 0); ``n_draws_present`` counts the draws with an estimate.
+    Returns two (B, n_players) matrices, columns in ``fit.table["player_id"]`` order. The
+    defence matrix uses the sign of ``fit.table["d_rapm"]`` (positive = good). A player absent
+    from a draw has no estimate in it (NaN, not 0). Games are resampled with replacement; a game
+    drawn k times multiplies its rows' weights by k, the same objective as duplicating the rows.
     ``stints`` must be the table ``fit`` was made from.
     """
     _require(stints)
@@ -349,8 +346,24 @@ def bootstrap_rapm(
         exposure = np.asarray(d.x.T @ w).ravel()
         o[b] = np.where(exposure[:p] > 0, coef[:p], np.nan)
         dd[b] = np.where(exposure[p : 2 * p] > 0, -coef[p : 2 * p], np.nan)
+    return o, dd
+
+
+def bootstrap_rapm(
+    stints: pd.DataFrame, fit: RapmFit, *, B: int = 100, seed: int = SEED
+) -> pd.DataFrame:
+    """Percentile intervals (2.5, 97.5) per player from a game bootstrap at ``fit.lam``.
+
+    These are percentile intervals of the shrunken ridge estimator, so they are centred on the
+    shrunken estimate, not on the truth. On synthetic data with planted effects they covered
+    about 93% of the true effects at B=100 (the estimate-on-truth slope was 0.86).
+
+    The draws come from ``bootstrap_rapm_draws``; ``n_draws_present`` counts the draws in which
+    a player has an estimate.
+    """
+    o, dd = bootstrap_rapm_draws(stints, fit, B=B, seed=seed)
     net = o + dd
-    out = pd.DataFrame({"player_id": d.players})
+    out = pd.DataFrame({"player_id": [int(v) for v in fit.table["player_id"]]})
     for name, draws in (("o", o), ("d", dd), ("net", net)):
         lo, hi = _nan_percentiles(draws)
         out[f"{name}_lo"], out[f"{name}_hi"] = lo, hi

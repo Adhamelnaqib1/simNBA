@@ -13,7 +13,11 @@ from sklearn.linear_model import Ridge
 from simnba.config import DUCKDB_PATH
 from simnba.rapm import (
     RapmFit,
+    _gram,
+    _nan_percentiles,
+    _solve,
     bootstrap_rapm,
+    bootstrap_rapm_draws,
     fit_rapm,
     predict_offence,
     rapm_design,
@@ -246,6 +250,79 @@ def test_bootstrap_deterministic_and_covers_truth(
     assert (a.o_lo <= a.o_hi).all()
     # HIGH plays in many games, so every draw contains it
     assert a.n_draws_present.iloc[HIGH] == 30
+
+
+def _frozen_bootstrap_rapm(stints: pd.DataFrame, fit: RapmFit, B: int, seed: int) -> pd.DataFrame:
+    """Verbatim copy of ``bootstrap_rapm`` before it was split, to prove the refactor is exact."""
+    d = rapm_design(stints)
+    p = len(d.players)
+    games, game_idx = np.unique(d.groups, return_inverse=True)
+    rng = np.random.default_rng(seed)
+    o = np.full((B, p), np.nan)
+    dd = np.full((B, p), np.nan)
+    for b in range(B):
+        counts = np.bincount(rng.integers(0, len(games), len(games)), minlength=len(games))
+        w = d.w * counts[game_idx]
+        xtwx, xtwy = _gram(d.x, d.y, w)
+        coef = _solve(xtwx, xtwy, fit.lam, d.n_penalised)
+        exposure = np.asarray(d.x.T @ w).ravel()
+        o[b] = np.where(exposure[:p] > 0, coef[:p], np.nan)
+        dd[b] = np.where(exposure[p : 2 * p] > 0, -coef[p : 2 * p], np.nan)
+    net = o + dd
+    out = pd.DataFrame({"player_id": d.players})
+    for name, draws in (("o", o), ("d", dd), ("net", net)):
+        lo, hi = _nan_percentiles(draws)
+        out[f"{name}_lo"], out[f"{name}_hi"] = lo, hi
+    out["n_draws_present"] = np.isfinite(net).sum(axis=0).astype("int64")
+    return out
+
+
+def test_bootstrap_output_unchanged_by_refactor(fit: RapmFit, train: pd.DataFrame) -> None:
+    pd.testing.assert_frame_equal(
+        bootstrap_rapm(train, fit, B=20, seed=42),
+        _frozen_bootstrap_rapm(train, fit, B=20, seed=42),
+        check_exact=True,
+    )
+
+
+def test_bootstrap_draws_shape_order_and_determinism(fit: RapmFit, train: pd.DataFrame) -> None:
+    o1, d1 = bootstrap_rapm_draws(train, fit, B=12, seed=42)
+    o2, d2 = bootstrap_rapm_draws(train, fit, B=12, seed=42)
+    o3, _ = bootstrap_rapm_draws(train, fit, B=12, seed=43)
+    assert o1.shape == d1.shape == (12, len(fit.table))
+    np.testing.assert_array_equal(o1, o2)
+    np.testing.assert_array_equal(d1, d2)
+    assert not np.array_equal(o1, o3, equal_nan=True)
+    # the percentile summary is built from exactly these draws, in fit.table order
+    lo, hi = _nan_percentiles(o1)
+    summary = bootstrap_rapm(train, fit, B=12, seed=42)
+    assert list(summary["player_id"]) == [int(v) for v in fit.table["player_id"]]
+    np.testing.assert_array_equal(summary["o_lo"].to_numpy(), lo)
+    np.testing.assert_array_equal(summary["o_hi"].to_numpy(), hi)
+
+
+def test_bootstrap_draw_means_track_point_estimate(fit: RapmFit, train: pd.DataFrame) -> None:
+    o, d = bootstrap_rapm_draws(train, fit, B=60, seed=42)
+    t = fit.table
+    # Players present in every draw. A game bootstrap re-weights the same data, so the draw mean
+    # should differ from the full-data estimate only by Monte Carlo error sd/sqrt(B). In those
+    # units |z| averages 0.8 for pure noise (measured 0.85); over ~150 players the maximum of
+    # |z| exceeds 4.5 with probability about 1e-3 (measured 3.4). Bounds: mean < 1.2, max < 4.5.
+    full = np.isfinite(o).all(axis=0)
+    assert full.sum() > 0.8 * len(t)
+    for draws, col in ((o, "o_rapm"), (d, "d_rapm")):
+        z = (draws[:, full].mean(axis=0) - t[col].to_numpy()[full]) / (
+            draws[:, full].std(axis=0, ddof=1) / np.sqrt(len(draws))
+        )
+        assert np.abs(z).mean() < 1.2
+        assert np.abs(z).max() < 4.5
+
+
+def test_bootstrap_draws_reject_stints_that_do_not_match_fit(
+    fit: RapmFit, train: pd.DataFrame
+) -> None:
+    with pytest.raises(ValueError, match="different players"):
+        bootstrap_rapm_draws(train.head(300), fit, B=3)
 
 
 def test_bootstrap_player_absent_from_some_draws_is_nan_not_zero(train: pd.DataFrame) -> None:
