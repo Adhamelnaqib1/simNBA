@@ -72,3 +72,22 @@ Wave 4: T8 run exit 0 in 631 s (feat/simnba-p4 @ b621af1, code bd367be; seed 42,
   Projection, net (n 60): RMSE 4.42; beats B1 5.53 (z 2.1) and B1s 6.32 (z 2.7). ortg_c beats both. drtg_c, ortg and drtg tie. Per season, 2025-26 raw drtg loses to B1 (z −2.2). Coverage 0.62–0.68 vs 0.95 (too narrow).
   Sim (2,454 games): Brier 0.2239; beats R1 0.2340 (z 4.5, team z 2.8); ties R2 0.2247 (z 0.9); ties usage ablation (z 1.3). Margin SD 15.13 actual vs 16.63 implied (10% too wide). Mean margin 2.18 sim vs 1.68 actual.
 Task T8: output validation dispatched (reviewer, opus, data:validate-data)
+Task T8: output validation (reviewer, opus, data:validate-data) changes required; no wrong numbers, no leakage.
+  Reproduced exactly:
+  - all 45 projection_validation rows and all 12 sim_scores rows;
+  - the hand-computed M3 projection for all 60 teams (max diff 1.4e-14);
+  - R1/R2 refit;
+  - held-out final scores vs game log (2,454/2,454);
+  - π;
+  - the benchmark tables.
+  I1: the 2025-26 raw-level offset is not disclosed.
+  - Mean actual − projected: ortg +3.03, drtg +3.02 in 2025-26; +0.09/+0.11 in 2024-25.
+  - Not league drift: league pts/100 was 114.90 vs 114.63 in 2023-24.
+  - Cause: the projection's own league level falls 114.43 → 113.69 → 111.86 as the unseen share rises, because unseen players count as 0.
+  - This drives the only per-season loss and the low 2025-26 raw coverage; centred, the model ties B1.
+  I2: the M4 sanity item "mean simulated ppp vs actual" is missing, and the π sentence misleads (sim expected 111.86 vs actual 114.90 in 2025-26).
+  Minors: m1 mean-margin cause; m2 margin-interval coverage 0.969 [0.961, 0.975] (iid possessions); m3 no calibration statistic; m4 "over-projected" stated as a cause; m5 R1/R2 training seasons and 52 training games without stints; m6 SVG markers not sized by n; m7 home-team clustering only.
+Finding (T8 validation): sim mean margin 2.18 vs 1.68 actual is the 2023-24 RAPM home term (2.17/game); held-out home margins 1.62/1.73. R1/R2 over-predict home wins (0.578/0.574 vs 0.549 observed; Spiegelhalter z 4.5/3.9). Sim mean p 0.5489 = observed 0.5489. Sim recalibration intercept −0.021 (SE 0.045), slope 1.117 (SE 0.077), Spiegelhalter z −1.48: calibrated at this n.
+Finding (T8 validation): the 95% margin intervals are too wide (coverage 0.969 [0.961, 0.975]). The cause is iid possessions: 2·100·Var(π tilted) ≈ 274 vs residual variance 229 (plan risk 3 realised).
+Decision: close-out task T9 is renderer-only (phase4.py report + test_phase4.py) for I1, I2 (option b: poss_o-weighted ortg_hat as the sim's expected ppp excluding U) and m1–m5; no rerun; report regenerated with --report-only — why: every number needed is already in the saved outputs — cost if wrong: one more fix round. m6 and m7 parked.
+Plan: T9 added; plan_waves exit 0, wave 5 = T9.

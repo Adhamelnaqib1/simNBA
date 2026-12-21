@@ -185,11 +185,26 @@
 - **Reviewer:** `reviewer` (`data:validate-data`)
 - **Skills for the brief:** data:validate-data
 
+### T9 — Report disclosures from the T8 output validation (added 2026-12-21)
+- **Files:** `src/simnba/phase4.py`, `tests/test_phase4.py`
+- **Shared resources:** none (renderer only; `reports/generated/phase4.md` is regenerated with `--report-only`, no refit)
+- **Depends on:** T8
+- **Acceptance criteria:**
+  - [ ] I1: a computed sentence for each season: the raw ortg/drtg offset (mean actual − projected), the league points per 100 stint possessions against 2023-24, and the projection's own league level (the poss_o-weighted mean of ortg_hat). It names unseen players at 0 as the cause and says which per-season losses and raw-coverage drops the offset explains. The report defines `_c`.
+  - [ ] I2: the simulator's expected points per 100 possessions excluding U (the poss_o-weighted ortg_hat), set against the actual for each season, replaces "the tilt fixes each possession's mean".
+  - [ ] Minors m1–m5 from the validation: the cause of the mean-margin excess, margin-interval coverage with Wilson interval and the iid-possession reason, a calibration statistic (logistic recalibration slope and intercept with SE, or Spiegelhalter z), the "consistent with" wording, the R1/R2 training seasons, and training games without stints.
+  - [ ] Every new sentence is computed from saved outputs and pinned by a test; `--report-only` stays byte-identical.
+- **Tests:** `uv run pytest -q tests/test_phase4.py`; full gate
+- **Model:** sonnet (implementer)
+- **Reviewer:** `reviewer` (statistical disclosures)
+- **Skills for the brief:** superpowers:test-driven-development, data:validate-data
+
 ## Dependency analysis
 - T1 edits system_factors.py and phase3.py; T2 edits rapm.py; T3, T4, T5 create new modules. Disjoint files and resources: **independent**, one wave (cap 4, so the scheduler splits it).
 - T6 consumes T1's flag: **sequential**.
 - T4 and T5 consume only the draw-array shape that T2 defines in this plan (interface fixed here), so they run beside T2; T7 wires the real function: **sequential** after T2–T6.
 - T8 consumes T7: **sequential**.
+- T9 (added after T8) changes the renderer in phase4.py, which T7 created, and needs T8's outputs: **sequential** after T8.
 - No live API access anywhere.
 
 ## Execution waves
@@ -199,6 +214,7 @@
 | 2 | T5 Possession simulator (H), T6 Run the style gate | W1 |
 | 3 | T7 Phase 4 runner and report | W2 |
 | 4 | T8 Run Phase 4 | W3 |
+| 5 | T9 Report disclosures from the T8 output validation (added 2026-12-21) | W4 |
 
 ## Live API budget
 None.
