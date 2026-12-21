@@ -43,3 +43,4 @@ Wave 1: merged into feat/simnba-p5 (4bf3998), integration gate green (1377 passe
 Stop (user instruction 2026-12-21 "after wave 1 finishes stop"): wave 2 (T5 runner) not started; waiting for the user.
 Resume: user said "continue phase 5 execution" on 2026-12-22; the stop after wave 1 is lifted. plan_waves re-run, exit 0, waves unchanged.
 Wave 2: dispatched T5 (implementer, worktree /Users/a/simNBA-worktrees/t5, branch feat/simnba-p5-t5 from 0ffd45e)
+Task T5: implementer report accepted (branch feat/simnba-p5-t5, commits 707f8a4..73718cd; 14 task tests, red run shown; 1391 passed, 3 skipped with DB; ruff, format, mypy clean; real-DB smoke run ~20 s: q=2, K=5, breakpoints and ARI equal the reference); review dispatched (reviewer)
