@@ -1,7 +1,6 @@
 """Tests for simnba.systems: fit, select, map and assign team offence/defence systems."""
 
 import json
-import os
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -11,15 +10,16 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import real_duckdb
 from numpy.typing import NDArray
 from scipy.stats import multivariate_normal
 from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score
-from synthetic import planted_gaussians
+from synthetic import planted_centers, planted_gaussians
 
 from simnba import systems
 from simnba.clustering import SeasonRankNormal, WeightedGMM, load_model
-from simnba.config import DUCKDB_PATH, season_start_year, season_str
+from simnba.config import season_start_year, season_str
 from simnba.systems import (
     FitConfig,
     SystemResult,
@@ -35,17 +35,6 @@ TRAIN, HELDOUT = SEASONS[:7], SEASONS[7:]
 TEAMS = 30
 SIDES: tuple[Side, ...] = ("O", "D")
 ALL_FEATURES = {f for feats in SYSTEM_FEATURES.values() for f in feats}
-
-
-def planted_centers(d: int, amplitude: float = 1.6) -> NDArray[np.float64]:
-    """Three centres over d features. Every feature separates every pair of centres.
-
-    Feature j of centre k is ``amplitude * ((k + j) % 3 - 1)``, so any 3 consecutive features add
-    6 * amplitude**2 to every squared pairwise distance.
-    """
-    j = np.arange(d)
-    k = np.arange(3)[:, None]
-    return amplitude * (((k + j) % 3) - 1).astype(float)
 
 
 def unit_frame(
@@ -602,14 +591,9 @@ def test_input_validation() -> None:
 # ------------------------------------------------------------------ real data
 
 
-def _real_duckdb() -> Path | None:
-    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
-    return path if path.exists() else None
-
-
-@pytest.mark.skipif(_real_duckdb() is None, reason="no DuckDB store")
+@pytest.mark.skipif(real_duckdb() is None, reason="no DuckDB store")
 def test_real_data_smoke_box_tier() -> None:
-    path = _real_duckdb()
+    path = real_duckdb()
     assert path is not None
     con = duckdb.connect(str(path), read_only=True)
     result = fit_systems(
