@@ -1744,6 +1744,7 @@ def test_prior_axis_source_fits_on_prior_axes_and_reports_the_counts(run: Any) -
     assert prior["n_units"] < own["n_units"]  # the first season's units are missing_axes
     assert prior["n_excluded"]["missing_axes"] > 0 == own["n_excluded"]["missing_axes"]
     assert "prior-season axes" in report.read_text() and "coach_segment" in report.read_text()
+    assert "the full and pbp tiers use only the team's previous season" in report.read_text()
 
 
 def test_zero_factor_bootstrap_runs_and_renders_without_intervals(run: Any) -> None:
@@ -1753,6 +1754,8 @@ def test_zero_factor_bootstrap_runs_and_renders_without_intervals(run: Any) -> N
     assert table["w_lo"].isna().all() and table["beta"].notna().all()
     assert json.loads((models / "factors_box_pts.json").read_text())["B"] == 0
     assert "System factors (box)" in report.read_text()
+    assert "B = 0: no intervals" in report.read_text()
+    assert "95% player-cluster bootstrap" not in report.read_text()
 
 
 def test_axis_source_rejects_unknown_values() -> None:
