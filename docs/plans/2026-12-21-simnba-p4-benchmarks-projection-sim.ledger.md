@@ -12,3 +12,4 @@ Decision: the style gate rule is fixed before the gate runs: style β is used do
 Decision: no new dependency; the calibration plot is a standard-library SVG — why: CLAUDE.md §8.4 — cost if wrong: a plainer figure.
 Plan approved by the orchestrator under the user's 2026-12-21 answer; plan_waves exit 0: W1 T1 ∥ T2 ∥ T3 ∥ T4; W2 T5 ∥ T6; W3 T7; W4 T8
 Wave 1: dispatched T1, T2, T3, T4 (implementers in parallel; fallback worktrees /Users/a/simNBA-worktrees/t1…t4 on feat/simnba-p4-t1…t4; briefs scratchpad/p4/brief_T<ID>.md, session 267239703391)
+Decision: user instruction 2026-12-21 "keep going, finish phase 4 then stop" — run all waves and Step 4 without pausing; stop after the Phase 4 report — cost if wrong: none
