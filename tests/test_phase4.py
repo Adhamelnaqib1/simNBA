@@ -8,6 +8,7 @@ path given explicitly.
 
 import json
 import math
+import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -264,6 +265,107 @@ def test_calibration_svg_skips_empty_bins() -> None:
     ET.fromstring(phase4.calibration_svg({"sim": rel}))
 
 
+def _val_rows(rows: list[tuple[str, str, str, float, float]]) -> pd.DataFrame:
+    """Projection validation rows: (target_season, rating, predictor, mse_diff, se)."""
+    return pd.DataFrame(
+        [
+            {"target_season": t, "rating": r, "predictor": p, "mse_diff": d, "se": se,
+             "z": d / se, "rmse": 3.0, "n": 30, "coverage": float("nan")}
+            for t, r, p, d, se in rows
+        ]
+    )  # fmt: skip
+
+
+def test_projection_losses_are_listed_per_season_and_rating() -> None:
+    val = _val_rows(
+        [
+            ("2024-25", "net", "B1", 5.0, 2.0),  # beats
+            ("2025-26", "drtg", "B1", -7.4, 3.4),  # loses, z -2.2
+            ("2025-26", "ortg", "B1s", -1.0, 3.0),  # within noise
+            ("both", "drtg", "B1", -9.0, 2.0),  # pooled rows are not per-season
+        ]
+    )
+    text = phase4.projection_season_losses(val)
+    assert "2025-26" in text and "drtg" in text and "loses to B1" in text
+    assert "2024-25" not in text and "ortg" not in text and "both" not in text
+
+
+def test_projection_losses_say_none_when_there_are_none() -> None:
+    val = _val_rows([("2024-25", "net", "B1", 5.0, 2.0), ("2025-26", "net", "B1s", -1.0, 3.0)])
+    assert "no per-season losses" in phase4.projection_season_losses(val)
+
+
+def _score_rows(rows: list[tuple[str, str, float, float]]) -> pd.DataFrame:
+    """sim_scores rows: (season, predictor, brier_diff, se_game)."""
+    return pd.DataFrame(
+        [{"season": s, "predictor": p, "brier_diff": d, "se_game": se} for s, p, d, se in rows]
+    )
+
+
+def test_sim_losses_are_listed_when_a_baseline_beats_the_simulator_in_a_season() -> None:
+    scores = _score_rows(
+        [
+            ("2024-25", "sim", 0.0, float("nan")),
+            ("2024-25", "r2", -0.010, 0.003),  # R2 better by 3.3 SE: the simulator loses
+            ("2024-25", "r1", 0.008, 0.003),
+            ("2025-26", "r2", 0.0004, 0.002),
+            ("both", "r2", -0.02, 0.001),
+        ]
+    )
+    text = phase4.sim_season_losses(scores)
+    assert "2024-25" in text and "loses to R2" in text
+    assert "2025-26" not in text and "both" not in text and "R1" not in text
+
+
+def test_sim_losses_say_none_when_there_are_none() -> None:
+    scores = _score_rows([("2024-25", "r1", 0.008, 0.003), ("2025-26", "r2", -0.001, 0.002)])
+    assert "no per-season losses" in phase4.sim_season_losses(scores)
+
+
+def _cov(rating: str, coverage: float, n: int = 60) -> pd.DataFrame:
+    return pd.DataFrame({"rating": [rating], "coverage": [coverage], "n": [n]})
+
+
+def test_coverage_sentence_flags_intervals_that_are_too_narrow() -> None:
+    text = "\n".join(phase4.coverage_lines(_cov("net", 0.60)))
+    assert "0.60" in text and "0.95" in text and "Wilson" in text
+    assert "too narrow" in text
+    assert "year-to-year" in text and "newcomer" in text
+
+
+def test_coverage_sentence_does_not_flag_consistent_coverage() -> None:
+    text = "\n".join(phase4.coverage_lines(_cov("net", 0.95)))
+    assert "too narrow" not in text and "consistent with 0.95" in text
+
+
+def test_unseen_direction_clause_follows_the_sign() -> None:
+    neg = phase4.unseen_lines(
+        [
+            {
+                "target_season": "2024-25",
+                "n": 30,
+                "mean_unseen_share_o": 0.15,
+                "corr": -0.2,
+                "slope": -7.0,
+            }
+        ]  # fmt: skip
+    )
+    pos = phase4.unseen_lines(
+        [
+            {
+                "target_season": "both",
+                "n": 60,
+                "mean_unseen_share_o": 0.15,
+                "corr": 0.2,
+                "slope": 7.0,
+            }
+        ]  # fmt: skip
+    )
+    assert "negative: teams with more unseen minutes did worse than projected" in neg[0]
+    assert "2024-25" in neg[0] and "over-projected" in neg[0]
+    assert "positive: teams with more unseen minutes did better than projected" in pos[0]
+
+
 # ---------------------------------------------------------------- synthetic league
 
 N_TEAMS = 6
@@ -334,8 +436,6 @@ def _world(root: Path) -> dict[str, Path]:
             if tot[h] == tot[a]:
                 rows[-1]["home_pts"] = int(rows[-1]["home_pts"]) + 1  # type: ignore[call-overload]
                 tot[h] += 1
-            if gid == _season_games(season)[0][0] and season in HELD:
-                pass
             stints.extend(rows)
             for t, opp in ((h, a), (a, h)):
                 b = {c: float(rng.integers(20, 45)) for c in BOX}
@@ -484,11 +584,19 @@ def test_end_to_end_writes_every_output_and_report_is_reproducible(
     sim = json.loads((tmp_path / "models" / "sim.json").read_text())
     assert sim["n_sims"] == 50 and sim["B"] == 5 and len(sim["pi"]) == 5
     assert sim["tiers"] == ["pbp", "rotation", "box"]
+    assert sim["r1_r2_train_seasons"] == ["2022-23", "2023-24"]
+    assert sim["usage_seasons"] == TRAIN
+    summary = json.loads((out / "phase4_summary.json").read_text())
+    assert summary["parts"]["sim"]["projection_B"] == 5
+    assert summary["parts"]["sim"]["projection_seed"] == 42
+    for part in ("projection", "sim"):
+        assert summary["parts"][part]["setup_seconds"] >= 0
     report = (tmp_path / "report.md").read_text()
     for needle in (
         "Benchmarks", "Team projection", "Possession simulator", "style_excluded",
         "System features are excluded by the gate",
         "conditional", "vs B1s", "R1 (rating-only logistic)", "R2 (normal margin",
+        "Per-season losses", "Wilson", "usage rescale acts on",
     ):  # fmt: skip
         assert needle in report, needle
     root = ET.fromstring((tmp_path / "cal.svg").read_text())
@@ -572,3 +680,72 @@ def test_missing_stint_file_fails_clearly(
 
 def test_report_math_helpers_are_finite() -> None:
     assert math.isfinite(phase4.expected_false_benchmarks(10))
+
+
+def _perturbed_world(world: dict[str, Path], root: Path) -> dict[str, Path]:
+    """Copy of the world whose held-out stints and held-out box rows are all changed."""
+    out = dict(world)
+    processed = root / "processed"
+    shutil.copytree(world["processed"], processed)
+    for season in HELD:
+        path = processed / "derived" / "stints" / f"season={season}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["home_pts"] = frame["home_pts"] + 1  # shifts held-out scores, pi rows, noise
+        frame["away_pts"] = frame["away_pts"] + (frame["stint"] % 2)
+        totals = frame.groupby("game_id")[["home_pts", "away_pts"]].sum()
+        tied = totals.index[totals["home_pts"] == totals["away_pts"]]
+        last = frame.groupby("game_id")["stint"].transform("max") == frame["stint"]
+        frame.loc[last & frame["game_id"].isin(tied), "home_pts"] += 1  # no ties after shifting
+        frame.to_parquet(path, index=False)
+    db = root / "perturbed.duckdb"
+    shutil.copy(world["db"], db)
+    con = duckdb.connect(str(db))
+    marks = ", ".join(f"'{s}'" for s in HELD)
+    con.execute(
+        f"UPDATE raw_leaguedashplayerstats__base SET fga = fga + 300 WHERE season IN ({marks})"
+    )
+    con.execute(
+        f"UPDATE raw_leaguedashplayerstats__advanced SET usg_pct = 0.3 WHERE season IN ({marks})"
+    )
+    con.close()
+    out["db"], out["processed"] = db, processed
+    return out
+
+
+def test_nothing_fitted_on_training_data_moves_when_held_out_data_changes(
+    world: dict[str, Path], tmp_path: Path, small_ranges: None
+) -> None:
+    """Leakage pin: noise SD, level, home, pi, R1, R2 and the usage table use training data only."""
+    base_out, pert_out = tmp_path / "base", tmp_path / "pert"
+    perturbed = _perturbed_world(world, tmp_path / "copy")
+    assert phase4.main(_argv(world, base_out, "--parts", "projection,sim")) == 0
+    assert phase4.main(_argv(perturbed, pert_out, "--parts", "projection,sim")) == 0
+    p0 = json.loads((base_out / "models" / "projection.json").read_text())
+    p1 = json.loads((pert_out / "models" / "projection.json").read_text())
+    for key in ("noise_sd", "level", "home", "lam"):
+        assert p0[key] == p1[key], key
+    s0 = json.loads((base_out / "models" / "sim.json").read_text())
+    s1 = json.loads((pert_out / "models" / "sim.json").read_text())
+    for key in ("pi", "r1", "r2", "level", "home"):
+        assert s0[key] == s1[key], key
+    # the perturbation did change what it should: held-out outcomes differ
+    g0 = pd.read_parquet(base_out / "outputs" / "sim_games.parquet")
+    g1 = pd.read_parquet(pert_out / "outputs" / "sim_games.parquet")
+    assert not np.array_equal(g0["margin"], g1["margin"])
+    curve = UsageCurve.load(world["models3"] / "usage_curve.json")
+    tables = []
+    for w in (world, perturbed):
+        con = duckdb.connect(str(w["db"]), read_only=True)
+        tables.append(phase4._usage_table(con, curve))
+        con.close()
+    pd.testing.assert_frame_equal(tables[0], tables[1])
+
+
+def test_sim_alone_refuses_a_projection_made_with_another_B(
+    world: dict[str, Path], tmp_path: Path, small_ranges: None
+) -> None:
+    assert phase4.main(_argv(world, tmp_path, "--parts", "projection")) == 0
+    args = _argv(world, tmp_path, "--parts", "sim")
+    args[args.index("--B") + 1] = "6"
+    with pytest.raises(ValueError, match="projection"):
+        phase4.main(args)
