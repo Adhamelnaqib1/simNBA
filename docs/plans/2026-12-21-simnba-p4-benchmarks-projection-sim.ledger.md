@@ -91,3 +91,4 @@ Finding (T8 validation): sim mean margin 2.18 vs 1.68 actual is the 2023-24 RAPM
 Finding (T8 validation): the 95% margin intervals are too wide (coverage 0.969 [0.961, 0.975]). The cause is iid possessions: 2·100·Var(π tilted) ≈ 274 vs residual variance 229 (plan risk 3 realised).
 Decision: close-out task T9 is renderer-only (phase4.py report + test_phase4.py) for I1, I2 (option b: poss_o-weighted ortg_hat as the sim's expected ppp excluding U) and m1–m5; no rerun; report regenerated with --report-only — why: every number needed is already in the saved outputs — cost if wrong: one more fix round. m6 and m7 parked.
 Plan: T9 added; plan_waves exit 0, wave 5 = T9.
+Wave 5: dispatched T9 (implementer, worktree /Users/a/simNBA-worktrees/t9, branch feat/simnba-p4-t9 from 9275906; brief p4-scratch/brief_T9.md)
