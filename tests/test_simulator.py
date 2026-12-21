@@ -455,3 +455,71 @@ def test_reliability_rejects_nan_or_out_of_range_probabilities(bad: float) -> No
     frame = pd.DataFrame({"p": [0.2, 0.5, bad], "home_win": [0, 1, 1]})
     with pytest.raises(ValueError, match="probabilit"):
         reliability(frame, "p")
+
+
+# ---------------------------------------------------------------- behaviours the sims must have
+# Each test plants an effect many MC SEs wide (margin SD ~ 12, so SE ~ 0.19 at 4,000 sims).
+
+
+def _custom_world(
+    home_o: list[float], home_w: list[float], n_draws: int = 1
+) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray, list[int]]:
+    """Team 1 has one offence unit per entry of ``home_o`` (its O sum, per draw: shape
+    (n_draws, n_units) if a nested list is given) weighted by ``home_w``; team 2 is neutral."""
+    rows = []
+    for j, w in enumerate(home_w):
+        ids = [100 + j * 5 + i for i in range(5)]
+        rows += [(SEASON, 1, "o", *ids, w, 0.0), (SEASON, 1, "d", *ids, 1.0, 0.0)]
+    rows += [(SEASON, 2, s, 200, 201, 202, 203, 204, 1.0, 0.0) for s in ("o", "d")]
+    lineups = pd.DataFrame(
+        rows, columns=["season", "team_id", "side", "p1", "p2", "p3", "p4", "p5", "weight", "u_adj"]
+    )
+    players = [100 + k for k in range(5 * len(home_w))] + [200, 201, 202, 203, 204]
+    o = np.zeros((n_draws, len(players)))
+    for j, val in enumerate(np.asarray(home_o, dtype="float64").reshape(n_draws, -1).T):
+        o[:, 5 * j : 5 * j + 5] = (val / 5)[:, None]
+    games = pd.DataFrame(
+        {"game_id": ["0022300001"], "season": [SEASON], "home_team_id": [1], "away_team_id": [2]}
+    )
+    return games, lineups, o, np.zeros_like(o), players
+
+
+def test_offence_lineups_are_sampled_by_possession_weight() -> None:
+    # 95% of possessions use the +10 unit, 5% the -10 unit: mean O is +9 per 100, not 0
+    games, lineups, o, d, players = _custom_world([10.0, -10.0], [95.0, 5.0])
+    out = _run(games, lineups, o, d, players)
+    assert abs(out.loc[0, "margin_mean"] - 9.0) < 1.0  # +9 per 100 possessions x 100 possessions
+
+
+def test_home_advantage_goes_to_the_home_offence_only() -> None:
+    games, lineups, o, d, players = _world()
+    out = _run(games, lineups, o, d, players, home=3.0)
+    # +3 per 100 on the home offence only: +3 points over 100 possessions
+    assert abs(out.loc[0, "margin_mean"] - 3.0) < 0.8
+
+
+def test_possessions_use_the_mean_of_both_teams_pace() -> None:
+    games, lineups, o, d, players = _world(o_edge=20.0)  # +0.2 points per possession
+    pace = {(SEASON, 1): 100.0, (SEASON, 2): 60.0}  # mean 80 possessions each
+    out = simulate_games(
+        games, lineups, o, d, players, 110.0, 0.0, PI, pace, n_sims=4000, use_usage=False
+    )
+    assert abs(out.loc[0, "margin_mean"] - 16.0) < 1.0  # 100 would give 20, 60 would give 12
+
+
+def test_players_outside_the_draw_matrix_contribute_zero() -> None:
+    games, lineups, o, d, players = _world()
+    keep = [k for k, pid in enumerate(players) if pid >= 200]  # team 1 has no draws at all
+    out = _run(games, lineups, o[:, keep], d[:, keep], [players[k] for k in keep])
+    assert abs(out.loc[0, "margin_mean"]) < 3 * 12 / np.sqrt(4000)
+    assert abs(out.loc[0, "p_home"] - 0.5) < 3 * np.sqrt(0.25 / 4000)
+
+
+def test_simulation_s_uses_rapm_draw_s_mod_b() -> None:
+    # draw 0: home offence +0, draw 1: +20; sims alternate, so the margin averages (0 + 20) / 2
+    # per 100 possessions x 100 possessions = +10 (a single draw would give 0 or +20)
+    games, lineups, o, d, players = _custom_world([[0.0], [20.0]], [1.0], n_draws=2)
+    out = _run(games, lineups, o, d, players)
+    assert abs(out.loc[0, "margin_mean"] - 10.0) < 1.0
+    odd = _run(games, lineups, o, d, players, n_sims=3999)  # draw 0 gets one more sim than 1
+    assert abs(odd.loc[0, "margin_mean"] - 10.0) < 1.0
