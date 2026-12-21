@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from simnba.config import FIRST_SEASON, season_start_year
+from simnba.games import query, ratio
 
 Tier = Literal["box", "shots", "full"]
 
@@ -98,11 +99,6 @@ _PLAYTYPE_TO_FEATURE = {
 _SYNERGY_OFFENSIVE = "Offensive"
 
 
-def _ratio(num: pd.Series, den: pd.Series) -> pd.Series:
-    """Return num / den as float, with NaN wherever the denominator is zero or missing."""
-    return num.astype("float64") / den.astype("float64").where(den != 0)
-
-
 def _validate(seasons: Sequence[str], tier: Tier) -> None:
     if not seasons:
         raise ValueError("seasons must not be empty")
@@ -115,19 +111,13 @@ def _validate(seasons: Sequence[str], tier: Tier) -> None:
             )
 
 
-def _query(con: duckdb.DuckDBPyConnection, sql: str, seasons: Sequence[str]) -> pd.DataFrame:
-    """Run ``sql`` (which contains one ``{marks}`` slot) with seasons as bound parameters."""
-    marks = ", ".join("?" for _ in seasons)
-    return con.execute(sql.format(marks=marks), list(seasons)).df()
-
-
 def _leaguedash(
     con: duckdb.DuckDBPyConnection, view: str, columns: Sequence[str], seasons: Sequence[str]
 ) -> pd.DataFrame:
     """Load ``columns`` of a LeagueDash view; at most one row per (season, player_id)."""
     # view and columns come only from fixed internal names, never from callers.
     sql = f"SELECT season, player_id, {', '.join(columns)} FROM {view} WHERE season IN ({{marks}})"
-    df = _query(con, sql, seasons)
+    df = query(con, sql, seasons)
     if df.duplicated(_KEY).any():
         raise ValueError(f"{view} has more than one row per (season, player_id)")
     return df
@@ -168,14 +158,14 @@ def _gamelog_totals(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> p
         GROUP BY season, player_id
         HAVING sum("min") > 0
     """
-    return _query(con, sql, seasons)
+    return query(con, sql, seasons)
 
 
 def _box_features(base: pd.DataFrame) -> pd.DataFrame:
     out = base[[*_KEY, "player_name", "minutes"]].copy()
     coverage: list[pd.Series] = []
     for feat in _BOX_RATIOS:
-        out[feat] = _ratio(base[f"{feat}_num"], base[f"{feat}_den"])
+        out[feat] = ratio(base[f"{feat}_num"], base[f"{feat}_den"])
         total = base[f"{feat}_den_all"].astype("float64")
         # A feature whose total denominator is 0 has nothing to cover: ignore it in the min.
         coverage.append(base[f"{feat}_den"].fillna(0).astype("float64") / total.where(total > 0))
@@ -203,10 +193,10 @@ def _shot_features(
     # corner_3 is left + right, so it is not in the total.
     total = loc.drop(columns=_KEY).sum(axis=1, skipna=False)
     shares = loc[_KEY].copy()
-    shares["rim_share"] = _ratio(loc["restricted_area__fga"], total)
-    shares["paint_share"] = _ratio(loc["in_the_paint_non_ra__fga"], total)
-    shares["mid_share"] = _ratio(loc["mid_range__fga"], total)
-    shares["corner3_share"] = _ratio(loc["left_corner_3__fga"] + loc["right_corner_3__fga"], total)
+    shares["rim_share"] = ratio(loc["restricted_area__fga"], total)
+    shares["paint_share"] = ratio(loc["in_the_paint_non_ra__fga"], total)
+    shares["mid_share"] = ratio(loc["mid_range__fga"], total)
+    shares["corner3_share"] = ratio(loc["left_corner_3__fga"] + loc["right_corner_3__fga"], total)
     usage = _leaguedash(con, _ADVANCED, ["usg_pct"], seasons)
     return base[_KEY].merge(shares, on=_KEY, how="left").merge(usage, on=_KEY, how="left")
 
@@ -228,16 +218,16 @@ def _tracking_features(
         view = f"raw_leaguedashptstats__player__{measure}"
         merged = merged.merge(_leaguedash(con, view, needed[measure], seasons), on=_KEY, how="left")
     out = merged[_KEY].copy()
-    out["touches_pm"] = _ratio(merged["touches"], merged["minutes"])
+    out["touches_pm"] = ratio(merged["touches"], merged["minutes"])
     out["sec_per_touch"] = merged["avg_sec_per_touch"].astype("float64")
-    out["drives_pm"] = _ratio(merged["drives"], merged["minutes"])
-    out["cs_share"] = _ratio(merged["catch_shoot_fga"], merged["fga"])
-    out["pullup_share"] = _ratio(merged["pull_up_fga"], merged["fga"])
-    out["post_touch_share"] = _ratio(merged["post_touches"], merged["touches"])
-    out["paint_touch_share"] = _ratio(merged["paint_touches"], merged["touches"])
-    out["elbow_touch_share"] = _ratio(merged["elbow_touches"], merged["touches"])
-    out["passes_per_touch"] = _ratio(merged["passes_made"], merged["touches"])
-    out["rim_dfga_pm"] = _ratio(merged["def_rim_fga"], merged["minutes"])
+    out["drives_pm"] = ratio(merged["drives"], merged["minutes"])
+    out["cs_share"] = ratio(merged["catch_shoot_fga"], merged["fga"])
+    out["pullup_share"] = ratio(merged["pull_up_fga"], merged["fga"])
+    out["post_touch_share"] = ratio(merged["post_touches"], merged["touches"])
+    out["paint_touch_share"] = ratio(merged["paint_touches"], merged["touches"])
+    out["elbow_touch_share"] = ratio(merged["elbow_touches"], merged["touches"])
+    out["passes_per_touch"] = ratio(merged["passes_made"], merged["touches"])
+    out["rim_dfga_pm"] = ratio(merged["def_rim_fga"], merged["minutes"])
     return out
 
 
@@ -248,7 +238,7 @@ def _playtype_features(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -
         WHERE season IN ({{marks}}) AND type_grouping = '{_SYNERGY_OFFENSIVE}'
         GROUP BY season, player_id, play_type
     """
-    rows = _query(con, sql, seasons)
+    rows = query(con, sql, seasons)
     rows = rows[rows["play_type"].isin(_PLAYTYPE_TO_FEATURE)].copy()
     rows["feature"] = rows["play_type"].map(_PLAYTYPE_TO_FEATURE)
     # Missing (player, play type) cells are censored (<10 possessions) and count as 0.

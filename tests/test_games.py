@@ -4,13 +4,14 @@ import os
 from pathlib import Path
 
 import duckdb
+import numpy as np
 import pandas as pd
 import pytest
 
-from simnba import bref_coaches
+from simnba import bref_coaches, exposure, player_features, team_features
 from simnba.coaches import bref_segments, load_bref_coaches
 from simnba.config import DUCKDB_PATH
-from simnba.games import PLAYED_PREDICATE, played_team_games
+from simnba.games import PLAYED_PREDICATE, check_seasons, played_team_games, query, ratio
 
 COLUMNS = ["season", "team_id", "team_abbreviation", "game_id", "game_date", "wl"]
 
@@ -66,6 +67,47 @@ def test_season_absent_from_log_raises() -> None:
 def test_seasons_are_bound_not_interpolated() -> None:
     with pytest.raises(ValueError, match="invalid season"):
         played_team_games(make_con(ROWS), ["2023-24' OR '1'='1"])
+
+
+def test_check_seasons_rejects_empty_list() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        check_seasons([])
+
+
+def test_check_seasons_rejects_malformed_season() -> None:
+    with pytest.raises(ValueError, match="invalid season"):
+        check_seasons(["2023-24", "2023-25"])
+
+
+def test_check_seasons_returns_list_in_order() -> None:
+    assert check_seasons(("2023-24", "2022-23")) == ["2023-24", "2022-23"]
+
+
+def test_ratio_is_nan_where_denominator_is_zero() -> None:
+    out = ratio(pd.Series([1, 2]), pd.Series([0, 4]))
+    assert np.isnan(out.iloc[0])
+    assert out.iloc[1] == 0.5
+
+
+def test_query_binds_seasons_and_returns_frame() -> None:
+    con = make_con(ROWS)
+    out = query(
+        con,
+        "select distinct season from raw_leaguegamelog__t where season in ({marks})",
+        ["2023-24"],
+    )
+    assert list(out["season"]) == ["2023-24"]
+
+
+def test_feature_modules_share_one_definition_of_helpers() -> None:
+    assert player_features.ratio is ratio
+    assert player_features.query is query
+    assert team_features.ratio is ratio
+    assert team_features.query is query
+
+
+def test_exposure_shares_check_seasons() -> None:
+    assert exposure.check_seasons is check_seasons
 
 
 # ---- real data (optional) ---------------------------------------------------------------
