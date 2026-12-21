@@ -40,7 +40,7 @@ from simnba.exposure import COUNT_STATS
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
 from simnba.phase2 import _fmt, _md_table, git_commit
 from simnba.phase3 import _model_meta, _write_json, _write_parquet, verdict_clause
-from simnba.phase4 import previous_season
+from simnba.phase4 import NOMINAL_COVERAGE, previous_season
 
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/phase5"
 DEFAULT_MODELS_DIR = ROOT / "models/phase5"
@@ -196,6 +196,52 @@ def three_headline(row: Mapping[str, Any]) -> str:
     if not lost:
         return "3-point skill loses to neither raw carry-over (B1) nor the no-FT ablation."
     return f"3-point skill loses to {' and to '.join(lost)}."
+
+
+def coverage_clause(summary: pd.DataFrame) -> str:
+    """How many stats have coverage below nominal even at the Wilson upper bound."""
+    n, total = int((summary["coverage_hi"] < NOMINAL_COVERAGE).sum()), len(summary)
+    if n == 0:
+        which = f"none of the {total} stats"
+    elif n == total:
+        which = f"all {total} stats"
+    else:
+        which = f"{n} of {total} stats"
+    return (
+        f"below the nominal {NOMINAL_COVERAGE} for {which} "
+        f"(Wilson upper bound < {NOMINAL_COVERAGE})"
+    )
+
+
+def widening_sentence(models: pd.DataFrame) -> str:
+    """Which stats' intervals do not widen with era distance itself (coefficient exactly 0)."""
+    zero = [str(s) for s in models.loc[models["distance"] == 0.0, "stat"]]
+    total = len(models)
+    if not zero:
+        return (
+            f"The fitted distance coefficient is above 0 for all {total} stats, so each stat's "
+            "interval widens with era distance itself."
+        )
+    which = f"all {total} stats" if len(zero) == total else ", ".join(zero)
+    return (
+        f"The fitted distance coefficient is exactly 0 for {which}: for these stats the interval "
+        "does not widen with era distance itself, and any rise across the distance tertiles comes "
+        "from the other terms (season gap, minutes). This matters for hypothetical translations, "
+        "which use gap 0 (D6)."
+    )
+
+
+def _wilson_note(pairs: str, players: str) -> str:
+    return (
+        "Wilson treats pairs as independent, but many pairs share a player "
+        f"({pairs} pairs from {players} players), so these intervals are too narrow."
+    )
+
+
+def _span(values: pd.Series) -> str:
+    """One number, or ``low to high`` when the values differ."""
+    low, high = int(values.min()), int(values.max())
+    return str(low) if low == high else f"{low} to {high}"
 
 
 # ------------------------------------------------------------------ run
@@ -598,9 +644,10 @@ def _summary_section(s: Mapping[str, Any], out: Path) -> str:
             f"segmentation and the GMM labels is ARI {_fmt(s['ari'])}.",
             f"{translation_headline(summary)} Stat counts, {_translation_counts(summary)}. 95% "
             f"intervals cover {_fmt(summary['coverage'].min())} to "
-            f"{_fmt(summary['coverage'].max())} of held-out pairs across stats. Mean interval "
-            f"sigma {rises} from the low to the high era-distance tertile ({_fmt(sigma[0])} to "
-            f"{_fmt(sigma[-1])}).",
+            f"{_fmt(summary['coverage'].max())} of held-out pairs across stats, "
+            f"{coverage_clause(summary)}. Mean interval sigma {rises} from the low to the high "
+            f"era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
+            + widening_sentence(_read(out, "interval_models")),
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
             f"covers {_fmt(three['coverage'])} of held-out pairs.",
         ]
@@ -782,6 +829,8 @@ def _translation_section(out: Path) -> str:
                 rows,
             ),
             f"Stat counts, {_translation_counts(summary)}.",
+            "Coverage intervals in the table above and the pooled tables below (per stat): "
+            + _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"])),
             "Interval model, sigma² = const + gap·g + distance·D + inv_minutes·h (fitted on "
             "training players; mean_e and rho are diagnostics):",
             _md_table(
@@ -800,6 +849,7 @@ def _translation_section(out: Path) -> str:
                     for r in _read(out, "interval_models").itertuples()
                 ],
             ),
+            widening_sentence(_read(out, "interval_models")),
             f"All stats pooled, by era-distance tertile (upper edges {_fmt(edges.iloc[0])}, "
             f"{_fmt(edges.iloc[1])}, {_fmt(edges.iloc[2])}):",
             widening("translation_coverage_distance", "distance"),
@@ -865,7 +915,8 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
                 [
                     *(f"The model {v}." for v in verdicts),
                     f"95% predictive coverage {_fmt(three['coverage'])} (Wilson "
-                    f"{_interval(three['coverage_lo'], three['coverage_hi'])}).",
+                    f"{_interval(three['coverage_lo'], three['coverage_hi'])}). "
+                    + _wilson_note(str(three["n_pairs"]), str(three["n_players"])),
                     f"n_b1_fallback = {three['n_b1_fallback']} pairs with no source attempts, "
                     "where B1 is the source season's league 3P%.",
                     "Pace-only (B2) equals B1 for a percentage.",
