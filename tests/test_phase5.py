@@ -6,14 +6,16 @@ rule-change candidates are shrunk by monkeypatching, and ``main`` gets every pat
 """
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import numpy as np
 import pandas as pd
 import pytest
 
-from simnba import era_data, era_segments, phase5
+from simnba import era_data, era_segments, era_translate, phase5, three_point
 from simnba.exposure import COUNT_STATS
 
 N_PLAYERS = 120
@@ -94,6 +96,47 @@ def test_widening_tables_bin_by_gap_and_distance_tertile() -> None:
     # g + 1 = 1 | 2, 3 | 4, 6 | 7
     assert by_gap["bin"].tolist() == ["1", "2-3", "4-6", "7+"]
     assert by_gap["n"].tolist() == [1, 2, 2, 1]
+
+
+@pytest.mark.parametrize(
+    ("upper", "wanted"),
+    [
+        ((0.96, 0.97, 0.95), "none of the 3 stats"),
+        ((0.94, 0.97, 0.95), "1 of 3 stats"),
+        ((0.94, 0.93, 0.949), "all 3 stats"),
+    ],
+)
+def test_coverage_clause_counts_stats_whose_wilson_upper_bound_is_below_nominal(
+    upper: tuple[float, ...], wanted: str
+) -> None:
+    summary = pd.DataFrame({"coverage_hi": upper})
+    assert phase5.coverage_clause(summary) == (
+        f"below the nominal 0.95 for {wanted} (Wilson upper bound < 0.95)"
+    )
+
+
+def _interval_models(distance: dict[str, float]) -> pd.DataFrame:
+    return pd.DataFrame({"stat": list(distance), "distance": list(distance.values())})
+
+
+def test_widening_sentence_names_the_stats_with_a_zero_distance_coefficient() -> None:
+    text = phase5.widening_sentence(_interval_models({"fga": 0.0, "ast": 0.1, "pts": 0.0}))
+    assert text.startswith("The fitted distance coefficient is exactly 0 for fga, pts: ")
+    assert "does not widen with era distance itself" in text
+    assert "(season gap, minutes)" in text
+    assert "gap 0 (D6)" in text
+    assert "ast" not in text
+
+
+def test_widening_sentence_handles_none_and_all() -> None:
+    none = phase5.widening_sentence(_interval_models({"fga": 0.2, "ast": 0.1}))
+    assert none == (
+        "The fitted distance coefficient is above 0 for all 2 stats, so each stat's interval "
+        "widens with era distance itself."
+    )
+    every = phase5.widening_sentence(_interval_models({"fga": 0.0, "ast": 0.0}))
+    assert every.startswith("The fitted distance coefficient is exactly 0 for all 2 stats: ")
+    assert "gap 0 (D6)" in every
 
 
 # ------------------------------------------------------------------ synthetic league
@@ -332,19 +375,220 @@ def test_every_output_and_model_is_written(run: Path) -> None:
         assert set(wanted.split()) <= set(_json(run / "models" / f"{name}.json")), name
 
 
-def test_held_out_players_stay_out_of_every_fit(run: Path, world: dict[str, Path]) -> None:
-    held = set(_read(run, "heldout_players")["player_id"])
+@dataclass(frozen=True)
+class _Truth:
+    """What the runner should have used, rebuilt from the database without the runner."""
+
+    box: pd.DataFrame
+    held: frozenset[int]
+    train: frozenset[int]
+    eras: dict[str, int]
+    z: pd.DataFrame
+
+
+@pytest.fixture(scope="module")
+def truth(run: Path, world: dict[str, Path]) -> _Truth:
+    eras = _read(run, "eras")
     con = duckdb.connect(str(world["db"]), read_only=True)
-    box = era_data.player_season_box(con, sorted(_read(run, "eras")["season"]))
+    box = era_data.player_season_box(con, sorted(eras["season"]))
     con.close()
-    assert held == era_data.heldout_players(box["player_id"].unique())
-    train = box[~box["player_id"].isin(held)]
-    assert _json(run / "models" / "three_point.json")["n_rows"] == int((train["fg3a_p"] >= 1).sum())
-    per_player = train[train["min_pts"] > 0].groupby("player_id").size()
-    n_pairs = _read(run, "interval_models").set_index("stat").loc["pts", "n_pairs"]
-    assert n_pairs == int((per_player * (per_player - 1) // 2).sum())
-    assert set(_read(run, "translation_units")["player_id"]) <= held
-    assert set(_read(run, "three_units")["player_id"]) <= held
+    held = era_data.heldout_players(box["player_id"].unique())
+    features = _read(run, "era_features").set_index("season")
+    z = features[[f"z_{f}" for f in era_data.FEATURES]]
+    z.columns = pd.Index(era_data.FEATURES)
+    return _Truth(
+        box=box,
+        held=held,
+        train=frozenset(int(i) for i in box["player_id"]) - held,
+        eras=dict(zip(eras["season"], eras["era_id"], strict=True)),
+        z=z,
+    )
+
+
+def _interval_model(run: Path, stat: str) -> era_translate.IntervalModel:
+    row = _read(run, "interval_models").set_index("stat").loc[stat]
+    return era_translate.IntervalModel(
+        stat=stat,
+        coef={term: float(row[term]) for term in era_translate.VAR_TERMS},
+        n_pairs=int(row["n_pairs"]),
+        mean_e=float(row["mean_e"]),
+        rho=float(row["rho"]),
+    )
+
+
+def test_held_out_players_stay_out_of_every_fit(run: Path, truth: _Truth) -> None:
+    assert set(_read(run, "heldout_players")["player_id"]) == truth.held
+    box, train = truth.box, truth.train
+
+    # translation: references, interval model and predictions come from training players only
+    r = era_translate.rates(box, "pts")
+    refs = era_translate.build_refs(r, train)
+    errors = era_translate.training_errors(r, refs, train, truth.z)
+    fitted = era_translate.fit_interval_model(errors, "pts")
+    saved = _interval_model(run, "pts")
+    assert saved.n_pairs == fitted.n_pairs
+    assert saved.coef == pytest.approx(fitted.coef, rel=1e-9, abs=1e-12)
+    units = _read(run, "translation_units")
+    units = units[units["stat"] == "pts"]
+    source = r.set_index(["season", "player_id"])
+    expected = []
+    for unit in units.to_dict("records"):
+        row = source.loc[(unit["season_s"], unit["player_id"])]
+        u = refs[unit["season_s"]].outsider_midrank([row["rate"]], [row["weight"]])
+        expected.append(float(refs[unit["season_t"]].quantile(u)[0]))
+    assert units["pred_model"].tolist() == pytest.approx(expected, abs=1e-12)
+
+    # 3-point: FT prior, model and width tables
+    saved_three = _json(run / "models" / "three_point.json")
+    prior = three_point.fit_ft_prior(box, train)
+    for season, (mu, kappa) in prior.items():
+        entry = saved_three["ft_prior"][season]  # type: ignore[index]
+        assert (entry["mu"], entry["kappa"]) == pytest.approx((mu, kappa), rel=1e-9), season
+    model = three_point.fit_three_point(box, prior, train)
+    assert saved_three["a"] == pytest.approx(model.a, rel=1e-9)
+    assert saved_three["n_rows"] == int((box["player_id"].isin(train) & (box["fg3a_p"] >= 1)).sum())
+    post = _read(run, "three_posterior")
+    wide = post[post["player_id"].isin(train) & (post["min_fg3_p"] > 0)]
+    for name in ("three_width_rate", "three_width_era"):
+        table = _read(run, name)
+        assert table["n"].sum() == len(wide), name
+        total = (table["n"] * table["mean_width"].fillna(0.0)).sum()
+        assert total == pytest.approx((wide["hi"] - wide["lo"]).sum()), name
+
+    assert set(units["player_id"]) <= truth.held
+    assert set(_read(run, "three_units")["player_id"]) <= truth.held
+
+
+def test_ablation_is_the_fit_without_the_ft_covariate(run: Path, truth: _Truth) -> None:
+    prior = three_point.fit_ft_prior(truth.box, truth.train)
+    refit = three_point.fit_three_point(truth.box, prior, truth.train, use_ft=False)
+    saved = _json(run / "models" / "three_point.json")
+    ablation: Any = saved["ablation"]
+    assert ablation["a"] == pytest.approx(refit.a, rel=1e-9)
+    assert ablation["kappa"] == pytest.approx(refit.kappa, rel=1e-9)
+    assert saved["b"] != 0.0
+    assert ablation["kappa"] != pytest.approx(saved["kappa"], rel=1e-9)
+
+
+def _by_hand(units: pd.DataFrame, weight: str, other: str) -> tuple[float, float, float, float]:
+    """``(mse_model, mse_other, gain, player-clustered CR1 se)``, written out from plan M4."""
+    w = units[weight].to_numpy(dtype=float)
+    sq_model = (units["pred_model"] - units["y"]).to_numpy(dtype=float) ** 2
+    sq_other = (units[other] - units["y"]).to_numpy(dtype=float) ** 2
+    mse_model = float((w * sq_model).sum() / w.sum())
+    mse_other = float((w * sq_other).sum() / w.sum())
+    n = len(units)
+    values = n * w * (sq_other - sq_model) / w.sum()
+    sums = pd.Series(values - values.mean()).groupby(units["player_id"].to_numpy()).sum()
+    g = len(sums)
+    se = float(np.sqrt(g / (g - 1) * (sums**2).sum()) / n)
+    return mse_model, mse_other, mse_other - mse_model, se
+
+
+def test_translation_metrics_recomputed_from_the_saved_units(run: Path) -> None:
+    units = _read(run, "translation_units")
+    for row in _read(run, "translation_summary").to_dict("records"):
+        used = units[(units["stat"] == row["stat"]) & units["pred_b2"].notna()]
+        for base in ("b1", "b2"):
+            mse_model, mse_other, gain, se = _by_hand(used, "weight", f"pred_{base}")
+            found = [row[f"{k}_{base}"] for k in ("rmse", "gain", "se", "z")]
+            wanted = [np.sqrt(mse_other), gain, se, gain / se]
+            assert found == pytest.approx(wanted, rel=1e-9), (row["stat"], base)
+            assert row["rmse_model"] == pytest.approx(np.sqrt(mse_model))
+
+
+def test_three_point_metrics_recomputed_from_the_saved_units(run: Path) -> None:
+    units = _read(run, "three_units")
+    row = _read(run, "three_summary").to_dict("records")[0]
+    for base in ("b1", "ablation"):
+        mse_model, mse_other, gain, se = _by_hand(units, "fg3a_t", f"pred_{base}")
+        found = [row[f"{k}_{base}"] for k in ("mse", "gain", "se", "z")]
+        assert found == pytest.approx([mse_other, gain, se, gain / se], rel=1e-9), base
+        assert row["mse_model"] == pytest.approx(mse_model, rel=1e-9)
+    n = len(units)
+    p = float(((units["y"] >= units["lo"]) & (units["y"] <= units["hi"])).mean())
+    z = 1.96
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    assert [row["coverage"], row["coverage_lo"], row["coverage_hi"]] == pytest.approx(
+        [p, centre - half, centre + half], abs=1e-4
+    )
+    assert (row["n_pairs"], row["n_players"]) == (n, units["player_id"].nunique())
+    assert row["n_b1_fallback"] == int((units["fg3a_s"] == 0).sum())
+
+
+def _last_era(run: Path) -> tuple[str, list[str]]:
+    eras = _read(run, "eras")
+    last = eras[eras["era_id"] == eras["era_id"].max()]
+    return str(last["era_label"].iloc[0]), list(last["season"])
+
+
+def test_worked_example_takes_the_team_s_top_minutes_and_the_last_era(
+    run: Path, world: dict[str, Path], truth: _Truth
+) -> None:
+    con = duckdb.connect(str(world["db"]), read_only=True)
+    team = [
+        row[0]
+        for row in con.execute(
+            "SELECT DISTINCT player_id FROM raw_leaguegamelog__p WHERE season = ? AND team_id = 1",
+            [EXAMPLE_SEASON],
+        ).fetchall()
+    ]
+    con.close()
+    season = truth.box[truth.box["season"] == EXAMPLE_SEASON]
+    on_team = season[season["player_id"].isin(team)]
+    wanted = set(on_team.nlargest(8, "minutes")["player_id"])
+    # the world must be able to tell the right eight from the wrong ones
+    assert len(on_team) > 8
+    assert wanted != set(on_team.nsmallest(8, "minutes")["player_id"])
+    assert wanted != set(season.nlargest(8, "minutes")["player_id"])
+    example = _read(run, "example_chi_1995_96")
+    assert set(example["player_id"]) == wanted
+    assert set(example["target"]) == {"2023-24", _last_era(run)[0]}
+
+
+def test_worked_example_values_use_training_references(run: Path, truth: _Truth) -> None:
+    label, last_seasons = _last_era(run)
+    targets = {"2023-24": ["2023-24"], label: last_seasons}
+    example = _read(run, "example_chi_1995_96")
+    post = _read(run, "three_posterior")
+    post = post[post["season"] == EXAMPLE_SEASON].set_index("player_id")
+    a: Any = _json(run / "models" / "three_point.json")["a"]
+    for stat in COUNT_STATS:
+        r = era_translate.rates(truth.box, stat)
+        refs = era_translate.build_refs(r, truth.train)
+        source = r[r["season"] == EXAMPLE_SEASON].set_index("player_id")
+        model = _interval_model(run, stat)
+        for target, seasons in targets.items():
+            target_ref = era_translate.pooled_ref(r, truth.train, seasons)
+            rows = example[(example["stat"] == stat) & (example["target"] == target)]
+            for row in rows.to_dict("records"):
+                pid = row["player_id"]
+                wanted = era_translate.translate_hypothetical(
+                    float(source.at[pid, "rate"]),
+                    float(source.at[pid, "weight"]),
+                    EXAMPLE_SEASON,
+                    seasons,
+                    refs,
+                    target_ref,
+                    model,
+                    truth.z,
+                    member=pid not in truth.held,
+                )
+                assert [row["point"], row["lo"], row["hi"]] == pytest.approx(
+                    list(wanted), abs=1e-12
+                ), (stat, target, pid)
+    for target, seasons in targets.items():
+        a_target = float(np.mean([a[x] for x in seasons]))
+        rows = example[(example["stat"] == "fg3_pct") & (example["target"] == target)]
+        for row in rows.to_dict("records"):
+            p = post.loc[row["player_id"]]
+            wanted_pct = three_point.translate_pct(
+                [p["median"], p["lo"], p["hi"]], a[EXAMPLE_SEASON], a_target
+            )
+            assert [row["point"], row["lo"], row["hi"]] == pytest.approx(
+                wanted_pct.tolist(), abs=1e-12
+            ), (target, row["player_id"])
 
 
 def test_translation_summary_uses_only_pairs_with_a_defined_pace(run: Path) -> None:
@@ -408,8 +652,38 @@ def test_report_has_every_heading_and_disclosure(run: Path) -> None:
         assert keyword in disclosures, keyword
     assert disclosures.count("\n- ") == 10
     summary = text.split("## Summary")[1].split("## Data and tiers")[0]
-    assert phase5.translation_headline(_read(run, "translation_summary")) in summary
-    assert phase5.three_headline(_read(run, "three_summary").iloc[0].to_dict()) in summary
+    bullets = [line[2:] for line in summary.splitlines() if line.startswith("- ")]
+    translation = _read(run, "translation_summary")
+    assert bullets[1].startswith(phase5.translation_headline(translation) + " ")
+    three = _read(run, "three_summary").to_dict("records")[0]
+    assert bullets[2].startswith(phase5.three_headline(three) + " ")
+
+
+def test_report_says_where_the_intervals_fall_short(run: Path) -> None:
+    text = (run / "phase5.md").read_text()
+    summary = text.split("## Summary")[1].split("## Data and tiers")[0]
+    back_test = text.split("## Translation back-test")[1].split("## 3-point skill")[0]
+    translation = _read(run, "translation_summary")
+    widening = phase5.widening_sentence(_read(run, "interval_models"))
+    assert phase5.coverage_clause(translation) in summary
+    assert widening in summary
+    assert widening in back_test
+
+
+def test_report_warns_that_wilson_intervals_are_too_narrow(run: Path) -> None:
+    text = (run / "phase5.md").read_text()
+    back_test = text.split("## Translation back-test")[1].split("## 3-point skill")[0]
+    three_text = text.split("## 3-point skill")[1].split("## Worked example")[0]
+    translation = _read(run, "translation_summary")
+    pairs, players = translation["n_pairs"].max(), translation["n_players"].max()
+    three = _read(run, "three_summary").to_dict("records")[0]
+    for section, n_pairs, n_players in (
+        (back_test, pairs, players),
+        (three_text, three["n_pairs"], three["n_players"]),
+    ):
+        assert "Wilson treats pairs as independent, but many pairs share a player" in section
+        assert f"{n_pairs} pairs from {n_players} players" in section
+        assert "too narrow" in section
 
 
 def test_report_prints_three_point_counts_as_integers(run: Path) -> None:
@@ -444,6 +718,21 @@ def test_a_season_after_2023_24_is_refused(
     _shrink(monkeypatch)
     monkeypatch.setattr(phase5, "SEASONS_LAST", "2024-25")
     with pytest.raises(ValueError, match="2024-25"):
+        phase5.main(_argv(world, tmp_path))
+
+
+def test_the_runner_checks_the_candidate_jumps(
+    world: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Checked(Exception):
+        pass
+
+    def spy(jumps: pd.DataFrame, z: pd.DataFrame, candidates: dict[str, str]) -> None:
+        raise _Checked(sorted(candidates))
+
+    _shrink(monkeypatch)
+    monkeypatch.setattr(phase5, "check_jumps", spy)
+    with pytest.raises(_Checked, match="2016-17"):
         phase5.main(_argv(world, tmp_path))
 
 
