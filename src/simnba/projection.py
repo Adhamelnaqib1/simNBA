@@ -154,7 +154,9 @@ def project_teams(
     means over the season's teams weighted by team offensive / defensive possessions (the
     ``team_poss_*`` columns of ``oncourt_shares``), each team faces a league-average opponent:
     ``ortg_hat = level + home/2 + O_T - D-bar``, ``drtg_hat = level + home/2 + O-bar - D_T``,
-    ``net_hat = ortg_hat - drtg_hat`` (possession-weighted mean net is 0 per season). O-bar and
+    ``net_hat = ortg_hat - drtg_hat``
+    (exactly: the ``team_poss_o``-weighted mean ortg_hat equals the ``team_poss_d``-weighted
+    mean drtg_hat in each season; net averages 0 only when both weightings coincide). O-bar and
     D-bar are recomputed inside every draw. A player missing from ``rapm_table`` contributes 0
     (the ridge prior); ``unseen_share_o/_d`` are the unseen on-court shares / 5 (0 to 1).
 
@@ -164,6 +166,14 @@ def project_teams(
     rating (rng seeded by ``seed``). ``<r>_lo`` / ``<r>_hi`` are the 2.5 / 97.5 percentiles over
     draws: marginal intervals per rating (no joint region is implied).
     """
+    for name, frame, need in (
+        ("shares", shares, ("season", "team_id", "player_id", "share_o", "share_d")),
+        ("shares", shares, ("team_poss_o", "team_poss_d")),
+        ("rapm_table", rapm_table, ("player_id", "o_rapm", "d_rapm")),
+    ):
+        missing = [c for c in need if c not in frame.columns]
+        if missing:
+            raise ValueError(f"{name} is missing required columns: {missing}")
     keys = ["season", "team_id"]
     sh_o = shares.pivot_table(index=keys, columns="player_id", values="share_o", fill_value=0.0)
     sh_d = shares.pivot_table(index=keys, columns="player_id", values="share_d", fill_value=0.0)

@@ -297,3 +297,120 @@ def test_validate_only_scores_common_teams() -> None:
         (out["rating"] == "net") & (out["predictor"] == "last") & (out["target_season"] == "s1")
     ]
     assert int(row["n"].iloc[0]) == 2
+
+
+def _unbalanced_league() -> tuple[pd.DataFrame, pd.DataFrame, dict[int, float], dict[int, float]]:
+    """Three teams, unequal schedule, home_poss != away_poss, two unseen players (ids 36, 37)."""
+    rng = np.random.default_rng(1)
+    ids = {t: list(range(t * 10 + 1, t * 10 + 8)) for t in (1, 2, 3)}
+    allp = sum(ids.values(), [])
+    o = dict(zip(allp, rng.normal(0, 2, len(allp)), strict=True))
+    d = dict(zip(allp, rng.normal(0, 2, len(allp)), strict=True))
+    rows = []
+    gid = 0
+    for h in (1, 2, 3):
+        for a in (1, 2, 3):
+            if h == a:
+                continue
+            for _ in range(1 + h % 2):
+                gid += 1
+                for s in range(3):
+                    r: dict[str, object] = {
+                        "game_id": gid,
+                        "stint": s,
+                        "home_team_id": h,
+                        "away_team_id": a,
+                        "home_pts": float(rng.integers(0, 20)),
+                        "away_pts": float(rng.integers(0, 20)),
+                        "home_poss": int(rng.integers(1, 15)),
+                        "away_poss": int(rng.integers(1, 15)),
+                        "season": "2020-21",
+                    }
+                    hp = rng.choice(ids[h], 5, replace=False)
+                    ap = rng.choice(ids[a], 5, replace=False)
+                    r.update({f"home_p{i + 1}": int(p) for i, p in enumerate(hp)})
+                    r.update({f"away_p{i + 1}": int(p) for i, p in enumerate(ap)})
+                    rows.append(r)
+    seen = allp[:-2]
+    table = pd.DataFrame(
+        {"player_id": seen, "o_rapm": [o[p] for p in seen], "d_rapm": [d[p] for p in seen]}
+    )
+    return pd.DataFrame(rows), table, o, d
+
+
+def test_projection_matches_direct_derivation_on_unbalanced_league() -> None:
+    stints, table, o, d = _unbalanced_league()
+    seen = set(table["player_id"])
+    on_o: dict[tuple[int, int], float] = {}
+    on_d: dict[tuple[int, int], float] = {}
+    tot_o: dict[int, float] = {}
+    tot_d: dict[int, float] = {}
+    for r in stints.to_dict("records"):
+        for me, other in (("home", "away"), ("away", "home")):
+            t = r[f"{me}_team_id"]
+            tot_o[t] = tot_o.get(t, 0) + r[f"{me}_poss"]
+            tot_d[t] = tot_d.get(t, 0) + r[f"{other}_poss"]
+            for i in range(1, 6):
+                key = (t, r[f"{me}_p{i}"])
+                on_o[key] = on_o.get(key, 0) + r[f"{me}_poss"]
+                on_d[key] = on_d.get(key, 0) + r[f"{other}_poss"]
+    shares = projection.oncourt_shares(stints)
+    assert (shares["share_o"] - shares["share_d"]).abs().max() > 0.01  # sides really differ
+    for row in shares.itertuples():
+        key = (row.team_id, row.player_id)
+        assert row.share_o == pytest.approx(on_o[key] / tot_o[row.team_id], abs=1e-12)
+        assert row.share_d == pytest.approx(on_d[key] / tot_d[row.team_id], abs=1e-12)
+        assert row.team_poss_o == tot_o[row.team_id]
+        assert row.team_poss_d == tot_d[row.team_id]
+    teams = (1, 2, 3)
+    o_t = {
+        t: sum(v / tot_o[t] * o[p] for (tt, p), v in on_o.items() if tt == t and p in seen)
+        for t in teams
+    }
+    d_t = {
+        t: sum(v / tot_d[t] * d[p] for (tt, p), v in on_d.items() if tt == t and p in seen)
+        for t in teams
+    }
+    o_bar = sum(o_t[t] * tot_o[t] for t in teams) / sum(tot_o.values())
+    d_bar = sum(d_t[t] * tot_d[t] for t in teams) / sum(tot_d.values())
+    zero = {"ortg": 0.0, "drtg": 0.0, "net": 0.0}
+    players = list(table["player_id"])
+    proj = projection.project_teams(
+        shares,
+        table,
+        LEVEL,
+        HOME,
+        table[["o_rapm"]].to_numpy().T,
+        table[["d_rapm"]].to_numpy().T,
+        players,
+        zero,
+    ).set_index("team_id")
+    for t in teams:
+        e_o = LEVEL + HOME / 2 + o_t[t] - d_bar
+        e_d = LEVEL + HOME / 2 + o_bar - d_t[t]
+        assert proj.loc[t, "ortg_hat"] == pytest.approx(e_o, abs=1e-9)
+        assert proj.loc[t, "drtg_hat"] == pytest.approx(e_d, abs=1e-9)
+        assert proj.loc[t, "net_hat"] == pytest.approx(e_o - e_d, abs=1e-9)
+        assert proj.loc[t, "ortg_lo"] == pytest.approx(e_o, abs=1e-9)
+        unseen_o = sum(v for (tt, p), v in on_o.items() if tt == t and p not in seen)
+        unseen_d = sum(v for (tt, p), v in on_d.items() if tt == t and p not in seen)
+        assert proj.loc[t, "unseen_share_o"] == pytest.approx(unseen_o / tot_o[t] / 5, abs=1e-12)
+        assert proj.loc[t, "unseen_share_d"] == pytest.approx(unseen_d / tot_d[t] / 5, abs=1e-12)
+    # Exact centring statement: the offence-weighted mean ORtg equals the defence-weighted mean
+    # DRtg; net averages 0 only if the two weightings coincide (they do not here).
+    w_o = np.array([tot_o[t] for t in teams], dtype=float)
+    w_d = np.array([tot_d[t] for t in teams], dtype=float)
+    assert w_o.tolist() != w_d.tolist()
+    assert np.average(proj["ortg_hat"], weights=w_o) == pytest.approx(
+        np.average(proj["drtg_hat"], weights=w_d), abs=1e-9
+    )
+
+
+def test_missing_columns_raise_clear_error() -> None:
+    stints, table, _, _ = _unbalanced_league()
+    shares = projection.oncourt_shares(stints)
+    args = (LEVEL, HOME, np.zeros((1, 1)), np.zeros((1, 1)), [1], {"ortg": 0, "drtg": 0, "net": 0})
+    with pytest.raises(ValueError, match="team_poss_o"):
+        projection.project_teams(shares.drop(columns="team_poss_o"), table, *args)
+    with pytest.raises(ValueError, match="d_rapm"):
+        projection.project_teams(shares, table.drop(columns="d_rapm"), *args)
