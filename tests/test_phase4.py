@@ -425,22 +425,48 @@ def test_raw_level_lines_find_raw_losses_and_coverage_drops_that_the_c_rating_do
     model = pd.DataFrame(
         [
             {"target_season": "2025-26", "rating": r, "predictor": "model", "n": 30,
-             "coverage": c, "mse_diff": np.nan, "se": np.nan, "z": np.nan, "rmse": 3.0}
-            for r, c in (("ortg", 0.60), ("ortg_c", np.nan), ("drtg", 0.95), ("drtg_c", np.nan))
+             "coverage": c, "mse_diff": np.nan, "se": np.nan, "z": np.nan, "rmse": rmse}
+            for r, c, rmse in (
+                ("ortg", 0.60, 5.0), ("ortg_c", np.nan, 4.0),
+                ("drtg", 0.95, 5.0), ("drtg_c", np.nan, 4.0),
+            )
         ]
     )  # fmt: skip
     text = "\n".join(phase4.raw_level_lines(proj, pd.concat([val, model])))
     assert "2025-26 ortg vs B1" in text and "_c rating ties or beats" in text
     assert "2025-26 drtg vs B1" not in text  # its _c rating also loses
     # only raw ortg has a Wilson upper end below 0.95 (0.60 on n 30); offset 115 - 112 = +3.00
-    assert "2025-26 ortg (offset +3.00, RMSE 3.00 raw against 3.00 for _c)" in text
+    # raw MSE = _c MSE + offset^2: 25 = 16 + 9, so the level share is 9 / 25 = 36%
+    assert "Raw coverage below nominal, with the share of raw MSE that is level offset" in text
+    assert "2025-26 ortg (offset +3.00, RMSE 5.00 raw against 4.00 for _c, level share 36%)" in text
     assert "2025-26 drtg (" not in text and "no saved interval" in text
+    assert "mostly not level" in text and "majority" in text
+    assert "too narrow on their own" in text
+
+
+def test_raw_level_lines_say_when_the_offset_accounts_for_the_majority() -> None:
+    proj = _proj("2025-26", (111, 111), (115, 115), (110, 110), (110, 110))  # offset +4.00
+    model = pd.DataFrame(
+        [
+            {"target_season": "2025-26", "rating": r, "predictor": "model", "n": 30,
+             "coverage": 0.60, "mse_diff": np.nan, "se": np.nan, "z": np.nan, "rmse": rmse}
+            for r, rmse in (("ortg", 5.0), ("ortg_c", 3.0))
+        ]
+    )  # fmt: skip
+    text = "\n".join(phase4.raw_level_lines(proj, model))
+    # 25 = 9 + 16: the level share is 16 / 25 = 64%
+    assert "level share 64%" in text and "about half or more level" in text
+    assert "the offset accounts for that share" in text
+    assert "mostly not level" not in text
 
 
 def test_raw_level_lines_say_none_when_no_raw_loss_is_explained() -> None:
     proj = _proj("2025-26", (112, 112), (112, 112), (110, 110), (110, 110))
     text = "\n".join(phase4.raw_level_lines(proj, _val_rows([("2025-26", "ortg", "B1", 1.0, 1.0)])))
-    assert "no raw-rating loss" in text and "Raw coverage drops: no raw" in text
+    assert "no raw-rating loss" in text
+    assert (
+        "Raw coverage below nominal, with the share of raw MSE that is level offset: none" in text
+    )
 
 
 def test_sim_level_lines_compare_expected_points_with_actual_and_name_the_cause() -> None:
@@ -470,10 +496,14 @@ def test_margin_lines_attribute_the_mean_margin_to_the_home_term() -> None:
     )  # n = 100 possessions per team per game
     games = _games("2024-25", [4.0, -2.0, 6.0, 2.0], [2.0, 2.0, 2.0, 2.0], [1, 0, 1, 1],
                    [0.6, 0.6, 0.6, 0.6])  # fmt: skip
-    text = "\n".join(phase4.margin_lines(games, proj, home=2.0))
+    text = "\n".join(phase4.margin_lines(games, proj, home=2.0, r2_hca=1.5))
     assert "home term 2.00 per 100" in text and "2.00 expected" in text  # 2.0 * 100 / 100
     assert "mean simulated margin 2.00" in text and "actual 2.50" in text
     assert "predicted home-win share 0.600" in text and "observed 0.750" in text
+    # actual mean margin 2.50 exceeds the home term's 2.00, so the simulation is too LOW by 0.50
+    assert "is below the held-out home edge" in text and "too low by about 0.50" in text
+    assert "R2's hca 1.50" in text and "training-period mean" in text
+    assert "under-predict home wins" in text  # 0.600 predicted against 0.750 observed
 
 
 def test_margin_interval_line_reports_wilson_coverage_and_verdict() -> None:
@@ -483,11 +513,13 @@ def test_margin_interval_line_reports_wilson_coverage_and_verdict() -> None:
     text = phase4.margin_interval_line(games)
     assert "coverage 0.60" in text and "Wilson 95%" in text and "too narrow" in text
     assert "independent draws" in text and "risk 3" in text
+    assert "coverage 0.600 (Wilson 95% [0.502, 0.691]" in text
     wide = _games("2024-25", [0.0] * n, [0.0] * n, [1] * n, [0.5] * n)
     assert "too wide" in phase4.margin_interval_line(wide)
     ok = _games("2024-25", [0.0] * 95 + [9.0] * 5, [0.0] * n, [1] * n, [0.5] * n)
     line = phase4.margin_interval_line(ok)
     assert "too narrow" not in line and "too wide" not in line and "consistent with 0.95" in line
+    assert "independent draws" not in line  # the reason is given only when 0.95 is excluded
 
 
 def test_spiegelhalter_z_matches_a_hand_computation() -> None:
@@ -508,16 +540,32 @@ def test_calibration_stat_lines_name_calibrated_and_miscalibrated() -> None:
     r2_line = next(x for x in text.split("\n") if x.startswith("r2"))
     assert "calibrated" in sim_line and "miscalibrated" not in sim_line
     assert "miscalibrated" in r2_line and "Spiegelhalter" in text
+    flat = _games("2024-25", [0.0] * 2, [0.0] * 2, [1, 0], [0.5, 0.5])
+    nan_line = next(x for x in phase4.calibration_stat_lines(flat) if x.startswith("sim"))
+    assert "not estimable" in nan_line and "n/a" not in nan_line and "miscalibrated" not in nan_line
 
 
 def test_training_games_without_stints_counts_from_stint_checks(tmp_path: Path) -> None:
     pd.DataFrame(
         {"season": ["2007-08", "2008-09", "2009-10", "2010-11"],
-         "n_log_games": [10, 100, 100, 100], "n_games": [10, 98, 99, 90]}
+         "n_log_games": [10, 100, 100, 100], "n_games": [10, 98, 99, 90],
+         "n_skipped_games": [0.0, 2.0, 1.0, 9.0], "n_unavailable": [0, 0, 1, 1]}
     ).to_parquet(tmp_path / "stint_checks.parquet")  # fmt: skip
     got = phase4.training_games_without_stints(tmp_path, ["2008-09", "2009-10"])
-    assert got == (200, 197)
+    # played = log + unavailable = 201; with stints 197; skipped 3; unavailable 1
+    assert got == (201, 197, 3, 1)
     assert phase4.training_games_without_stints(tmp_path / "missing", ["2008-09"]) is None
+
+
+def test_training_sentence_covers_both_branches() -> None:
+    seasons = ["2008-09", "2009-10"]
+    counted = phase4.train_games_sentence(seasons, (19118, 19067, 49, 2))
+    assert "2008-09 to 2009-10" in counted and "2 training seasons" in counted
+    assert "19,118 played games" in counted and "19,067 have stints" in counted
+    assert "51 do not (49 skipped at build, 2 with no play-by-play)" in counted
+    missing = phase4.train_games_sentence(seasons, None)
+    assert "not in the saved outputs and is not counted" in missing
+    assert "played games" not in missing
 
 
 # ---------------------------------------------------------------- synthetic league
@@ -751,6 +799,9 @@ def test_end_to_end_writes_every_output_and_report_is_reproducible(
         "System features are excluded by the gate",
         "conditional", "vs B1s", "R1 (rating-only logistic)", "R2 (normal margin",
         "Per-season losses", "Wilson", "usage rescale acts on",
+        "Raw-level offset", "expected points per 100", "Margin interval check",
+        "Spiegelhalter", "R1 and R2 are fitted",
+        "Raw coverage below nominal, with the share of raw MSE that is level offset",
     ):  # fmt: skip
         assert needle in report, needle
     root = ET.fromstring((tmp_path / "cal.svg").read_text())

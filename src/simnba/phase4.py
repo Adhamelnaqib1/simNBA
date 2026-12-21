@@ -454,14 +454,22 @@ def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
                 f"{r['target_season']} {rating} vs {r['predictor']} "
                 f"(raw z {r['z']:.1f}, _c z {c_z:+.1f})"
             )
+    mostly_not: list[str] = []
+    majority: list[str] = []
     for season in seasons:
         for rating in ("ortg", "drtg"):
-            if _model_wilson_low(val, season, rating):
-                raw, centred = (_model_rmse(val, season, r) for r in (rating, f"{rating}_c"))
-                covered.append(
-                    f"{season} {rating} (offset {fig[season]['off_' + rating]:+.2f}, "
-                    f"RMSE {_fmt(raw, '.2f')} raw against {_fmt(centred, '.2f')} for _c)"
-                )
+            if not _model_wilson_low(val, season, rating):
+                continue
+            raw, centred = (_model_rmse(val, season, r) for r in (rating, f"{rating}_c"))
+            offset = fig[season][f"off_{rating}"]
+            # Centring subtracts the mean residual, so raw MSE = _c MSE + offset^2 exactly.
+            share = offset**2 / raw**2 if raw > 0 else float("nan")
+            cell = (
+                f"{season} {rating} (offset {offset:+.2f}, RMSE {_fmt(raw, '.2f')} raw against "
+                f"{_fmt(centred, '.2f')} for _c, level share {100 * share:.0f}%)"
+            )
+            covered.append(cell)
+            (majority if share >= 0.5 else mostly_not).append(f"{season} {rating}")
     loss_line = (
         "Raw-level losses (z <= -1.96) where the matching _c rating ties or beats the same "
         "baseline, so the loss is the level offset: " + "; ".join(explained) + "."
@@ -470,13 +478,27 @@ def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
         "the baseline."
     )
     cover_line = (
-        "Raw coverage drops (Wilson 95% upper end below 0.95; the _c ratings have no saved "
-        "interval, so their coverage is not available and RMSE shows how much of the raw error "
-        "is level): " + "; ".join(covered) + "."
-        if covered
-        else "Raw coverage drops: no raw ortg or drtg coverage has a Wilson 95% upper end below "
-        "0.95."
+        "Raw coverage below nominal, with the share of raw MSE that is level offset: "
+        + ("; ".join(covered) if covered else "none")
+        + " (below nominal means a Wilson 95% upper end under 0.95; raw MSE = _c MSE + offset^2; "
+        "the _c ratings have no saved interval, so their coverage is not available)."
     )
+    cover_reading = []
+    if mostly_not:
+        cover_reading.append(
+            "mostly not level (level share below the plain-language majority of 0.5): "
+            + ", ".join(mostly_not)
+            + "; there the under-coverage is not a level effect and the intervals are too "
+            "narrow on their own"
+        )
+    if majority:
+        cover_reading.append(
+            "about half or more level (level share at least 0.5): "
+            + ", ".join(majority)
+            + "; there the offset accounts for that share of the raw MSE"
+        )
+    if cover_reading:
+        cover_line += " Reading by the majority split: " + "; ".join(cover_reading) + "."
     return [
         "Raw-level offset (mean over teams of actual - projected; `_c` is a rating minus its "
         "season mean over teams, so the `_c` ratings ignore a league-wide level shift and raw "
@@ -513,11 +535,12 @@ def sim_level_lines(proj: pd.DataFrame, pi_mean: float, actual_ppp: float) -> li
     return out
 
 
-def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float) -> list[str]:
+def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float, r2_hca: float) -> list[str]:
     """Per season: the home term explains the simulated mean margin; home-win shares vs observed.
 
     Expected margin from the home term = home points per 100 possessions x mean possessions per
-    team per game / 100 (the level and the ratings cancel between the two teams on average).
+    team per game / 100 (the level and the ratings cancel between the two teams on average). The
+    last line states the conclusion, computed on the pooled held-out games.
     """
     out = []
     for season, g in games.groupby("season", sort=True):
@@ -531,6 +554,21 @@ def margin_lines(games: pd.DataFrame, proj: pd.DataFrame, home: float) -> list[s
             f"(sim), {g['r1'].mean():.3f} (r1), {g['r2'].mean():.3f} (r2) against observed "
             f"{g['home_win'].mean():.3f}."
         )
+    poss_all = float((proj["poss_o"] / proj["games"]).mean())
+    term = home * poss_all / 100
+    edge, simulated = float(games["margin"].mean()), float(games["margin_mean"].mean())
+    observed = float(games["home_win"].mean())
+    r12 = float((games["r1"].mean() + games["r2"].mean()) / 2)
+    out.append(
+        f"Cause of the mean-margin gap: the RAPM home term (fitted on the training seasons) "
+        f"{home:.2f} per 100 possessions, {term:.2f} points per game, "
+        f"{'exceeds' if term > edge else 'is below'} the held-out home edge {edge:.2f}, so the "
+        f"simulated mean margin {simulated:.2f} is too {'high' if simulated > edge else 'low'} "
+        f"by about {abs(simulated - edge):.2f}. R1's intercept and R2's hca {r2_hca:.2f} are "
+        "their training-period means, which is why they "
+        f"{'over' if r12 > observed else 'under'}-predict home wins (mean predicted "
+        f"{r12:.3f} against observed {observed:.3f})."
+    )
     return out
 
 
@@ -545,11 +583,15 @@ def margin_interval_line(games: pd.DataFrame) -> str:
         verdict = "the margin intervals are too wide"
     else:
         verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+    reason = (
+        " Possessions are simulated as independent draws from pi, which does not match the "
+        "observed spread (plan risk 3)."
+        if hi < NOMINAL_COVERAGE or lo > NOMINAL_COVERAGE
+        else ""
+    )
     return (
         "Margin interval check (actual margin inside the simulator's 95% interval): "
-        f"coverage {k / n:.2f} (Wilson 95% {_ci(lo, hi)}, n {n}): {verdict}. Possessions "
-        "are simulated as independent draws from pi, which does not match the observed spread "
-        "(plan risk 3)."
+        f"coverage {k / n:.3f} (Wilson 95% {_ci(lo, hi, '.3f')}, n {n}): {verdict}.{reason}"
     )
 
 
@@ -570,21 +612,53 @@ def calibration_stat_lines(games: pd.DataFrame) -> list[str]:
     ]
     for col in CALIBRATED:
         z = spiegelhalter_z(y, games[col].to_numpy(dtype="float64"))
+        if not np.isfinite(z):
+            out.append(f"{col}: z not estimable.")
+            continue
         verdict = "calibrated" if abs(z) < TIE_Z else "miscalibrated"
-        out.append(f"{col}: z {_fmt(z, '+.2f')} ({verdict}).")
+        out.append(f"{col}: z {z:+.2f} ({verdict}).")
     return out
 
 
 def training_games_without_stints(
     phase3_outputs_dir: Path, seasons: Sequence[str]
-) -> tuple[int, int] | None:
-    """(game-log games, stint games) over ``seasons`` from Phase 3's stint checks, or None."""
+) -> tuple[int, int, int, int] | None:
+    """(played, with stints, skipped at build, no play-by-play) over ``seasons``, or None.
+
+    From Phase 3's stint checks; played games = game-log games + games with no play-by-play
+    (``n_unavailable``, which the log count excludes).
+    """
     path = phase3_outputs_dir / "stint_checks.parquet"
     if not path.exists():
         return None
     checks = pd.read_parquet(path)
     sel = checks[checks["season"].isin(list(seasons))]
-    return int(sel["n_log_games"].sum()), int(sel["n_games"].sum())
+    unavailable = int(sel["n_unavailable"].sum())
+    return (
+        int(sel["n_log_games"].sum()) + unavailable,
+        int(sel["n_games"].sum()),
+        int(sel["n_skipped_games"].sum()),
+        unavailable,
+    )
+
+
+def train_games_sentence(seasons: Sequence[str], counts: tuple[int, int, int, int] | None) -> str:
+    """The R1/R2 training seasons and how many of their games have no stints."""
+    head = (
+        f"R1 and R2 are fitted on the games of {len(seasons)} training seasons, "
+        f"{seasons[0]} to {seasons[-1]}; "
+    )
+    if counts is None:
+        return (
+            head + "the number of those games without stints is not in the saved outputs and "
+            "is not counted."
+        )
+    played, stints, skipped, unavailable = counts
+    return head + (
+        f"{played:,} played games, of which {stints:,} have stints and {played - stints} do not "
+        f"({skipped} skipped at build, {unavailable} with no play-by-play); the games without "
+        "stints are not used."
+    )
 
 
 # ------------------------------------------------------------------ calibration SVG
@@ -1289,7 +1363,8 @@ def _sim_section(
     sim_model_path = models_dir / "sim.json"
     if not sim_model_path.exists():
         raise FileNotFoundError(f"{sim_model_path} not found; the report needs the sim model")
-    home = float(json.loads(sim_model_path.read_text())["home"])
+    sim_model = json.loads(sim_model_path.read_text())
+    home, r2_hca = float(sim_model["home"]), float(sim_model["r2"]["hca"])
     games = _read(out, "sim_games.parquet")
     proj = _read(out, "projection.parquet")
     scores = _read(out, "sim_scores.parquet")
@@ -1346,17 +1421,7 @@ def _sim_section(
     )
     train_seasons = m["r1_r2_train_seasons"]
     counts = training_games_without_stints(phase3_outputs_dir, train_seasons)
-    train_sentence = (
-        f"R1 and R2 are fitted on the games of {len(train_seasons)} training seasons, "
-        f"{train_seasons[0]} to {train_seasons[-1]}; "
-        + (
-            f"the game log has {counts[0]:,} games of those seasons and {counts[1]:,} have stints "
-            f"({counts[0] - counts[1]} without stints, not used)."
-            if counts
-            else "the number of those games without stints is not in the saved outputs and is "
-            "not counted."
-        )
-    )
+    train_sentence = train_games_sentence(train_seasons, counts)
     missing = ", ".join(f"{k}: {v}" for k, v in m["n_games_no_stints"].items())
     return "\n\n".join(
         [
@@ -1373,7 +1438,7 @@ def _sim_section(
                     f"(hca {m['r2_hca']:.2f}, sigma {m['r2_sigma']:.2f}).",
                     sim_season_losses(scores),
                     sd_sentence,
-                    *margin_lines(games, proj, home),
+                    *margin_lines(games, proj, home, r2_hca),
                     margin_interval_line(games),
                     *sim_level_lines(proj, m["pi_mean"], m["actual_ppp"]),
                     train_sentence,
