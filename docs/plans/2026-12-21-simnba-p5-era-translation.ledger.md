@@ -25,3 +25,6 @@ Task T3: implementer report accepted (branch feat/simnba-p5-t3, commit 99147bd; 
 Incident: the T3 implementer used a shared scratchpad file (orig.py, written by the T4 agent) as its mutation backup and overwrote era_translate.py with three_point.py content; it rewrote the module from its audited reading. Orchestrator check: all four committed modules hold the right module, line counts equal the pre-restart files (285/410/654/656), and every worktree is clean. T3 reviewer told to check the module line by line against M2-M4.
 Task T1: complete (branch feat/simnba-p5-t1, commits c82c11a..29bfb8f, review approved first pass (reviewer-routine); mutation evidence accepted)
 Parked (Minor): T1 era_data.py:75-89 check_era_seasons does not de-duplicate or sort input (harmless: query output ordered, league_pace sorts)
+Task T2: complete (branch feat/simnba-p5-t2, commits 089853e..bdd6a6a, review approved first pass (reviewer); reviewer's own mutation spot-check: 4/4 caught)
+Parked (Minor): T2 era_segments.py:185-189 DP prefix sums on globally centred data (plan says prefix sums of S); segment SSE is mean-invariant, brute force agrees 20/20; only exact float ties could differ
+Parked (Minor): T2 commit order shows code before tests (no red run in history); mutation evidence accepted per the restart incident
