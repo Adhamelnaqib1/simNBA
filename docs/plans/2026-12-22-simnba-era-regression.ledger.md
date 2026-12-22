@@ -19,3 +19,7 @@ Task T1: review round 1: changes needed, 0 Critical, 2 Important (28 of 33 mutat
 Finding: blk's learned interval distance term is 0, so its interval does not widen with league distance; the report must say so
 Finding: with a finite lambda (fg3a, oreb, dreb, stl, blk, pf) shift and stretch are partial effects; the report shows total effects too
 Task T1: fix round 1 in (1494aa8..e68c664; 27 tests, suite 1693 passed, 3 skipped, 129 s; 11-stat table unchanged; 10 of 10 named mutations killed); scoped re-review running (reviewer)
+Task T1: complete (branch feat/simnba-era-regression-t1, commits 4bfde90..e68c664, approved in review round 2: 33 of 33 mutations killed | 2 Minor, both to T2)
+Wave 1: merged into feat/simnba-era-regression (811608a), integration gate green (1693 passed, 3 skipped with DB; ruff, format, mypy clean; 226 s); worktree er-t1 removed, task branch deleted (-d)
+Decision: T2 may also edit tests/test_era_regression.py for the two Minor findings (N1 four untested CV-unit columns, N2 wording) — no other task uses the file — cost if wrong: none
+Wave 2: dispatched T2 (branch feat/simnba-era-regression-t2, worktree simNBA-worktrees/er-t2)

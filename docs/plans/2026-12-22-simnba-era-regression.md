@@ -106,7 +106,7 @@ The prototype split players into folds in box-table order. The plan's rule (R2, 
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, superpowers:verification-before-completion
 
 ### T2 — Runner and report
-- **Files:** `src/simnba/era_regression_run.py` (new), `tests/test_era_regression_run.py` (new)
+- **Files:** `src/simnba/era_regression_run.py` (new), `tests/test_era_regression_run.py` (new), `tests/test_era_regression.py` (two Minor findings of the T1 review)
 - **Shared resources:** `outputs/era_regression/`, `models/era_regression/` (new folders)
 - **Depends on:** T1
 - **Acceptance criteria:**
