@@ -360,18 +360,28 @@ def _wilson_note(pairs: str, players: str, *, count_clause: bool) -> str:
     return note + "."
 
 
+def _against_nominal(lo: float, hi: float) -> str:
+    """Where a coverage sits against nominal, decided by its Wilson bounds (not the point)."""
+    if lo > NOMINAL_COVERAGE:
+        return "above"
+    if hi < NOMINAL_COVERAGE:
+        return "below"
+    return "consistent with"
+
+
 def coverage_reading(subject: str, coverage: float, lo: float, hi: float) -> str:
     """Whether a coverage is above, below or consistent with nominal, and what that means for width.
 
     The verdict uses the Wilson bounds, as ``gap_sentence`` does: a point estimate on one side
     of nominal is not a miss while its Wilson interval still contains nominal.
     """
-    if lo > NOMINAL_COVERAGE:
+    verdict = _against_nominal(lo, hi)
+    if verdict == "above":
         side = (
             f"above nominal {NOMINAL_COVERAGE} because its Wilson lower bound {_fmt(lo)} is over "
             f"{NOMINAL_COVERAGE}, so the interval is wider than it needs to be"
         )
-    elif hi < NOMINAL_COVERAGE:
+    elif verdict == "below":
         side = (
             f"below nominal {NOMINAL_COVERAGE} because its Wilson upper bound {_fmt(hi)} is under "
             f"{NOMINAL_COVERAGE}, so the interval is too narrow"
@@ -379,6 +389,37 @@ def coverage_reading(subject: str, coverage: float, lo: float, hi: float) -> str
     else:
         side = f"consistent with nominal {NOMINAL_COVERAGE} (Wilson 95% {_interval(lo, hi)})"
     return f"{subject} coverage {_fmt(coverage)} is {side}."
+
+
+def minutes_coverage_sentence(units: pd.DataFrame) -> str:
+    """Pooled coverage by target minutes, on the pairs where pace-only is defined (reporting only).
+
+    The bins (under 250, 250 to 1000, over 1000 target minutes) only report; they never enter a
+    fit. Each bin's verdict comes from its Wilson bounds, so the sentence reads correctly
+    whichever bins sit above or below nominal.
+    """
+    used = units[units["pred_b2"].notna()]
+    minutes = used["min_t"].to_numpy(dtype=np.float64)
+    bins = (
+        ("under 250", minutes < 250.0),
+        ("250 to 1000", (minutes >= 250.0) & (minutes <= 1000.0)),
+        ("over 1000", minutes > 1000.0),
+    )
+    parts = []
+    for label, mask in bins:
+        n, coverage, lo, hi = _covered(used[mask])
+        if n == 0:
+            parts.append(f"{label} minutes has no pairs")
+        else:
+            parts.append(
+                f"{label} minutes {_fmt(coverage)} (Wilson 95% {_interval(lo, hi)}, n = {n}, "
+                f"{_against_nominal(lo, hi)} nominal {NOMINAL_COVERAGE})"
+            )
+    return (
+        "Pooled coverage by target minutes: "
+        + "; ".join(parts)
+        + ". Reporting bins only; they do not enter the fit."
+    )
 
 
 def gap_sentence(by_gap: pd.DataFrame) -> str:
@@ -1092,6 +1133,7 @@ def _translation_section(out: Path) -> str:
             "All stats pooled, by seasons between source and target:",
             widening("translation_coverage_gap", "seasons apart"),
             gap_sentence(_read(out, "translation_coverage_gap")),
+            minutes_coverage_sentence(_read(out, "translation_units")),
         ]
     )
 

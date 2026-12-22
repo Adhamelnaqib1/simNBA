@@ -1152,6 +1152,55 @@ def test_back_test_and_summary_give_the_longest_gap_bin(run: Path) -> None:
     assert phase5.gap_clause(by_gap) in _sections(run)["Summary"]
 
 
+def _minutes_pairs(min_t: float, covered: int, missed: int, *, pace: bool = True) -> pd.DataFrame:
+    """Back-test pairs at one target-minutes value: ``covered`` inside [-1, 1], the rest outside."""
+    n = covered + missed
+    y = np.zeros(n)
+    y[covered:] = 5.0
+    return pd.DataFrame(
+        {
+            "min_t": np.full(n, min_t),
+            "y": y,
+            "lo": np.full(n, -1.0),
+            "hi": np.full(n, 1.0),
+            "pred_b2": np.full(n, 1.0 if pace else np.nan),
+        }
+    )
+
+
+def test_minutes_sentence_reads_each_bin_against_nominal_by_its_wilson_bounds() -> None:
+    units = pd.concat(
+        [
+            _minutes_pairs(100.0, covered=8, missed=2),
+            _minutes_pairs(250.0, covered=20, missed=0),
+            _minutes_pairs(1000.0, covered=5, missed=0),
+            _minutes_pairs(1500.0, covered=980, missed=20),
+            _minutes_pairs(3000.0, covered=0, missed=5, pace=False),
+        ],
+        ignore_index=True,
+    )
+    sentence = phase5.minutes_coverage_sentence(units)
+    assert sentence == (
+        "Pooled coverage by target minutes: under 250 minutes 0.800 "
+        "(Wilson 95% [0.490, 0.943], n = 10, below nominal 0.95); "
+        "250 to 1000 minutes 1.000 (Wilson 95% [0.867, 1.000], n = 25, "
+        "consistent with nominal 0.95); "
+        "over 1000 minutes 0.980 (Wilson 95% [0.969, 0.987], n = 1000, "
+        "above nominal 0.95). Reporting bins only; they do not enter the fit."
+    )
+
+
+def test_minutes_sentence_says_when_a_bin_has_no_pairs() -> None:
+    sentence = phase5.minutes_coverage_sentence(_minutes_pairs(100.0, covered=3, missed=0))
+    assert "250 to 1000 minutes has no pairs" in sentence
+    assert "over 1000 minutes has no pairs" in sentence
+
+
+def test_back_test_section_carries_the_minutes_sentence(run: Path) -> None:
+    units = _read(run, "translation_units")
+    assert phase5.minutes_coverage_sentence(units) in _sections(run)["Translation back-test"]
+
+
 def test_worked_example_has_no_gap_term_sentence_and_the_noise_level_sentence(run: Path) -> None:
     section = _sections(run)["Worked example: 1995-96 Bulls"]
     assert "add no width" not in section
