@@ -30,3 +30,6 @@ Note for T5: player 201191 has no offensive possessions and an offence rating of
 Note for T6: take percentiles of exp(draws), not exp of percentiles
 Note for T16: at 768px nothing hints that the nav scrolls on to "How it was tested"
 Note for the merge with feat/simnba-fixes-2: app_model.py imports HELDOUT_SEASONS from phase2 and TRAIN_LAST from phase3; both move to config
+Task T1: complete (branch feat/simnba-p6-t1, commits 2a0605d..ddd6fda, approved in review round 3 | 3 parked, all Minor); not merged yet, waiting for T2 and T3
+Decision: the CI retry line in playwright.config.ts goes out in T4, which already extends the web test setup — one line, not worth another round — cost if wrong: none
+Parked (T16): onFocus instead of an effect in TopNav; width tests depend on the project name "desktop"
