@@ -146,7 +146,7 @@ The prototype split players into folds in box-table order. The plan's rule (R2, 
 ## Risks and open questions
 - Ageing and league trends both move with time. The nuisance block separates them only as far as players of different ages lived through the same league change.
 - Only 44 seasons carry league averages, so the four extra averages are weakly pinned down. R2 shrinks them; a made-up league far from any real one is extrapolation, and `D` widens its interval.
-- Multiplying rare stats (blocks, 3PA) by a league ratio overshoots. The stretch term is there for that.
+- Multiplying 3PA by the league ratio overshoots (training RMSE 1.596 against 1.493 with a fitted stretch). For blocks it does not (0.446 against 0.450); the first version of this line said it did.
 
 ## Verification plan
 ```
