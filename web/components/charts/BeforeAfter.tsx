@@ -16,7 +16,7 @@ export interface BeforeAfterProps {
 /** Two range marks on one shared axis, each labelled, so a change reads as the gap between them. */
 export function BeforeAfter({ before, after, domain, format }: BeforeAfterProps) {
   const x = linearScale(domain, [0, TRACK]);
-  const ticks = niceTicks(domain, 4);
+  const ticks = niceTicks(domain, 2);
   return (
     <div className={styles.wrap}>
       <div className={styles.row}>

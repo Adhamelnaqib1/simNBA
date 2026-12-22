@@ -1,0 +1,140 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+import { expectNoSidewaysScroll } from "./helpers";
+
+const PAGE = "/parts/ui/";
+
+async function openPicker(page: Page, button: string): Promise<void> {
+  await page.getByRole("button", { name: button, exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+}
+
+test("the player search finds an accented name with plain letters, and says so when nothing matches", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeVisible();
+  await page.getByRole("searchbox").fill("zzzz");
+  await expect(page.getByText('No player matches "zzzz".')).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeVisible();
+});
+
+test("a player who cannot be picked is shown disabled with the reason", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const option = page.getByRole("option", { name: /Dario Velasquez/ });
+  await expect(option).toHaveAttribute("aria-disabled", "true");
+  await expect(option).toContainText("Already on this team");
+});
+
+test("focus goes into the dialog, Escape closes it, and focus returns to the button", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  const button = page.getByRole("button", { name: "Add a player", exact: true });
+  await button.click();
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test("a season and a team can be picked from their lists", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Pick a season");
+  await page.getByRole("option", { name: "2024-25" }).click();
+  await expect(page.getByText("Picked: season 2024-25")).toBeVisible();
+  await openPicker(page, "Pick a team");
+  await page.getByRole("option", { name: /Bayport/ }).click();
+  await expect(page.getByText("Picked: team 2")).toBeVisible();
+});
+
+test("the team field reads out one dot by the arrow keys and by the mouse", async ({ page }) => {
+  await page.goto(PAGE);
+  const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+  await plot.focus();
+  await page.keyboard.press("ArrowRight");
+  const readout = page.locator("[aria-live='polite']").filter({ hasText: /\d{4}-\d{2}: / }).first();
+  await expect(readout).toContainText(/\d{4}-\d{2}: /);
+  const box = await plot.boundingBox();
+  if (box === null) throw new Error("the plot has no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 6);
+  await expect(readout).toContainText(/\d{4}-\d{2}: /);
+});
+
+test("the table view shows the same field as a real table, and the chart comes back after it", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await page.getByText("Show as table").first().click();
+  await expect(page.getByRole("table", { name: "Team seasons by net rating" })).toBeVisible();
+  await page.getByText("Show as table").first().click();
+  const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+  await plot.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("[aria-live='polite']").filter({ hasText: /\d{4}-\d{2}: / }).first()).toBeVisible();
+});
+
+test("the minutes slider moves in halves from the keys and writes the value", async ({ page }) => {
+  await page.goto(PAGE);
+  const slider = page.getByRole("slider", { name: /Minutes for Mateo/ });
+  await slider.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext", "24.5");
+  await expect(page.getByText("24.5", { exact: true })).toBeVisible();
+});
+
+test("a retry on an error reloads the state", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText("Retry worked")).toBeVisible();
+});
+
+for (const width of [320, 390, 768, 1360]) {
+  test(`chart text is at least 12px and tick labels do not overlap at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const small = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("main [class*='tick']")]
+        .map((el) => parseFloat(getComputedStyle(el).fontSize))
+        .filter((size) => size < 12),
+    );
+    expect(small).toEqual([]);
+    const overlaps = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll<HTMLElement>("main [class*='tick']")].map((el) =>
+        el.getBoundingClientRect(),
+      );
+      let count = 0;
+      for (let i = 0; i < boxes.length; i += 1) {
+        for (let j = i + 1; j < boxes.length; j += 1) {
+          const a = boxes[i];
+          const b = boxes[j];
+          if (a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+            count += 1;
+          }
+        }
+      }
+      return count;
+    });
+    expect(overlaps).toBe(0);
+    await expectNoSidewaysScroll(page);
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const width of [390, 1360]) {
+    test(`the test page has no axe violations in ${scheme} at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(PAGE);
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations.map((v) => v.id)).toEqual([]);
+    });
+  }
+}

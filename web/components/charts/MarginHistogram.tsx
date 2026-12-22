@@ -55,8 +55,12 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
   const most = Math.max(1, ...sorted.map((entry) => entry.games));
   const perPoint = width / (domain[1] - domain[0]);
   const barWidth = Math.max(1, perPoint - 2);
-  const homeGames = sorted.filter((entry) => entry.margin > 0).reduce((s, e) => s + e.games, 0);
-  const awayGames = sorted.filter((entry) => entry.margin < 0).reduce((s, e) => s + e.games, 0);
+  // A level game (margin 0, after the last overtime) is half a win for each side.
+  const sideGames = (test: (margin: number) => boolean): number =>
+    sorted.filter((entry) => test(entry.margin)).reduce((sum, entry) => sum + entry.games, 0);
+  const levelGames = sideGames((m) => m === 0);
+  const homeWins = sideGames((m) => m > 0) + levelGames / 2;
+  const awayWins = sideGames((m) => m < 0) + levelGames / 2;
   const share = (count: number): string => `${plain((count / Math.max(1, games)) * 100, 0)}%`;
   const activeEntry = active === null ? null : (sorted[active] ?? null);
 
@@ -98,8 +102,8 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
   };
 
   const summary =
-    `${plain(games, 0)} simulated games. ${homeName} won ${share(homeGames)} and ${awayName} won ` +
-    `${share(awayGames)}. The average margin is ${signed(margin.point)} points, and the middle 95% ` +
+    `${plain(games, 0)} simulated games. ${homeName} won ${share(homeWins)} and ${awayName} won ` +
+    `${share(awayWins)}. The average margin is ${signed(margin.point)} points, and the middle 95% ` +
     `of games fall between ${span(margin.lo, margin.hi, signed)}.`;
 
   return (
