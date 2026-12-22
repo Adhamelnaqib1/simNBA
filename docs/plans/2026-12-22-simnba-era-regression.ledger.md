@@ -18,3 +18,4 @@ Finding: pts training CV is 4.120 against 4.117 for pace-only (prototype 4.108):
 Task T1: review round 1: changes needed, 0 Critical, 2 Important (28 of 33 mutations survive the tests; a false docstring claim), 5 Minor. Model recomputed independently: coefficients equal to 1e-12, lambda choice and hidden-era RMSE equal. Nested coverage on training players 0.942 to 0.955 per stat; top 2% of source rates low for tov (.857), stl (.886), oreb (.891), pf (.897). Fix round 1 sent to the same implementer
 Finding: blk's learned interval distance term is 0, so its interval does not widen with league distance; the report must say so
 Finding: with a finite lambda (fg3a, oreb, dreb, stl, blk, pf) shift and stretch are partial effects; the report shows total effects too
+Task T1: fix round 1 in (1494aa8..e68c664; 27 tests, suite 1693 passed, 3 skipped, 129 s; 11-stat table unchanged; 10 of 10 named mutations killed); scoped re-review running (reviewer)
