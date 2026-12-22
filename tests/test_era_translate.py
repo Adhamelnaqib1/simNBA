@@ -6,6 +6,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pytest
+from scipy import optimize
 from scipy.special import ndtr, ndtri
 
 from simnba import era_translate as et
@@ -609,6 +610,70 @@ def test_noise_model_recovers_planted_tau2_and_s2() -> None:
     assert noise.tau2 == pytest.approx(0.04, abs=0.01)
     assert noise.s2 == pytest.approx(0.5, abs=0.05)
     assert noise.mean == pytest.approx(20.0, abs=0.05)
+
+
+def _noise_nll(
+    tau2: float, s2: float, weights: npt.NDArray[np.float64], y: npt.NDArray[np.float64]
+) -> float:
+    """Gaussian negative log-likelihood of squared deviations y with Var = tau2 + s2 * 1000 / w."""
+    var = tau2 + s2 * 1000.0 / weights
+    return float(0.5 * np.sum(np.log(var) + y / var))
+
+
+def test_noise_model_is_the_gaussian_ml_on_a_reference_where_irls_cycled() -> None:
+    # Seed 5 (60 heavy-tailed rows) makes the old IRLS cycle between corner solutions. The profile
+    # solver must reach the maximum: its NLL is no worse than the best of three direct starts.
+    rng = np.random.default_rng(5)
+    n = int(rng.integers(20, 80))
+    w = np.exp(rng.uniform(0.0, np.log(3000.0), size=n))
+    scale = np.sqrt(rng.uniform(0.0, 3.0) + rng.uniform(0.0, 3.0) * 1000.0 / w)
+    ref = et.build_reference(15.0 + rng.standard_t(2.0, size=n) * scale, w)
+    noise = et.fit_noise_model(ref)
+    mean = float(np.sum(ref.sorted_values * ref.sorted_weights) / ref.sorted_weights.sum())
+    y = (ref.sorted_values - mean) ** 2
+    w_rows = ref.sorted_weights
+    fitted = _noise_nll(noise.tau2, noise.s2, w_rows, y)
+    assert noise.tau2 >= 0.0 and noise.s2 >= 0.0
+    scale_start = float(y.mean())
+    starts = [(scale_start, 0.0), (0.0, scale_start * w_rows.mean() / 1000.0), (1.0, 1.0)]
+    best = min(
+        optimize.minimize(
+            lambda c: _noise_nll(c[0] ** 2, c[1] ** 2, w_rows, y),
+            np.sqrt(np.array(st, dtype=np.float64)) + 1e-6,
+            method="Nelder-Mead",
+            options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 20000},
+        ).fun
+        for st in starts
+    )
+    assert fitted <= best + 1e-8
+
+
+def test_noise_model_recovers_pure_within_season_noise() -> None:
+    # s2 = 0 corner: only tau2 is planted (0.25). The ML fit leaves a sampling-noise s2 of order
+    # 1e-4 at n = 100,000 (it equals the direct ML to 1e-11), so the tolerance is that noise.
+    rng = np.random.default_rng(61)
+    w = rng.uniform(100.0, 3000.0, size=100_000)
+    ref = et.build_reference(20.0 + 0.5 * rng.standard_normal(100_000), w)
+    noise = et.fit_noise_model(ref)
+    assert noise.tau2 == pytest.approx(0.25, abs=0.01)
+    assert noise.s2 < 0.001
+
+
+def test_noise_model_recovers_pure_minutes_noise() -> None:
+    # tau2 = 0 corner: only s2 is planted (0.5). The ML fit leaves a sampling-noise tau2 of about
+    # 4e-3 at n = 100,000 (equal to the direct ML), so the tolerance is that noise.
+    rng = np.random.default_rng(62)
+    w = rng.uniform(100.0, 3000.0, size=100_000)
+    ref = et.build_reference(20.0 + rng.standard_normal(100_000) * np.sqrt(0.5 * 1000.0 / w), w)
+    noise = et.fit_noise_model(ref)
+    assert noise.s2 == pytest.approx(0.5, abs=0.02)
+    assert noise.tau2 < 0.01
+
+
+def test_noise_model_is_zero_when_every_rate_is_equal() -> None:
+    ref = et.build_reference([12.0, 12.0, 12.0], [250.0, 1000.0, 3000.0])
+    noise = et.fit_noise_model(ref)
+    assert (noise.mean, noise.tau2, noise.s2) == (12.0, 0.0, 0.0)
 
 
 def test_matched_reference_hand_example_scales_deviations_by_the_noise_ratio() -> None:

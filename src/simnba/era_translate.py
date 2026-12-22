@@ -436,22 +436,17 @@ class IntervalModel:
         return np.asarray(np.sqrt(var), dtype=np.float64)
 
 
-def _fit_gaussian_variance(
-    design: FloatArray, y: FloatArray, *, relative_tol: bool = False
-) -> FloatArray:
+def _fit_gaussian_variance(design: FloatArray, y: FloatArray) -> FloatArray:
     """Gaussian ML for ``var = design @ c`` with ``c >= 0``, by iteratively reweighted NNLS.
 
     Each step divides rows and ``y`` by the current variance, the fixed point of the Gaussian
-    likelihood's score. The stop rule is ``max|dc| < 1e-8``, or ``1e-8 * max(1, max|c|)`` when
-    ``relative_tol`` is set (M3c, for variances in rate units). Raises ``RuntimeError`` if it
-    does not settle within the iteration cap.
+    likelihood's score. Raises ``RuntimeError`` if it does not settle within the iteration cap.
     """
     coef, _ = optimize.nnls(design, y)
     for _ in range(_MAX_IRLS_ITER):
         var = np.maximum(design @ coef, _VAR_FLOOR)
         new, _ = optimize.nnls(design / var[:, None], y / var)
-        tol = _IRLS_TOL * max(1.0, float(np.max(np.abs(new)))) if relative_tol else _IRLS_TOL
-        if float(np.max(np.abs(new - coef))) < tol:
+        if float(np.max(np.abs(new - coef))) < _IRLS_TOL:
             return np.asarray(new, dtype=np.float64)
         coef = new
     raise RuntimeError(f"variance fit did not converge in {_MAX_IRLS_ITER} iterations")
@@ -466,18 +461,57 @@ class NoiseModel:
     s2: float
 
 
+# Mixing-weight grid for the noise profile: the two corners, then a logit-spaced interior.
+_PROFILE_GRID: FloatArray = np.concatenate(
+    ([0.0], special.expit(np.linspace(-12.0, 12.0, 97)), [1.0])
+)
+
+
+def _profile_variance(y: FloatArray, x: FloatArray) -> tuple[float, float]:
+    """Gaussian ML for ``Var = tau2 + s2 * x`` (x = 1000/w) by a one-dimensional profile (M3c).
+
+    Write ``Var = k * b(lam)`` with ``b = (1 - lam) + lam * x / mean(x)``, ``lam`` in [0, 1]. For
+    fixed ``lam`` the scale ``k = mean(y / b)`` is closed form, so only ``lam`` is searched: on the
+    grid ``_PROFILE_GRID``, then bounded refinement between the best point's neighbours, keeping the
+    better of the two. All ``y`` zero gives ``(0, 0)``. There is no iteration that can fail.
+    """
+    if not np.any(y > 0.0):
+        return 0.0, 0.0
+    x_mean = float(x.mean())
+    xs = x / x_mean
+    n = len(y)
+
+    def objective(lam: float) -> float:
+        b = (1.0 - lam) + lam * xs
+        k = float(np.mean(y / b))
+        return 0.5 * (n * np.log(k) + float(np.sum(np.log(b))) + n)
+
+    values = np.array([objective(float(lam)) for lam in _PROFILE_GRID])
+    best = int(np.argmin(values))
+    lo = float(_PROFILE_GRID[max(best - 1, 0)])
+    hi = float(_PROFILE_GRID[min(best + 1, len(_PROFILE_GRID) - 1)])
+    refined = optimize.minimize_scalar(
+        objective,
+        bounds=(lo, hi),
+        method="bounded",
+        options={"xatol": 1e-10 * (hi - lo) + 1e-14},
+    )
+    lam = float(refined.x) if float(refined.fun) < values[best] else float(_PROFILE_GRID[best])
+    k = float(np.mean(y / ((1.0 - lam) + lam * xs)))
+    return k * (1.0 - lam), k * lam / x_mean
+
+
 def fit_noise_model(ref: Reference) -> NoiseModel:
     """Fit the M3c noise model to a reference's own rows by Gaussian ML on ``(r - m)^2``.
 
     ``m`` is the minutes-weighted mean rate. Every row counts once, so the fit sees the same rows
-    the translation reads.
+    the translation reads. The solver is ``_profile_variance``, which cannot fail to converge.
     """
     values = ref.sorted_values
     weights = ref.sorted_weights
     mean = float(np.sum(values * weights) / weights.sum())
-    design = np.column_stack([np.ones_like(values), MINUTES_UNIT / weights])
-    coef = _fit_gaussian_variance(design, (values - mean) ** 2, relative_tol=True)
-    return NoiseModel(mean=mean, tau2=float(coef[0]), s2=float(coef[1]))
+    tau2, s2 = _profile_variance((values - mean) ** 2, MINUTES_UNIT / weights)
+    return NoiseModel(mean=mean, tau2=tau2, s2=s2)
 
 
 def matched_reference(ref: Reference, noise: NoiseModel, minutes: float) -> Reference:
