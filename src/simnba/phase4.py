@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import ndtr
 
+from simnba import era_data
 from simnba.benchmarks import (
     _wilson,
     add_axes,
@@ -867,10 +868,8 @@ def _phase2(phase2_dir: Path) -> tuple[pd.DataFrame, float]:
     summary = phase2_dir / "systems_summary.json"
     if not summary.exists():
         raise FileNotFoundError(f"{summary} not found; run Phase 2 first")
-    coef = json.loads(summary.read_text()).get("possession_coef")
-    if coef is None:
-        raise ValueError(f"{summary} has no possession_coef")
-    return pd.read_parquet(phase2_dir / "systems_assign.parquet"), float(coef)
+    coef = era_data.load_possession_coef(phase2_dir)  # strict: rejects NaN and non-numeric values
+    return pd.read_parquet(phase2_dir / "systems_assign.parquet"), coef
 
 
 class _RapmInputs:
