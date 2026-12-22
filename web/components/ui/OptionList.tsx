@@ -22,22 +22,40 @@ export interface OptionListProps {
   readonly current?: string;
   /** Shown in place of the list when there is nothing to choose. */
   readonly emptyText?: string;
+  /** Whether the list takes focus on open. A dialog with a search box turns this off. */
+  readonly autoFocus?: boolean;
 }
 
 /**
  * A plain list of choices. Disabled options stay visible with the reason written out. When there
  * is a current option it takes focus on open; otherwise the first option does.
  */
-export function OptionList({ label, options, onPick, current, emptyText }: OptionListProps) {
+export function OptionList({
+  label,
+  options,
+  onPick,
+  current,
+  emptyText,
+  autoFocus = true,
+}: OptionListProps) {
+  const selecting = current !== undefined;
   return (
     <ListBox
       aria-label={label}
       className={styles.list}
       items={options}
-      autoFocus
-      selectionMode={current === undefined ? "none" : "single"}
-      selectedKeys={current === undefined ? [] : [current]}
-      onAction={(key) => onPick(String(key))}
+      autoFocus={autoFocus}
+      selectionMode={selecting ? "single" : "none"}
+      selectedKeys={selecting ? [current] : []}
+      onSelectionChange={(keys) => {
+        if (keys === "all") return;
+        const key = keys.values().next().value;
+        if (key !== undefined) onPick(String(key));
+      }}
+      onAction={(key) => {
+        // A press on the current option changes no selection, so it is reported here instead.
+        if (!selecting || String(key) === current) onPick(String(key));
+      }}
       renderEmptyState={() => <p className={styles.empty}>{emptyText ?? "Nothing to choose."}</p>}
     >
       {(option: Option) => (

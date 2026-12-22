@@ -4,6 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectNoSidewaysScroll } from "./helpers";
 
 const PAGE = "/parts/ui/";
+const FIELD_PROMPT = "Point at a dot, tap it, or use the arrow keys.";
+const HISTOGRAM_PROMPT = "Point at a bar, tap it, or use the arrow keys.";
 
 async function openPicker(page: Page, button: string): Promise<void> {
   await page.getByRole("button", { name: button, exact: true }).click();
@@ -31,6 +33,14 @@ test("a player who cannot be picked is shown disabled with the reason", async ({
   await expect(option).toContainText("Already on this team");
 });
 
+test("picking a player reports the pick and closes the dialog", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("Picked: player 103")).toBeVisible();
+});
+
 test("focus goes into the dialog, Escape closes it, and focus returns to the button", async ({
   page,
 }) => {
@@ -43,6 +53,22 @@ test("focus goes into the dialog, Escape closes it, and focus returns to the but
   await expect(button).toBeFocused();
 });
 
+test("a click outside the dialog and the Close button both close it", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.mouse.click(4, 4);
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await openPicker(page, "Add a player");
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("the season picker opens with the current season focused", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Pick a season");
+  await expect(page.getByRole("option", { name: "2025-26" })).toBeFocused();
+});
+
 test("a season and a team can be picked from their lists", async ({ page }) => {
   await page.goto(PAGE);
   await openPicker(page, "Pick a season");
@@ -53,17 +79,40 @@ test("a season and a team can be picked from their lists", async ({ page }) => {
   await expect(page.getByText("Picked: team 2")).toBeVisible();
 });
 
-test("the team field reads out one dot by the arrow keys and by the mouse", async ({ page }) => {
+test("the team field reads out a dot: the first arrow press reads the dot nearest the estimate", async ({
+  page,
+}) => {
   await page.goto(PAGE);
   const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+  const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+  await expect(readout).toHaveText(FIELD_PROMPT);
   await plot.focus();
   await page.keyboard.press("ArrowRight");
-  const readout = page.locator("[aria-live='polite']").filter({ hasText: /\d{4}-\d{2}: / }).first();
-  await expect(readout).toContainText(/\d{4}-\d{2}: /);
-  const box = await plot.boundingBox();
-  if (box === null) throw new Error("the plot has no box");
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 6);
-  await expect(readout).toContainText(/\d{4}-\d{2}: /);
+  await expect(readout).toHaveText(/\d{4}-\d{2}: [+\u2212]?\d/);
+});
+
+test("the team field reads out a dot under the pointer", async ({ page }) => {
+  await page.goto(PAGE);
+  const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+  const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+  const width = await plot.evaluate((el) => el.clientWidth);
+  await plot.hover({ position: { x: width / 2, y: 232 } });
+  await expect(readout).toHaveText(/\d{4}-\d{2}: [+\u2212]?\d/);
+});
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true });
+
+  test("a tap reads a dot and the read-out stays after the finger lifts", async ({ page }) => {
+    await page.goto(PAGE);
+    const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+    const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+    const width = await plot.evaluate((el) => el.clientWidth);
+    await plot.tap({ position: { x: width / 2, y: 232 } });
+    await expect(readout).toHaveText(/\d{4}-\d{2}: [+\u2212]?\d/);
+    await page.waitForTimeout(300);
+    await expect(readout).toHaveText(/\d{4}-\d{2}: [+\u2212]?\d/);
+  });
 });
 
 test("the table view shows the same field as a real table, and the chart comes back after it", async ({
@@ -76,22 +125,55 @@ test("the table view shows the same field as a real table, and the chart comes b
   const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
   await plot.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.locator("[aria-live='polite']").filter({ hasText: /\d{4}-\d{2}: / }).first()).toBeVisible();
+  await expect(plot.locator("xpath=following-sibling::p[@aria-live='polite']")).toHaveText(
+    /\d{4}-\d{2}: [+\u2212]?\d/,
+  );
 });
 
-test("the minutes slider moves in halves from the keys and writes the value", async ({ page }) => {
+test("the margin histogram reads out a bar by the arrow keys and by the pointer", async ({ page }) => {
+  await page.goto(PAGE);
+  const plot = page.getByRole("group", { name: /Games by final margin/ }).first();
+  const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+  await expect(readout).toHaveText(HISTOGRAM_PROMPT);
+  await plot.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(readout).toContainText(/win by|Level/);
+  const box = await plot.boundingBox();
+  if (box === null) throw new Error("the plot has no box");
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height - 6);
+  await expect(readout).toContainText(/win by|Level/);
+});
+
+test("the margin histogram table lists the margins", async ({ page }) => {
+  await page.goto(PAGE);
+  await page
+    .getByRole("figure")
+    .filter({ hasText: "simulated games" })
+    .getByText("Show as table")
+    .click();
+  const table = page.getByRole("table", { name: "Games by final margin" });
+  await expect(table).toBeVisible();
+  await expect(table.getByRole("row")).not.toHaveCount(1);
+});
+
+test("the minutes slider moves in tenths from the keys and shows the value", async ({ page }) => {
   await page.goto(PAGE);
   const slider = page.getByRole("slider", { name: /Minutes for Mateo/ });
   await slider.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(slider).toHaveAttribute("aria-valuetext", "24.5");
-  await expect(page.getByText("24.5", { exact: true })).toBeVisible();
+  await expect(slider).toHaveAttribute("aria-valuetext", "24.1");
+  await expect(page.getByText("24.1", { exact: true })).toBeVisible();
 });
 
 test("a retry on an error reloads the state", async ({ page }) => {
   await page.goto(PAGE);
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByText("Retry worked")).toBeVisible();
+});
+
+test("the page shows the full 570-season field as well as the small one", async ({ page }) => {
+  await page.goto(PAGE);
+  await expect(page.getByText("570 real team seasons by net rating")).toBeVisible();
 });
 
 for (const width of [320, 390, 768, 1360]) {

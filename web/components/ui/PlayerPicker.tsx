@@ -8,7 +8,6 @@ import { count } from "@/components/ui/format";
 import { OptionList, type Option } from "@/components/ui/OptionList";
 import { PickerDialog } from "@/components/ui/PickerDialog";
 import { searchNames } from "@/components/ui/search";
-import type { Player } from "@/lib/data/types";
 
 import styles from "./PlayerPicker.module.css";
 
@@ -23,12 +22,6 @@ export interface PickerPlayer {
   readonly detail: string;
   /** Shown but not chosen; the reason is written beside the name. */
   readonly disabledReason?: string;
-}
-
-/** The detail line for a player: his position, and "no rating" when he has none. */
-export function playerDetail(player: Player): string {
-  const position = player.pos ?? "no position";
-  return player.draw === null ? `${position}, no rating` : position;
 }
 
 export interface PlayerPickerProps {
@@ -81,6 +74,7 @@ export function PlayerPicker({ heading, players, onPick, isOpen, onOpenChange }:
         label="Players"
         options={options}
         emptyText="No player to choose."
+        autoFocus={false}
         onPick={(key) => {
           onPick(Number(key));
           close(false);

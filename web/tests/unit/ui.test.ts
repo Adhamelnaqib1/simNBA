@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { count, percent, plain, signed, span } from "@/components/ui/format";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
-import { playerDetail } from "@/components/ui/PlayerPicker";
+import { playerDetail } from "@/components/ui/playerDetail";
 import { searchNames } from "@/components/ui/search";
 import { TestNote } from "@/components/ui/TestNote";
 import { joinWords, tierWords } from "@/components/ui/words";
