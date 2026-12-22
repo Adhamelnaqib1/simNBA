@@ -322,7 +322,7 @@ for (const width of [390, 1360]) {
   });
 }
 
-test("with forced colours, every range mark bar and dot and every team field dot differs from the background", async ({
+test("with forced colours, range mark bars and dots stand out and team field dots take the text colour", async ({
   page,
 }) => {
   await page.emulateMedia({ forcedColors: "active" });
@@ -333,6 +333,8 @@ test("with forced colours, every range mark bar and dot and every team field dot
     const dots = [...document.querySelectorAll<SVGElement>("circle[data-inside]")];
     return {
       background,
+      // Forced colours make the text colour the system's CanvasText, the colour a dot should take.
+      text: getComputedStyle(document.body).color,
       marks: bars.map((el) => getComputedStyle(el).backgroundColor),
       fields: dots.map((el) => getComputedStyle(el).fill),
     };
@@ -340,7 +342,7 @@ test("with forced colours, every range mark bar and dot and every team field dot
   expect(result.marks.length).toBeGreaterThan(0);
   expect(result.fields.length).toBeGreaterThan(0);
   for (const color of result.marks) expect(color).not.toBe(result.background);
-  for (const fill of result.fields) expect(fill).not.toBe(result.background);
+  for (const fill of result.fields) expect(fill).toBe(result.text);
 });
 
 for (const picker of CURRENT_PICKERS) {
