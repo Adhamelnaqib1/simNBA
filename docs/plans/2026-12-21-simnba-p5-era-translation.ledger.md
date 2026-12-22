@@ -98,3 +98,5 @@ Task T8: re-review 1 (second failed review) changes required, wording and tests 
 Finding: held-out box coverage by target minutes: 0.967 below 250, 0.939 at 250–1000, 0.945 above 1000. Below 250 minutes 28.6% of upper ends exceed the highest rate of any season of 1,000+ minutes, so Phase 6 must not present such rows as ordinary projections.
 Finding: clipping an end to the point leaves a zero-width side in 277 of 70,884 held-out pairs, with coverage 0.66 to 0.72 there.
 Finding: the back-test min_t test was written after its code (small CLAUDE.md §6 breach, declared; its mutation is caught).
+Task T8: fix round 2 report accepted (commits 065b020..69e812f; 1461 passed, 3 skipped with DB; 1440 passed, 24 skipped without; 1464 collected; ruff, format, mypy clean; both R2 mutants caught; all 19 parquets byte-identical to round 1). Scoped re-review 2 dispatched (same reviewer).
+Decision: the minutes-bin sentence does not repeat the "Wilson is too narrow" caveat; the same section already states it above its tables. Cost if wrong: a reader takes "below nominal" for one bin too literally.
