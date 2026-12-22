@@ -2,7 +2,6 @@ import { createContext, useContext } from "react";
 import type { PointerEvent } from "react";
 
 import type { DragState } from "./dragState";
-import type { Look } from "./MagnetFace";
 import type { BoardPlayer, Place, Placement, Zone } from "./types";
 
 export interface BoardContextValue {
@@ -19,7 +18,7 @@ export interface BoardContextValue {
   drag: DragState;
   /** The place the dragged disc would land on, or null. */
   over: Place | null;
-  press(player: BoardPlayer, event: PointerEvent<HTMLButtonElement>, look: Look): void;
+  press(player: BoardPlayer, event: PointerEvent<HTMLButtonElement>): void;
   track(event: PointerEvent<HTMLButtonElement>): void;
   release(event: PointerEvent<HTMLButtonElement>): void;
   cancel(event: PointerEvent<HTMLButtonElement>): void;

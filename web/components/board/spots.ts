@@ -5,7 +5,7 @@ import type { Zone } from "./types";
  * court's own 500 by 380 drawing (baseline at the top), so they scale with the court.
  */
 export const FIVE_SPOTS: readonly { name: string; x: number; y: number }[] = [
-  { name: "Top", x: 250, y: 318 },
+  { name: "Top", x: 250, y: 270 },
   { name: "Right wing", x: 392, y: 262 },
   { name: "Right block", x: 292, y: 108 },
   { name: "Left wing", x: 88, y: 176 },
@@ -38,4 +38,18 @@ export function placePhrase(zone: Zone, index: number, multi: boolean): string {
   if (zone.kind === "tray") return zone.phrase;
   const spot = spotName(index).toLowerCase();
   return multi ? `the ${spot} of ${zone.phrase}` : `the ${spot}`;
+}
+
+/** Which side a name hangs from: centred under its disc, or from the disc's inner side near a court edge. */
+export type TagSide = "start" | "centre" | "end";
+
+/** A place this close to a side of the court hangs its name from the inside of its disc. */
+const EDGE_SHARE = 0.3;
+
+/** Where a place's name hangs, so that it stays inside the court. Set by the place's x in the drawing. */
+export function tagSide(index: number): TagSide {
+  const x = (FIVE_SPOTS[index]?.x ?? COURT_WIDTH / 2) / COURT_WIDTH;
+  if (x < EDGE_SHARE) return "start";
+  if (x > 1 - EDGE_SHARE) return "end";
+  return "centre";
 }

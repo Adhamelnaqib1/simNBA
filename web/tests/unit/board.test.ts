@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { dropPlace } from "@/components/board/dropTarget";
+import { FIVE_SPOTS, tagSide } from "@/components/board/spots";
 import { addPlayer, applyMove } from "@/components/board/moves";
 import { startBoardChecked, stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
 import type { BoardState } from "@/components/board/history";
@@ -486,5 +489,26 @@ describe("places on a table with more than one court", () => {
   it("leaves a single court's places unnamed by the court", () => {
     const floor: Zone = { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 };
     expect(emptyPlaceLabel(floor, 4, false, null)).toBe("Right corner, empty");
+  });
+});
+
+describe("tag side", () => {
+  it("hangs a tag from the middle of its disc, and from the inside edge where the disc is near a side of the court", () => {
+    const sides = FIVE_SPOTS.map((_, index) => tagSide(index));
+    // Top, right block: in the middle. Left wing: from its left edge. Right wing, right corner: from their right edge.
+    expect(sides).toEqual(["centre", "end", "centre", "start", "end"]);
+  });
+});
+
+describe("magnet stylesheet", () => {
+  // Read from the source: Chromium on a desktop does not report -webkit-touch-callout back, so a browser test cannot see it.
+  const css = readFileSync(new URL("../../components/board/board.module.css", import.meta.url), "utf8");
+
+  it("a magnet has no touch callout, so a long press on a phone opens no text menu", () => {
+    expect(css).toMatch(/\.magnet \{[^}]*-webkit-touch-callout: none;/);
+  });
+
+  it("uses no !important, so each rule can be overridden in order", () => {
+    expect(css).not.toContain("!important");
   });
 });

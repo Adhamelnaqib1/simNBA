@@ -22,6 +22,7 @@ const PLAYERS: readonly BoardPlayer[] = [
   { id: 120, name: "Sami Kowal", pos: "G-F", rated: false },
   { id: 130, name: "Jaylen Williams", pos: "G-F", rated: true },
   { id: 131, name: "J. Williams", pos: "F", rated: true },
+  { id: 140, name: "Pietro Vandenberghe-Ruiz", pos: "F", rated: true },
 ];
 
 const FLOOR: Zone = { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 };
@@ -172,9 +173,9 @@ function TradeCase() {
       <p>Two small boards with the trade lane between. One player is on one board only.</p>
       <MagnetTable zones={TRADE_ZONES} players={PLAYERS} board={board} label="Trade lab">
         <div className={styles.trade}>
-          <Court zone={HOME} size="small" />
+          <Court zone={HOME} showLabel />
           <Tray zone={LANE} emptyText="Nobody in the lane" />
-          <Court zone={AWAY} size="small" />
+          <Court zone={AWAY} showLabel />
         </div>
       </MagnetTable>
       <Message text={board.message} />
@@ -207,7 +208,7 @@ function SwapCase() {
 export function BoardCases() {
   return (
     <div className={styles.cases}>
-      <TeamCase start={{ floor: [101, 102, 103, 104, 105], bench: [106, 107, 120, 130, 131] }} />
+      <TeamCase start={{ floor: [101, 102, 103, 104, 105], bench: [106, 107, 120, 140, 130, 131] }} />
       <EmptySpotsCase />
       <TradeCase />
       <SwapCase />

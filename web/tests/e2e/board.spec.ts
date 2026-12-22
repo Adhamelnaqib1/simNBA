@@ -1,8 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { expectNoSidewaysScroll } from "./helpers";
-
 const PAGE = "/parts/board/";
 const TEAM = "Team builder board";
 const EMPTY = "Board with empty spots";
@@ -737,10 +735,41 @@ test.describe("the page's own rules and messages", () => {
 
 test.describe("layout", () => {
   for (const width of [320, 390, 768, 1360]) {
-    test(`at ${width}px nothing overlaps, and the page does not scroll sideways`, async ({ page }) => {
+    test(`at ${width}px the page is no wider than the window, nothing overlaps, and no name leaves or touches another`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(PAGE);
-      await expectNoSidewaysScroll(page);
+      const scrollWidth = await page.evaluate(() => (document.scrollingElement ?? document.documentElement).scrollWidth);
+      expect(scrollWidth, "page width").toBeLessThanOrEqual(width);
+      for (const name of [TEAM, TRADE]) {
+        const courts = await group(page, name).locator("[data-court]").evaluateAll((els) =>
+          els.map((el) => {
+            const rect = el.getBoundingClientRect();
+            return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+          }),
+        );
+        const tags = await group(page, name).locator("[data-court] [data-tag]").evaluateAll((els) =>
+          els.map((el) => {
+            const rect = el.getBoundingClientRect();
+            return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+          }),
+        );
+        expect(tags.length, `${name}: tags on the courts`).toBeGreaterThan(0);
+        for (const [i, tag] of tags.entries()) {
+          const inside = courts.some(
+            (c) => tag.left >= c.left - 0.5 && tag.right <= c.right + 0.5 && tag.top >= c.top - 0.5 && tag.bottom <= c.bottom + 0.5,
+          );
+          expect(inside, `${name}: tag ${i} leaves its court at ${width}px`).toBe(true);
+          for (const [j, other] of tags.entries()) {
+            if (j <= i) continue;
+            // Two tags that come within 2px of each other count as touching.
+            const touch =
+              tag.left < other.right + 2 && other.left < tag.right + 2 && tag.top < other.bottom + 2 && other.top < tag.bottom + 2;
+            expect(touch, `${name}: tags ${i} and ${j} touch at ${width}px`).toBe(false);
+          }
+        }
+      }
       for (const name of [TEAM, EMPTY, TRADE, SWAP]) {
         const boxes = await group(page, name)
           .locator("[data-zone] > button")
@@ -784,4 +813,260 @@ test("the board passes axe in light and dark, on a phone and a desktop width", a
       expect(results.violations, `${scheme} at ${width}px`).toEqual([]);
     }
   }
+});
+
+/** Parses a colour as the browser computes it ("rgb(r, g, b)" or "rgba(r, g, b, a)"). */
+function parseRgb(text: string): [number, number, number] {
+  const match = /rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)/.exec(text);
+  if (match === null) throw new Error(`not a colour: ${text}`);
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/** WCAG relative luminance of a computed colour. */
+function luminance(text: string): number {
+  const [r, g, b] = parseRgb(text).map((channel) => {
+    const s = channel / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+}
+
+/** WCAG contrast ratio between two computed colours. */
+function contrast(a: string, b: string): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** The colour a CSS colour value (a token such as var(--card)) draws as on this page. */
+async function drawnColour(page: Page, value: string): Promise<string> {
+  return page.evaluate((v) => {
+    const probe = document.createElement("div");
+    probe.style.background = v;
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return colour;
+  }, value);
+}
+
+/** The colours the browser draws for a disc's edge, its focus or picked outline, and its halo. */
+async function edgeOf(disc: Locator): Promise<{ border: string; outline: string; outlineStyle: string; outlineWidth: number; halo: string | null }> {
+  return disc.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const shadows = style.boxShadow.match(/rgba?\([^)]*\)/g) ?? [];
+    return {
+      border: style.borderTopColor,
+      outline: style.outlineColor,
+      outlineStyle: style.outlineStyle,
+      outlineWidth: parseFloat(style.outlineWidth),
+      halo: shadows[0] ?? null,
+    };
+  });
+}
+
+test.describe("the magnet's look", () => {
+  test("an unrated player's disc shows his position in a dashed disc, and no rating is said on the court", async ({
+    page,
+  }) => {
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    // Sami Kowal is unrated. He is put on the floor in place of Dario, so the court shows him.
+    await magnet(team, "Sami Kowal").click();
+    await team.getByRole("button", { name: "Put Sami Kowal on the top, in place of Dario Velasquez" }).click();
+    const sami = magnet(team, "Sami Kowal");
+    await expect(sami).toHaveAccessibleName(/on the top/);
+    await expect(sami.locator("[data-disc]")).toHaveText("G-F");
+    await expect(sami.locator("[data-disc]")).toHaveCSS("border-top-style", "dashed");
+    await expect(sami.getByText("no rating", { exact: true })).toBeVisible();
+  });
+
+  test("the court fills its column up to 760px, and its discs and letters follow its width", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const court = await team.locator("[data-court]").boundingBox();
+    expect(court?.width, "court width").toBeGreaterThanOrEqual(759);
+    expect(court?.width, "court width").toBeLessThanOrEqual(761);
+    const disc = magnet(team, "Dario Velasquez").locator("[data-disc]");
+    expect((await disc.boundingBox())?.width, "disc at 760px").toBeCloseTo(68, 0);
+    await expect(disc).toHaveCSS("font-size", "34px");
+  });
+
+  test("a disc is never under 40px, and a name is never under 12px, on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const disc = magnet(team, "Dario Velasquez").locator("[data-disc]");
+    expect((await disc.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(40);
+    await expect(magnet(team, "Dario Velasquez").locator("[data-tag]")).toHaveCSS("font-size", /^(12|13)px$/);
+  });
+
+  test("a long name is shown in full on a 760px court, and cut only where a phone court needs it", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    // Pietro Vandenberghe-Ruiz is on the bench. He goes to the top, in place of Dario.
+    await magnet(team, "Pietro Vandenberghe-Ruiz").click();
+    await team.getByRole("button", { name: "Put Pietro Vandenberghe-Ruiz on the top, in place of Dario Velasquez" }).click();
+    const tag = magnet(team, "Pietro Vandenberghe-Ruiz").locator("[data-tag]");
+    await expect(tag).toHaveText("Vandenberghe-Ruiz");
+    const fits = await tag.evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fits, "the name fits the court").toBe(true);
+    await page.setViewportSize({ width: 320, height: 900 });
+    const cut = await tag.evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(cut, "the name is cut on a phone court").toBe(true);
+  });
+
+  test("the court has 12px rounded corners, and 12px of space to the bench", async ({ page }) => {
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    // The drawn court is the drawing: its corners are the ones the eye sees.
+    await expect(team.locator("[data-court] svg")).toHaveCSS("border-top-left-radius", "12px");
+    const court = await team.locator("[data-court]").boundingBox();
+    const bench = await team.locator("[data-tray]").boundingBox();
+    expect((bench?.y ?? 0) - ((court?.y ?? 0) + (court?.height ?? 0))).toBeCloseTo(12, 0);
+  });
+
+  test("zone captions are hidden by default and shown with showLabel, on the two-team page", async ({ page }) => {
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const caption = await team.getByText("Floor", { exact: true }).boundingBox();
+    expect(caption?.width ?? 0, "the Floor caption is visually hidden").toBeLessThanOrEqual(1);
+    const trade = group(page, TRADE);
+    await expect(trade.getByText("Home", { exact: true })).toBeVisible();
+    await expect(trade.getByText("Boston", { exact: true })).toBeVisible();
+  });
+
+  test("a focus ring shows on the key, on maple and on the card, in both modes", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(PAGE);
+      const empty = group(page, EMPTY);
+      await tabTo(page, "Dario Velasquez,", EMPTY);
+      const ring = await edgeOf(magnet(empty, "Dario Velasquez").locator("[data-disc]"));
+      expect(ring.outlineStyle, scheme).toBe("solid");
+      for (const background of ["var(--accent)", "var(--wood)", "var(--card)"]) {
+        const drawn = await drawnColour(page, background);
+        const best = Math.max(contrast(ring.outline, drawn), contrast(ring.halo ?? ring.outline, drawn));
+        expect(best, `${scheme}: ring against ${background}`).toBeGreaterThanOrEqual(3);
+      }
+      expect(ring.outline, "the ring is not the key green").not.toBe(await drawnColour(page, "var(--accent)"));
+    }
+  });
+
+  test("a picked magnet has a real outline, so it survives forced colours", async ({ page }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await page.goto(PAGE);
+    const empty = group(page, EMPTY);
+    await magnet(empty, "Ben Harlow").click();
+    const ring = await edgeOf(magnet(empty, "Ben Harlow").locator("[data-disc]"));
+    expect(ring.outlineStyle).toBe("solid");
+    expect(ring.outlineWidth).toBeGreaterThanOrEqual(2);
+  });
+
+  test("empty rings and the dashed edge of an unrated disc reach 3:1 on what they stand on", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(PAGE);
+      const empty = group(page, EMPTY);
+      const ringEdge = await edgeOf(empty.getByRole("button", { name: "Right corner, empty" }));
+      const maple = await drawnColour(page, "var(--wood)");
+      const key = await drawnColour(page, "var(--accent)");
+      expect(contrast(ringEdge.border, maple), `${scheme}: empty ring on maple`).toBeGreaterThanOrEqual(3);
+      expect(contrast(ringEdge.border, key), `${scheme}: empty ring on the key`).toBeGreaterThanOrEqual(3);
+
+      const team = group(page, TEAM);
+      const well = await drawnColour(page, "var(--well)");
+      const benched = await edgeOf(magnet(team, "Sami Kowal").locator("[data-disc]"));
+      expect(contrast(benched.border, well), `${scheme}: unrated dashed edge on the bench`).toBeGreaterThanOrEqual(3);
+
+      await magnet(team, "Sami Kowal").click();
+      await team.getByRole("button", { name: "Put Sami Kowal on the top, in place of Dario Velasquez" }).click();
+      const sami = await edgeOf(magnet(team, "Sami Kowal").locator("[data-disc]"));
+      expect(contrast(sami.border, maple), `${scheme}: unrated dashed edge on maple`).toBeGreaterThanOrEqual(3);
+      expect(contrast(sami.border, key), `${scheme}: unrated dashed edge on the key`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("every empty ring is a 44px target, small boards included", async ({ page }) => {
+    for (const width of [320, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAGE);
+      for (const [name, empty] of [
+        [EMPTY, "Right corner, empty"],
+        [TRADE, "Boston, right corner, empty"],
+      ] as const) {
+        const box = await group(page, name).getByRole("button", { name: empty }).boundingBox();
+        expect(box?.width ?? 0, `${empty} at ${width}px`).toBeGreaterThanOrEqual(44);
+        expect(box?.height ?? 0, `${empty} at ${width}px`).toBeGreaterThanOrEqual(44);
+      }
+    }
+  });
+
+  test("the bench's end slot stands level with the discs", async ({ page }) => {
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    await magnet(team, "Ilse Brannock").click();
+    const slot = await team.getByRole("button", { name: "Put Ilse Brannock at the end of the bench" }).boundingBox();
+    const disc = await team.locator('[data-player="130"] [data-disc]').boundingBox();
+    expect(Math.abs((slot?.y ?? 0) - (disc?.y ?? 0))).toBeLessThanOrEqual(1);
+  });
+
+  test("a magnet lifted from the bench keeps the dark name tag, and the name under a drop ring is hidden", async ({
+    page,
+  }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const court = await magnet(board, "Dario Velasquez").locator("[data-tag]").evaluate((el) => getComputedStyle(el).backgroundColor);
+    const start = centre(await magnet(board, "Ben Harlow").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y + 10, { steps: 4 });
+    const lifted = await page.locator("[data-drag-layer] [data-tag]").evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(lifted, "the lifted name is on the dark tag").toBe(court);
+    const taken = centre(await magnet(board, "Dario Velasquez").locator("[data-disc]").boundingBox());
+    await page.mouse.move(taken.x, taken.y, { steps: 6 });
+    await expect(magnet(board, "Dario Velasquez").locator("[data-tag]")).toHaveCSS("visibility", "hidden");
+    await page.mouse.up();
+    await expect(magnet(board, "Dario Velasquez").locator("[data-tag]")).toHaveCSS("visibility", "visible");
+  });
+
+  test("a drop ring is a circle around the disc alone", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = centre(await magnet(board, "Ben Harlow").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y + 10, { steps: 4 });
+    const taken = centre(await magnet(board, "Dario Velasquez").locator("[data-disc]").boundingBox());
+    await page.mouse.move(taken.x, taken.y, { steps: 6 });
+    const disc = await board.locator("[data-over] [data-disc]").boundingBox();
+    expect(disc?.width ?? 0).toBeCloseTo(disc?.height ?? -1, 0);
+    const ring = await edgeOf(board.locator("[data-over] [data-disc]"));
+    expect(ring.outlineStyle).toBe("solid");
+    await page.mouse.up();
+  });
+});
+
+test.describe("touch and the context menu", () => {
+  test("the context menu is refused while a press is under way, and allowed when there is none", async ({ page }) => {
+    await page.goto(PAGE);
+    const dario = magnet(group(page, EMPTY), "Dario Velasquez");
+    await dario.scrollIntoViewIfNeeded();
+    const menu = (): Promise<boolean> =>
+      dario.evaluate((el) => {
+        const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+        el.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    expect(await menu(), "no press").toBe(false);
+    const box = centre(await dario.boundingBox());
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.down();
+    expect(await menu(), "during a press").toBe(true);
+    await page.mouse.up();
+  });
 });

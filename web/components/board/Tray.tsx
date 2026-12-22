@@ -10,10 +10,12 @@ interface Props {
   zone: Zone;
   /** Said when the tray holds nobody. */
   emptyText: string;
+  /** Shows the zone's name above the tray. Hidden by default; it stays the name for screen readers. */
+  showLabel?: boolean;
 }
 
 /** A list of magnets, in order. Dropping on a magnet inserts before it; the end slot appends. */
-export function Tray({ zone, emptyText }: Props) {
+export function Tray({ zone, emptyText, showLabel = false }: Props) {
   const ctx = useBoardContext();
   const list = ctx.placement[zone.id] ?? [];
   const active = ctx.picked !== null || ctx.drag.kind !== "idle";
@@ -22,7 +24,7 @@ export function Tray({ zone, emptyText }: Props) {
 
   return (
     <div className={styles.trayWrap}>
-      <p className={styles.caption}>{zone.label}</p>
+      <p className={showLabel ? styles.caption : styles.srOnly}>{zone.label}</p>
       <ul className={styles.tray} aria-label={zone.label} data-tray={zone.id}>
         {list.length === 0 ? <li className={styles.emptyText}>{emptyText}</li> : null}
         {list.map((playerId, index) => {

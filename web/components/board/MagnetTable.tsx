@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -13,7 +13,6 @@ import type { DragEvent, DragState, Point, PointerKind } from "./dragState";
 import { cx } from "./cx";
 import { tagLabels } from "./labels";
 import { MagnetFace, tagText } from "./MagnetFace";
-import type { Look } from "./MagnetFace";
 import { isMultiCourt } from "./spots";
 import type { Board } from "./useBoard";
 import type { BoardPlayer, MoveGuard, Place, Zone } from "./types";
@@ -21,7 +20,6 @@ import type { BoardPlayer, MoveGuard, Place, Zone } from "./types";
 /** The press that is under way: where the disc was, how big it is, and where it came from. */
 interface Press {
   playerId: number;
-  look: Look;
   diameter: number;
   origin: Place | null;
 }
@@ -78,8 +76,8 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
   const machine = useRef<DragState>(IDLE);
   const [drag, setDrag] = useState<DragState>(IDLE);
   const [over, setOver] = useState<Place | null>(null);
-  // The look of the magnet being dragged, kept in state so the drag layer can be drawn from it.
-  const [lifting, setLifting] = useState<Look>({ tray: false, small: false });
+  // The disc width of the magnet being dragged, kept in state so the drag layer draws it the same size.
+  const [liftedDiameter, setLiftedDiameter] = useState(0);
   const press = useRef<Press | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // A drag ends with a click on the same magnet in some browsers; that click is not a tap.
@@ -146,7 +144,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     }
   }
 
-  function onPressStart(player: BoardPlayer, event: PointerEvent<HTMLButtonElement>, look: Look): void {
+  function onPressStart(player: BoardPlayer, event: PointerEvent<HTMLButtonElement>): void {
     const centre = centreOf(event.currentTarget);
     const disc = event.currentTarget.querySelector<HTMLElement>("[data-disc]");
     if (centre === null || disc === null) return;
@@ -163,8 +161,8 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
       time: event.timeStamp,
     });
     if (before.kind !== "idle" || machine.current.kind !== "pressed") return;
-    press.current = { playerId: player.id, look, diameter: disc.getBoundingClientRect().width, origin: locate(player.id) };
-    setLifting(look);
+    press.current = { playerId: player.id, diameter: disc.getBoundingClientRect().width, origin: locate(player.id) };
+    setLiftedDiameter(press.current.diameter);
     justDragged.current = false;
     // The pointer stays with this magnet to the end of the press, even off the magnet or the window.
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -305,6 +303,10 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
         className={cx(styles.table, dragging && styles.selectNone)}
         ref={root}
         onKeyDown={onKeyDown}
+        onContextMenu={(event) => {
+          // A long press on a phone, or a right click mid-press, must not open the menu over a drag.
+          if (machine.current.kind !== "idle") event.preventDefault();
+        }}
       >
         {children}
         <p role="status" className={styles.announce}>
@@ -314,7 +316,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
           </span>
         </p>
       </div>
-      {dragLayer(drag, lifting, playersById, tags)}
+      {dragLayer(drag, liftedDiameter, playersById, tags)}
     </BoardContext.Provider>
   );
 }
@@ -325,20 +327,19 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
  */
 function dragLayer(
   drag: DragState,
-  look: Look,
+  diameter: number,
   players: ReadonlyMap<number, BoardPlayer>,
   tags: ReadonlyMap<number, string>,
 ): ReactNode {
   if (drag.kind !== "dragging" || typeof document === "undefined") return null;
   const player = players.get(drag.playerId) ?? unknownPlayer(drag.playerId);
+  const style = {
+    transform: `translate3d(${drag.centre.x}px, ${drag.centre.y}px, 0) translate(-50%, -50%)`,
+    "--d": `${diameter}px`,
+  } as CSSProperties;
   return createPortal(
-    <div
-      className={cx(styles.dragFace, look.tray ? styles.bench : styles.courtMagnet, look.small && styles.small)}
-      data-drag-layer=""
-      aria-hidden="true"
-      style={{ transform: `translate3d(${drag.centre.x}px, ${drag.centre.y}px, 0) translate(-50%, -50%)` }}
-    >
-      <MagnetFace player={player} tag={tagText(player, tags, look)} tray={look.tray} />
+    <div className={styles.dragFace} data-drag-layer="" aria-hidden="true" style={style}>
+      <MagnetFace player={player} tag={tagText(player, tags, { tray: false })} />
     </div>,
     document.body,
   );

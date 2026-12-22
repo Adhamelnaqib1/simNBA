@@ -4,17 +4,15 @@ import type { CSSProperties, ReactNode } from "react";
 
 import styles from "./board.module.css";
 import { pickedName, unknownPlayer, useBoardContext } from "./context";
-import { cx } from "./cx";
 import { emptyPlaceLabel } from "./labels";
 import { Magnet } from "./Magnet";
-import { COURT_HEIGHT, COURT_WIDTH, FIVE_SPOTS } from "./spots";
+import { COURT_HEIGHT, COURT_WIDTH, FIVE_SPOTS, tagSide } from "./spots";
 import type { BoardPlayer, Zone } from "./types";
 
 interface Props {
   zone: Zone;
-  /** The five places on the half court drawing. */
-  spots?: "five";
-  size?: "full" | "small";
+  /** Shows the zone's name above the court. Hidden by default; it stays the name for screen readers. */
+  showLabel?: boolean;
 }
 
 function planks(): ReactNode[] {
@@ -50,17 +48,16 @@ function Drawing() {
 }
 
 /** The drawn half court with its places. Each place is a magnet, or an empty ring when no one is there. */
-export function Court({ zone, size = "full" }: Props) {
+export function Court({ zone, showLabel = false }: Props) {
   const ctx = useBoardContext();
   const list = ctx.placement[zone.id] ?? [];
   const over = ctx.over;
   const mover = pickedName(ctx);
-  const small = size === "small";
 
   return (
     <div className={styles.court}>
-      <p className={styles.caption}>{zone.label}</p>
-      <div className={cx(styles.floor, small && styles.floorSmall)}>
+      <p className={showLabel ? styles.caption : styles.srOnly}>{zone.label}</p>
+      <div className={styles.floor} data-court="">
         <Drawing />
         {list.map((playerId, index) => {
           if (FIVE_SPOTS[index] === undefined) return null;
@@ -84,13 +81,13 @@ export function Court({ zone, size = "full" }: Props) {
               {player === null ? (
                 <button
                   type="button"
-                  className={cx(styles.empty, small && styles.small)}
+                  className={styles.empty}
                   aria-label={emptyPlaceLabel(zone, index, ctx.multi, mover)}
                   data-disc
                   onClick={() => ctx.activatePlace({ zone: zone.id, index })}
                 />
               ) : (
-                <Magnet player={player} zone={zone} index={index} small={small} />
+                <Magnet player={player} zone={zone} index={index} align={tagSide(index)} />
               )}
             </div>
           );
