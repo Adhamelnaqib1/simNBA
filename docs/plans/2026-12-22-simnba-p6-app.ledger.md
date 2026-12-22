@@ -119,3 +119,6 @@ Decision: pages talk to an Engine interface and ship with "not connected"; sampl
 Decision: T12 to T14 split into layout (T23, T24, T25) and connecting the numbers (T12 to T14); T26 audits the look before the numbers — cost if wrong: none
 Decision: task branches T22, T10, T11 start from T21's branch, which only waits for a short re-review — otherwise parallel checkouts would share a test port — cost if wrong: T21 fixes are merged into them later
 UI wave 1: T21 re-review and T22 dispatched
+Task T22: implementer report accepted (feat/simnba-p6-t22, 85360bc..8cdcb72; 238 unit tests, e2e 62 passed; no lockfile change; skills not loaded, noted); review dispatched (reviewer)
+UI wave 2: T10, T11 dispatched next to the T22 review, from T22's branch
+Decision: do not wait for the T22 verdict — T10 and T11 use only its test-page switch, and its types come from the orchestrator — cost if wrong: fixes merged into two branches
