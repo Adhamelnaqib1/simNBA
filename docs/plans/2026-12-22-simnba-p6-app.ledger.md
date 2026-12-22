@@ -87,3 +87,4 @@ Task T4: complete (branch feat/simnba-p6-t4, commits bb83dbd..98c2616, approved 
 Decision: T4 merged before its wave-mates — nothing else in the wave touches its files and T17 does not need it — the integration gate still runs once the whole wave is in — cost if wrong: none
 Decision: if the shrink criterion fails, T17 stops and no factor is written — the export never has to handle that case
 Note for T5: check that exported ratings equal league mean + k * (rating - league mean) and that nothing is scaled twice
+Task T19: complete (branch feat/simnba-p6-t19, commits d50a36a..01b6c90, approved in review round 1 | 1 parked, Minor: `covers` could say "point ratings"); merged. Real data: 0 of 1,117 training team-seasons lack coach information
