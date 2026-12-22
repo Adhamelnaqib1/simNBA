@@ -779,6 +779,7 @@ const guardCases: GuardCase[] = [
       r.names = arr(r.names).slice(0, -1);
     }),
     load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.names should be a list of 40 items, found 39.",
   },
   {
     name: "an era file for a different season than its name",
@@ -1128,6 +1129,168 @@ const guardCases: GuardCase[] = [
       delete obj(r.coverage).changeWithSeason;
     }),
     load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a training span with one season",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.provenance).projection).trainSeasons = ["2007-08"];
+    }),
+    load: (l) => l.loadMeta(),
+    message: "meta.json: meta.provenance.projection.trainSeasons should be a list of 2 items, found 1.",
+  },
+  {
+    name: "a simulator table with four probabilities",
+    file: "sim.json",
+    override: edited("sim.json", (r) => {
+      r.pi = [0.25, 0.45, 0.25, 0.05];
+    }),
+    load: (l) => l.loadSim(),
+    message: "sim.json: sim.pi should be a list of 5 items, found 4.",
+  },
+  {
+    name: "a unit five with four players",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      arr(arr(obj(obj(arr(r.teams)[0]).o).fives)[0]).pop();
+    }),
+    load: (l) => l.loadUnits(),
+    message: "units.json: units.teams[0].o.fives[0] should be a list of 5 items, found 4.",
+  },
+  {
+    name: "unit weights one short of the fives",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      arr(obj(obj(arr(r.teams)[0]).o).weights).pop();
+    }),
+    load: (l) => l.loadUnits(),
+    message: "units.json: units.teams[0].o.weights should be a list of 6 items, found 5.",
+  },
+  {
+    name: "an era distance matrix with one row too few",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      r.distance = arr(r.distance).slice(0, -1);
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.distance should be a list of 3 items, found 2.",
+  },
+  {
+    name: "an era distance row one short",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(arr(r.distance)[1]).pop();
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.distance[1] should be a list of 3 items, found 2.",
+  },
+  {
+    name: "a noise list one season short",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(r.noise).pts).pop();
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.noise.pts should be a list of 3 items, found 2.",
+  },
+  {
+    name: "an actual-maximum list one season short",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(r.actualMax).pts).pop();
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.actualMax.pts should be a list of 3 items, found 2.",
+  },
+  {
+    name: "a three-point intercept list one season short",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(r.three).intercept).pop();
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.three.intercept should be a list of 3 items, found 2.",
+  },
+  {
+    name: "a season's totals one player short",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.total).pts).pop();
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.total.pts should be a list of 40 items, found 39.",
+  },
+  {
+    name: "a season's minutes one player short",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.minutes).pts).pop();
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.minutes.pts should be a list of 40 items, found 39.",
+  },
+  {
+    name: "a season's train flags one player short",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      r.train = arr(r.train).slice(0, -1);
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.train should be a list of 40 items, found 39.",
+  },
+  {
+    name: "a season's three-point list one player short",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      r.three = arr(r.three).slice(0, -1);
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.three should be a list of 40 items, found 39.",
+  },
+  {
+    name: "a fit team with one offence value for two axes",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      arr(obj(arr(r.teams)[0]).o).pop();
+    }),
+    load: (l) => l.loadFit(),
+    message: "fit.json: fit.teams[0].o should be a list of 2 items, found 1.",
+  },
+  {
+    name: "a fit team with one defence value for two axes",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      arr(obj(arr(r.teams)[0]).d).pop();
+    }),
+    load: (l) => l.loadFit(),
+    message: "fit.json: fit.teams[0].d should be a list of 2 items, found 1.",
+  },
+  {
+    name: "a fit player with two role shares for three roles",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.players)[0]).roles = [0.6, 0.4];
+    }),
+    load: (l) => l.loadFit(),
+    message: "fit.json: fit.players[0].roles should be a list of 3 items, found 2.",
+  },
+  {
+    name: "a fit statistic with two betas for three terms",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      arr(obj(arr(r.stats)[0]).beta).pop();
+    }),
+    load: (l) => l.loadFit(),
+    message: "fit.json: fit.stats[0].beta should be a list of 3 items, found 2.",
+  },
+  {
+    name: "a fit draw with two values for three terms",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      arr(arr(obj(arr(r.stats)[0]).draws)[0]).pop();
+    }),
+    load: (l) => l.loadFit(),
+    message: "fit.json: fit.stats[0].draws[0] should be a list of 3 items, found 2.",
   },
   {
     name: "an accuracy test on a stat that does not exist",
