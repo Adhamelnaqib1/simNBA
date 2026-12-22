@@ -960,6 +960,14 @@ test.describe("the magnet's look", () => {
     await expect(disc).toHaveCSS("font-size", "34px");
   });
 
+  test("a disc on a phone is 52px, as approved, and it is never under 40px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const disc = magnet(team, "Dario Velasquez").locator("[data-disc]");
+    expect((await disc.boundingBox())?.width, "disc at 390px").toBeCloseTo(52, 0);
+  });
+
   test("a disc is never under 40px, and a name is never under 12px, on a phone", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(PAGE);

@@ -31,6 +31,9 @@
   --board-court-max: 760px;
   --board-court-ratio: 0.76;
   --board-disc-min: 40px;
+  /* The disc is 52px on a court from 340px wide up to 581px; above that it grows to 68px at 760px. */
+  --board-disc-face: 52;
+  --board-court-face: 340;
   --board-disc-ref: 68;
   --board-tag-ref: 13;
   --board-court-ref: 760;
@@ -80,7 +83,12 @@
   height: calc(100cqi * var(--board-court-ratio));
   border-radius: var(--radius-panel);
   /* Sizes of a magnet on this court: the disc, its letters and its tag. */
-  --d: max(var(--board-disc-min), calc(100cqi * var(--board-disc-ref) / var(--board-court-ref)));
+  /* Smaller courts shrink the disc in step with the width, never below the minimum. */
+  --d: max(
+    var(--board-disc-min),
+    min(calc(var(--board-disc-face) * 1px), calc(100cqi * var(--board-disc-face) / var(--board-court-face))),
+    calc(100cqi * var(--board-disc-ref) / var(--board-court-ref))
+  );
   --tag-font: max(var(--size-min), calc(100cqi * var(--board-tag-ref) / var(--board-court-ref)));
   --tag-max: calc(100cqi * var(--board-tag-share));
 }
