@@ -33,3 +33,7 @@ Note for the merge with feat/simnba-fixes-2: app_model.py imports HELDOUT_SEASON
 Task T1: complete (branch feat/simnba-p6-t1, commits 2a0605d..ddd6fda, approved in review round 3 | 3 parked, all Minor); not merged yet, waiting for T2 and T3
 Decision: the CI retry line in playwright.config.ts goes out in T4, which already extends the web test setup — one line, not worth another round — cost if wrong: none
 Parked (T16): onFocus instead of an effect in TopNav; width tests depend on the project name "desktop"
+Task T3: review round 1: changes needed, 0 Critical, 2 Important (sampler properties and the runner are thinly tested), 6 Minor; headline reproduced, sampler exact, no leakage; sent back
+Finding: the gap of sampled lineups (+0.000215 Brier) is the size of simulation noise: shuffling the rows of the real lineup table moves the score by -0.000018 to +0.000214. The app says "a gap the size of simulation noise", not "sampled lineups are worse"
+Decision: the pre-set rule still stands (unedited teams use real units) — changing it after seeing the noise result would be choosing the outcome, and real units are the tested setup anyway — cost if wrong: one extra data file
+Finding: 51% of held-out possessions got no usage adjustment in Phase 4, because usage inputs stop at 2023-24 and a five with one unknown player gets none; the app's inputs run to 2025-26 (M1), so its coverage will be higher than in the test. To be stated on the testing page
