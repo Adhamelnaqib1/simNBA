@@ -47,15 +47,11 @@ export function OptionList({
       autoFocus={autoFocus}
       selectionMode={selecting ? "single" : "none"}
       selectedKeys={selecting ? [current] : []}
-      onSelectionChange={(keys) => {
-        if (keys === "all") return;
-        const key = keys.values().next().value;
-        if (key !== undefined) onPick(String(key));
-      }}
-      onAction={(key) => {
-        // A press on the current option changes no selection, so it is reported here instead.
-        if (!selecting || String(key) === current) onPick(String(key));
-      }}
+      // With a current option, Escape must reach the dialog, not clear the selection.
+      escapeKeyBehavior={selecting ? "none" : "clearSelection"}
+      // Each item reports its own press. Selection-change and action handlers miss a press on the
+      // option that is already selected, so they are not used when a current option exists.
+      onAction={selecting ? undefined : (key) => onPick(String(key))}
       renderEmptyState={() => <p className={styles.empty}>{emptyText ?? "Nothing to choose."}</p>}
     >
       {(option: Option) => (
@@ -63,6 +59,7 @@ export function OptionList({
           id={option.key}
           textValue={option.text}
           isDisabled={option.disabledReason !== undefined}
+          onPress={selecting ? () => onPick(option.key) : undefined}
           className={styles.item}
         >
           <span className={styles.text}>{option.text}</span>

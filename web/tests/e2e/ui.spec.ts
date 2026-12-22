@@ -223,3 +223,80 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 }
+
+/** The two lists that open with a current item: the season picker and the team picker. */
+const CURRENT_PICKERS = [
+  {
+    button: "Pick a season",
+    current: "2025-26",
+    other: "2024-25",
+    pickedCurrent: "Picked: season 2025-26",
+    pickedOther: "Picked: season 2024-25",
+  },
+  {
+    button: "Pick a team",
+    current: "Northfield Kestrels",
+    other: "Bayport Lanterns",
+    pickedCurrent: "Picked: team 1",
+    pickedOther: "Picked: team 2",
+  },
+] as const;
+
+for (const picker of CURRENT_PICKERS) {
+  test.describe(`${picker.button}, with a current item`, () => {
+    test("Escape closes the dialog and gives focus back to its button", async ({ page }) => {
+      await page.goto(PAGE);
+      const button = page.getByRole("button", { name: picker.button, exact: true });
+      await button.click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(button).toBeFocused();
+    });
+
+    test("Enter on another option picks it and closes the dialog", async ({ page }) => {
+      await page.goto(PAGE);
+      await openPicker(page, picker.button);
+      await expect(page.getByRole("option", { name: picker.current })).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("option", { name: picker.other })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page.getByText(picker.pickedOther, { exact: true })).toBeVisible();
+    });
+
+    test("Space on another option picks it and closes the dialog", async ({ page }) => {
+      await page.goto(PAGE);
+      await openPicker(page, picker.button);
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("option", { name: picker.other })).toBeFocused();
+      await page.keyboard.press(" ");
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page.getByText(picker.pickedOther, { exact: true })).toBeVisible();
+    });
+
+    test("a click on another option picks it and closes the dialog", async ({ page }) => {
+      await page.goto(PAGE);
+      await openPicker(page, picker.button);
+      await page.getByRole("option", { name: picker.other }).click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page.getByText(picker.pickedOther, { exact: true })).toBeVisible();
+    });
+
+    test("a click on the current option picks it and closes the dialog", async ({ page }) => {
+      await page.goto(PAGE);
+      await openPicker(page, picker.button);
+      await page.getByRole("option", { name: picker.current }).click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page.getByText(picker.pickedCurrent, { exact: true })).toBeVisible();
+    });
+
+    test("Enter on the current option picks it and closes the dialog", async ({ page }) => {
+      await page.goto(PAGE);
+      await openPicker(page, picker.button);
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(page.getByText(picker.pickedCurrent, { exact: true })).toBeVisible();
+    });
+  });
+}
