@@ -29,6 +29,10 @@ ERA_IDS: tuple[int, ...] = tuple(range(1001, 1041))
 ERA_TRAIN = 30  # the first 30 era players are training players
 ROLES: tuple[str, ...] = ("Perimeter", "Interior", "Creator")
 MINUTE_WEIGHTS: tuple[float, ...] = (36, 34, 32, 30, 28, 26, 22, 20, 14, 10, 8)
+UNEVEN_TEAM = 4
+UNEVEN_MINUTES: tuple[float, ...] = (
+    41.45, 36.85, 33.25, 28.65, 24.15, 19.85, 18.25, 15.65, 11.05, 7.55, 3.30,
+)  # fmt: skip
 EXAMPLE_NAMES = {
     "first": (
         "Marlo", "Dane", "Ines", "Ruben", "Tessa", "Oskar", "Lena", "Caspian", "Ada", "Felix",
@@ -159,9 +163,14 @@ def _teams(rng: np.random.Generator) -> list[Obj]:
     for tid, abbr, city, name in TEAMS:
         members = [i for i, p in enumerate(PLAYERS) if tid in p[4]]
         assert len(members) == 11, (tid, len(members))
-        w = np.array(MINUTE_WEIGHTS, dtype=np.float64)
-        mins = np.round(w / w.sum() * 240.0, 2)
-        mins[-1] = round(240.0 - float(mins[:-1].sum()), 2)
+        if tid == UNEVEN_TEAM:
+            # Hundredths that one-decimal rounding would not add back to 240: the URL test uses it.
+            mins = np.array(UNEVEN_MINUTES, dtype=np.float64)
+            assert abs(float(mins.sum()) - 240.0) < 1e-9
+        else:
+            w = np.array(MINUTE_WEIGHTS, dtype=np.float64)
+            mins = np.round(w / w.sum() * 240.0, 2)
+            mins[-1] = round(240.0 - float(mins[:-1].sum()), 2)
         roster = [
             {"playerId": 101 + i, "minutes": float(m)} for i, m in zip(members, mins, strict=True)
         ]
