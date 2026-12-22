@@ -164,6 +164,23 @@ def test_parse_subset_rejects_an_empty_selection(capsys: pytest.CaptureFixture[s
     assert "--stats must be a non-empty subset" in capsys.readouterr().err
 
 
+def test_git_commit_returns_the_stripped_head_hash_from_the_package_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append({"args": args, **kwargs})
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="  abc123  \n")
+
+    monkeypatch.setattr(report_util.subprocess, "run", fake_run)
+    assert git_commit() == "abc123"
+    [call] = calls
+    assert call["args"] == ["git", "rev-parse", "HEAD"]
+    assert call["cwd"] == Path(report_util.__file__).resolve().parent
+    assert call["timeout"] == 10
+
+
 def test_git_commit_falls_back_to_unknown_when_git_is_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

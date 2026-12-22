@@ -1124,5 +1124,11 @@ def test_phase2_rejects_nan_possession_coef(tmp_path: Path) -> None:
 
 
 def test_phase2_missing_summary_raises_file_not_found(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match="run Phase 2 first"):
         phase4._phase2(tmp_path)
+
+
+def test_cli_bad_parts_error_names_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        phase4.main(["--parts", "projection,nonsense"])
+    assert "--parts must be a non-empty subset" in capsys.readouterr().err
