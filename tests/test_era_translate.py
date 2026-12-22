@@ -810,6 +810,78 @@ def test_hypothetical_and_backtest_share_the_interval_formula() -> None:
     assert (point, lo, hi) == pytest.approx((row["pred_model"], row["lo"], row["hi"]), abs=1e-12)
 
 
+def test_reverse_units_translate_the_later_season_to_the_earlier_one() -> None:
+    # Player 9: 1979-80 at 500 minutes, 1985-86 at 1000. Forward translates 1979-80 -> 1985-86;
+    # reverse translates 1985-86 -> 1979-80 with its own minutes and the same gap.
+    rows = [
+        ("1979-80", 1, 10.0, 1000.0),
+        ("1979-80", 2, 20.0, 1000.0),
+        ("1985-86", 1, 12.0, 1000.0),
+        ("1985-86", 2, 24.0, 1000.0),
+        ("1979-80", 9, 15.0, 500.0),
+        ("1985-86", 9, 18.0, 1000.0),
+    ]
+    r = et.rates(_make_box(rows), "pts")
+    refs = et.build_refs(r, [1, 2])
+    eras = {"1979-80": 1, "1985-86": 2}
+    z = _make_z({"1979-80": (0.0,), "1985-86": (1.0,)})
+    pace = pd.Series({"1979-80": 100.0, "1985-86": 110.0})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 0.04, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
+        n_pairs=2,
+        n_cross=2,
+        mean_e=0.0,
+        rho=1.0,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.9,
+        q_hi=1.9,
+    )
+    fwd = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
+    rev = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts", reverse=True).iloc[0]
+    assert (rev["season_s"], rev["season_t"]) == ("1985-86", "1979-80")
+    assert (rev["era_s"], rev["era_t"]) == (2, 1)
+    assert (rev["min_s"], rev["min_t"]) == (1000.0, 500.0)
+    assert rev["weight"] == pytest.approx(1000.0 * 500.0 / 1500.0, abs=1e-12)
+    assert rev["gap"] == fwd["gap"] == 5
+    assert rev["y"] == pytest.approx(36.0 * 18.0 / 1000.0, abs=1e-12)
+    assert rev["pred_b1"] == pytest.approx(36.0 * 18.0 / 1000.0, abs=1e-12)
+    assert rev["pred_b2"] == pytest.approx(36.0 * 18.0 / 1000.0 * 100.0 / 110.0, abs=1e-12)
+    assert rev["sigma"] == pytest.approx(np.sqrt(0.04), abs=1e-12)
+    assert rev["lo"] <= rev["pred_model"] <= rev["hi"]
+
+
+def test_forward_units_are_the_default_and_unchanged_by_the_reverse_option() -> None:
+    rows = [
+        ("1979-80", 1, 10.0, 1000.0),
+        ("1985-86", 1, 12.0, 1000.0),
+        ("1979-80", 9, 15.0, 500.0),
+        ("1985-86", 9, 18.0, 1000.0),
+    ]
+    r = et.rates(_make_box(rows), "pts")
+    refs = et.build_refs(r, [1])
+    eras = {"1979-80": 1, "1985-86": 2}
+    z = _make_z({"1979-80": (0.0,), "1985-86": (1.0,)})
+    pace = pd.Series({"1979-80": 100.0, "1985-86": 110.0})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 0.04, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
+        n_pairs=1,
+        n_cross=1,
+        mean_e=0.0,
+        rho=1.0,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.9,
+        q_hi=1.9,
+    )
+    default = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts")
+    explicit = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts", reverse=False)
+    pd.testing.assert_frame_equal(default, explicit)
+    assert default.iloc[0]["season_s"] == "1979-80"
+
+
 def test_backtest_interval_is_ordered_and_maps_through_phi_then_q() -> None:
     # Rich references so neither endpoint is clamped by the quantile function's end values.
     train = list(range(100, 150))
