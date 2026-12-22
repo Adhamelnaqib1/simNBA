@@ -259,6 +259,9 @@ def test_league_means_and_table_are_scaled_and_the_level_moves_by_one_minus_k() 
         out.table["o_rapm"].to_numpy(), 0.5 * app.table["o_rapm"].to_numpy(), rtol=0, atol=1e-12
     )
     assert out.level == pytest.approx(app.level["2010-11"] + 0.5 * (raw.obar - raw.dbar), abs=1e-12)
+    np.testing.assert_allclose(
+        out.table["net_rapm"].to_numpy(), 0.5 * app.table["net_rapm"].to_numpy(), rtol=0, atol=1e-12
+    )
 
 
 def test_unrated_players_contribute_zero_and_do_not_change_the_projection() -> None:
@@ -516,6 +519,29 @@ def test_change_miss_is_near_zero_with_no_planted_miss_and_never_negative_varian
     flipped = change_miss(pairs.assign(noise_var=40.0))["net"]
     assert flipped["sd"] == 0.0
     assert flipped["slope"] < 0.0
+
+
+def test_change_miss_learns_from_the_scaled_squared_change() -> None:
+    # No noise and no draw variance: scale * de^2 = 2 * (0.5 + 2 C) = 1 + 4 C exactly. Without the
+    # scale (n / (n - 1) for ortg and drtg) the fit would give slope 2 and intercept 0.5.
+    c = np.linspace(0.1, 2.0, 20)
+    pairs = pd.DataFrame(
+        {
+            "rating": "ortg",
+            "origin": "2010-11",
+            "team_id": np.arange(20),
+            "season_a": "2011-12",
+            "season_b": "2012-13",
+            "de": np.sqrt(0.5 + 2.0 * c),
+            "C": c,
+            "noise_var": 0.0,
+            "draw_var": 0.0,
+            "scale": 2.0,
+        }
+    )
+    out = change_miss(pairs)["ortg"]
+    assert out["slope"] == pytest.approx(4.0)
+    assert out["intercept"] == pytest.approx(1.0)
 
 
 def test_change_band_means_are_paired_draw_changes_around_the_point() -> None:
@@ -1107,3 +1133,55 @@ def test_held_levels_before_no_miss_is_computed_without_the_miss() -> None:
         expected = coverage(base[f"e_{r}"].to_numpy(dtype="float64"), lo, hi).to_dict()
         assert expected["hits"] < expected["n"]  # the check has teeth only if misses occur
         assert out[r]["before_no_miss"]["by_season"]["both"] == expected
+
+
+def _shrunk_held_rows() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, np.ndarray]]:
+    """Held-out rows before the shrink, and a copy whose projections are halved (the 'after')."""
+    base, draws = _held_rows()
+    scaled = base.copy()
+    for r in RATINGS:
+        scaled[f"proj_{r}"] = base[f"proj_{r}"] * 0.5
+    return base, centre_errors(scaled), {r: draws[r] * 0.5 for r in RATINGS}
+
+
+def test_held_levels_after_block_uses_the_scaled_rows_and_draws() -> None:
+    base, scaled, scaled_draws = _shrunk_held_rows()
+    base_draws = _held_rows()[1]
+    miss = {r: 1.0 for r in RATINGS}
+    out = held_levels(base, base_draws, scaled, scaled_draws, miss)
+    for r in RATINGS:
+        lo, hi = level_ends(scaled, scaled_draws, r, miss[r])
+        expected = coverage(scaled[f"e_{r}"].to_numpy(dtype="float64"), lo, hi).to_dict()
+        wrong_lo, wrong_hi = level_ends(base, base_draws, r, miss[r])
+        wrong = coverage(base[f"e_{r}"].to_numpy(dtype="float64"), wrong_lo, wrong_hi).to_dict()
+        assert wrong["hits"] != expected["hits"]  # the check has teeth only if they differ
+        assert out[r]["after"]["by_season"]["both"] == expected
+
+
+def test_held_levels_as_published_blocks_use_uncentred_errors() -> None:
+    base, _ = _held_rows()
+    base = centre_errors(base.assign(actual_ortg=base["actual_ortg"] + 5.0))
+    base_draws = _held_rows()[1]
+    scaled = base.copy()
+    for r in RATINGS:
+        scaled[f"proj_{r}"] = base[f"proj_{r}"] * 0.5
+    scaled = centre_errors(scaled)
+    scaled_draws = {r: base_draws[r] * 0.5 for r in RATINGS}
+    out = held_levels(base, base_draws, scaled, scaled_draws, {r: 1.0 for r in RATINGS})
+    r = "ortg"
+    proj_b = base[f"proj_{r}"].to_numpy(dtype="float64")
+    saved = (
+        base[f"p4_lo_{r}"].to_numpy(dtype="float64") - proj_b,
+        base[f"p4_hi_{r}"].to_numpy(dtype="float64") - proj_b,
+    )
+    raw = (base[f"actual_{r}"] - base[f"proj_{r}"]).to_numpy(dtype="float64")
+    expected = coverage(raw, *saved).to_dict()
+    centred = coverage(base[f"e_{r}"].to_numpy(dtype="float64"), *saved).to_dict()
+    assert centred["hits"] != expected["hits"]  # the check has teeth only if they differ
+    assert out[r]["before_phase4_as_published"]["by_season"]["both"] == expected
+    assert out[r]["before_phase4_as_published"]["errors"] == "as published"
+    raw_s = (scaled[f"actual_{r}"] - scaled[f"proj_{r}"]).to_numpy(dtype="float64")
+    lo_s, hi_s = level_ends(scaled, scaled_draws, r, 1.0)
+    assert (
+        out[r]["after_as_published"]["by_season"]["both"] == coverage(raw_s, lo_s, hi_s).to_dict()
+    )
