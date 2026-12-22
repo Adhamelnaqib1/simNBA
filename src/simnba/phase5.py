@@ -707,7 +707,8 @@ def _translate_stats(
     and RMSE) and the reverse units (later to earlier, used for the direction coverage only).
     """
     models: dict[str, era_translate.IntervalModel] = {}
-    forward, reverse = [], []
+    forward: list[pd.DataFrame] = []
+    reverse: list[pd.DataFrame] = []
     for stat in COUNT_STATS:
         r = era_translate.rates(box, stat)
         refs = era_translate.build_refs(r, train)
