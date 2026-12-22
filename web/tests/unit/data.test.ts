@@ -550,6 +550,200 @@ const guardCases: GuardCase[] = [
     }),
     load: (l) => l.loadMeta(),
   },
+  {
+    name: "a player usage share above one",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).usg = 1.5;
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a rated player's fields mixed with an unrated player's",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[39]).o = 0.5;
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a position outside the seven known",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).pos = "Z";
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a draw column past the last draw column",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).draw = 39;
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "one rated player fewer than the draw columns",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      const player = obj(arr(r.players)[0]);
+      player.draw = null;
+      player.o = null;
+      player.d = null;
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a draw column used by two players",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[1]).draw = 0;
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a roster slot above 48 minutes (the team still adds to 240)",
+    file: "teams.json",
+    override: edited("teams.json", (r) => {
+      const roster = arr(obj(arr(r.teams)[0]).roster);
+      const first = obj(roster[0]);
+      const second = obj(roster[1]);
+      const extra = 49 - Number(first.minutes);
+      first.minutes = 49;
+      second.minutes = Number(second.minutes) - extra;
+    }),
+    load: (l) => l.loadTeams(),
+  },
+  {
+    name: "simulator probabilities adding to more than one",
+    file: "sim.json",
+    override: edited("sim.json", (r) => {
+      arr(r.pi)[0] = 0.35;
+    }),
+    load: (l) => l.loadSim(),
+  },
+  {
+    name: "usage spline knots out of order",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      arr(obj(r.usage).knots)[2] = -0.7;
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "usage spline with one coefficient too few",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      arr(obj(r.usage).coef).pop();
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "a defence league mean list one draw short",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      r.dBarDraws = arr(r.dBarDraws).slice(0, -1);
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "an offence league mean list one draw long",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      r.oBarDraws = [...arr(r.oBarDraws), 1.1];
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "a five with a position past the last player",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      arr(arr(obj(obj(arr(r.teams)[0]).o).fives)[0])[0] = 99;
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  {
+    name: "a five with the same player twice",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      const five = arr(arr(obj(obj(arr(r.teams)[0]).o).fives)[0]);
+      five[1] = five[0];
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  {
+    name: "an era distance matrix not symmetric",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(arr(r.distance)[0])[1] = 0.33;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a three-point interval above one",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      obj(arr(r.three)[0]).hi = 1.2;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "an era season with one name too few",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      r.names = arr(r.names).slice(0, -1);
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "an era file for a different season than its name",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      r.season = "2011-12";
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "a fit player whose roles add to more than one",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      const roles = arr(obj(arr(r.players)[0]).roles);
+      roles[0] = Number(roles[0]) + 0.5;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "a fit term with a role index past the last role",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(obj(arr(r.stats)[0]).terms)[0]).role = 3;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "rating draws not equal to the draws file",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.ratings).draws = 21;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "an accuracy test on a page that does not exist",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(arr(r.tests)[0]).pages = ["nowhere"];
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "an accuracy test on a stat that does not exist",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(arr(r.tests)[2]).stat = "fg9";
+    }),
+    load: (l) => l.loadMeta(),
+  },
 ];
 
 describe("every guard rule rejects its broken copy as invalid", () => {
@@ -581,6 +775,13 @@ describe("every loader waits for a valid meta first", () => {
 
   it.each(loaders)("%s rejects a version other than the site's", async (_name, load) => {
     const error = await errorOf(load(createDataLoaders(fixtureIo({ "meta.json": version2 }))));
+    expect(error.kind).toBe("version");
+    expect(error.file).toBe("meta.json");
+  });
+
+  it("reports the version, not a missing teams.json, when meta has another version", async () => {
+    const io = fixtureIo({ "meta.json": version2, "teams.json": null });
+    const error = await errorOf(createDataLoaders(io).loadTeams());
     expect(error.kind).toBe("version");
     expect(error.file).toBe("meta.json");
   });
