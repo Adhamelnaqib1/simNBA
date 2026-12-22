@@ -9,8 +9,10 @@ Projection (``projection.json``): the app holds the league means fixed per draw,
 projected teams themselves, and the league means are their possession-weighted means, so the
 means ``project_teams`` computes inside every draw are the ones stored here. Each draw is then
 the same league for every team, and the two calculations are the same thing. The stored ends
-come from the exact mixture; ``projectTeams`` is the same case run through ``project_teams``
-with the draws tiled to 200,000 rows, which adds the game noise.
+come from the exact mixture: team ends use rating noise and the learned miss together, and a
+before/after change uses the miss scaled by sqrt(C), the squared share movement. ``projectTeams``
+is the same case run through ``project_teams`` with the draws tiled to 1,000,000 rows, which adds
+the game noise.
 """
 
 from __future__ import annotations
@@ -60,8 +62,13 @@ PROJ_LEVEL = 113.5
 PROJ_HOME = 2.6
 # net is not the hypotenuse of ortg and drtg (2.62): it has its own learned value in the app
 PROJ_NOISE: dict[str, float] = {"ortg": 1.9, "drtg": 1.8, "net": 3.4}
+# Miss beyond rating and game noise, learned in the app; fixed inputs here, one per rating.
+PROJ_MISS: dict[str, float] = {"ortg": 1.2, "drtg": 0.8, "net": 2.5}
+# Miss per unit of sqrt(C) for a before-and-after change (C is defined in _share_moved).
+PROJ_CHANGE_MISS: dict[str, float] = {"ortg": 0.7, "drtg": 0.5, "net": 1.1}
+PROJ_PLAYER_IDS: tuple[int, ...] = (201, 205, 209, 212, 214)
 PROJ_DRAWS = 100
-PROJ_TILED_ROWS = 200_000
+PROJ_TILED_ROWS = 1_000_000
 RATED_IDS: tuple[int, ...] = tuple(range(201, 215))
 RATED_INDEX: dict[int, int] = {pid: k for k, pid in enumerate(RATED_IDS)}
 UNRATED_ID = 215
@@ -144,6 +151,8 @@ PROJ_PAIR_SPECS: tuple[tuple[str, int, str], ...] = (
     ("swap 212 for unrated 215", 2, "swap:212:215"),
     ("move 10 minutes from 202 to 209", 3, "shift:202:209:10"),
     ("swap 203 (48 min) for 205", 6, "swap:203:205"),
+    ("no change", 4, "none"),
+    ("move 5 minutes from 201 to 213", 1, "shift:201:213:5"),
 )
 
 SIM_SEASON = "2025-26"
@@ -390,7 +399,7 @@ def _apply_pair(roster: list[tuple[int, float]], spec: str) -> list[tuple[int, f
         out = [
             (pid, m - amount if pid == src else m + amount if pid == dst else m) for pid, m in out
         ]
-    else:
+    elif kind != "none":
         raise ValueError(f"unknown pair change {spec!r}")
     _check_unique(out, spec)
     return out
@@ -513,6 +522,11 @@ def _league(
     }
 
 
+def _team_sd(rating: str) -> float:
+    """Team range spread: rating noise and the learned miss, as independent normal parts."""
+    return float(np.hypot(PROJ_NOISE[rating], PROJ_MISS[rating]))
+
+
 def _mixture_ends(means: FloatArray, sd: float) -> tuple[float, float]:
     """2.5 and 97.5 percentiles of the equal mixture of N(mean_b, sd^2) (root of the cdf)."""
 
@@ -535,7 +549,7 @@ def _tiled_project_teams(raw: dict[str, FloatArray]) -> pd.DataFrame:
         np.tile(raw["draws_o"], (reps, 1)),
         np.tile(raw["draws_d"], (reps, 1)),
         list(RATED_IDS),
-        PROJ_NOISE,
+        {rating: _team_sd(rating) for rating in PROJ_NOISE},
         seed=SEED,
     ).set_index("team_id")
 
@@ -572,7 +586,7 @@ def build_projection() -> dict[str, Any]:
         row_point: dict[str, Any] = {"teamId": team}
         for rating in ("ortg", "drtg", "net"):
             row_point[rating] = float(point[rating])
-            row_ends[rating] = list(_mixture_ends(draws[rating], PROJ_NOISE[rating]))
+            row_ends[rating] = list(_mixture_ends(draws[rating], _team_sd(rating)))
             cross_row = tiled_rows[team]
             row_cross[rating] = [
                 float(cross_row[f"{rating}_lo"]),
@@ -593,12 +607,15 @@ def build_projection() -> dict[str, Any]:
         "_about": _about(
             "projection.json",
             "project_teams cross-check: league fixed per draw, exact mixture ends, the same case "
-            "tiled to 200,000 rows through project_teams, and three before/after pairs",
+            "tiled to 1,000,000 rows through project_teams, five before/after pairs, and five "
+            "player net ranges",
         ),
         "season": PROJ_SEASON,
         "level": PROJ_LEVEL,
         "home": PROJ_HOME,
         "noiseSd": PROJ_NOISE,
+        "missSd": PROJ_MISS,
+        "changeMissSd": PROJ_CHANGE_MISS,
         "drawPlayers": list(RATED_IDS),
         "players": _player_records(po, pd_),
         "league": {k: league[k] for k in ("oBar", "dBar", "oBarDraws", "dBarDraws")},
@@ -616,6 +633,7 @@ def build_projection() -> dict[str, Any]:
         "ends": ends,
         "projectTeams": cross,
         "pairs": pairs,
+        "playerRanges": _player_ranges(filled, po, pd_),
     }
 
 
@@ -628,6 +646,35 @@ def _player_records(po: FloatArray, pd_: FloatArray) -> list[dict[str, Any]]:
     return records
 
 
+def _share_moved(before: list[tuple[int, float]], after: list[tuple[int, float]]) -> float:
+    """C: sum over players on either side of the squared change in on-court share (absent = 0)."""
+    b = {pid: m / PROJ_FULL_GAME for pid, m in before}
+    a = {pid: m / PROJ_FULL_GAME for pid, m in after}
+    return float(sum((a.get(pid, 0.0) - b.get(pid, 0.0)) ** 2 for pid in b.keys() | a.keys()))
+
+
+def _change_ends(change: FloatArray, miss_sd: float, c: float) -> tuple[float, float]:
+    """Ends of the equal mixture of N(change_b, miss^2 * C). With C = 0 nothing moved: 0 and 0."""
+    if c == 0.0:
+        if np.any(change != 0.0):
+            raise ValueError("a change with C = 0 must be exactly zero in every draw")
+        return 0.0, 0.0
+    return _mixture_ends(change, miss_sd * float(np.sqrt(c)))
+
+
+def _player_ranges(
+    filled: dict[str, FloatArray], po: FloatArray, pd_: FloatArray
+) -> list[dict[str, Any]]:
+    """Net rating of five rated players against an average player at 0: C = 1, no game noise."""
+    records: list[dict[str, Any]] = []
+    for pid in PROJ_PLAYER_IDS:
+        k = RATED_INDEX[pid]
+        net = filled["o"][:, k] + filled["d"][:, k]
+        lo, hi = _change_ends(net, PROJ_CHANGE_MISS["net"], 1.0)
+        records.append({"id": pid, "net": {"point": float(po[k] + pd_[k]), "lo": lo, "hi": hi}})
+    return records
+
+
 def _pair_change(
     before: list[tuple[int, float]],
     after: list[tuple[int, float]],
@@ -635,8 +682,11 @@ def _pair_change(
     league: dict[str, Any],
     po: FloatArray,
     pd_: FloatArray,
-) -> dict[str, dict[str, float]]:
-    """After minus before per rating: point, and 2.5 / 97.5 numpy percentiles over the draws."""
+) -> dict[str, Any]:
+    """After minus before per rating: the point, the 2.5 / 97.5 ends, and C.
+
+    The same draw is used before and after, with league means fixed per draw and no game noise.
+    """
     so_b, sd_b = _share_vector(before), _share_vector(before)
     so_a, sd_a = _share_vector(after), _share_vector(after)
     lo_bar, ld_bar = league["oBar"], league["dBar"]
@@ -646,14 +696,14 @@ def _pair_change(
     point_a = _ratings(so_a, sd_a, po, pd_, lo_bar, ld_bar)
     draw_b = _ratings(so_b, sd_b, filled["o"], filled["d"], lo_draw, ld_draw)
     draw_a = _ratings(so_a, sd_a, filled["o"], filled["d"], lo_draw, ld_draw)
-    out: dict[str, dict[str, float]] = {}
+    c = _share_moved(before, after)
+    out: dict[str, Any] = {"C": c}
     for rating in ("ortg", "drtg", "net"):
-        diff = draw_a[rating] - draw_b[rating]
-        lo, hi = np.percentile(diff, [2.5, 97.5])
+        lo, hi = _change_ends(draw_a[rating] - draw_b[rating], PROJ_CHANGE_MISS[rating], c)
         out[rating] = {
             "point": float(point_a[rating] - point_b[rating]),
-            "lo": float(lo),
-            "hi": float(hi),
+            "lo": lo,
+            "hi": hi,
         }
     return out
 

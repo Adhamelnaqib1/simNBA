@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 
@@ -23,6 +25,7 @@ GOLDEN_DIR = ROOT / "web" / "tests" / "golden"
 FIXTURE_DIR = ROOT / "web" / "tests" / "fixtures" / "data"
 AGREE_TOL = 0.05
 RATINGS = ("ortg", "drtg", "net")
+FloatArray = npt.NDArray[np.float64]
 
 
 def _committed(name: str) -> dict[str, Any]:
@@ -160,15 +163,104 @@ def test_fixture_data_is_internally_consistent() -> None:
             assert len(column) == 40, (season, stat)
 
 
-def test_pair_rosters_are_valid_and_changes_match_a_slot_by_slot_recount() -> None:
-    proj = _committed("projection.json")
-    values = {p["id"]: (p["o"], p["d"]) for p in proj["players"] if p["draw"] is not None}
-    draw_cols = proj["drawPlayers"]
+def _normal_cdf(z: FloatArray) -> FloatArray:
+    """Phi through math.erf, so the check does not share the generator's special functions."""
+    return 0.5 * (1.0 + np.vectorize(math.erf)(z / math.sqrt(2.0)))
+
+
+def _mixture_ends(means: FloatArray, sd: float) -> tuple[float, float]:
+    """2.5 and 97.5 percentiles of the equal mixture of N(mean_b, sd^2), by bisection."""
+
+    def percentile(p: float) -> float:
+        lo = float(means.min()) - 20.0 * sd
+        hi = float(means.max()) + 20.0 * sd
+        for _ in range(200):
+            mid = 0.5 * (lo + hi)
+            if float(_normal_cdf((mid - means) / sd).mean()) < p:
+                lo = mid
+            else:
+                hi = mid
+        return 0.5 * (lo + hi)
+
+    return percentile(0.025), percentile(0.975)
+
+
+def _values(proj: dict[str, Any]) -> dict[int, tuple[FloatArray, FloatArray]]:
+    """Each rated player's offence and defence draws, by player id (absent draws already filled)."""
     draws_o = np.array(proj["draws"]["o"])
     draws_d = np.array(proj["draws"]["d"])
-    draws = {
-        pid: (draws_o[:, k].tolist(), draws_d[:, k].tolist()) for k, pid in enumerate(draw_cols)
-    }
+    return {pid: (draws_o[:, k], draws_d[:, k]) for k, pid in enumerate(proj["drawPlayers"])}
+
+
+def _team_draw_sums(
+    roster: list[dict[str, Any]], values: dict[int, tuple[FloatArray, FloatArray]]
+) -> tuple[FloatArray, FloatArray]:
+    """Team offence and defence sums per draw, one slot at a time (unrated players add 0)."""
+    n = len(next(iter(values.values()))[0])
+    o_sum = np.zeros(n)
+    d_sum = np.zeros(n)
+    for slot in roster:
+        if slot["playerId"] not in values:
+            continue
+        share = slot["minutes"] / golden.PROJ_FULL_GAME
+        o_vals, d_vals = values[slot["playerId"]]
+        o_sum += share * o_vals
+        d_sum += share * d_vals
+    return o_sum, d_sum
+
+
+def _ratings_per_draw(
+    roster: list[dict[str, Any]],
+    values: dict[int, tuple[FloatArray, FloatArray]],
+    proj: dict[str, Any],
+) -> dict[str, FloatArray]:
+    """ortg uses the league defence mean, drtg the league offence mean, per draw."""
+    o_sum, d_sum = _team_draw_sums(roster, values)
+    base = proj["level"] + proj["home"] / 2.0
+    league = proj["league"]
+    ortg = base + o_sum - np.array(league["dBarDraws"])
+    drtg = base + np.array(league["oBarDraws"]) - d_sum
+    return {"ortg": ortg, "drtg": drtg, "net": ortg - drtg}
+
+
+def _shares(roster: list[dict[str, Any]]) -> dict[int, float]:
+    return {s["playerId"]: s["minutes"] / golden.PROJ_FULL_GAME for s in roster}
+
+
+def _share_moved(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> float:
+    """Sum over players on either side of the squared change in share; absent counts as 0."""
+    b, a = _shares(before), _shares(after)
+    return sum((a.get(pid, 0.0) - b.get(pid, 0.0)) ** 2 for pid in set(a) | set(b))
+
+
+def test_team_range_uses_rating_noise_and_miss_together() -> None:
+    proj = _committed("projection.json")
+    values = _values(proj)
+    for team in proj["teams"]:
+        ratings = _ratings_per_draw(team["roster"], values, proj)
+        for row in proj["ends"]:
+            if row["teamId"] != team["id"]:
+                continue
+            for rating in RATINGS:
+                sd = (proj["noiseSd"][rating] ** 2 + proj["missSd"][rating] ** 2) ** 0.5
+                lo, hi = _mixture_ends(ratings[rating], sd)
+                assert abs(row[rating][0] - lo) < 1e-6, (team["id"], rating)
+                assert abs(row[rating][1] - hi) < 1e-6, (team["id"], rating)
+
+
+def test_miss_spreads_are_stored_beside_the_noise_and_differ_by_rating() -> None:
+    proj = _committed("projection.json")
+    for key in ("missSd", "changeMissSd"):
+        assert set(proj[key]) == set(RATINGS), key
+        assert all(proj[key][r] >= 0 for r in RATINGS), key
+    miss = proj["missSd"]
+    assert all(abs(miss[r] - proj["noiseSd"][r]) > 0.25 for r in RATINGS)
+    assert len({miss[r] for r in RATINGS}) == len(RATINGS)
+
+
+def test_pair_roster_changes_and_ranges_recompute_from_the_draws() -> None:
+    proj = _committed("projection.json")
+    values = _values(proj)
     teams = {t["id"]: t["roster"] for t in proj["teams"]}
     for pair in proj["pairs"]:
         for roster in (pair["before"], pair["after"]):
@@ -177,48 +269,49 @@ def test_pair_rosters_are_valid_and_changes_match_a_slot_by_slot_recount() -> No
             assert abs(sum(s["minutes"] for s in roster) - 240.0) < 1e-9, pair["name"]
             assert all(0 < s["minutes"] <= 48 for s in roster), pair["name"]
         assert pair["before"] == teams[pair["teamId"]], pair["name"]
-        # point change, slot by slot: ortg moves with O_team, drtg with D_team
-        o_b, d_b = _recount(pair["before"], values, None, 0)
-        o_a, d_a = _recount(pair["after"], values, None, 0)
-        point = pair["change"]
-        assert abs(point["ortg"]["point"] - (o_a - o_b)) < 1e-9, pair["name"]
-        assert abs(point["drtg"]["point"] - (-(d_a - d_b))) < 1e-9, pair["name"]
-        assert abs(point["net"]["point"] - ((o_a - o_b) + (d_a - d_b))) < 1e-9, pair["name"]
-        # per draw, then numpy percentiles
-        n = len(proj["draws"]["o"])
-        ch = {"ortg": [], "drtg": [], "net": []}
-        for b in range(n):
-            ob, db = _recount(pair["before"], values, draws, b)
-            oa, da = _recount(pair["after"], values, draws, b)
-            ch["ortg"].append(oa - ob)
-            ch["drtg"].append(-(da - db))
-            ch["net"].append((oa - ob) + (da - db))
-        for rating in ("ortg", "drtg", "net"):
-            lo, hi = np.percentile(np.array(ch[rating]), [2.5, 97.5])
-            assert abs(pair["change"][rating]["lo"] - lo) < 1e-9, (pair["name"], rating)
-            assert abs(pair["change"][rating]["hi"] - hi) < 1e-9, (pair["name"], rating)
+        c = _share_moved(pair["before"], pair["after"])
+        assert abs(pair["change"]["C"] - c) < 1e-12, pair["name"]
+        before = _ratings_per_draw(pair["before"], values, proj)
+        after = _ratings_per_draw(pair["after"], values, proj)
+        for rating in RATINGS:
+            change = after[rating] - before[rating]
+            if c == 0:
+                assert np.all(change == 0), (pair["name"], rating)
+                lo, hi = 0.0, 0.0
+            else:
+                lo, hi = _mixture_ends(change, proj["changeMissSd"][rating] * c**0.5)
+            assert abs(pair["change"][rating]["lo"] - lo) < 1e-6, (pair["name"], rating)
+            assert abs(pair["change"][rating]["hi"] - hi) < 1e-6, (pair["name"], rating)
 
 
-def _recount(
-    roster: list[dict[str, Any]],
-    values: dict[int, tuple[float, float]],
-    draws: dict[int, tuple[list[float], list[float]]] | None,
-    b: int,
-) -> tuple[float, float]:
-    """Team offence and defence sums, one slot at a time (unrated players add 0)."""
-    o_sum = d_sum = 0.0
-    for slot in roster:
-        pid = slot["playerId"]
-        if pid not in values:
-            continue
-        share = slot["minutes"] / golden.PROJ_FULL_GAME
-        if draws is None:
-            o_val, d_val = values[pid]
-        else:
-            o_val, d_val = draws[pid][0][b], draws[pid][1][b]
-        o_sum += share * o_val
-        d_sum += share * d_val
-    return o_sum, d_sum
+def test_pairs_cover_no_change_and_minutes_only_moving() -> None:
+    proj = _committed("projection.json")
+    unchanged = [p for p in proj["pairs"] if p["change"]["C"] == 0]
+    assert len(unchanged) == 1
+    for rating in RATINGS:
+        assert unchanged[0]["change"][rating] == {"point": 0.0, "lo": 0.0, "hi": 0.0}
+    minutes_only = [
+        p
+        for p in proj["pairs"]
+        if p["before"] != p["after"]
+        and {s["playerId"] for s in p["before"]} == {s["playerId"] for s in p["after"]}
+    ]
+    assert len(proj["pairs"]) == 5
+    assert len(minutes_only) == 2
+
+
+def test_player_ranges_are_net_ratings_against_an_average_player() -> None:
+    proj = _committed("projection.json")
+    values = _values(proj)
+    players = {p["id"]: p for p in proj["players"]}
+    assert len(proj["playerRanges"]) == 5
+    for row in proj["playerRanges"]:
+        o_vals, d_vals = values[row["id"]]
+        point = players[row["id"]]["o"] + players[row["id"]]["d"]
+        assert abs(row["net"]["point"] - point) < 1e-12, row["id"]
+        lo, hi = _mixture_ends(o_vals + d_vals, proj["changeMissSd"]["net"])
+        assert abs(row["net"]["lo"] - lo) < 1e-6, row["id"]
+        assert abs(row["net"]["hi"] - hi) < 1e-6, row["id"]
 
 
 def test_member_cases_use_the_players_own_row_minutes() -> None:
