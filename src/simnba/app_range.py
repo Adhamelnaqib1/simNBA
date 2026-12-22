@@ -810,7 +810,6 @@ def _criterion(
     }
     met = bool(
         z >= CRITERION_Z
-        and mean > 0
         and rmse["ortg_rmse_scaled"] <= rmse["ortg_rmse_unscaled"]
         and rmse["drtg_rmse_scaled"] <= rmse["drtg_rmse_unscaled"]
     )

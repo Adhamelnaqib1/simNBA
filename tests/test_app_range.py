@@ -27,6 +27,7 @@ from simnba.app_range import (
     fit_origin,
     forward_stage,
     held_change_block,
+    held_levels,
     learn_shrink,
     level_ends,
     mixture_ends,
@@ -39,6 +40,7 @@ from simnba.app_range import (
     team_draws,
     team_miss,
 )
+from simnba.phase2 import HELDOUT_SEASONS
 from simnba.projection import oncourt_shares, project_teams, rating_noise_sd
 
 LAM = 1e3
@@ -822,8 +824,71 @@ def test_mixture_ends_refuse_a_negative_sd() -> None:
 def test_forward_stage_evaluates_each_requested_origin(tmp_path: Path) -> None:
     fits = _forward_fits(tmp_path)
     out = forward_stage(fits, ["2010-11", "2011-12"])
-    assert set(out["by_origin"]) == {"2010-11", "2011-12"}
+    assert list(out["by_origin"]) == ["2010-11", "2011-12"]
     assert out["from"] == "2010-11"
     assert set(out["criterion"]) >= {"z", "met", "net_rmse_unscaled", "net_rmse_scaled"}
     assert np.isfinite(out["criterion"]["z"])
     assert np.isfinite(out["by_origin"]["2010-11"]["k"]["factor"])
+
+
+def test_centre_errors_centres_ortg_and_drtg_only() -> None:
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": ["2011-12", "2011-12"],
+            "team_id": [1, 2],
+            "proj_ortg": [100.0, 100.0],
+            "actual_ortg": [101.0, 103.0],
+            "proj_drtg": [100.0, 100.0],
+            "actual_drtg": [99.0, 101.0],
+            "proj_net": [0.0, 0.0],
+            "actual_net": [1.0, 3.0],
+        }
+    )
+    out = centre_errors(rows)
+    assert out["e_ortg"].tolist() == [-1.0, 1.0]
+    assert out["e_net"].tolist() == [1.0, 3.0]
+
+
+def test_coverage_counts_a_value_on_either_bound() -> None:
+    cov = coverage(np.array([0.0, 1.0, 2.0]), np.zeros(3), np.ones(3))
+    assert cov.hits == 2
+
+
+def test_backtest_rows_draw_variance_is_the_sample_variance() -> None:
+    keys = pd.DataFrame({"season": ["2011-12"], "team_id": [1]})
+    draws = {r: np.array([[0.0, 2.0, 4.0]]) for r in RATINGS}
+    proj = TeamDraws(keys=keys, hat={r: np.array([2.0]) for r in RATINGS}, draws=draws)
+    actual = pd.DataFrame(
+        {"season": ["2011-12"], "team_id": [1], "ortg": [2.0], "drtg": [2.0], "net": [0.0]}
+    )
+    rows, _ = backtest_rows("2010-11", "2011-12", proj, actual, {r: 1.0 for r in RATINGS})
+    # sample variance of [0, 2, 4] is 4 (ddof 1); the population variance 8/3 would fail
+    assert rows["draw_var_net"].iloc[0] == pytest.approx(4.0)
+
+
+def _held_rows() -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
+    rng = np.random.default_rng(3)
+    seasons = [s for s in HELDOUT_SEASONS for _ in range(30)]
+    teams = [t for _ in HELDOUT_SEASONS for t in range(1, 31)]
+    rows = pd.DataFrame({"origin": "2023-24", "season": seasons, "team_id": teams})
+    n = len(rows)
+    for r in RATINGS:
+        rows[f"proj_{r}"] = rng.normal(size=n)
+        rows[f"actual_{r}"] = rows[f"proj_{r}"] + 3.0 * rng.normal(size=n)
+        rows[f"noise_var_{r}"] = 0.5
+        rows[f"p4_lo_{r}"] = rows[f"proj_{r}"] - 2.0
+        rows[f"p4_hi_{r}"] = rows[f"proj_{r}"] + 2.0
+    draws = {r: rng.normal(size=(n, 4)) for r in RATINGS}
+    return centre_errors(rows), draws
+
+
+def test_held_levels_before_no_miss_is_computed_without_the_miss() -> None:
+    base, draws = _held_rows()
+    miss = {r: 3.0 for r in RATINGS}
+    out = held_levels(base, draws, base, draws, miss)
+    for r in RATINGS:
+        lo, hi = level_ends(base, draws, r, 0.0)
+        expected = coverage(base[f"e_{r}"].to_numpy(dtype="float64"), lo, hi).to_dict()
+        assert expected["hits"] < expected["n"]  # the check has teeth only if misses occur
+        assert out[r]["before_no_miss"]["by_season"]["both"] == expected
