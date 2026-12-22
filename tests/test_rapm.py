@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import duckdb
 import numpy as np
@@ -15,6 +15,8 @@ from simnba.rapm import (
     RapmFit,
     _gram,
     _nan_percentiles,
+    _season_terms,
+    _side_prediction,
     _solve,
     bootstrap_rapm,
     bootstrap_rapm_draws,
@@ -543,6 +545,70 @@ def test_validate_drops_stints_without_possessions() -> None:
     net = pd.DataFrame({"team_id": [100, 200], "net": [0.0, 0.0]})
     v = validate_rapm(_hand_fit(), pd.DataFrame(rows), net)
     assert v["n_stints"].tolist() == [1, 1, 1]
+
+
+HOME_COLS = [f"home_p{k}" for k in range(1, 6)]
+AWAY_COLS = [f"away_p{k}" for k in range(1, 6)]
+
+
+def _one_stint(home_ids: list[int], home_pts: float, away_pts: float) -> pd.DataFrame:
+    """One held-out stint of 20 possessions a side, so the margin is 5 * (home_pts - away_pts)."""
+    row: dict[str, object] = {
+        "game_id": "a",
+        "stint": 0,
+        "home_team_id": 100,
+        "away_team_id": 200,
+        "home_pts": home_pts,
+        "away_pts": away_pts,
+        "home_poss": 20.0,
+        "away_poss": 20.0,
+        "season": "2024-25",
+    }
+    row.update(dict(zip(HOME_COLS, home_ids, strict=True)))
+    row.update({c: 6 + k for k, c in enumerate(AWAY_COLS)})
+    return pd.DataFrame([row])
+
+
+def test_validate_predicted_margin_uses_signed_terms_and_counts_unseen_player() -> None:
+    # Hand fit: home offence 100 + 2 + 5 * 1.0 - 5 * 1.0 = 102, away offence 100 + 5 * 0 - 5 * 0.5
+    # = 97.5, so the predicted margin is 4.5. The margin is 5, so the model RMSE is 0.5.
+    net = pd.DataFrame({"team_id": [100, 200], "net": [0.0, 0.0]})
+    v = validate_rapm(_hand_fit(), _one_stint([1, 2, 3, 4, 5], 11.0, 10.0), net)
+    assert v.set_index("predictor").loc["model", "rmse"] == pytest.approx(0.5)
+    assert v.set_index("predictor").loc["model", "n_unseen_players"] == 0
+
+    # A home player the fit never saw adds 0: home offence 101, away offence 100 - 4 * 0.5 = 98,
+    # predicted margin 3, so the model RMSE is 2.
+    v = validate_rapm(_hand_fit(), _one_stint([99999, 2, 3, 4, 5], 11.0, 10.0), net)
+    assert v.set_index("predictor").loc["model", "rmse"] == pytest.approx(2.0)
+    assert v.set_index("predictor").loc["model", "n_unseen_players"] == 1
+
+
+def test_side_prediction_adds_known_terms_and_counts_unseen_per_row() -> None:
+    stints = _one_stint([99999, 2, 3, 4, 5], 11.0, 10.0)
+    pred, unseen = _side_prediction(_hand_fit(), stints, HOME_COLS, AWAY_COLS, 1.0)
+    # 100 + 2 (home term) + 4 known home offence (1.0 each) - 5 away defence (1.0 each) = 101
+    assert pred.tolist() == pytest.approx([101.0])
+    assert unseen.tolist() == [1]
+    pred, unseen = _side_prediction(_hand_fit(), stints, AWAY_COLS, HOME_COLS, 0.0)
+    # 100 + 0 + 0 away offence - 4 known home defenders (0.5 each) = 98; the unseen home
+    # player is a defender on this side, so it is counted here too
+    assert pred.tolist() == pytest.approx([98.0])
+    assert unseen.tolist() == [1]
+
+
+def test_season_terms_uses_own_season_and_latest_training_season_for_unknown() -> None:
+    fit = replace(
+        _hand_fit(),
+        seasons=("2022-23", "2023-24"),
+        level={"2022-23": 90.0, "2023-24": 100.0},
+        home={"2022-23": 1.0, "2023-24": 2.0},
+    )
+    stints = pd.DataFrame({"season": ["2022-23", "2023-24", "2019-20", "2030-31"]})
+    level, home, fallback = _season_terms(fit, stints)
+    np.testing.assert_array_equal(level, [90.0, 100.0, 100.0, 100.0])
+    np.testing.assert_array_equal(home, [1.0, 2.0, 2.0, 2.0])
+    np.testing.assert_array_equal(fallback, [False, False, True, True])
 
 
 def _weighted_residual(ctrl: np.ndarray, w: np.ndarray, target: np.ndarray) -> np.ndarray:
