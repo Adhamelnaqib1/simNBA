@@ -65,7 +65,12 @@ function clamp(value: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, value));
 }
 
+/** True when a value lies inside a likely range, both ends included. */
+export function isInside(value: number, range: Estimate): boolean {
+  return value >= range.lo && value <= range.hi;
+}
+
 /** How many values fall inside a likely range, both ends included. */
 export function insideRange(values: readonly number[], range: Estimate): number {
-  return values.filter((value) => value >= range.lo && value <= range.hi).length;
+  return values.filter((value) => isInside(value, range)).length;
 }
