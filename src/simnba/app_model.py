@@ -333,6 +333,20 @@ def _saved_lam(path: Path) -> float:
     return float(saved["lam"])
 
 
+def _check_covers(full_fit: bool, train_last: str) -> str:
+    """What the ratings check reproduces, worded for the fit that was actually written.
+
+    The check refits 2023-24 only. That is the whole fit when ``train_last`` is 2023-24, and the
+    fit to ``train_last`` is otherwise not checked.
+    """
+    if full_fit:
+        return f"full fit to {train_last}, against the saved pooled RAPM"
+    return (
+        f"refit to {TRAIN_LAST} only, against the saved pooled RAPM; "
+        f"the full fit to {train_last} is not checked"
+    )
+
+
 def run_ratings(
     *,
     processed_dir: Path,
@@ -367,8 +381,7 @@ def run_ratings(
             "fit_seasons": check_seasons,
             "tolerance": CHECK_TOLERANCE,
             "worst_abs_diff": worst,
-            "covers": "refit to 2023-24 only, against the saved pooled RAPM; "
-            "the full fit to train_last is not checked",
+            "covers": _check_covers(check_seasons == seasons, train_last),
         }
     meta: dict[str, Any] = {
         "lam": lam,
