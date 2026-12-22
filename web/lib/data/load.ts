@@ -9,6 +9,7 @@ import {
   type Coverage,
   type EraIndex,
   type EraIntervalModel,
+  type EraPlayersFile,
   type EraSeason,
   type EraStat,
   type FieldFile,
@@ -28,6 +29,7 @@ import {
   type TeamsFile,
   type TestResult,
   type Tier,
+  type ToolPage,
   type UnitTable,
   type UnitsFile,
   type UsageCurve,
@@ -81,8 +83,9 @@ export interface DataLoaders {
   loadUnits(): Promise<UnitsFile>;
   loadEraIndex(): Promise<EraIndex>;
   loadEraSeason(season: string): Promise<EraSeason>;
+  loadEraPlayers(): Promise<EraPlayersFile>;
   loadFit(): Promise<FitFile>;
-  loadDraws(meta: Meta): Promise<Draws>;
+  loadDraws(): Promise<Draws>;
 }
 
 interface Cell<T> {
@@ -115,40 +118,63 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
   const sim = cell<SimFile>();
   const units = cell<UnitsFile>();
   const eraIndex = cell<EraIndex>();
+  const eraPlayers = cell<EraPlayersFile>();
   const fit = cell<FitFile>();
   const draws = cell<Draws>();
   const eraSeasons = new Map<string, Cell<EraSeason>>();
 
+  // Every file other than meta.json waits for a valid meta first: a version mismatch is reported
+  // before any other file is read.
   const loadMeta = (): Promise<Meta> =>
     memo(meta, async () => parseMeta(await readJson(io, "meta.json")));
   const loadPlayers = (): Promise<PlayersFile> =>
     memo(players, async () => {
-      const raw = await readJson(io, "players.json");
-      return parsePlayers(raw, (await loadMeta()).drawsFile.players);
+      const drawCount = (await loadMeta()).drawsFile.players;
+      return parsePlayers(await readJson(io, "players.json"), drawCount);
     });
   const loadTeams = (): Promise<TeamsFile> =>
     memo(teams, async () => {
+      await loadMeta();
       const raw = await readJson(io, "teams.json");
       return parseTeams(raw, playerIds(await loadPlayers()));
     });
   const loadField = (): Promise<FieldFile> =>
-    memo(field, async () => parseField(await readJson(io, "field.json")));
+    memo(field, async () => {
+      await loadMeta();
+      return parseField(await readJson(io, "field.json"));
+    });
   const loadLeague = (): Promise<League> =>
     memo(league, async () => {
-      const raw = await readJson(io, "league.json");
-      return parseLeague(raw, (await loadMeta()).ratings.draws);
+      const drawCount = (await loadMeta()).ratings.draws;
+      return parseLeague(await readJson(io, "league.json"), drawCount);
     });
   const loadSim = (): Promise<SimFile> =>
-    memo(sim, async () => parseSim(await readJson(io, "sim.json")));
+    memo(sim, async () => {
+      await loadMeta();
+      return parseSim(await readJson(io, "sim.json"));
+    });
   const loadUnits = (): Promise<UnitsFile> =>
     memo(units, async () => {
+      await loadMeta();
       const raw = await readJson(io, "units.json");
-      return parseUnits(raw, playerIds(await loadPlayers()));
+      return parseUnits(raw, playerIds(await loadPlayers()), teamIds(await loadTeams()));
     });
   const loadEraIndex = (): Promise<EraIndex> =>
-    memo(eraIndex, async () => parseEraIndex(await readJson(io, "eras/index.json")));
+    memo(eraIndex, async () => {
+      await loadMeta();
+      return parseEraIndex(await readJson(io, "eras/index.json"));
+    });
+  const loadEraPlayers = (): Promise<EraPlayersFile> =>
+    memo(eraPlayers, async () => {
+      const seasonCount = (await loadEraIndex()).seasons.length;
+      return parseEraPlayers(await readJson(io, "eras/players.json"), seasonCount);
+    });
   const loadFit = (): Promise<FitFile> =>
-    memo(fit, async () => parseFit(await readJson(io, "fit.json")));
+    memo(fit, async () => {
+      await loadMeta();
+      const raw = await readJson(io, "fit.json");
+      return parseFit(raw, playerIds(await loadPlayers()), teamIds(await loadTeams()));
+    });
   const loadEraSeason = (season: string): Promise<EraSeason> => {
     const file = `eras/${season}.json`;
     let slot = eraSeasons.get(season);
@@ -164,8 +190,8 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
       return parseEraSeason(await readJson(io, file), season);
     });
   };
-  const loadDraws = (fileMeta: Meta): Promise<Draws> =>
-    memo(draws, async () => readDraws(io, fileMeta));
+  const loadDraws = (): Promise<Draws> =>
+    memo(draws, async () => readDraws(io, await loadMeta()));
 
   return {
     loadMeta,
@@ -177,6 +203,7 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     loadUnits,
     loadEraIndex,
     loadEraSeason,
+    loadEraPlayers,
     loadFit,
     loadDraws,
   };
@@ -193,6 +220,7 @@ export const loadSim = defaultLoaders.loadSim;
 export const loadUnits = defaultLoaders.loadUnits;
 export const loadEraIndex = defaultLoaders.loadEraIndex;
 export const loadEraSeason = defaultLoaders.loadEraSeason;
+export const loadEraPlayers = defaultLoaders.loadEraPlayers;
 export const loadFit = defaultLoaders.loadFit;
 export const loadDraws = defaultLoaders.loadDraws;
 
@@ -324,6 +352,12 @@ class Reader {
     return n;
   }
 
+  share(value: unknown, path: string): number {
+    const n = this.num(value, path);
+    if (n < 0 || n > 1) this.fail(path, "between 0 and 1");
+    return n;
+  }
+
   positive(value: unknown, path: string): number {
     const n = this.num(value, path);
     if (n <= 0) this.fail(path, "above zero");
@@ -387,11 +421,17 @@ class Reader {
 const POSITIONS: readonly Position[] = ["G", "F", "C", "G-F", "F-G", "F-C", "C-F"];
 const TIERS: readonly Tier[] = ["pbp", "rotation", "box", "shot zones"];
 const VERDICTS: readonly Verdict[] = ["beats", "ties", "loses"];
+const TOOL_PAGES: readonly ToolPage[] = ["team", "swap", "fit", "eras", "simulator", "trade"];
+const TEST_STATS: readonly (EraStat | "fg3_pct")[] = [...ERA_STATS, "fg3_pct"];
 const CURVE_BASES: readonly UsageCurve["basis"][] = ["linear", "quadratic", "spline"];
 const LINEUP_VERDICTS: readonly SimFile["lineupCheck"]["verdict"][] = ["sampled_ok", "sampled_worse"];
 
 function playerIds(file: PlayersFile): ReadonlySet<number> {
   return new Set(file.players.map((p) => p.id));
+}
+
+function teamIds(file: TeamsFile): ReadonlySet<number> {
+  return new Set(file.teams.map((t) => t.id));
 }
 
 // ---------------------------------------------------------------- meta
@@ -415,8 +455,8 @@ function readCoverage(r: Reader, value: unknown, path: string): Coverage {
     what: r.str(r.field(o, "what", path), `${path}.what`),
     held: r.int(r.field(o, "held", path), `${path}.held`),
     n: r.int(r.field(o, "n", path), `${path}.n`),
-    coverage: r.num(r.field(o, "coverage", path), `${path}.coverage`),
-    nominal: r.num(r.field(o, "nominal", path), `${path}.nominal`),
+    coverage: r.share(r.field(o, "coverage", path), `${path}.coverage`),
+    nominal: r.share(r.field(o, "nominal", path), `${path}.nominal`),
   };
 }
 
@@ -425,6 +465,11 @@ function readTest(r: Reader, value: unknown, path: string): TestResult {
   const str = (key: string): string => r.str(r.field(o, key, path), `${path}.${key}`);
   const num = (key: string): number => r.num(r.field(o, key, path), `${path}.${key}`);
   return {
+    key: str("key"),
+    pages: r
+      .list(r.field(o, "pages", path), `${path}.pages`)
+      .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
+    stat: r.nullable(r.field(o, "stat", path), `${path}.stat`, (v, p) => r.oneOf(v, p, TEST_STATS)),
     model: str("model"),
     target: str("target"),
     baseline: str("baseline"),
@@ -469,6 +514,13 @@ export function parseMeta(raw: unknown): Meta {
   }
   const provRaw = r.obj(r.field(o, "provenance", "meta"), "meta.provenance");
   const ratingsFields = r.obj(ratingsRaw, "meta.ratings");
+  const tests = r
+    .list(r.field(o, "tests", "meta"), "meta.tests")
+    .map((t, i) => readTest(r, t, `meta.tests[${i}]`));
+  r.unique(
+    tests.map((t) => t.key),
+    "meta.tests keys",
+  );
   return {
     version,
     latestSeason: r.str(r.field(o, "latestSeason", "meta"), "meta.latestSeason"),
@@ -492,9 +544,11 @@ export function parseMeta(raw: unknown): Meta {
       drtg: readCoverage(r, r.field(covRaw, "drtg", "meta.coverage"), "meta.coverage.drtg"),
       margin: readCoverage(r, r.field(covRaw, "margin", "meta.coverage"), "meta.coverage.margin"),
     },
-    tests: r
-      .list(r.field(o, "tests", "meta"), "meta.tests")
-      .map((t, i) => readTest(r, t, `meta.tests[${i}]`)),
+    tests,
+    simulatorUsageMissing: r.share(
+      r.field(o, "simulatorUsageMissing", "meta"),
+      "meta.simulatorUsageMissing",
+    ),
     styleTest: {
       difference: r.num(r.field(styleRaw, "difference", "meta.styleTest"), "meta.styleTest.difference"),
       z: r.num(r.field(styleRaw, "z", "meta.styleTest"), "meta.styleTest.z"),
@@ -717,14 +771,20 @@ function readUnitTable(r: Reader, value: unknown, path: string, size: number): U
     r.unique(five, `${path}.fives[${i}]`);
     return five;
   });
+  if (fives.length === 0) r.fail(`${path}.fives`, "at least one five");
   const weights = r.numbers(r.field(o, "weights", path), `${path}.weights`, fives.length);
   for (const [i, w] of weights.entries()) {
     if (w < 0) r.fail(`${path}.weights[${i}]`, "zero or more");
   }
+  if (!weights.some((w) => w > 0)) r.fail(`${path}.weights`, "at least one above zero");
   return { fives, weights };
 }
 
-export function parseUnits(raw: unknown, known: ReadonlySet<number>): UnitsFile {
+export function parseUnits(
+  raw: unknown,
+  known: ReadonlySet<number>,
+  knownTeams: ReadonlySet<number>,
+): UnitsFile {
   const r = new Reader("units.json");
   const o = r.obj(raw, "units");
   const teams = r.list(r.field(o, "teams", "units"), "units.teams").map((row, i) => {
@@ -736,8 +796,10 @@ export function parseUnits(raw: unknown, known: ReadonlySet<number>): UnitsFile 
       return id;
     });
     r.unique(players, `${path}.players`);
+    const teamId = r.int(r.field(t, "teamId", path), `${path}.teamId`);
+    if (!knownTeams.has(teamId)) r.fail(`${path}.teamId`, "a team in teams.json");
     return {
-      teamId: r.int(r.field(t, "teamId", path), `${path}.teamId`),
+      teamId,
       players,
       o: readUnitTable(r, r.field(t, "o", path), `${path}.o`, players.length),
       d: readUnitTable(r, r.field(t, "d", path), `${path}.d`, players.length),
@@ -772,11 +834,12 @@ function byStat<T>(read: (stat: EraStat) => T): Record<EraStat, T> {
 function readIntervalModel(r: Reader, value: unknown, path: string): EraIntervalModel {
   const o = r.obj(value, path);
   const num = (key: string): number => r.num(r.field(o, key, path), `${path}.${key}`);
+  const nonNeg = (key: string): number => r.nonNeg(r.field(o, key, path), `${path}.${key}`);
   const model = {
-    const: r.nonNeg(r.field(o, "const", path), `${path}.const`),
-    distance: num("distance"),
-    invMinutes: num("invMinutes"),
-    rankSq: num("rankSq"),
+    const: nonNeg("const"),
+    distance: nonNeg("distance"),
+    invMinutes: nonNeg("invMinutes"),
+    rankSq: nonNeg("rankSq"),
     intercept: num("intercept"),
     slope: num("slope"),
     qLo: num("qLo"),
@@ -811,6 +874,7 @@ export function parseEraIndex(raw: unknown): EraIndex {
       if (mirror === undefined || Math.abs(value - mirror) > 1e-9) {
         r.fail(`eras.distance[${s}][${t}]`, "symmetric");
       }
+      if (value < 0) r.fail(`eras.distance[${s}][${t}]`, "zero or more");
     });
     if (Math.abs(row[s] ?? 1) > 1e-12) r.fail(`eras.distance[${s}][${s}]`, "zero");
   });
@@ -857,7 +921,7 @@ function buildEraIndex(
       intercept: r
         .list(r.field(threeRaw, "intercept", "eras.three"), "eras.three.intercept", n)
         .map((v, i) => r.nullable(v, `eras.three.intercept[${i}]`, (x, p) => r.num(x, p))),
-      drift: r.num(r.field(threeRaw, "drift", "eras.three"), "eras.three.drift"),
+      drift: r.nonNeg(r.field(threeRaw, "drift", "eras.three"), "eras.three.drift"),
     },
   };
 }
@@ -867,6 +931,7 @@ function readStatColumns(
   value: unknown,
   path: string,
   n: number,
+  read: (x: unknown, p: string) => number,
 ): Partial<Record<EraStat, (number | null)[]>> {
   const o = r.obj(value, path);
   const out: Partial<Record<EraStat, (number | null)[]>> = {};
@@ -874,7 +939,7 @@ function readStatColumns(
     const stat = r.oneOf(key, path, ERA_STATS);
     out[stat] = r
       .list(o[key], `${path}.${key}`, n)
-      .map((v, i) => r.nullable(v, `${path}.${key}[${i}]`, (x, p) => r.num(x, p)));
+      .map((v, i) => r.nullable(v, `${path}.${key}[${i}]`, read));
   }
   return out;
 }
@@ -902,19 +967,34 @@ export function parseEraSeason(raw: unknown, season: string): EraSeason {
   const o = r.obj(raw, "era");
   const declared = r.str(r.field(o, "season", "era"), "era.season");
   if (declared !== season) r.fail("era.season", `${season}`);
-  const ids = r.numbers(r.field(o, "ids", "era"), "era.ids");
+  const ids = r
+    .list(r.field(o, "ids", "era"), "era.ids")
+    .map((v, i) => r.int(v, `era.ids[${i}]`));
   const n = ids.length;
   r.unique(ids, "era.ids");
   const names = r.strings(r.field(o, "names", "era"), "era.names", n);
   const train = r
     .list(r.field(o, "train", "era"), "era.train", n)
     .map((v, i) => r.bool(v, `era.train[${i}]`));
-  const total = readStatColumns(r, r.field(o, "total", "era"), "era.total", n);
-  const minutes = readStatColumns(r, r.field(o, "minutes", "era"), "era.minutes", n);
+  const total = readStatColumns(r, r.field(o, "total", "era"), "era.total", n, (x, p) =>
+    r.nonNeg(x, p),
+  );
+  const minutes = readStatColumns(r, r.field(o, "minutes", "era"), "era.minutes", n, (x, p) =>
+    r.positive(x, p),
+  );
   const statsOf = (columns: Partial<Record<EraStat, unknown>>): string =>
     Object.keys(columns).sort().join(",");
   if (statsOf(total) !== statsOf(minutes)) {
     r.fail("era.minutes", "the same stats as era.total");
+  }
+  for (const stat of ERA_STATS) {
+    const totals = total[stat] ?? [];
+    const mins = minutes[stat] ?? [];
+    totals.forEach((value, i) => {
+      if ((value === null) !== ((mins[i] ?? null) === null)) {
+        r.fail(`era.total.${stat}[${i}]`, "null exactly where era.minutes is null");
+      }
+    });
   }
   const three = r
     .list(r.field(o, "three", "era"), "era.three", n)
@@ -922,9 +1002,45 @@ export function parseEraSeason(raw: unknown, season: string): EraSeason {
   return { season, ids, names, train, total, minutes, three };
 }
 
+/** eras/players.json: ids unique and whole, season positions inside the index and ascending. */
+export function parseEraPlayers(raw: unknown, seasonCount: number): EraPlayersFile {
+  const r = new Reader("eras/players.json");
+  const rows = r.list(r.field(r.obj(raw, "players"), "players", "players"), "players.players");
+  const players = rows.map((row, i) => {
+    const path = `players.players[${i}]`;
+    const o = r.obj(row, path);
+    const seasons = r
+      .list(r.field(o, "seasons", path), `${path}.seasons`)
+      .map((v, j) => {
+        const index = r.int(v, `${path}.seasons[${j}]`);
+        if (index < 0 || index >= seasonCount) {
+          r.fail(`${path}.seasons[${j}]`, `a season from 0 to ${seasonCount - 1}`);
+        }
+        return index;
+      });
+    if (seasons.some((index, j) => j > 0 && index <= (seasons[j - 1] ?? index))) {
+      r.fail(`${path}.seasons`, "ascending");
+    }
+    return {
+      id: r.int(r.field(o, "id", path), `${path}.id`),
+      name: r.str(r.field(o, "name", path), `${path}.name`),
+      seasons,
+    };
+  });
+  r.unique(
+    players.map((p) => p.id),
+    "players ids",
+  );
+  return { players };
+}
+
 // ---------------------------------------------------------------- system fit
 
-export function parseFit(raw: unknown): FitFile {
+export function parseFit(
+  raw: unknown,
+  knownPlayers: ReadonlySet<number>,
+  knownTeams: ReadonlySet<number>,
+): FitFile {
   const r = new Reader("fit.json");
   const o = r.obj(raw, "fit");
   const roles = r.strings(r.field(o, "roles", "fit"), "fit.roles");
@@ -940,8 +1056,10 @@ export function parseFit(raw: unknown): FitFile {
   const teams = r.list(r.field(o, "teams", "fit"), "fit.teams").map((row, i) => {
     const path = `fit.teams[${i}]`;
     const t = r.obj(row, path);
+    const teamId = r.int(r.field(t, "teamId", path), `${path}.teamId`);
+    if (!knownTeams.has(teamId)) r.fail(`${path}.teamId`, "a team in teams.json");
     return {
-      teamId: r.int(r.field(t, "teamId", path), `${path}.teamId`),
+      teamId,
       o: r.numbers(r.field(t, "o", path), `${path}.o`, axes.o.length),
       d: r.numbers(r.field(t, "d", path), `${path}.d`, axes.d.length),
     };
@@ -955,13 +1073,24 @@ export function parseFit(raw: unknown): FitFile {
     }
     const total = membership.reduce((sum, share) => sum + share, 0);
     if (Math.abs(total - 1) > 1e-6) r.fail(`${path}.roles`, "adding to 1");
+    const playerId = r.int(r.field(p, "playerId", path), `${path}.playerId`);
+    if (!knownPlayers.has(playerId)) r.fail(`${path}.playerId`, "a player in players.json");
+    const teamId = r.nullable(r.field(p, "teamId", path), `${path}.teamId`, (v, q) => {
+      const id = r.int(v, q);
+      if (!knownTeams.has(id)) r.fail(q, "a team in teams.json");
+      return id;
+    });
     return {
-      playerId: r.int(r.field(p, "playerId", path), `${path}.playerId`),
+      playerId,
       season: r.str(r.field(p, "season", path), `${path}.season`),
-      teamId: r.nullable(r.field(p, "teamId", path), `${path}.teamId`, (v, q) => r.int(v, q)),
+      teamId,
       roles: membership,
     };
   });
+  r.unique(
+    players.map((p) => p.playerId),
+    "fit.players ids",
+  );
   return {
     season: r.str(r.field(o, "season", "fit"), "fit.season"),
     roles,
@@ -995,6 +1124,7 @@ function readFitStat(
   const draws = r
     .list(r.field(o, "draws", path), `${path}.draws`)
     .map((row, b) => r.numbers(row, `${path}.draws[${b}]`, terms.length));
+  if (draws.length === 0) r.fail(`${path}.draws`, "at least one draw");
   return {
     stat: r.oneOf(r.field(o, "stat", path), `${path}.stat`, ERA_STATS),
     side,

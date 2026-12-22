@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { createDataLoaders, DataError, type DataIo } from "@/lib/data/load";
+import {
+  createDataLoaders,
+  DataError,
+  type DataIo,
+  type DataLoaders,
+} from "@/lib/data/load";
 import { CONTRACT_VERSION } from "@/lib/data/types";
 
 const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
@@ -74,7 +79,7 @@ describe("fixture files load through their guards", () => {
     for (const season of index.seasons) {
       expect((await loaders.loadEraSeason(season)).season).toBe(season);
     }
-    const draws = await loaders.loadDraws(meta);
+    const draws = await loaders.loadDraws();
     expect(draws.offence).toHaveLength(39);
     expect(draws.defence).toHaveLength(39);
   });
@@ -161,7 +166,7 @@ describe("each guard rejects a broken copy with the right kind", () => {
     const meta = await loaders.loadMeta();
     const bytes = toArrayBuffer(readFileSync(FIXTURE_DIR + "draws.bin"));
     const error = await errorOf(
-      createDataLoaders(fixtureIo({ "draws.bin": bytes.slice(0, -1) })).loadDraws(meta),
+      createDataLoaders(fixtureIo({ "draws.bin": bytes.slice(0, -1) })).loadDraws(),
     );
     expect(error.kind).toBe("invalid");
     expect(error.file).toBe("draws.bin");
@@ -171,7 +176,7 @@ describe("each guard rejects a broken copy with the right kind", () => {
 describe("draws decode", () => {
   it("reads little-endian Int16 values, negative ones included", async () => {
     const loaders = createDataLoaders(fixtureIo());
-    const draws = await loaders.loadDraws(await loaders.loadMeta());
+    const draws = await loaders.loadDraws();
     expect(draws.offence[0]?.[0]).toBeCloseTo(-2.5, 10);
     expect(draws.offence[5]?.[3]).toBeCloseTo(-0.17, 10);
     expect(draws.defence[38]?.[19]).toBeCloseTo(3.18, 10);
@@ -239,5 +244,338 @@ describe("shared loads", () => {
       loaders.loadEraSeason("2010-11"),
     ]);
     expect(requests.filter((file) => file === "eras/2010-11.json")).toHaveLength(1);
+  });
+});
+
+type Obj = Record<string, unknown>;
+
+function obj(value: unknown): Obj {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("fixture shape changed: expected an object");
+  }
+  return value as Obj;
+}
+
+function arr(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error("fixture shape changed: expected a list");
+  return value;
+}
+
+/** A fresh copy of a fixture file with one edit applied, as the text a server would send. */
+function edited(file: string, edit: (root: Obj) => void): string {
+  const root = fixtureRecord(file);
+  edit(root);
+  return JSON.stringify(root);
+}
+
+interface GuardCase {
+  name: string;
+  file: string;
+  override: Override;
+  load: (loaders: DataLoaders) => Promise<unknown>;
+}
+
+const guardCases: GuardCase[] = [
+  // eras/index.json: model terms, era distance, drift
+  {
+    name: "a negative model constant",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).const = -0.1;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a negative distance term in a model",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).distance = -0.5;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a negative inverse-minutes term in a model",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).invMinutes = -0.01;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a negative rank-squared term in a model",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).rankSq = -0.05;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a negative era distance (symmetric, so the matrix check passes)",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      const d = arr(r.distance).map((row) => arr(row));
+      arr(d[0])[1] = -0.31;
+      arr(d[1])[0] = -0.31;
+      r.distance = d;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a negative drift in the three-point trend",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(r.three).drift = -0.02;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  // eras/<season>.json: minutes, totals, ids
+  {
+    name: "zero minutes on a recorded total",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.minutes).pts)[0] = 0;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "negative minutes on a recorded total",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.minutes).pts)[0] = -5;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "a total with no minutes beside it",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.minutes).pts)[0] = null;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "minutes with no total beside them",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.total).pts)[0] = null;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "a negative total",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(obj(r.total).pts)[0] = -3;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "a duplicate era id",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(r.ids)[1] = arr(r.ids)[0];
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  {
+    name: "a fractional era id",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(r.ids)[0] = 1001.5;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+  },
+  // players.json and teams.json
+  {
+    name: "a duplicate player id",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      arr(r.players)[1] = { ...obj(arr(r.players)[1]), id: 101 };
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a fractional player id",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).id = 101.5;
+    }),
+    load: (l) => l.loadPlayers(),
+  },
+  {
+    name: "a fractional team id",
+    file: "teams.json",
+    override: edited("teams.json", (r) => {
+      obj(arr(r.teams)[0]).id = 1.5;
+    }),
+    load: (l) => l.loadTeams(),
+  },
+  // eras/players.json
+  {
+    name: "a duplicate era player id",
+    file: "eras/players.json",
+    override: edited("eras/players.json", (r) => {
+      obj(arr(r.players)[1]).id = 1001;
+    }),
+    load: (l) => l.loadEraPlayers(),
+  },
+  {
+    name: "a fractional era player id",
+    file: "eras/players.json",
+    override: edited("eras/players.json", (r) => {
+      obj(arr(r.players)[0]).id = 1001.25;
+    }),
+    load: (l) => l.loadEraPlayers(),
+  },
+  {
+    name: "an era player season index past the last season",
+    file: "eras/players.json",
+    override: edited("eras/players.json", (r) => {
+      obj(arr(r.players)[0]).seasons = [0, 3];
+    }),
+    load: (l) => l.loadEraPlayers(),
+  },
+  {
+    name: "era player season indexes out of order",
+    file: "eras/players.json",
+    override: edited("eras/players.json", (r) => {
+      obj(arr(r.players)[0]).seasons = [2, 1];
+    }),
+    load: (l) => l.loadEraPlayers(),
+  },
+  // units.json
+  {
+    name: "a units table with no fives",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      const table = obj(obj(arr(r.teams)[0]).o);
+      table.fives = [];
+      table.weights = [];
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  {
+    name: "a units table with no positive weight",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      obj(obj(arr(r.teams)[0]).o).weights = arr(obj(obj(arr(r.teams)[0]).o).weights).map(() => 0);
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  {
+    name: "a negative units weight",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      arr(obj(obj(arr(r.teams)[0]).d).weights)[0] = -1;
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  {
+    name: "a units table for an unknown team",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      obj(arr(r.teams)[0]).teamId = 99;
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  // fit.json
+  {
+    name: "a fit that names an unknown player",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.players)[0]).playerId = 9999;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "a fit that names a player twice",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.players)[1]).playerId = obj(arr(r.players)[0]).playerId;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "a fit that names an unknown team",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.players)[0]).teamId = 99;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "a fit with no draws",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.stats)[0]).draws = [];
+    }),
+    load: (l) => l.loadFit(),
+  },
+  // meta.json
+  {
+    name: "two accuracy tests with the same key",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(arr(r.tests)[1]).key = obj(arr(r.tests)[0]).key;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a coverage share above one",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.coverage).net).coverage = 1.2;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a nominal coverage below zero",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.coverage).ortg).nominal = -0.95;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a simulator usage share above one",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      r.simulatorUsageMissing = 1.5;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+];
+
+describe("every guard rule rejects its broken copy as invalid", () => {
+  it.each(guardCases)("rejects $name", async ({ file, override, load }) => {
+    const loaders = createDataLoaders(fixtureIo({ [file]: override }));
+    const error = await errorOf(load(loaders));
+    expect(error.kind).toBe("invalid");
+    expect(error.file).toBe(file);
+  });
+});
+
+describe("every loader waits for a valid meta first", () => {
+  const loaders: [string, (l: DataLoaders) => Promise<unknown>][] = [
+    ["loadPlayers", (l) => l.loadPlayers()],
+    ["loadTeams", (l) => l.loadTeams()],
+    ["loadField", (l) => l.loadField()],
+    ["loadLeague", (l) => l.loadLeague()],
+    ["loadSim", (l) => l.loadSim()],
+    ["loadUnits", (l) => l.loadUnits()],
+    ["loadEraIndex", (l) => l.loadEraIndex()],
+    ["loadEraSeason", (l) => l.loadEraSeason("2010-11")],
+    ["loadEraPlayers", (l) => l.loadEraPlayers()],
+    ["loadFit", (l) => l.loadFit()],
+    ["loadDraws", (l) => l.loadDraws()],
+  ];
+  const version2 = edited("meta.json", (r) => {
+    r.version = CONTRACT_VERSION + 1;
+  });
+
+  it.each(loaders)("%s rejects a version other than the site's", async (_name, load) => {
+    const error = await errorOf(load(createDataLoaders(fixtureIo({ "meta.json": version2 }))));
+    expect(error.kind).toBe("version");
+    expect(error.file).toBe("meta.json");
   });
 });
