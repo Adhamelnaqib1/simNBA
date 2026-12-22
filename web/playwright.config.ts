@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig, devices } from "@playwright/test";
@@ -28,6 +29,20 @@ function resolvePort(override: string | undefined): number {
 const PORT = resolvePort(process.env.SIMNBA_E2E_PORT);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
+// Installed Chrome stalls on launch more often than the headless shell: in 200 repeats of one
+// test on this machine, installed Chrome stalled 4 times and the headless shell never did. Set
+// SIMNBA_E2E_BROWSER to the shell's binary to use it. Unset, the projects use installed Chrome.
+const BROWSER_PATH = process.env.SIMNBA_E2E_BROWSER;
+if (BROWSER_PATH !== undefined && BROWSER_PATH !== "" && !existsSync(BROWSER_PATH)) {
+  throw new Error(`SIMNBA_E2E_BROWSER points to no file: ${BROWSER_PATH}`);
+}
+
+function browserFor(viewport: { width: number; height: number }) {
+  const base = { ...devices["Desktop Chrome"], viewport };
+  if (BROWSER_PATH === undefined || BROWSER_PATH === "") return { ...base, channel: "chrome" };
+  return { ...base, launchOptions: { executablePath: BROWSER_PATH } };
+}
+
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
@@ -55,19 +70,11 @@ export default defineConfig({
   projects: [
     {
       name: "desktop",
-      use: {
-        ...devices["Desktop Chrome"],
-        channel: "chrome",
-        viewport: { width: 1360, height: 850 },
-      },
+      use: browserFor({ width: 1360, height: 850 }),
     },
     {
       name: "phone",
-      use: {
-        ...devices["Desktop Chrome"],
-        channel: "chrome",
-        viewport: { width: 390, height: 844 },
-      },
+      use: browserFor({ width: 390, height: 844 }),
     },
   ],
 });
