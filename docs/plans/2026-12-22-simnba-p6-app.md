@@ -50,11 +50,19 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 - Honest checks: (a) forward: miss_sd learned only from targets no later than the origin, coverage on later targets; (b) held-out 2024-25 and 2025-26, once, with values from training only. The recipe was fixed before (b) and is not changed after it.
 - Correction after review (2026-12-22): the first version did not subtract the draw variance of the change, although the tool adds it again through the mixture, so it was counted twice. This is a correction of the definition, decided before the new held-out counts were known.
 - Change coverage is reported twice: the range the tools show (slope only) and with the intercept (a real season change also has a year passing). Neither is a clean test of a swap, and the testing page says so.
-- Spread of the projections: slope of actual on projected net (team, centred by origin-season; and season change), training and held-out, 95% interval by team bootstrap (seed 42). Reported on the testing page; projections are not rescaled.
 - Miss of 0 with C above 0: the ends are the plain 2.5 and 97.5 percentiles of the draws (linear interpolation, as numpy).
 - Disclosure for the testing page: the miss was added after the first held-out test had shown the range too narrow (37 of 60).
 - Prototype (orchestrator, scratch, before the correction): miss_sd net 2.89, ortg 2.06, drtg 1.85; change 1.88, 1.43, 1.04; forward coverage 96%, 95%, 97% of 570; held-out 53, 56, 53 of 60; held-out changes 24, 29, 26 of 30.
 - The simulator does not use it: its margin ranges already hold 97%.
+
+**M8. Learned shrink (added 2026-12-22, user: "fix all problems").** Projections run too far from the league average: in the back-test actual net moved 0.72 per projected point.
+- One factor k for offence and defence, so that net = ortg - drtg still holds: k = sum(a p) / sum(p^2), a and p = actual and projected net minus their origin-season means, all M7 back-test rows (training seasons only). 95% interval by team bootstrap (seed 42).
+- Applied to every rating: o, d and their draws times k, Obar and Dbar (point and draws) times k, level' = level + (1 - k)(Obar - Dbar) with the point means. So rating' = league mean + k (rating - league mean). An unrated player stays 0. All tools use the scaled values; the exporter scales once and the site knows only scaled numbers.
+- Adoption rule, fixed before the held-out numbers of the scaled model are computed: adopt if in the forward check (k from targets no later than the origin) the squared error of net falls with z >= 1.96, SE clustered by team, and ortg and drtg do not get worse with z <= -1.96. Prototype: net rmse 3.51 to 3.26, z 3.5, ortg and drtg also better.
+- M7 is learned after the shrink: errors, draw variances and changes all use scaled values. Centred squared errors are multiplied by n/(n - 1), n = teams in the origin season.
+- Held-out, once, reported whatever it shows: rmse before and after, both against the Phase 4 baselines (`validate_projection`), coverage as in M7. Disclosure: the decision came after the unscaled held-out results were known.
+- Simulator: T18 scores the 2,454 held-out games again with scaled ratings, against the same baselines, and repeats the lineup check; the site quotes only these numbers.
+- Limits for the testing page: k is learned one and two seasons ahead, so ageing is part of it; its own uncertainty is not in the ranges.
 
 **What each screen must say (from the reports; T5 exports the numbers, nobody types them):**
 
@@ -65,7 +73,7 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 | Trade | System fit is left out because it did not improve predictions |
 | System fit | The style terms lost to the same model without them (0.107 worse, 2.7 SE). First line of the page |
 | Era machine | The translation lost to a pace-only adjustment for field goal attempts and defensive rebounds. Shown on those rows |
-| Simulator | Beat the rating-only baseline (Brier 0.224 against 0.234), tied the simple normal model. Its margin ranges are too wide (97% coverage) |
+| Simulator | Result against the rating-only baseline and the simple normal model, and margin coverage, from the T18 rerun (with unscaled ratings: Brier 0.224 against 0.234, a tie with the normal model, 97% coverage) |
 
 ## Design direction
 - **Product:** test a basketball decision and see how sure the answer is. **Character:** direct, physical, honest. **World:** a coach's magnet board in a school gym.
@@ -147,6 +155,34 @@ Each line has a test in the named task.
 - **Tests:** `uv run pytest -q tests/test_app_range.py`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** python-pro, data:statistical-analysis
 
+### T18 — Simulator check with scaled ratings
+- **Files:** `src/simnba/app_lineups.py`, `tests/test_app_lineups.py`
+- **Shared resources:** `outputs/app_lineups`
+- **Depends on:** T3, T17
+- **Acceptance criteria:**
+  - [ ] With k = 1 the Phase 4 probabilities come back exactly; with the learned k: Brier, log loss, margin coverage and verdicts against both Phase 4 baselines, and the sampled-lineup check, on the same 2,454 games
+  - [ ] The parked minors of T3 are fixed (simpler edge guard, two wiring tests, note built from numbers, stale comment)
+- **Tests:** `uv run pytest -q tests/test_app_lineups.py`
+- **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** python-pro, data:validate-data
+
+### T19 — Leftovers in the app ratings
+- **Files:** `src/simnba/app_model.py`, `tests/test_app_model.py`
+- **Shared resources:** none
+- **Depends on:** T2
+- **Acceptance criteria:**
+  - [ ] The `covers` text in the check is right for every `--train-last`; the factor branch of `main` is tested; synthetic tests raise no warnings; fitted numbers unchanged
+- **Tests:** `uv run pytest -q tests/test_app_model.py`
+- **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** python-pro
+
+### T20 — Leftovers in the web shell
+- **Files:** `web/components/TopNav.tsx`, `web/tests/e2e/shell.spec.ts`, `web/tests/e2e/helpers.ts`, `web/app/globals.css`
+- **Shared resources:** none
+- **Depends on:** T1
+- **Acceptance criteria:**
+  - [ ] Focus scrolling uses a React handler, not an effect; width tests do not depend on a project name; the nav shows that more links follow whenever it is cut off; the shell tests pass 5 times in a row with the machine busy
+- **Tests:** `npm --prefix web run e2e -- shell`
+- **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** hallmark, unslop
+
 ### T4 — Data contract, loader, URL state, golden cases
 - **Files:** `web/lib/data/types.ts`, `web/lib/data/load.ts`, `web/lib/state/url.ts`, `web/tests/unit/data.test.ts`, `web/tests/unit/url.test.ts`, `web/tests/fixtures`, `web/tests/golden`, `src/simnba/app_golden.py`, `tests/test_app_golden.py`
 - **Shared resources:** `web data contract`
@@ -162,7 +198,7 @@ Each line has a test in the named task.
 ### T5 — Export: teams, ratings, statements
 - **Files:** `src/simnba/app_export.py`, `tests/test_app_export.py`
 - **Shared resources:** `web/public/data teams`
-- **Depends on:** T2, T3, T4, T17
+- **Depends on:** T2, T3, T4, T17, T18
 - **Acceptance criteria:**
   - [ ] Writes the T4 team files for the 30 teams of 2025-26: roster, position, minutes scaled to 240, pace; plus every player rated since 2007-08
   - [ ] A traded player appears once per team with that team's minutes; a player with no roster position gets `null`
@@ -294,11 +330,12 @@ Each line has a test in the named task.
 | Wave | Tasks (run simultaneously) | Waits for |
 |---|---|---|
 | 1 | T1 Web project, tokens, shell, T2 App ratings, T3 Sampled fives check | — |
-| 2 | T17 Learned miss for the ranges, T4 Data contract, loader, URL state, golden cases | W1 |
-| 3 | T5 Export: teams, ratings, statements, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage, T8 Model: era translation, 3-point, system fit | W2 |
+| 2 | T17 Learned miss for the ranges, T19 Leftovers in the app ratings, T20 Leftovers in the web shell, T4 Data contract, loader, URL state, golden cases | W1 |
+| 3 | T18 Simulator check with scaled ratings, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage, T8 Model: era translation, 3-point, system fit | W2 |
 | 4 | T9 Model: simulator and worker, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W3 |
-| 5 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested, T15 Full export run and output check | W4 |
-| 6 | T16 Finish pass, docs, commands | W5 |
+| 5 | T5 Export: teams, ratings, statements, T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W4 |
+| 6 | T15 Full export run and output check | W5 |
+| 7 | T16 Finish pass, docs, commands | W6 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.

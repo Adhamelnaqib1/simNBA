@@ -72,3 +72,9 @@ Decision: subtract the draw variance when learning the change miss — it was co
 Decision: report change coverage for the range the tools show and with a year's drift — the first check described a wider range than the tools use — cost if wrong: one extra line on the testing page
 Decision: report that projections run too far (actual net moves about 0.72 per projected point in training) on the testing page and do not rescale — a rescale is a change of the Phase 4 model and needs the user's yes — cost if wrong: large projected swaps are somewhat too large; goes into the phase report as an open point
 Next: one small T4 round for the contract fields and the 4 Minors, after the T17 review is in, so the contract changes once
+User (2026-12-22): "fix all problems" (after the report that projections run too far, that the swap check used a wider range, and that small leftovers were open)
+Decision: that is the yes for a rescale. Plan M8: one learned shrink factor for all ratings (prototype 0.72 on 750 training team seasons; forward check: net rmse 3.51 to 3.26, z 3.5), adopted only by a rule fixed on training seasons; every held-out number is computed again with it and reported whatever it shows — cost if wrong: strong teams and stars pulled too far to the average
+Decision: the centring correction n/(n-1) goes in, too
+Decision: new tasks T18 (simulator check with scaled ratings, T3 leftovers), T19 (T2 leftovers), T20 (T1 leftovers); waves computed again, exit 0 — cost if wrong: none
+Not fixable here, stays reported: System fit loses to its baseline, the era tool loses for two stats, held-out team coverage a little under 95% (nothing may be tuned on held-out seasons)
+Wave 2: dispatched T4 (contract fields and 4 Minors), T19, T20; T17 gets its fix round once its review is in
