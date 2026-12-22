@@ -619,6 +619,8 @@ def rank_reading(row: Mapping[str, Any]) -> str:
     """The top-bin sentence of the back-test: coverage, its SE, the ±1.96 SE band and verdict."""
     lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
     hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
+    if not np.isfinite(float(row["se"])):
+        return f"Top-5% source ranks (≥ 95%) cover {_fmt(row['coverage'])}; {rank_verdict(row)}."
     return (
         f"Top-5% source ranks (≥ 95%) cover {_fmt(row['coverage'])} (player-clustered SE "
         f"{_fmt(row['se'])}; 1.96 SE gives {_fmt(lo)} to {_fmt(hi)}), which is {rank_verdict(row)}."
@@ -1071,10 +1073,7 @@ def centre_sentence(models: pd.DataFrame) -> str:
     )
     pulled = models[models["slope"] < 1.0]
     if pulled.empty:
-        return text + (
-            " No stat has b < 1, so no stat has a fixed point and the centre pulls no rank toward "
-            "the average."
-        )
+        return text + (" No stat has b < 1, so the centre pulls no rank toward a fixed point.")
     ranks = [
         (float(special.ndtr(a / (1.0 - b))), stat)
         for stat, a, b in zip(pulled["stat"], pulled["intercept"], pulled["slope"], strict=True)
@@ -1088,7 +1087,7 @@ def centre_sentence(models: pd.DataFrame) -> str:
     )
     no_fixed = list(models.loc[models["slope"] >= 1.0, "stat"])
     if no_fixed:
-        text += f" Stats with b ≥ 1 have no fixed point: {', '.join(no_fixed)}."
+        text += f" Stats with b ≥ 1 have no such pull: {', '.join(no_fixed)}."
     return text
 
 
@@ -1209,7 +1208,9 @@ def _direction_section_text(out: Path) -> str:
     return "\n\n".join(
         [
             "Coverage by direction (pace-defined pairs; forward is the earlier season as source, "
-            "backward the later one; reporting only, SE clustered by player):",
+            "backward the later one; reporting only, SE clustered by player). "
+            "Coverage tables without a direction column, and the count of ends at the point, use "
+            "forward pairs only:",
             _md_table(["direction", "bin", *head[1:]], rows),
             "Top-5% coverage by stat and direction:",
             _md_table(["direction", "stat", *head[1:]], star_rows),
@@ -1481,11 +1482,12 @@ def _translation_section(out: Path) -> str:
                 _span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True
             ),
             "Interval model (M3d): z_t | z_s ~ N(a + b·z_s, sigma²), with sigma² = const + "
-            "distance·D + inv_minutes·h + rank_sq·z_s², fitted by Gaussian ML on training players "
-            "(all pairs, equal weight). The centre a + b·z_s regresses the source rank toward the "
-            "average. q_lo and q_hi are the 2.5% and 97.5% points of the standardised residuals "
-            "over the cross-era training pairs (n_cross), so they are learned rather than normal "
-            "(M3d; ends from M3c). mean_e and rho are diagnostics:",
+            "distance·D + inv_minutes·h + rank_sq·z_s², fitted by Gaussian ML on training players. "
+            "Every pair enters twice with equal weight, once in each time direction; n_pairs and "
+            "n_cross count it once. The text below the table says what the centre a + b·z_s does. "
+            "q_lo and q_hi are the 2.5% and 97.5% points of the standardised residuals over the "
+            "cross-era training pairs in both directions, so they are learned rather than normal "
+            "(M3d; ends from M3c). mean_e and rho are diagnostics from the forward pairs:",
             _md_table(
                 [
                     "stat",
@@ -1750,12 +1752,13 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "The interval method has changed twice since the first run (T6) on the same held-out "
             "players, each time by 5-fold cross-validation on training players only (plan: "
             "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22 and "
-            "Amendment 2026-12-22b). The second change was prompted by the first held-out result "
-            "for top-ranked players, so their held-out coverage is not a fresh test. The second "
-            "change moved four things: the centre (a + b·z_s replaces the source rank), the z_s² "
-            "term in the variance, two learned quantiles in place of the normal multiplier, and a "
-            "fit on both time directions. Ageing is no longer in the centre, so forward misses may "
-            "lean to one side. "
+            "Amendment 2026-12-22b). All held-out coverage here is therefore a repeat look, not a "
+            "fresh test: the held-out players were scored in more than one version of the method, "
+            "and the second change was prompted by the first held-out result for top-ranked "
+            "players. That change has four parts: the centre (a + b·z_s replaces the source rank), "
+            "a z_s² term in the variance, two learned quantiles in place of one learned "
+            "multiplier, and a fit on both time directions. Ageing is no longer in the centre, so "
+            "the misses in each direction can lean to one side. "
             + " ".join(
                 f"Over all pace-defined {d} pairs, misses lean "
                 f"{miss_lean(_direction_cell(direction, d, 'all'))}."
@@ -1764,8 +1767,7 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             + " The distance term also carries ageing between seasons, not only era change. The "
             "interval ends are read after rescaling every reference season to the noise of the "
             "player's own minutes (M3c), so a few-minute season no longer enters at its raw rate, "
-            "though its rescaled rate can still set an end. The centre and the learned quantiles "
-            "were chosen by the same cross-validation.",
+            "though its rescaled rate can still set an end.",
         ]
     )
 

@@ -6,6 +6,7 @@ rule-change candidates are shrunk by monkeypatching, and ``main`` gets every pat
 """
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -150,7 +151,7 @@ def test_centre_sentence_stays_true_when_a_slope_is_one_or_more() -> None:
     models = _centre_models([("pts", 0.1, 0.7), ("ast", 0.2, 1.05)])
     sentence = phase5.centre_sentence(models)
     assert "run from 0.700 to 1.050" in sentence
-    assert "Stats with b ≥ 1 have no fixed point: ast." in sentence
+    assert "Stats with b ≥ 1 have no such pull: ast." in sentence
     assert f"source rank {ndtr(0.1 / 0.3):.3f} (pts) to {ndtr(0.1 / 0.3):.3f} (pts)" in sentence
     none = phase5.centre_sentence(_centre_models([("ast", 0.2, 1.05)]))
     assert "No stat has b < 1" in none and "fixed point" in none
@@ -1290,7 +1291,9 @@ def test_disclosure_eleven_names_the_second_look_the_ageing_and_the_ends_method(
     bullet = [line for line in disclosures.splitlines() if line.startswith("- ")][10]
     assert "changed twice" in bullet
     assert "Amendment 2026-12-22b" in bullet
-    assert "not a fresh test" in bullet
+    assert "repeat look, not a fresh test" in bullet
+    assert "more than one version of the method" in bullet
+    assert "in place of one learned multiplier" in bullet
     assert "prompted by the first held-out result for top-ranked players" in bullet
     assert "second look" not in bullet
     assert "a + b·z_s replaces the source rank" in bullet
@@ -1690,3 +1693,4 @@ def test_translation_model_json_carries_the_m3d_terms(run: Path) -> None:
     }
     assert set(first["coef"]) == set(era_translate.VAR_TERMS)
     assert "q95" not in first
+

@@ -7,8 +7,9 @@ hypothetical queries use the outsider mid-rank against ``R_s`` (training players
 
 Uncertainty is modelled on the normal-score scale: ``z_t | z_s ~ N(a + b * z_s, sigma^2)`` with
 ``sigma^2 = c0 + cD * D + ch * (1000/min_s + 1000/min_t) + cz * z_s^2`` (all c >= 0), fitted by
-Gaussian maximum likelihood (M3d). The centre leans toward the average (``b < 1`` for a fitted
-slope), so a top-rank player's interval is not centred on his own rank. The interval is
+Gaussian maximum likelihood on both time directions of every training pair (M3d). For ``b < 1``
+the centre moves toward the fixed point ``a / (1 - b)``, so a top-rank player's interval is not
+centred on his own rank. The interval is
 ``Phi(a + b z_s + q * sigma)`` for the learned quantiles ``q_lo`` and ``q_hi`` of the standardised
 cross-era training residuals, mapped through ``Q_T``. The season gap is reported but not modelled:
 it correlates with distance at 0.74 and a hypothetical has none.
