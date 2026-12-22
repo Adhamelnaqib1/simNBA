@@ -11,3 +11,7 @@ Decision: the full suite runs as 3 parallel pytest processes split by file, ever
 Wave 1: dispatched T1 (branch feat/simnba-era-regression-t1, worktree simNBA-worktrees/er-t1)
 Decision: league averages use all players (Phase 5 D4) and are passed to the fit as an argument; the plan's "no held-out row reaches any fit" was too strong and is corrected — one player is about 1/400 of a season — cost if wrong: negligible leakage.
 Baseline (4bfde90, with DB): 1666 passed, 3 skipped (1669 collected); ruff, format, mypy clean; 361 s in 3 parallel parts on a busy machine
+Task T1: implementer report in (4bfde90..1494aa8; 19 new tests, suite 1685 passed, 3 skipped, 177 s); review dispatched (reviewer)
+Decision: folds follow the plan's rule (sorted ids), not the prototype's box order — the rule was written first, and choosing the order by its score would be tuning — cost if wrong: none; RMSEs move by at most 0.012 and lambda is flat in that range.
+Finding: with the plan's folds the best lambda is inf for fga, fta, ast, tov and pts: pace, ORtg, 3P% and 3P rate add nothing measurable there once the stat's own league average is in.
+Finding: pts training CV is 4.120 against 4.117 for pace-only (prototype 4.108): level, not ahead.

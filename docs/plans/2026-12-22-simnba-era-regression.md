@@ -85,7 +85,7 @@ Weighted RMSE per 36. "Hidden era" = R2 scores.
 | pf | 0.95 | 0.85 | 0.902 | 0.912 | 0.893 | 0.1 (0.891) |
 | pts | 1.03 | 0.90 | 4.179 | 4.117 | 4.108 | 10 (4.108) |
 
-A difference beyond the second decimal in shift, stretch or RMSE means a bug: stop.
+The prototype split players into folds in box-table order. The plan's rule (R2, sorted ids) stands, so cross-validated numbers move a little. T1's values under the rule, which T3 must match to three decimals: hidden-era RMSE / lambda: fga 2.924 / inf, fg3a 1.499 / 10, fta 1.656 / inf, ast 1.272 / inf, oreb 0.672 / 1, dreb 1.089 / 1, tov 0.629 / inf, stl 0.372 / 1, blk 0.444 / 1, pf 0.892 / 1, pts 4.120 / inf. Shift and stretch without the environment block, and pace-only, equal the table above.
 
 ## Tasks
 
