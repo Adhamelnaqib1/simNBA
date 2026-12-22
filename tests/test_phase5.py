@@ -14,7 +14,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.special import ndtr
+from scipy.special import ndtr, ndtri
 
 from simnba import era_data, era_segments, era_translate, phase5, three_point
 from simnba.benchmarks import _wilson
@@ -1382,6 +1382,108 @@ def test_rank_reading_reads_in_either_direction() -> None:
     assert phase5.rank_reading(above).endswith("which is above the nominal 0.95.")
     assert phase5.rank_reading(level).endswith("which is consistent with the nominal 0.95.")
     assert "0.928 (player-clustered SE 0.007" in phase5.rank_reading(below)
+
+
+def _all_inside(units: pd.DataFrame) -> pd.DataFrame:
+    out = units.copy()
+    out["y"] = (out["lo"] + out["hi"]) / 2.0
+    return out
+
+
+def test_direction_coverage_hand_checked_on_the_rank_units() -> None:
+    forward = _rank_units()
+    backward = _all_inside(forward)
+    table = phase5.direction_coverage(forward, backward)
+    assert list(table.columns) == [
+        "direction",
+        "bin",
+        "n",
+        "n_players",
+        "coverage",
+        "se",
+        "below",
+        "above",
+    ]
+    fwd = table[table["direction"] == "forward"].set_index("bin")
+    # Top bin: four pace-defined pairs from players 4, 4, 5 and 6; only one has y inside [lo, hi].
+    assert fwd.loc["≥ 95%", "n"] == 4
+    assert fwd.loc["≥ 95%", "n_players"] == 3
+    assert fwd.loc["≥ 95%", "coverage"] == pytest.approx(0.25)
+    # Full-time: both seasons > 1000 min; player 6 (500 min in the source) is out.
+    assert fwd.loc[phase5.TOP_LARGE_LABEL, "n"] == 3
+    assert fwd.loc[phase5.TOP_LARGE_LABEL, "coverage"] == pytest.approx(1.0 / 3.0)
+    assert fwd.loc["all", "n"] == 6
+    bwd = table[table["direction"] == "backward"].set_index("bin")
+    assert bwd.loc["≥ 95%", "coverage"] == pytest.approx(1.0)
+
+
+def test_direction_rows_keep_forward_and_backward_apart() -> None:
+    forward = _rank_units()
+    backward = _all_inside(forward)
+    table = phase5.direction_coverage(forward, backward).set_index(["direction", "bin"])
+    assert (
+        table.loc[("forward", "≥ 95%"), "coverage"] != table.loc[("backward", "≥ 95%"), "coverage"]
+    )
+
+
+def test_full_time_bin_reads_the_target_minutes_too() -> None:
+    units = _rank_units()
+    units.loc[4, "min_s"] = 1500.0
+    units.loc[4, "min_t"] = 800.0  # source is large, target is not: out of the full-time bin
+    table = phase5.direction_coverage(units, units).set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_LARGE_LABEL), "n"] == 2
+
+
+def test_bin_edge_at_95_percent_sits_between_adjacent_pairs() -> None:
+    edge = float(ndtri(0.95))
+    units = _rank_units().iloc[:2].copy()
+    units["stat"] = "pts"
+    units["z_s"] = [edge + 1e-6, edge - 1e-6]
+    units["pred_b2"] = 1.0
+    units["lo"], units["hi"] = 0.0, 100.0
+    units["y"] = 50.0
+    table = phase5.star_stat_coverage(units, units).set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "n"] == 1
+    units["z_s"] = [float(ndtri(0.945)), float(ndtri(0.955))]
+    table = phase5.star_stat_coverage(units, units).set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "n"] == 1
+
+
+def test_star_stat_coverage_is_per_stat_and_top_bin_only() -> None:
+    forward = _rank_units()
+    forward["stat"] = np.where(forward["player_id"] == 6, "ast", "pts")
+    backward = _all_inside(forward)
+    table = phase5.star_stat_coverage(forward, backward)
+    assert set(table.columns) >= {"direction", "stat", "bin", "coverage", "se", "below", "above"}
+    assert set(table["bin"]) == {phase5.TOP_RANK_LABEL}
+    fwd = table[(table["direction"] == "forward") & (table["stat"] == "ast")].iloc[0]
+    assert fwd["n"] == 1 and fwd["coverage"] == pytest.approx(0.0)  # y = 20 is above hi = 9
+    assert len(table) == 4
+
+
+def test_worst_top_cell_names_the_lowest_coverage_with_its_se_and_n() -> None:
+    star = pd.DataFrame(
+        {
+            "direction": ["forward", "backward", "forward"],
+            "stat": ["pts", "fga", "fga"],
+            "bin": [phase5.TOP_RANK_LABEL] * 3,
+            "n": [40, 30, 20],
+            "n_players": [9, 8, 7],
+            "coverage": [0.9, 0.86, 0.80],
+            "se": [0.02, 0.03, 0.04],
+            "below": [0.05, 0.1, 0.1],
+            "above": [0.05, 0.04, 0.1],
+        }
+    )
+    sentence = phase5.worst_top_cell_sentence(star)
+    assert "fga forward at 0.800" in sentence
+    assert "SE 0.040" in sentence and "20 pairs" in sentence and "7 players" in sentence
+
+
+def test_rank_verdict_says_the_se_is_undefined_when_it_is_nan() -> None:
+    row = {"bin": "≥ 95%", "coverage": 0.9, "se": float("nan")}
+    assert "undefined" in phase5.rank_verdict(row)
+    assert "nominal" not in phase5.rank_verdict(row)
 
 
 def test_report_says_the_point_keeps_the_rank_and_names_no_q95(run: Path) -> None:
