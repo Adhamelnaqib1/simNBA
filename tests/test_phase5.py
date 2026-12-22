@@ -1815,3 +1815,9 @@ def test_rank_reading_is_a_sentence_when_the_se_is_undefined() -> None:
     assert phase5.rank_reading(row) == (
         "Top-5% source ranks (≥ 95%) cover 0.200; the SE is undefined, so there is no verdict."
     )
+
+
+def test_counts_words_each_outcome_once_and_prints_loses() -> None:
+    # a win, a tie and a loss on the 1.96 SE band; the report prints "loses", not "loses to"
+    pairs = [(0.5, 0.1), (0.1, 0.1), (-0.5, 0.1)]
+    assert phase5._counts(pairs) == "beats 1, ties 1, loses 1"
