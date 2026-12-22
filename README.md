@@ -82,8 +82,9 @@ uv run python -m simnba.store --season 2023-24 \
   --db /Users/a/simNBA/data/simnba.duckdb
 ```
 
-Warning: with the main checkout's paths, a worktree run without `--report-only` overwrites the main
-checkout's store, models, outputs and reports with that branch's code.
+Warning: with the main checkout's paths, a worktree run overwrites the main checkout's store, models,
+outputs and reports with that branch's code. `--report-only` still overwrites the report (and the
+Phase 4 SVG).
 
 The path flags per command are: `store` (`--raw-dir`, `--processed-dir`, `--db`); `report_phase1`
 (`--raw-dir`, `--processed-dir`, `--db`, `--fetch-log`, `--coach-csv`, `--out-dir`); `phase2`
