@@ -219,19 +219,6 @@ def segment(x: np.ndarray, k: int) -> list[int]:
     return starts
 
 
-def segment_sse(x: np.ndarray, starts: Sequence[int]) -> float:
-    """Total within-segment sum of squared errors for a contiguous partition."""
-    arr = _validate_2d(x)
-    clean_starts = _validate_starts(starts, len(arr))
-    bounds = [0, *clean_starts, len(arr)]
-    total = 0.0
-    for a, b in zip(bounds[:-1], bounds[1:], strict=True):
-        seg = arr[a:b]
-        diff = seg - seg.mean(axis=0)
-        total += float(np.sum(diff * diff))
-    return total
-
-
 def era_table(seasons: Sequence[str], starts: Sequence[int], post: np.ndarray) -> pd.DataFrame:
     """Build the era assignment table per the shared ``eras`` schema."""
     season_list = [str(s) for s in seasons]

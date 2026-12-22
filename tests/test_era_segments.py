@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,6 @@ from simnba.era_segments import (
     pca_scores,
     season_jumps,
     segment,
-    segment_sse,
     select_k,
     standardize,
 )
@@ -200,6 +200,19 @@ def test_select_k_recovers_three_planted_clusters() -> None:
     assert grid["bic"].iloc[0] == model.bic(points, np.ones(len(points)))
 
 
+def segment_sse(x: np.ndarray, starts: Sequence[int]) -> float:
+    """Total within-segment SSE of a contiguous partition, summed segment by segment.
+
+    Plain NumPy with no prefix sums, so it is independent of ``segment``'s DP and can check it.
+    """
+    bounds = [0, *starts, len(x)]
+    total = 0.0
+    for a, b in zip(bounds[:-1], bounds[1:], strict=True):
+        seg = x[a:b]
+        total += float(np.sum((seg - seg.mean(axis=0)) ** 2))
+    return total
+
+
 def _brute_force_sse(x: np.ndarray, k: int) -> tuple[float, list[list[int]]]:
     t = len(x)
     best = float("inf")
@@ -250,18 +263,21 @@ def test_segment_recovers_planted_changepoints() -> None:
     assert segment(x, 3) == [10, 18]
 
 
-def test_segment_validates_k_and_starts() -> None:
+def test_segment_validates_k() -> None:
     x = np.zeros((5, 2))
     with pytest.raises(ValueError, match="k"):
         segment(x, 0)
     with pytest.raises(ValueError, match="k"):
         segment(x, 6)
-    with pytest.raises(ValueError):
-        segment_sse(x, [0])
-    with pytest.raises(ValueError):
-        segment_sse(x, [3, 2])
-    with pytest.raises(ValueError):
-        segment_sse(x, [5])
+
+
+def test_era_table_validates_starts() -> None:
+    seasons = ["2000-01", "2001-02", "2002-03", "2003-04", "2004-05"]
+    post = np.ones((5, 1))
+    # Starts must be strictly increasing inside (0, len(seasons)).
+    for bad in ([0], [3, 2], [5]):
+        with pytest.raises(ValueError, match="strictly increasing"):
+            era_table(seasons, bad, post)
 
 
 def test_segment_sse_matches_manual_variance_sum() -> None:

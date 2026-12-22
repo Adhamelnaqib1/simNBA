@@ -9,8 +9,7 @@ from collections.abc import Sequence
 import duckdb
 import pandas as pd
 
-from simnba.config import season_start_year
-from simnba.games import PLAYED_PREDICATE
+from simnba.games import PLAYED_PREDICATE, check_seasons
 
 __all__ = ["ZONES", "games_without_pbp", "pbp_zone_counts"]
 
@@ -36,13 +35,6 @@ end
 _COUNT_COLS = [f"{z}_fga" for z in ZONES] + ["unknown_fga"]
 
 
-def _validate(seasons: Sequence[str]) -> list[str]:
-    """Return ``seasons`` as a list after checking every entry's format."""
-    for season in seasons:
-        season_start_year(season)
-    return list(seasons)
-
-
 def _check_pairs(con: duckdb.DuckDBPyConnection, seasons: list[str]) -> None:
     """Raise ValueError if any game in the game log has other than two team rows."""
     bad = con.execute(
@@ -57,7 +49,7 @@ def _check_pairs(con: duckdb.DuckDBPyConnection, seasons: list[str]) -> None:
 
 def games_without_pbp(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> list[str]:
     """Return sorted game_ids in the game log for ``seasons`` that have no PBP rows at all."""
-    wanted = _validate(seasons)
+    wanted = check_seasons(seasons)
     rows = con.execute(
         f"select distinct g.game_id from {_GAMELOG} g "
         f"where g.season = any(?) and {PLAYED_PREDICATE} and not exists "
@@ -75,7 +67,7 @@ def pbp_zone_counts(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> p
     rows are omitted (see :func:`games_without_pbp`); a team with no shots gets zeros. Shots
     with missing coordinates or a value other than 2 or 3 go to ``unknown_fga``, never a zone.
     """
-    wanted = _validate(seasons)
+    wanted = check_seasons(seasons)
     _check_pairs(con, wanted)
     sums = ", ".join(
         f"count(*) filter (where zone = '{name}')::bigint as {name}_fga"

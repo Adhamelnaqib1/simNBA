@@ -572,3 +572,44 @@ def test_cli_passes_refresh_and_spacing(html: str) -> None:
         out=io.StringIO(),
     )
     assert seen == {"refresh": True, "spacing": 8.0}
+
+
+def test_cli_fetch_error_prints_one_line_and_exits_1() -> None:
+    class Missing:
+        def get(self, season: str) -> str:
+            raise BrefError("https://example.test/NBA_2024_coaches.html returned HTTP 404")
+
+    out = io.StringIO()
+    rc = bref_coaches.main(
+        ["--season", "2023-24"], client_factory=lambda refresh, spacing: Missing(), out=out
+    )
+    assert rc == 1
+    lines = out.getvalue().splitlines()
+    assert lines == [
+        "2023-24: failed: https://example.test/NBA_2024_coaches.html returned HTTP 404"
+    ]
+
+
+def test_cli_page_without_coach_table_prints_one_line_and_exits_1() -> None:
+    out = io.StringIO()
+    rc = bref_coaches.main(
+        ["--season", "2023-24"],
+        client_factory=lambda refresh, spacing: FakeClient("<html><body>no table</body></html>"),
+        out=out,
+    )
+    assert rc == 1
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("2023-24: failed: ")
+
+
+def test_cli_multiline_error_is_printed_on_one_line() -> None:
+    class Broken:
+        def get(self, season: str) -> str:
+            raise BrefError("first line\nsecond line")
+
+    out = io.StringIO()
+    rc = bref_coaches.main(
+        ["--season", "2023-24"], client_factory=lambda refresh, spacing: Broken(), out=out
+    )
+    assert rc == 1
+    assert out.getvalue() == "2023-24: failed: first line second line\n"

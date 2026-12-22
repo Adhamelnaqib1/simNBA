@@ -19,12 +19,13 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import real_duckdb
 from numpy.typing import NDArray
-from synthetic import planted_gaussians
+from synthetic import planted_centers, planted_gaussians
 from test_pbp_features import make_con as make_pbp_con
 from test_pbp_features import shot as pbp_shot
 
-from simnba import bref_coaches, phase2
+from simnba import bref_coaches, config, phase2
 from simnba import roles as roles_mod
 from simnba import systems as systems_mod
 from simnba.config import DUCKDB_PATH, season_str
@@ -69,12 +70,6 @@ def make_role_frames() -> dict[Any, pd.DataFrame]:
         f["defined"] = True
         frames[tier] = f[["season", "player_id", "player_name", "minutes", "defined", *cols]]
     return frames
-
-
-def planted_centers(d: int, amplitude: float = 1.6) -> NDArray[np.float64]:
-    j = np.arange(d)
-    k = np.arange(3)[:, None]
-    return amplitude * (((k + j) % 3) - 1).astype(float)
 
 
 def unit_frame(
@@ -331,6 +326,7 @@ def test_constants_match_the_plan() -> None:
     assert phase2.TRAIN_SEASONS[0] == "1979-80"
     assert phase2.TRAIN_SEASONS[-1] == "2023-24"
     assert len(phase2.TRAIN_SEASONS) == 45
+    assert phase2.TRAIN_SEASONS == tuple(config.season_range("1979-80", config.TRAIN_LAST))
     assert phase2.HELDOUT_SEASONS == ("2024-25", "2025-26")
 
 
@@ -763,10 +759,10 @@ def test_synergy_censoring_bound_is_per_team_and_play_type(run: Run) -> None:
 
 def test_shares_of_exactly_one_are_disclosed(run: Run) -> None:
     sec = section(run.text(), "## Method notes")
-    assert "exactly 1.0" in sec
-    assert "17" in sec and "2023-24" in sec
-    assert "measured in Phase 2 T5/T6 review" in sec
+    assert "exactly 1.0. They are a censoring artefact" in sec
     assert "only one play type reached 10 possessions" in sec
+    assert "17 in 2023-24" not in sec  # no saved output holds this count
+    assert "measured in Phase 2" not in sec
 
 
 def test_possession_coefficient_is_rendered_with_its_caveat(run: Run) -> None:
@@ -847,8 +843,55 @@ def test_pbp_table_shows_origin_columns_and_sentence(
     sec = section(text, "## PBP unknown-coordinate share")
     assert "(0,0) FGA" in sec and "25.00%" in sec and "| 750 |" in sec
     assert "Shots recorded at exactly (0,0) are classed rim" in sec
-    assert "about a quarter of FGA" in sec
+    assert "their share of FGA is highest in 2007-08 (25.00%)" in sec
     assert "within-season rank transform removes the level shift" in sec
+
+
+@pytest.mark.parametrize(
+    ("shares", "expected"),
+    [
+        ([0.10, 0.30], "highest in 2008-09 (30.00%)"),  # the top season is read from the table
+        ([0.20, 0.20], "highest in 2007-08 (20.00%)"),  # a tie goes to the earliest season
+        ([np.nan, np.nan], None),  # no share to quote: the clause is left out
+    ],
+)
+def test_pbp_origin_sentence_follows_the_table(
+    shares: list[float],
+    expected: str | None,
+    fits: Fits,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r = run_main(tmp_path, monkeypatch, fits, extra=("--system-tiers", "box,pbp,full"))
+    pd.DataFrame(
+        {
+            "season": ["2007-08", "2008-09"],
+            "unknown_fga": [30, 10],
+            "total_fga": [3000, 4000],
+            "share": [0.01, 0.0025],
+            "origin_fga": [300, 400],
+            "origin_share": shares,
+        }
+    ).to_parquet(r.outputs / "pbp_unknown.parquet", index=False)
+    sec = section(report_only(r.outputs, r.report, r.names), "## PBP unknown-coordinate share")
+    assert "Shots recorded at exactly (0,0) are classed rim" in sec
+    assert "within-season rank transform removes the level shift" in sec
+    if expected is None:
+        assert "share of FGA is highest" not in sec and "n/a" in sec
+    else:
+        assert f"their share of FGA is {expected}" in sec
+
+
+def test_coefficient_season_range_follows_the_summary(run: Run, tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    shutil.copytree(run.outputs, out)
+    summary_path = out / "phase2_summary.json"
+    s = json.loads(summary_path.read_text())
+    s["train_seasons"] = s["train_seasons"][:-1]  # drop 2023-24 from the training seasons
+    summary_path.write_text(json.dumps(s))
+    sec = section(report_only(out, tmp_path / "r.md", run.names), "## Method notes")
+    assert "fitted on 1996-97…2022-23 team-seasons" in sec
+    assert "1996-97…2023-24" not in sec
 
 
 def test_old_pbp_file_without_origin_columns_renders_without_the_claim(
@@ -1384,22 +1427,17 @@ def test_tiny_held_out_differences_keep_significant_digits(run: Run, tmp_path: P
 # ------------------------------------------------------------------ real data (slow)
 
 
-def _real_duckdb() -> Path | None:
-    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
-    return path if path.exists() else None
-
-
 def _real_bref_cache() -> Path | None:
     path = Path(os.environ.get("SIMNBA_BREF_CACHE", str(bref_coaches.DEFAULT_CACHE_ROOT)))
     return path if path.exists() else None
 
 
 @pytest.mark.skipif(
-    _real_duckdb() is None or _real_bref_cache() is None or os.environ.get("SIMNBA_SLOW") != "1",
+    real_duckdb() is None or _real_bref_cache() is None or os.environ.get("SIMNBA_SLOW") != "1",
     reason="needs the DuckDB store, the Basketball-Reference cache and SIMNBA_SLOW=1",
 )
 def test_real_data_smoke_box_tier(tmp_path: Path) -> None:
-    db, cache = _real_duckdb(), _real_bref_cache()
+    db, cache = real_duckdb(), _real_bref_cache()
     assert db is not None and cache is not None
     argv = [
         "--db",
@@ -1423,3 +1461,10 @@ def test_real_data_smoke_box_tier(tmp_path: Path) -> None:
     assert "## Roles: full tier" in text
     assert "## Systems: O side, box tier" in text
     assert "System tier pbp: **pending data**" in text
+
+
+def test_phase2_write_json_keeps_the_key_order_it_was_given(tmp_path: Path) -> None:
+    # Phase 2 files are read in insertion order; only the shared Phase 3+ writer sorts keys.
+    path = tmp_path / "summary.json"
+    phase2._write_json(path, {"zeta": 1, "alpha": 2})
+    assert list(json.loads(path.read_text())) == ["zeta", "alpha"]
