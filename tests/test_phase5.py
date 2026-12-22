@@ -1694,3 +1694,124 @@ def test_translation_model_json_carries_the_m3d_terms(run: Path) -> None:
     assert set(first["coef"]) == set(era_translate.VAR_TERMS)
     assert "q95" not in first
 
+
+# ------------------------------------------------------------------ direction and rendered text
+
+
+def test_saved_direction_tables_come_from_units_in_the_named_time_direction(
+    run: Path, truth: _Truth
+) -> None:
+    # Rebuilt from the saved models: swapping the two directions, or using one twice, fails here.
+    saved = _read(run, "translation_units")
+    assert (saved["season_s"] < saved["season_t"]).all()
+    pace = _read(run, "league_pace").set_index("season")["pace"]
+    parts: dict[bool, list[pd.DataFrame]] = {False: [], True: []}
+    for stat in COUNT_STATS:
+        r = era_translate.rates(truth.box, stat)
+        refs = era_translate.build_refs(r, truth.train)
+        model = _interval_model(run, stat)
+        for reverse, bucket in parts.items():
+            bucket.append(
+                era_translate.backtest_units(
+                    r, refs, truth.held, truth.eras, truth.z, pace, model, stat, reverse=reverse
+                )
+            )
+    forward, backward = (pd.concat(parts[k], ignore_index=True) for k in (False, True))
+    assert (backward["season_s"] > backward["season_t"]).all()
+    for name, table in (
+        ("translation_coverage_direction", phase5.direction_coverage(forward, backward)),
+        ("translation_coverage_star_stat", phase5.star_stat_coverage(forward, backward)),
+    ):
+        pd.testing.assert_frame_equal(_read(run, name), table, check_dtype=False)
+
+
+def test_star_stat_coverage_keeps_the_two_directions_apart() -> None:
+    forward = _rank_units().assign(stat="pts")
+    table = phase5.star_stat_coverage(forward, _all_inside(forward)).set_index("direction")
+    assert table.loc["forward", "coverage"] == pytest.approx(0.25)
+    assert table.loc["backward", "coverage"] == pytest.approx(1.0)
+    # A top-ranked pair without a pace-only baseline is dropped, as in every other table.
+    forward.loc[3, "pred_b2"] = np.nan
+    assert phase5.star_stat_coverage(forward, forward)["n"].tolist() == [3, 3]
+
+
+def test_rank_bins_leave_no_gap_and_full_time_reads_both_minutes() -> None:
+    ranks = [0.049, 0.051, 0.249, 0.251, 0.749, 0.751, 0.899, 0.901, 0.949, 0.951]
+    units = pd.DataFrame(
+        {
+            "player_id": range(len(ranks)),
+            "z_s": ndtri(np.array(ranks)),
+            "y": 1.0,
+            "lo": 0.0,
+            "hi": 2.0,
+            "min_s": 1500.0,
+            "min_t": 800.0,
+            "pred_b2": 1.0,
+        }
+    )
+    n = phase5.rank_coverage(units).set_index("bin")["n"]
+    assert n.tolist() == [1, 2, 2, 2, 2, 1, 0]
+    direction = phase5.direction_coverage(units, units).set_index(["direction", "bin"])["n"]
+    assert direction.loc[("forward", "< 5%")] == 1
+
+
+def _distinct_direction_table() -> pd.DataFrame:
+    """Eight cells with a different value everywhere, so that a wrong cell shows."""
+    labels = ("all", "< 5%", phase5.TOP_RANK_LABEL, phase5.TOP_LARGE_LABEL)
+    rows = [
+        {
+            "direction": direction,
+            "bin": label,
+            "n": 100 + 10 * i + j,
+            "n_players": 50,
+            "coverage": 0.80 + 0.04 * i + 0.01 * j,
+            "se": 0.011 + 0.004 * i + 0.001 * j,
+            "below": (0.03 if i == 0 else 0.01) + 0.001 * j,
+            "above": (0.01 if i == 0 else 0.03) + 0.002 * j,
+        }
+        for i, direction in enumerate(("forward", "backward"))
+        for j, label in enumerate(labels)
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_direction_sentences_read_the_cell_they_name() -> None:
+    table = _distinct_direction_table()
+    star = table[table["bin"] == phase5.TOP_RANK_LABEL].assign(stat="pts")
+    text = phase5.direction_sentences(table, star)
+    cells = table.set_index(["direction", "bin"])
+    for direction in ("forward", "backward"):
+        for label, name in (
+            ("< 5%", "Bottom-5% source ranks"),
+            (phase5.TOP_LARGE_LABEL, "Full-time top-5% stars (both seasons > 1000 min)"),
+        ):
+            c = cells.loc[(direction, label)]
+            assert (
+                f"{name} ({direction}) cover {_fmt(c['coverage'])} (player-clustered SE "
+                f"{_fmt(c['se'])}, n {int(c['n'])} pairs)"
+            ) in text
+            assert f"under lo and over hi are {_fmt(c['below'])} and {_fmt(c['above'])}." in text
+
+
+def test_disclosure_eleven_reads_each_direction_from_its_own_row(run: Path, tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    shutil.copytree(run / "outputs", out)
+    _distinct_direction_table().to_parquet(out / "translation_coverage_direction.parquet")
+    text = phase5.render_report(out, run / "models")
+    assert "Over all pace-defined forward pairs, misses lean below." in text
+    assert "Over all pace-defined backward pairs, misses lean above." in text
+
+
+def test_translation_model_json_coefficients_match_the_saved_table(run: Path) -> None:
+    stats = _json(run / "models" / "translation_model.json")["stats"]
+    assert isinstance(stats, dict)
+    for stat, m in _read(run, "interval_models").set_index("stat").iterrows():
+        for term in era_translate.VAR_TERMS:
+            assert stats[stat]["coef"][term] == pytest.approx(float(m[term]), abs=1e-12)
+
+
+def test_rank_reading_is_a_sentence_when_the_se_is_undefined() -> None:
+    row = {"bin": "≥ 95%", "coverage": 0.2, "se": float("nan")}
+    assert phase5.rank_reading(row) == (
+        "Top-5% source ranks (≥ 95%) cover 0.200; the SE is undefined, so there is no verdict."
+    )
