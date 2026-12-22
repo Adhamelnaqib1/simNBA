@@ -960,6 +960,31 @@ test.describe("the magnet's look", () => {
     await expect(disc).toHaveCSS("font-size", "34px");
   });
 
+  test("the top place is at 318 of the drawing's 380, as approved, when its name has room below", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const floor = await team.locator("[data-court]").boundingBox();
+    const disc = await discOf(team, "Dario Velasquez");
+    if (floor === null) throw new Error("the court has no box");
+    expect((disc.y - floor.y) / floor.height).toBeCloseTo(318 / 380, 2);
+  });
+
+  test("on a phone the top name stays on the court, and the top place moves up only as far as that needs", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const floor = await team.locator("[data-court]").boundingBox();
+    if (floor === null) throw new Error("the court has no box");
+    const disc = await discOf(team, "Dario Velasquez");
+    const name = await magnet(team, "Dario Velasquez").locator("[data-tag]").boundingBox();
+    if (name === null) throw new Error("the name has no box");
+    expect(name.y + name.height).toBeLessThanOrEqual(floor.y + floor.height + 0.5);
+    expect((disc.y - floor.y) / floor.height).toBeLessThanOrEqual(318 / 380 + 0.005);
+  });
+
   test("a disc on a phone is 52px, as approved, and it is never under 40px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(PAGE);

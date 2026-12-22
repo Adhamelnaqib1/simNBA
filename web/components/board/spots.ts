@@ -5,7 +5,7 @@ import type { Zone } from "./types";
  * court's own 500 by 380 drawing (baseline at the top), so they scale with the court.
  */
 export const FIVE_SPOTS: readonly { name: string; x: number; y: number }[] = [
-  { name: "Top", x: 250, y: 270 },
+  { name: "Top", x: 250, y: 318 },
   { name: "Right wing", x: 392, y: 262 },
   { name: "Right block", x: 292, y: 108 },
   { name: "Left wing", x: 88, y: 176 },
