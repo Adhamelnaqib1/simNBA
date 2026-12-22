@@ -64,3 +64,4 @@ Task T4: review round 2: changes needed, 1 Important (13 older guard rules plus 
 Wave 2: T17 added next to T4 (disjoint files and resources; plan_waves.py exit 0); dispatched T17 (implementer) and T4 fix round 2 (fresh implementer)
 Agents: T17 and T4 fix round 2 running in simNBA-worktrees/p6-t17 and p6-t4
 Task T4: fix round 2 in (0c3fa68..9e47ba0, fresh implementer; 159 web unit tests, 17 golden tests, full suite 1581 passed; 67 of 67 load checks caught when switched off); scoped re-review running
+Notice: T17 implementer and T4 reviewer were cut off by a usage limit; both resumed. T17 code is committed (e7caeb2) and its real run finished; the orchestrator looked through the file before going on (no network, no deletes, writes only its own outputs)
