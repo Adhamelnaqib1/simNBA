@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import cast
 
 import numpy as np
 import numpy.typing as npt
@@ -650,25 +649,117 @@ def width_tables(
     return by_rate, by_era
 
 
-@dataclass(frozen=True)
-class _BacktestPair:
-    player_id: int
-    season_s: str
-    season_t: str
-    era_s: int
-    era_t: int
-    distance: float
-    fg3a_s: float
-    fg3m_s: float
-    fg3a_t: float
-    fg3m_t: float
-    y: float
-    pred_model: float
-    pred_ablation: float
-    pred_b1: float
-    b1_fallback: bool
-    alpha_s: float
-    beta_s: float
+def _translate_rows(p: FloatArray, a_source: FloatArray, a_target: FloatArray) -> FloatArray:
+    """Row-wise ``translate_pct``: each row has its own source and target intercepts.
+
+    Equal intercepts return ``p`` unchanged, as ``translate_pct`` does, because
+    ``expit(logit(p))`` is not bit-identical to ``p``.
+    """
+    shift = a_target - a_source
+    return np.asarray(np.where(shift == 0.0, p, expit(logit(p) + shift)), dtype=np.float64)
+
+
+def _raise_first_bad_pair(
+    pairs: pd.DataFrame,
+    fallback: npt.NDArray[np.bool_],
+    league_fg3_pct: pd.Series,
+    distances: pd.DataFrame,
+) -> None:
+    """Raise the error a pair-by-pair walk would hit first, if any pair is bad.
+
+    Pairs are in walk order. Within one pair the checks run in walk order too: league value,
+    then distance row, then distance column.
+    """
+    season_s = pairs["season_s"]
+    season_t = pairs["season_t"]
+    in_league = season_s.isin(league_fg3_pct.index).to_numpy()
+    league_vals = league_fg3_pct.reindex(season_s).to_numpy(dtype=np.float64)
+    league_missing = fallback & ~in_league
+    league_nonfinite = fallback & in_league & ~np.isfinite(league_vals)
+    row_missing = ~season_s.isin(distances.index).to_numpy()
+    col_missing = ~season_t.isin(distances.columns).to_numpy()
+    bad = league_missing | league_nonfinite | row_missing | col_missing
+    if not bad.any():
+        return
+    i = int(np.argmax(bad))
+    if league_missing[i]:
+        raise ValueError(f"missing league fg3_pct for fallback season {season_s.iloc[i]!r}")
+    if league_nonfinite[i]:
+        raise ValueError(f"non-finite league fg3_pct for season {season_s.iloc[i]!r}")
+    if row_missing[i]:
+        raise KeyError(season_s.iloc[i])
+    raise KeyError(season_t.iloc[i])
+
+
+def _build_pairs(
+    post_m: pd.DataFrame,
+    model: ThreePointModel,
+    ablation: ThreePointModel,
+    league_fg3_pct: pd.Series,
+    distances: pd.DataFrame,
+) -> pd.DataFrame:
+    """Pair each player's earlier season with a later season from another era, with predictions.
+
+    ``posterior`` has already checked that every season is in both models, so the intercept
+    lookups cannot miss. Rows come back in walk order (player, source start year, target start
+    year), which is the order errors are reported in.
+    """
+    pairs = post_m.merge(post_m, on="player_id", suffixes=("_s", "_t"))
+    keep = (
+        (pairs["start_year_s"] < pairs["start_year_t"])
+        & (pairs["era_id_s"] != pairs["era_id_t"])
+        # "Not below one" keeps a NaN target so that the whole-number check rejects it later.
+        & ~(pairs["fg3a_p_t"] < 1.0)
+    )
+    pairs = pairs.loc[keep].sort_values(["player_id", "start_year_s", "start_year_t"])
+    pairs = pairs.reset_index(drop=True)
+    if pairs.empty:
+        return pairs
+
+    season_s = pairs["season_s"]
+    season_t = pairs["season_t"]
+    fg3a_s = pairs["fg3a_p_s"].to_numpy(dtype=np.float64)
+    fg3m_s = pairs["fg3m_p_s"].to_numpy(dtype=np.float64)
+    fg3a_t = pairs["fg3a_p_t"].to_numpy(dtype=np.float64)
+    fg3m_t = pairs["fg3m_p_t"].to_numpy(dtype=np.float64)
+    fallback = fg3a_s == 0.0
+    _raise_first_bad_pair(pairs, fallback, league_fg3_pct, distances)
+
+    # Divide only where fg3a_s > 0 so the fallback rows do not produce 0/0 warnings.
+    b1_rate = fg3m_s / np.where(fallback, 1.0, fg3a_s)
+    league_vals = league_fg3_pct.reindex(season_s).to_numpy(dtype=np.float64)
+    a_s = np.asarray(season_s.map(model.a), dtype=np.float64)
+    a_t = np.asarray(season_t.map(model.a), dtype=np.float64)
+    abl_s = np.asarray(season_s.map(ablation.a), dtype=np.float64)
+    abl_t = np.asarray(season_t.map(ablation.a), dtype=np.float64)
+    row = distances.index.get_indexer(pd.Index(season_s))
+    col = distances.columns.get_indexer(pd.Index(season_t))
+
+    return pd.DataFrame(
+        {
+            "player_id": pairs["player_id"].to_numpy(dtype=np.int64),
+            "season_s": season_s.to_numpy(),
+            "season_t": season_t.to_numpy(),
+            "era_s": pairs["era_id_s"].to_numpy(dtype=np.int64),
+            "era_t": pairs["era_id_t"].to_numpy(dtype=np.int64),
+            "distance": distances.to_numpy(dtype=np.float64)[row, col],
+            "fg3a_s": fg3a_s,
+            "fg3m_s": fg3m_s,
+            "fg3a_t": fg3a_t,
+            "fg3m_t": fg3m_t,
+            "y": fg3m_t / fg3a_t,
+            "pred_model": _translate_rows(pairs["median_s"].to_numpy(dtype=np.float64), a_s, a_t),
+            "pred_ablation": _translate_rows(
+                pairs["ablation_median_s"].to_numpy(dtype=np.float64), abl_s, abl_t
+            ),
+            "pred_b1": np.where(fallback, league_vals, b1_rate),
+            "b1_fallback": fallback,
+            "alpha": pairs["alpha_s"].to_numpy(dtype=np.float64),
+            "beta": pairs["beta_s"].to_numpy(dtype=np.float64),
+            "model_a_s": a_s,
+            "model_a_t": a_t,
+        }
+    )
 
 
 def backtest_units(
@@ -713,115 +804,38 @@ def backtest_units(
         [season_start_year(str(s)) for s in post_m["season"]], dtype=np.int64
     )
 
-    pairs: list[_BacktestPair] = []
-    for _pid, grp in post_m.groupby("player_id", sort=True):
-        grp_s = grp.sort_values("start_year")
-        rows = grp_s.to_dict("records")
-        m_len = len(rows)
-        for i in range(m_len):
-            src = rows[i]
-            era_s = int(src["era_id"])
-            player_id = int(src["player_id"])
-            for j in range(i + 1, m_len):
-                tgt = rows[j]
-                era_t = int(tgt["era_id"])
-                if era_s == era_t:
-                    continue
-                fg3a_t = float(tgt["fg3a_p"])
-                if fg3a_t < 1.0:
-                    continue
-
-                season_s = str(src["season"])
-                season_t = str(tgt["season"])
-                fg3a_s = float(src["fg3a_p"])
-                fg3m_s = float(src["fg3m_p"])
-                fg3m_t = float(tgt["fg3m_p"])
-                y = fg3m_t / fg3a_t
-
-                pred_model = float(
-                    translate_pct(
-                        np.array([float(src["median"])]),
-                        model.a[season_s],
-                        model.a[season_t],
-                    )[0]
-                )
-                pred_ablation = float(
-                    translate_pct(
-                        np.array([float(src["ablation_median"])]),
-                        ablation.a[season_s],
-                        ablation.a[season_t],
-                    )[0]
-                )
-                b1_fallback = fg3a_s == 0.0
-                if b1_fallback:
-                    if season_s not in league_fg3_pct.index:
-                        raise ValueError(f"missing league fg3_pct for fallback season {season_s!r}")
-                    pred_b1 = float(league_fg3_pct.loc[season_s])
-                    if not np.isfinite(pred_b1):
-                        raise ValueError(f"non-finite league fg3_pct for season {season_s!r}")
-                else:
-                    pred_b1 = fg3m_s / fg3a_s
-
-                pairs.append(
-                    _BacktestPair(
-                        player_id=player_id,
-                        season_s=season_s,
-                        season_t=season_t,
-                        era_s=era_s,
-                        era_t=era_t,
-                        distance=float(cast(float, distances.at[season_s, season_t])),
-                        fg3a_s=fg3a_s,
-                        fg3m_s=fg3m_s,
-                        fg3a_t=fg3a_t,
-                        fg3m_t=fg3m_t,
-                        y=y,
-                        pred_model=pred_model,
-                        pred_ablation=pred_ablation,
-                        pred_b1=pred_b1,
-                        b1_fallback=b1_fallback,
-                        alpha_s=float(src["alpha"]),
-                        beta_s=float(src["beta"]),
-                    )
-                )
-
-    if not pairs:
+    pairs = _build_pairs(post_m, model, ablation, league_fg3_pct, distances)
+    if pairs.empty:
         return pd.DataFrame(columns=list(_BACKTEST_COLUMNS))
 
     # Exact draw order required by M5: sort by (player_id, season_s, season_t) before sampling.
-    pairs.sort(key=lambda r: (r.player_id, r.season_s, r.season_t))
-
+    # The saved intervals depend on it, so keep one beta, standard normal and binomial call per
+    # pair, in that order.
+    pairs = pairs.sort_values(["player_id", "season_s", "season_t"]).reset_index(drop=True)
     rng = np.random.default_rng(seed)
-    out_rows: list[dict[str, object]] = []
-    for pair in pairs:
-        if pair.fg3a_t != int(pair.fg3a_t):
-            raise ValueError(f"fg3a_t must be a whole number, got {pair.fg3a_t}")
-        n_t = int(pair.fg3a_t)
-        p_draws = rng.beta(pair.alpha_s, pair.beta_s, size=n_draws)
+    lo: list[float] = []
+    hi: list[float] = []
+    for alpha, beta_p, a_src, a_tgt, dist, fg3a_t in zip(
+        pairs["alpha"].tolist(),
+        pairs["beta"].tolist(),
+        pairs["model_a_s"].tolist(),
+        pairs["model_a_t"].tolist(),
+        pairs["distance"].tolist(),
+        pairs["fg3a_t"].tolist(),
+        strict=True,
+    ):
+        if fg3a_t != int(fg3a_t):
+            raise ValueError(f"fg3a_t must be a whole number, got {fg3a_t}")
+        n_t = int(fg3a_t)
+        p_draws = rng.beta(alpha, beta_p, size=n_draws)
         z_draws = rng.standard_normal(size=n_draws)
-        logit_t = logit(translate_pct(p_draws, model.a[pair.season_s], model.a[pair.season_t]))
-        p_t = expit(logit_t + np.sqrt(drift.c * pair.distance) * z_draws)
+        logit_t = logit(translate_pct(p_draws, a_src, a_tgt))
+        p_t = expit(logit_t + np.sqrt(drift.c * dist) * z_draws)
         k_draws = rng.binomial(n_t, p_t)
         q_lo, q_hi = np.quantile(k_draws / n_t, [0.025, 0.975])
-        out_rows.append(
-            {
-                "player_id": pair.player_id,
-                "season_s": pair.season_s,
-                "season_t": pair.season_t,
-                "era_s": pair.era_s,
-                "era_t": pair.era_t,
-                "distance": pair.distance,
-                "fg3a_s": pair.fg3a_s,
-                "fg3m_s": pair.fg3m_s,
-                "fg3a_t": pair.fg3a_t,
-                "fg3m_t": pair.fg3m_t,
-                "y": pair.y,
-                "pred_model": pair.pred_model,
-                "pred_ablation": pair.pred_ablation,
-                "pred_b1": pair.pred_b1,
-                "b1_fallback": pair.b1_fallback,
-                "lo": float(q_lo),
-                "hi": float(q_hi),
-            }
-        )
+        lo.append(float(q_lo))
+        hi.append(float(q_hi))
 
-    return pd.DataFrame(out_rows, columns=list(_BACKTEST_COLUMNS))
+    pairs["lo"] = lo
+    pairs["hi"] = hi
+    return pairs[list(_BACKTEST_COLUMNS)]
