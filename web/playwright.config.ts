@@ -32,7 +32,9 @@ export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
   // Four workers made Chrome stall on launch ("Test timeout ... setting up context") in
-  // 4 of 11 runs; two workers ran 0 of 9 with that stall. Do not add retries to hide a stall.
+  // 4 of 11 runs. Two workers still stall: 10 of 400 runs of one test (T21, machine shared with
+  // other sessions), each in browser.newContext before any request, so the e2e server is not the
+  // cause. Do not add retries to hide a stall.
   workers: 2,
   forbidOnly: Boolean(process.env.CI),
   reporter: [["list"]],
