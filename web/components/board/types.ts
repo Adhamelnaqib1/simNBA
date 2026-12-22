@@ -16,6 +16,8 @@ export interface Zone {
   id: string;
   kind: "spots" | "tray";
   label: string;
+  /** The zone inside a sentence, with its article if it has one: "the bench", "Boston". */
+  phrase: string;
   /** Number of places, for a "spots" zone. */
   places?: number;
 }
@@ -33,5 +35,8 @@ export interface Move {
 
 export type MoveResult = { ok: true; placement: Placement } | { ok: false; reason: string };
 
-/** A page's own refusal: returns the reason to show, or null to let the move through. */
-export type MoveGuard = (move: Move) => string | null;
+/**
+ * A page's own refusal: returns the reason to show, or null to let the move through. `occupant` is
+ * the player the move would change places with, or null when the place is empty or in a tray.
+ */
+export type MoveGuard = (move: Move, occupant: number | null) => string | null;

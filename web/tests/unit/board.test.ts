@@ -6,6 +6,7 @@ import { startBoardChecked, stepAdd, stepMove, stepReplace, stepUndo, startBoard
 import type { BoardState } from "@/components/board/history";
 import {
   cutText,
+  emptyPlaceLabel,
   magnetLabel,
   positionText,
   splitName,
@@ -14,9 +15,9 @@ import {
 import type { Move, Placement, Zone } from "@/components/board/types";
 
 const zones: readonly Zone[] = [
-  { id: "floor", kind: "spots", label: "Floor", places: 5 },
-  { id: "bench", kind: "tray", label: "Bench" },
-  { id: "lane", kind: "tray", label: "Trade lane" },
+  { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 },
+  { id: "bench", kind: "tray", label: "Bench", phrase: "the bench" },
+  { id: "lane", kind: "tray", label: "Trade lane", phrase: "the trade lane" },
 ];
 
 function base(): Placement {
@@ -337,7 +338,7 @@ describe("tag names", () => {
 });
 
 describe("tray moves land where the drop says, also when moving forward", () => {
-  const bench = { id: "bench", kind: "tray" as const, label: "Bench" };
+  const bench = { id: "bench", kind: "tray" as const, label: "Bench", phrase: "the bench" };
   const placed = (result: ReturnType<typeof applyMove>): Placement => {
     if (!result.ok) throw new Error(result.reason);
     return result.placement;
@@ -406,5 +407,84 @@ describe("drop places", () => {
 
   it("outside every place and tray there is no drop", () => {
     expect(dropPlace({ x: 4, y: 4 }, diameter, spots, [bench])).toBeNull();
+  });
+});
+
+describe("undo, announcements and guards", () => {
+  const names = new Map<number, string>([
+    [1, "Dario Velasquez"],
+    [2, "Pell Ostrander"],
+    [6, "Ben Harlow"],
+    [7, "Ilse Brannock"],
+    [9, "Sami Kowal"],
+  ]);
+  const start = startBoard(base());
+
+  it("says what it undid, in plain words", () => {
+    const moved = stepMove(zones, names, start, mv(1, ["floor", 0], ["floor", 3])).state;
+    expect(stepUndo(moved).message).toBe("Undid: Dario Velasquez back on the top.");
+    const toBench = stepMove(zones, names, start, mv(1, ["floor", 0], ["bench", 1])).state;
+    expect(stepUndo(toBench).message).toBe("Undid: Dario Velasquez back on the top.");
+    const swapped = stepMove(zones, names, start, mv(6, ["bench", 0], ["floor", 1])).state;
+    expect(stepUndo(swapped).message).toBe("Undid: Ben Harlow and Pell Ostrander changed places.");
+  });
+
+  it("says what an undone add and an undone replacement were", () => {
+    const added = stepAdd(zones, names, start, 9, { zone: "bench", index: 0 }).state;
+    expect(stepUndo(added).message).toBe("Undid: Sami Kowal off the board.");
+    const replaced = stepReplace(zones, start, { floor: [9, null, null, null, null], bench: [], lane: [] }).state;
+    expect(stepUndo(replaced).message).toBe("Undid: the last change.");
+  });
+
+  it("counts every announcement, so the same message said twice is two announcements", () => {
+    const first = stepAdd(zones, names, start, 1, { zone: "bench", index: 0 }).state;
+    const second = stepAdd(zones, names, first, 1, { zone: "bench", index: 0 }).state;
+    expect(second.message).toBe(first.message);
+    expect(second.serial).toBe(first.serial + 1);
+    expect(stepUndo(stepUndo(second)).serial).toBeGreaterThan(second.serial);
+  });
+
+  it("gives the guard the player the move would change places with", () => {
+    const seen: (number | null)[] = [];
+    const guard = (move: Move, occupant: number | null): string | null => {
+      seen.push(occupant);
+      return occupant === 2 ? "Pell Ostrander is resting." : null;
+    };
+    const refused = stepMove(zones, names, start, mv(1, ["floor", 0], ["floor", 1]), guard);
+    expect(refused.ok).toBe(false);
+    expect(refused.state.message).toBe("Pell Ostrander is resting.");
+    expect(seen).toEqual([2]);
+    expect(stepMove(zones, names, start, mv(1, ["floor", 0], ["bench", 0]), guard).ok).toBe(true);
+    expect(seen).toEqual([2, null]);
+  });
+});
+
+describe("places on a table with more than one court", () => {
+  const home: Zone = { id: "home", kind: "spots", label: "Home", phrase: "Home", places: 5 };
+  const away: Zone = { id: "away", kind: "spots", label: "Boston", phrase: "Boston", places: 5 };
+  const lane: Zone = { id: "lane", kind: "tray", label: "Trade lane", phrase: "the trade lane" };
+  const trade: readonly Zone[] = [home, lane, away];
+  const names = new Map<number, string>([[1, "Dario Velasquez"]]);
+
+  it("names the zone inside a place's own label", () => {
+    expect(emptyPlaceLabel(home, 4, true, null)).toBe("Home, right corner, empty");
+    expect(emptyPlaceLabel(home, 4, true, "Dario Velasquez")).toBe("Put Dario Velasquez on the right corner of Home");
+  });
+
+  it("keeps the court name's capital letter inside a sentence", () => {
+    const board: Placement = { home: [1, null, null, null, null], lane: [], away: [null, null, null, null, null] };
+    const step = stepMove(trade, names, startBoard(board), mv(1, ["home", 0], ["away", 4]));
+    expect(step.state.message).toBe("Dario Velasquez moved to the right corner of Boston.");
+  });
+
+  it("uses the trade lane's own phrase", () => {
+    const board: Placement = { home: [1, null, null, null, null], lane: [], away: [null, null, null, null, null] };
+    const step = stepMove(trade, names, startBoard(board), mv(1, ["home", 0], ["lane", 0]));
+    expect(step.state.message).toBe("Dario Velasquez moved to the trade lane.");
+  });
+
+  it("leaves a single court's places unnamed by the court", () => {
+    const floor: Zone = { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 };
+    expect(emptyPlaceLabel(floor, 4, false, null)).toBe("Right corner, empty");
   });
 });

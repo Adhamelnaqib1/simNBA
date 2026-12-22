@@ -1,12 +1,22 @@
 import { addPlayer, applyMove } from "./moves";
-import { placePhrase } from "./spots";
+import { isMultiCourt, placePhrase } from "./spots";
 import type { Move, MoveGuard, Placement, Place, Zone } from "./types";
 
-/** The board's state: where everyone is, the placements to go back to, and the last message. */
+/** One undoable change: the placement before it, and what undoing it puts back, in plain words. */
+export interface UndoStep {
+  readonly placement: Placement;
+  readonly undo: string;
+}
+
+/**
+ * The board's state: where everyone is, the undo steps, and the last message. `serial` counts
+ * every message, so the same message said twice is still a new announcement.
+ */
 export interface BoardState {
   readonly placement: Placement;
-  readonly past: readonly Placement[];
+  readonly past: readonly UndoStep[];
   readonly message: string;
+  readonly serial: number;
 }
 
 export interface Step {
@@ -18,11 +28,15 @@ export interface Step {
 export type Names = ReadonlyMap<number, string>;
 
 export function startBoard(initial: Placement): BoardState {
-  return { placement: initial, past: [], message: "" };
+  return { placement: initial, past: [], message: "", serial: 0 };
+}
+
+function say(state: BoardState, message: string): BoardState {
+  return { ...state, message, serial: state.serial + 1 };
 }
 
 function refused(state: BoardState, reason: string): Step {
-  return { state: { ...state, message: reason }, ok: false };
+  return { state: say(state, reason), ok: false };
 }
 
 function sameLists(a: Placement, b: Placement): boolean {
@@ -44,20 +58,40 @@ function zoneNamed(zones: readonly Zone[], id: string): Zone | undefined {
   return zones.find((zone) => zone.id === id);
 }
 
+/** The player on a spot, or null for an empty spot, a tray, or a place that is not there. */
+function occupantOf(zones: readonly Zone[], placement: Placement, to: Place): number | null {
+  const zone = zoneNamed(zones, to.zone);
+  if (zone?.kind !== "spots") return null;
+  return placement[to.zone]?.[to.index] ?? null;
+}
+
 /** Says in plain words what a move did. `before` is the placement the move started from. */
 function describeMove(zones: readonly Zone[], names: Names, move: Move, before: Placement): string {
   const who = nameOf(names, move.playerId);
   const from = zoneNamed(zones, move.from.zone);
   const to = zoneNamed(zones, move.to.zone);
   if (!from || !to) return `${who} moved.`;
-  const where = placePhrase(to.kind, to.label, move.to.index);
-  const occupant = to.kind === "spots" ? (before[to.id]?.[move.to.index] ?? null) : null;
+  const multi = isMultiCourt(zones);
+  const where = placePhrase(to, move.to.index, multi);
+  const occupant = occupantOf(zones, before, move.to);
   if (occupant !== null) {
     if (from.kind === "spots") return `${who} and ${nameOf(names, occupant)} changed places.`;
-    const left = placePhrase(from.kind, from.label, move.from.index);
+    const left = placePhrase(from, move.from.index, multi);
     return `${who} moved to ${where}, in place of ${nameOf(names, occupant)}, who is now on ${left}.`;
   }
   return `${who} moved to ${where}.`;
+}
+
+/** What undoing a move puts back, in plain words. A swap is undone as a swap. */
+function undoMove(zones: readonly Zone[], names: Names, move: Move, before: Placement): string {
+  const who = nameOf(names, move.playerId);
+  const from = zoneNamed(zones, move.from.zone);
+  if (!from) return `${who} back`;
+  const occupant = occupantOf(zones, before, move.to);
+  if (occupant !== null) {
+    return `${who} and ${nameOf(names, occupant)} changed places`;
+  }
+  return `${who} back on ${placePhrase(from, move.from.index, isMultiCourt(zones))}`;
 }
 
 /** One move, with the page's guard first. A refused move leaves the board and its undo steps alone. */
@@ -68,18 +102,19 @@ export function stepMove(
   move: Move,
   guard?: MoveGuard,
 ): Step {
-  const reason = guard?.(move) ?? null;
+  const reason = guard?.(move, occupantOf(zones, state.placement, move.to)) ?? null;
   if (reason) return refused(state, reason);
   const result = applyMove(zones, state.placement, move);
   if (!result.ok) return refused(state, result.reason);
   if (sameLists(result.placement, state.placement)) {
-    return { state: { ...state, message: `${nameOf(names, move.playerId)} stays where they are.` }, ok: true };
+    return { state: say(state, `${nameOf(names, move.playerId)} stays where they are.`), ok: true };
   }
   return {
     state: {
       placement: result.placement,
-      past: [...state.past, state.placement],
+      past: [...state.past, { placement: state.placement, undo: undoMove(zones, names, move, state.placement) }],
       message: describeMove(zones, names, move, state.placement),
+      serial: state.serial + 1,
     },
     ok: true,
   };
@@ -96,12 +131,13 @@ export function stepAdd(
   const result = addPlayer(zones, state.placement, playerId, to);
   if (!result.ok) return refused(state, result.reason);
   const zone = zoneNamed(zones, to.zone);
-  const where = zone ? placePhrase(zone.kind, zone.label, to.index) : "the board";
+  const where = zone ? placePhrase(zone, to.index, isMultiCourt(zones)) : "the board";
   return {
     state: {
       placement: result.placement,
-      past: [...state.past, state.placement],
+      past: [...state.past, { placement: state.placement, undo: `${nameOf(names, playerId)} off the board` }],
       message: `${nameOf(names, playerId)} added to ${where}.`,
+      serial: state.serial + 1,
     },
     ok: true,
   };
@@ -110,8 +146,13 @@ export function stepAdd(
 /** Restores the placement before the last change, one step back each time. */
 export function stepUndo(state: BoardState): BoardState {
   const previous = state.past[state.past.length - 1];
-  if (previous === undefined) return { ...state, message: "Nothing to undo." };
-  return { placement: previous, past: state.past.slice(0, -1), message: "Undid the last move." };
+  if (previous === undefined) return say(state, "Nothing to undo.");
+  return {
+    placement: previous.placement,
+    past: state.past.slice(0, -1),
+    message: `Undid: ${previous.undo}.`,
+    serial: state.serial + 1,
+  };
 }
 
 /**
@@ -157,12 +198,15 @@ function padded(zones: readonly Zone[], placement: Placement): Record<string, (n
 export function startBoardChecked(zones: readonly Zone[], initial: Placement, names: Names = new Map()): BoardState {
   const problem = problemWith(zones, names, initial);
   if (problem !== null) {
-    return { placement: padded(zones, {}), past: [], message: problem };
+    return { placement: padded(zones, {}), past: [], message: problem, serial: 1 };
   }
-  return { placement: padded(zones, initial), past: [], message: "" };
+  return { placement: padded(zones, initial), past: [], message: "", serial: 0 };
 }
 
-/** Sets a whole placement as one undo step. A bad placement is refused and the board stays as it was. */
+/**
+ * Sets a whole placement as one undo step. A bad placement is refused and the board stays as it was.
+ * `message` is what the board says about the change.
+ */
 export function stepReplace(
   zones: readonly Zone[],
   state: BoardState,
@@ -173,6 +217,14 @@ export function stepReplace(
   const problem = problemWith(zones, names, placement);
   if (problem !== null) return refused(state, problem);
   const next = padded(zones, placement);
-  if (sameLists(next, state.placement)) return { state, ok: true };
-  return { state: { placement: next, past: [...state.past, state.placement], message }, ok: true };
+  if (sameLists(next, state.placement)) return { state: say(state, message), ok: true };
+  return {
+    state: {
+      placement: next,
+      past: [...state.past, { placement: state.placement, undo: "the last change" }],
+      message,
+      serial: state.serial + 1,
+    },
+    ok: true,
+  };
 }

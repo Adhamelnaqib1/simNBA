@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { stepAdd, stepMove, stepReplace, stepUndo, startBoardChecked } from "./history";
-import type { BoardState } from "./history";
+import type { BoardState, Names, Step } from "./history";
 import type { BoardPlayer, Move, MoveGuard, Placement, Place, Zone } from "./types";
 
 export interface Board {
@@ -16,6 +16,8 @@ export interface Board {
   canUndo: boolean;
   /** The last move, refusal or undo, in plain words. */
   message: string;
+  /** Counts every message, so the same message said twice is announced twice. */
+  serial: number;
 }
 
 const NO_PLAYERS: readonly BoardPlayer[] = [];
@@ -26,7 +28,8 @@ function playerNames(players: readonly BoardPlayer[]): Map<number, string> {
 
 /**
  * The state of one board. Moves are checked by the pure rules in moves.ts and recorded in an undo
- * history. `players` gives the names the messages use.
+ * history. `players` gives the names the messages use. Every call works from the newest state, so
+ * two calls in one handler both count, and each returns its own result.
  */
 export function useBoard(
   zones: readonly Zone[],
@@ -34,29 +37,32 @@ export function useBoard(
   players: readonly BoardPlayer[] = NO_PLAYERS,
 ): Board {
   const [state, setState] = useState<BoardState>(() => startBoardChecked(zones, initial, playerNames(players)));
-  const names = useMemo(() => playerNames(players), [players]);
+  const latest = useRef<BoardState>(state);
+  const names: Names = useMemo(() => playerNames(players), [players]);
+
+  function run(step: (current: BoardState) => Step): boolean {
+    const next = step(latest.current);
+    latest.current = next.state;
+    setState(next.state);
+    return next.ok;
+  }
 
   return {
     placement: state.placement,
     move(move, guard) {
-      const step = stepMove(zones, names, state, move, guard);
-      setState(step.state);
-      return step.ok;
+      return run((current) => stepMove(zones, names, current, move, guard));
     },
     add(playerId, to) {
-      const step = stepAdd(zones, names, state, playerId, to);
-      setState(step.state);
-      return step.ok;
+      return run((current) => stepAdd(zones, names, current, playerId, to));
     },
     replace(placement, message) {
-      const step = stepReplace(zones, state, placement, message, names);
-      setState(step.state);
-      return step.ok;
+      return run((current) => stepReplace(zones, current, placement, message, names));
     },
     undo() {
-      setState(stepUndo(state));
+      run((current) => ({ state: stepUndo(current), ok: true }));
     },
     canUndo: state.past.length > 0,
     message: state.message,
+    serial: state.serial,
   };
 }
