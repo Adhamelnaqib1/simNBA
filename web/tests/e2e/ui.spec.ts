@@ -30,7 +30,7 @@ test("a player who cannot be picked is shown disabled with the reason", async ({
   await openPicker(page, "Add a player");
   const option = page.getByRole("option", { name: /Dario Velasquez/ });
   await expect(option).toHaveAttribute("aria-disabled", "true");
-  await expect(option).toContainText("Already on this team");
+  await expect(option).toContainText("G, already on this team");
 });
 
 test("picking a player reports the pick and closes the dialog", async ({ page }) => {

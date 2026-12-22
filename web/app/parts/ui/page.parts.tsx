@@ -84,7 +84,7 @@ export default async function UiPartsPage() {
     id: player.id,
     name: player.name,
     detail: playerDetail(player),
-    ...(player.id === 101 ? { disabledReason: "Already on this team" } : {}),
+    ...(player.id === 101 ? { disabledReason: "already on this team" } : {}),
   }));
   const teamsOptions = teams.map((team) => ({
     id: team.id,
