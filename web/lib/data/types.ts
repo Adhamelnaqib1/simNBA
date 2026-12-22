@@ -19,8 +19,16 @@ export interface Provenance {
   gitCommit: string;
 }
 
+export type ToolPage = "team" | "swap" | "fit" | "eras" | "simulator" | "trade";
+
 /** One model-against-baseline result, read from a saved output. */
 export interface TestResult {
+  /** Stable key, unique in the list. Pages find a result by key, never by its text. */
+  key: string;
+  /** Pages that show this result. */
+  pages: ToolPage[];
+  /** The era stat it is about ("fg3_pct" for 3-point percentage), or null. */
+  stat: EraStat | "fg3_pct" | null;
   model: string;
   target: string;
   baseline: string;
@@ -57,6 +65,8 @@ export interface Meta {
   drawsFile: { file: string; players: number; draws: number; scale: number };
   coverage: { net: Coverage; ortg: Coverage; drtg: Coverage; margin: Coverage };
   tests: TestResult[];
+  /** Share of held-out possessions whose five got no usage adjustment in the simulator's test. */
+  simulatorUsageMissing: number;
   /** Style terms against the same model without them, for the System fit page. */
   styleTest: { difference: number; z: number; used: false };
   provenance: { projection: Provenance; simulator: Provenance; era: Provenance; fit: Provenance };
@@ -204,6 +214,17 @@ export interface NoiseModel {
   mean: number;
   tau2: number;
   s2: number;
+}
+
+/** eras/players.json: everyone the era machine knows, also players from before 2007-08. */
+export interface EraPlayersFile {
+  players: EraPlayer[];
+}
+export interface EraPlayer {
+  id: number;
+  name: string;
+  /** Positions in EraIndex.seasons, ascending. */
+  seasons: number[];
 }
 
 /** eras/<season>.json. Column arrays follow `ids`. */
