@@ -18,9 +18,9 @@ import pytest
 from scipy.special import ndtr, ndtri
 
 from simnba import era_data, era_segments, era_translate, phase5, three_point
-from simnba.benchmarks import _wilson
 from simnba.exposure import COUNT_STATS
 from simnba.report_util import fmt
+from simnba.stats_util import clustered_se, wilson
 
 N_PLAYERS = 120
 HEAVY_PLAYERS = 40  # players 1..40 also play ten high-volume games a season (>= 100 3PA)
@@ -294,7 +294,7 @@ def test_large_volume_clause_keeps_pairs_with_at_least_100_target_attempts() -> 
             "hi": [0.5] * 4,
         }
     )
-    lo, hi = _wilson(2, 3)
+    lo, hi = wilson(2, 3)
     assert phase5.large_volume_clause(units) == (
         f"0.667 [{lo:.3f}, {hi:.3f}] for the 3 pairs with at least 100 target-season 3PA"
     )
@@ -1371,7 +1371,7 @@ def test_rank_coverage_is_clustered_by_player() -> None:
     table = phase5.rank_coverage(units).set_index("bin")
     top = units[(units["pred_b2"].notna()) & (units["z_s"] >= 1.645)]
     covered = ((top["y"] >= top["lo"]) & (top["y"] <= top["hi"])).to_numpy(dtype=float)
-    expected = era_translate._clustered_se(covered, top["player_id"].to_numpy())
+    expected = clustered_se(covered, top["player_id"].to_numpy())
     assert table.loc["≥ 95%", "se"] == pytest.approx(expected, abs=1e-12)
 
 
@@ -1815,3 +1815,9 @@ def test_rank_reading_is_a_sentence_when_the_se_is_undefined() -> None:
     assert phase5.rank_reading(row) == (
         "Top-5% source ranks (≥ 95%) cover 0.200; the SE is undefined, so there is no verdict."
     )
+
+
+def test_counts_words_each_outcome_once_and_prints_loses() -> None:
+    # a win, a tie and a loss on the 1.96 SE band; the report prints "loses", not "loses to"
+    pairs = [(0.5, 0.1), (0.1, 0.1), (-0.5, 0.1)]
+    assert phase5._counts(pairs) == "beats 1, ties 1, loses 1"

@@ -34,7 +34,6 @@ from scipy.special import ndtr
 
 from simnba import era_data
 from simnba.benchmarks import (
-    _wilson,
     add_axes,
     benchmark_table,
     heldout_coverage,
@@ -63,8 +62,6 @@ from simnba.phase3 import (
 )
 from simnba.phase3 import (
     TARGETS,
-    _paired_gain,
-    _usable,
     ablation_gain,
     verdict_clause,
 )
@@ -102,6 +99,7 @@ from simnba.simulator import (
     simulate_games,
     usage_adjustment,
 )
+from simnba.stats_util import paired_gain, usable, verdict, wilson
 from simnba.usage_curve import UsageCurve, usage_frame
 
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/phase4"
@@ -258,10 +256,10 @@ def gate_verdict(units: pd.DataFrame) -> dict[str, Any]:
     SE and z. Style terms are used iff gain > 0 and z >= 1.96. Also the 95% interval of the gain
     and the ablation's pooled gain over B1 (the scale for what a style gain could add).
     """
-    gain, se, z = _paired_gain(units, "dev_ablation", "dev_model")
+    gain, se, z = paired_gain(units, "dev_ablation", "dev_model")
     abl, abl_se, abl_z = ablation_gain(units, "dev_b1")
-    used = bool(gain > 0 and _usable(se) and z >= TIE_Z)
-    half = TIE_Z * se if _usable(se) else float("nan")
+    used = bool(gain > 0 and usable(se) and z >= TIE_Z)
+    half = TIE_Z * se if usable(se) else float("nan")
     return {
         "gain": float(gain),
         "se": float(se),
@@ -332,22 +330,10 @@ def sim_season_losses(scores: pd.DataFrame) -> str:
     return f"Per-season losses (z <= -{TIE_Z}): " + "; ".join(lost) + "."
 
 
-def _verdict(diff: float, se: float) -> str:
-    """'beats' / 'ties' / 'loses to' by the report's tie rule (same as ``verdict_clause``)."""
-    if _usable(se):
-        if abs(diff) < TIE_Z * se:
-            return "ties"
-    elif diff == 0:
-        return "ties"
-    return "beats" if diff > 0 else "loses to"
-
-
-def _verdict_group(ratings: list[str], verdict: str, baselines: tuple[str, ...]) -> str:
+def _verdict_group(ratings: list[str], word: str, baselines: tuple[str, ...]) -> str:
     """'net and ortg_c beat B1 and B1s' (verb agrees with the number of ratings)."""
     names = ", ".join(ratings[:-1]) + (" and " if len(ratings) > 1 else "") + ratings[-1]
-    verb = (
-        verdict if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(verdict, "lose to")
-    )
+    verb = word if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(word, "lose to")
     return f"{names} {verb} {' and '.join(baselines)}"
 
 
@@ -361,17 +347,17 @@ def projection_headline(val: pd.DataFrame) -> str:
     pooled = base[base["target_season"] == "both"]
     verdicts: dict[tuple[str, str], str] = {}
     for r in pooled.to_dict("records"):
-        verdicts[(str(r["rating"]), str(r["predictor"]))] = _verdict(
+        verdicts[(str(r["rating"]), str(r["predictor"]))] = verdict(
             float(r["mse_diff"]), float(r["se"])
         )
     groups: list[str] = []
-    for verdict in ("beats", "ties", "loses to"):
+    for word in ("beats", "ties", "loses to"):
         by_baselines: dict[tuple[str, ...], list[str]] = {}
         for rating in RATINGS:
-            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == verdict)
+            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == word)
             if names:
                 by_baselines.setdefault(names, []).append(rating)
-        groups += [_verdict_group(rs, verdict, bs) for bs, rs in by_baselines.items()]
+        groups += [_verdict_group(rs, word, bs) for bs, rs in by_baselines.items()]
     pooled_text = "; ".join(groups) if groups else "no pooled rating rows"
     z_of = {
         (str(r["target_season"]), str(r["rating"]), str(r["predictor"])): float(r["z"])
@@ -410,10 +396,10 @@ def simulator_information_clause(both: pd.DataFrame) -> str:
     r1, r2 = by_pred["r1"], by_pred["r2"]
     edge = (
         "its edge"
-        if _verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
+        if verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
         else "any edge"
     )
-    word = _verdict(float(r2["brier_diff"]), float(r2["se_game"]))
+    word = verdict(float(r2["brier_diff"]), float(r2["se_game"]))
     return (
         "The simulator sees the actual held-out lineups and pace, which R1 does not, so part of "
         f"{edge} over R1 is information; R2 uses the same information and the simulator {word} R2."
@@ -429,16 +415,16 @@ def coverage_lines(cov: pd.DataFrame) -> list[str]:
     out = []
     for r in cov.to_dict("records"):
         n, coverage = int(r["n"]), float(r["coverage"])
-        lo, hi = _wilson(coverage * n, n)
+        lo, hi = wilson(coverage * n, n)
         if hi < NOMINAL_COVERAGE:
-            verdict = "the intervals are too narrow"
+            reading = "the intervals are too narrow"
         elif lo > NOMINAL_COVERAGE:
-            verdict = "the intervals are wider than needed"
+            reading = "the intervals are wider than needed"
         else:
-            verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+            reading = f"consistent with {NOMINAL_COVERAGE:.2f}"
         out.append(
             f"{r['rating']}: coverage {coverage:.2f} against nominal {NOMINAL_COVERAGE:.2f} "
-            f"(Wilson 95% {interval(lo, hi, '.2f')}, n {n}): {verdict}."
+            f"(Wilson 95% {interval(lo, hi, '.2f')}, n {n}): {reading}."
         )
     out.append(
         "The intervals carry only RAPM parameter uncertainty (bootstrap draws) and season "
@@ -494,7 +480,7 @@ def _model_wilson_low(val: pd.DataFrame, season: str, rating: str) -> bool:
     if row.empty or not np.isfinite(row["coverage"].iloc[0]):
         return False
     n = int(row["n"].iloc[0])
-    return _wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
+    return wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
 
 
 def _model_rmse(val: pd.DataFrame, season: str, rating: str) -> float:
@@ -676,13 +662,13 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     """Coverage of the 95% margin intervals with a Wilson interval and its verdict."""
     inside = (games["margin_lo"] <= games["margin"]) & (games["margin"] <= games["margin_hi"])
     n, k = len(games), int(inside.sum())
-    lo, hi = _wilson(k, n)
+    lo, hi = wilson(k, n)
     if hi < NOMINAL_COVERAGE:
-        verdict = "the margin intervals are too narrow"
+        reading = "the margin intervals are too narrow"
     elif lo > NOMINAL_COVERAGE:
-        verdict = "the margin intervals are too wide"
+        reading = "the margin intervals are too wide"
     else:
-        verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+        reading = f"consistent with {NOMINAL_COVERAGE:.2f}"
     reason = (
         " Possessions are simulated as independent draws from pi, which does not match the "
         "observed spread (plan risk 3)."
@@ -691,7 +677,7 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     )
     return (
         "Margin interval check (actual margin inside the simulator's 95% interval): "
-        f"coverage {k / n:.3f} (Wilson 95% {interval(lo, hi, '.3f')}, n {n}): {verdict}.{reason}"
+        f"coverage {k / n:.3f} (Wilson 95% {interval(lo, hi, '.3f')}, n {n}): {reading}.{reason}"
     )
 
 
@@ -715,12 +701,12 @@ def calibration_stat_lines(games: pd.DataFrame) -> list[str]:
         if not np.isfinite(z):
             out.append(f"{col}: z not estimable.")
             continue
-        verdict = (
+        reading = (
             f"no evidence of miscalibration at n = {len(games)}"
             if abs(z) < TIE_Z
             else "miscalibrated"
         )
-        out.append(f"{col}: z {z:+.2f} ({verdict}).")
+        out.append(f"{col}: z {z:+.2f} ({reading}).")
     return out
 
 
@@ -1102,9 +1088,9 @@ def _r1_r2(
     seasons = _r1_r2_seasons()
     train_games = games_from_stints(inp.train[inp.train["season"].isin(seasons)])
     diff = prev_net_diff(train_games, inp.ratings)
-    usable = diff.notna()
+    usable_rows = diff.notna()
     a, b = fit_rating_logistic(
-        diff[usable].to_numpy(), train_games.loc[usable, "home_win"].to_numpy()
+        diff[usable_rows].to_numpy(), train_games.loc[usable_rows, "home_win"].to_numpy()
     )
     held_diff = prev_net_diff(held_games, inp.ratings)
     if held_diff.isna().any():
@@ -1134,8 +1120,8 @@ def _r1_r2(
     params = {
         "r1_a": a,
         "r1_b": b,
-        "r1_n_train": int(usable.sum()),
-        "r1_n_dropped_no_prior": int((~usable).sum()),
+        "r1_n_train": int(usable_rows.sum()),
+        "r1_n_dropped_no_prior": int((~usable_rows).sum()),
         "r2_hca": hca,
         "r2_sigma": sigma,
         "r2_n_train": len(train_games),

@@ -33,7 +33,7 @@ import pandas as pd
 from scipy import optimize, special
 
 from simnba.config import season_start_year
-from simnba.factor_validation import _clustered_se
+from simnba.stats_util import clustered_se
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -942,6 +942,6 @@ def weighted_comparison(
     gain = mse_other - mse_model
 
     values = n * w_arr * (sq_other - sq_model) / w_sum
-    se = _clustered_se(values, p_arr)
+    se = clustered_se(values, p_arr)
     z_stat = float(gain / se) if np.isfinite(se) and se > 0.0 else float("nan")
     return mse_model, mse_other, gain, se, z_stat

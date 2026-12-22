@@ -39,6 +39,7 @@ import pandas as pd
 from simnba import glm
 from simnba.config import season_start_year
 from simnba.exposure import COUNT_STATS
+from simnba.stats_util import clustered_se
 from simnba.system_factors import (
     Design,
     FactorFit,
@@ -293,20 +294,6 @@ def _weighted_rmse(actual: FloatArray, pred: FloatArray, poss: FloatArray) -> fl
     return float(np.sqrt(np.sum(poss * (pred - actual) ** 2) / np.sum(poss)))
 
 
-def _clustered_se(diff: FloatArray, players: npt.NDArray[Any]) -> float:
-    """Player-clustered SE of the mean of `diff` (CR1: G/(G-1) small-sample factor).
-
-    SE = sqrt(G/(G-1) * sum_g (sum_{u in g} (d_u - dbar))^2) / n. NaN with fewer than two
-    players. With one unit per player it equals the independence SE exactly.
-    """
-    n = len(diff)
-    g = len(np.unique(players))
-    if g < 2:
-        return float("nan")
-    per_player = pd.Series(diff - diff.mean()).groupby(players).sum().to_numpy()
-    return float(np.sqrt(g / (g - 1) * np.sum(per_player**2)) / n)
-
-
 def _summarise(
     stat: str,
     season: str,
@@ -344,7 +331,7 @@ def _summarise(
                 "n_players": n_players,
                 "poss": float(poss.sum()),
                 "dev_diff_vs_model": float(diff.mean()) if paired else np.nan,
-                "se_dev_diff": _clustered_se(diff, players) if paired else np.nan,
+                "se_dev_diff": clustered_se(diff, players) if paired else np.nan,
                 "se_dev_diff_iid": (
                     float(diff.std(ddof=1) / np.sqrt(n)) if paired and n > 1 else np.nan
                 ),
