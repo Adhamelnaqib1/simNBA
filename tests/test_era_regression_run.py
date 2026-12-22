@@ -1656,8 +1656,8 @@ def test_firm_needs_holm_and_the_same_verdict_in_all_three_checks() -> None:
         "against raw carry-over: none."
     )
     assert paragraphs[1] == (
-        "Not firm, near the line: read these as undecided: DREB against rank matching (beats); "
-        "TOV against pace-only (beats); OREB against raw carry-over (beats)."
+        "Not firm, near the line: read these as undecided: against rank matching: beats on DREB; "
+        "against pace-only: beats on TOV; against raw carry-over: beats on OREB."
     )
     assert paragraphs[2].startswith("Verdicts that change in each check, out of 11 stats:")
     assert "Training averages 1, Two-way SE 0" not in paragraphs[2]  # only rank changes here
@@ -1744,3 +1744,48 @@ def test_lowest_rmse_sentence_names_the_stats_where_each_baseline_is_best(plante
     assert note in summary_text
     before_stat_table = planted.report_heldout.split("| Stat | Pairs | Covered |")[0]
     assert before_stat_table.rstrip().endswith(note)
+
+
+def test_near_the_line_is_grouped_by_baseline_then_verdict() -> None:
+    overrides = {
+        ("fga", "rank"): {"verdict": "beats", "z": 8.0},
+        ("fta", "rank"): {"verdict": "beats", "z": 2.2},
+        ("oreb", "rank"): {"verdict": "beats", "z": 2.2},
+        ("fg3a", "rank"): {"verdict": "loses to", "z": -2.2},
+        ("blk", "pace"): {"verdict": "beats", "z": 2.2},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert paragraphs[0].endswith("against rank matching: FGA; against pace-only: none; "
+                                  "against raw carry-over: none.")  # fmt: skip
+    assert paragraphs[1] == (
+        "Not firm, near the line: read these as undecided: against rank matching: beats on FTA "
+        "and OREB, loses on 3PA; against pace-only: beats on BLK."
+    )
+
+
+def test_near_the_line_says_none_when_nothing_is_near() -> None:
+    overrides = {
+        ("fga", "rank"): {"verdict": "beats", "z": 8.0},
+        ("pts", "rank"): {"verdict": "loses to", "z": -8.0},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert paragraphs[1] == "Not firm, near the line: none."
+
+
+def test_multiplicity_limit_names_the_holm_family_only_with_sensitivity_files(
+    planted: World, sensitive: Path
+) -> None:
+    old = (
+        "33 comparisons (11 stats x 3 baselines) are reported with no correction for multiplicity."
+    )
+    new = (
+        "The single verdicts of the 33 comparisons (11 stats x 3 baselines) carry no correction "
+        "for multiplicity; the firm list in section 1 uses Holm over all 33."
+    )
+    assert old in planted.report_heldout
+    assert new not in planted.report_heldout
+    with_files = run.render_report(sensitive, planted.models)
+    assert new in with_files
+    assert old not in with_files

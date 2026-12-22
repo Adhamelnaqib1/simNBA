@@ -1175,6 +1175,24 @@ def _firm_rows(summary: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _undecided_sentence(rows: pd.DataFrame) -> str:
+    """Non-firm beats and losses, grouped by baseline then verdict; empty groups are left out."""
+    near = rows.loc[(rows["verdict"] != "ties") & ~rows["firm"]]
+    parts = []
+    for key, label in BASELINES:
+        mine = near.loc[near["baseline"] == key]
+        clauses = []
+        for verdict_word, phrase in (("beats", "beats"), ("loses to", "loses")):
+            stats = [STAT_LABELS[s] for s in mine.loc[mine["verdict"] == verdict_word, "stat"]]
+            if stats:
+                clauses.append(f"{phrase} on {_join(stats)}")
+        if clauses:
+            parts.append(f"against {label}: {', '.join(clauses)}")
+    if not parts:
+        return "Not firm, near the line: none."
+    return "Not firm, near the line: read these as undecided: " + "; ".join(parts) + "."
+
+
 def _firm_paragraphs(summary: pd.DataFrame, sens: _Sens | None) -> list[str]:
     """Section 1: the firm results, the results near the line, changed verdicts and points."""
     if sens is None:
@@ -1189,16 +1207,7 @@ def _firm_paragraphs(summary: pd.DataFrame, sens: _Sens | None) -> list[str]:
         f"Firm results (they survive Holm over all {comparisons} comparisons and keep their "
         "verdict in all three checks): " + "; ".join(firm_parts) + "."
     )
-    near = rows.loc[(rows["verdict"] != "ties") & ~rows["firm"]]
-    near_items = [
-        f"{STAT_LABELS[r['stat']]} against {dict(BASELINES)[r['baseline']]} ({r['verdict']})"
-        for r in near.to_dict("records")
-    ]
-    undecided = (
-        "Not firm, near the line: read these as undecided: "
-        + ("; ".join(near_items) if near_items else "none")
-        + "."
-    )
+    undecided = _undecided_sentence(rows)
     sens_table = sens.table
     changed_parts = []
     for check in CHECKS:
@@ -1267,6 +1276,17 @@ def _sensitivity_section(sens: _Sens | None) -> str:
         + ", ".join(nonpositive) + "."
     ) if nonpositive else "Two-way SE was positive for every stat."  # fmt: skip
     return "\n\n".join([head, bullets([CHECK_TEXT[c] for c in CHECKS]), share_text, *tables, tail])
+
+
+def _multiplicity_sentence(comparisons: int, sens: _Sens | None) -> str:
+    """Say what carries no correction; the firm list is the only Holm-corrected claim."""
+    scope = f"{comparisons} comparisons ({len(COUNT_STATS)} stats x {len(BASELINES)} baselines)"
+    if sens is None:
+        return f"{scope} are reported with no correction for multiplicity."
+    return (
+        f"The single verdicts of the {scope} carry no correction for multiplicity; the firm list "
+        f"in section 1 uses Holm over all {comparisons}."
+    )
 
 
 def _held_out_share_items(sens: _Sens | None) -> list[str]:
@@ -1785,8 +1805,7 @@ def _limits_section(
         "Rates are per 36 minutes, not per game.",
         "The interval is for a season's observed rate, not for a player's true talent.",
         *_held_out_share_items(sens),
-        f"{comparisons} comparisons ({len(COUNT_STATS)} stats x {len(BASELINES)} baselines) are "
-        "reported with no correction for multiplicity.",
+        _multiplicity_sentence(comparisons, sens),
         f"Held-out runs recorded in {HELDOUT_LOG}: {len(records)}.",
         "Data tier: box (game logs) only.",
     ]
