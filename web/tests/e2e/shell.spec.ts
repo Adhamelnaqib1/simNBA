@@ -1,3 +1,10 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { expectNoSidewaysScroll } from "./helpers";
 
@@ -353,5 +360,170 @@ test.describe("phone layout", () => {
       const box = await targets.nth(index).boundingBox();
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
     }
+  });
+});
+
+const SERVER_SCRIPT = fileURLToPath(new URL("./server.mjs", import.meta.url));
+
+/** Asks the OS for a port nobody is listening on. */
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => resolve(typeof address === "object" && address ? address.port : 0));
+    });
+  });
+}
+
+/** Starts the test server on a folder and resolves once it reports that it listens. */
+async function startServer(folder: string, port: number): Promise<ChildProcess> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [SERVER_SCRIPT, folder, String(port)], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      if (output.includes("listening")) resolve(child);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+    });
+    child.once("exit", (code) => reject(new Error(`server exited with ${code}: ${output}`)));
+  });
+}
+
+/** Runs the test server to the end and returns its exit code and error output. */
+async function runServer(args: string[]): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [SERVER_SCRIPT, ...args], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.once("exit", (code) => resolve({ code, stderr }));
+  });
+}
+
+test.describe("test server", () => {
+  const SECRET = "outside-the-folder-secret";
+  let root: string;
+  let site: string;
+  let child: ChildProcess | undefined;
+  let base: string;
+
+  test.beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), "simnba-server-"));
+    site = join(root, "site");
+    mkdirSync(join(site, "sub"), { recursive: true });
+    mkdirSync(join(root, "outside"));
+    writeFileSync(join(root, "outside", "secret.txt"), SECRET);
+    writeFileSync(join(site, "index.html"), "home");
+    writeFileSync(join(site, "sub", "index.html"), "sub home");
+    writeFileSync(join(site, "404.html"), "custom missing");
+    writeFileSync(join(site, "page.html"), "page");
+    for (const name of ["app.js", "site.css", "data.json", "icon.svg", "font.woff2"]) {
+      writeFileSync(join(site, name), name);
+    }
+    for (const name of ["notes.txt", "picture.png", "favicon.ico", "blob.bin"]) {
+      writeFileSync(join(site, name), name);
+    }
+    const port = await freePort();
+    base = `http://127.0.0.1:${port}`;
+    child = await startServer(site, port);
+  });
+
+  test.afterAll(() => {
+    child?.kill();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const CONTENT_TYPES: readonly (readonly [string, string])[] = [
+    ["page.html", "text/html"],
+    ["app.js", "text/javascript"],
+    ["site.css", "text/css"],
+    ["data.json", "application/json"],
+    ["icon.svg", "image/svg+xml"],
+    ["font.woff2", "font/woff2"],
+    ["notes.txt", "text/plain"],
+    ["picture.png", "image/png"],
+    ["favicon.ico", "image/x-icon"],
+    ["blob.bin", "application/octet-stream"],
+  ];
+
+  for (const [name, type] of CONTENT_TYPES) {
+    test(`${name} is sent as ${type}`, async ({ request }) => {
+      const response = await request.get(`${base}/${name}`);
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"].split(";")[0]).toBe(type);
+    });
+  }
+
+  test("a folder URL serves that folder's index.html", async ({ request }) => {
+    expect(await (await request.get(`${base}/`)).text()).toBe("home");
+    expect(await (await request.get(`${base}/sub/`)).text()).toBe("sub home");
+  });
+
+  test("a missing file gets the 404 page with status 404", async ({ request }) => {
+    const response = await request.get(`${base}/no-such-file.html`);
+    expect(response.status()).toBe(404);
+    expect(await response.text()).toBe("custom missing");
+  });
+
+  test("a path that leaves the folder is refused and its file is not sent", async ({
+    request,
+  }) => {
+    for (const path of ["/%2e%2e%2foutside%2fsecret.txt", "/..%2foutside%2fsecret.txt"]) {
+      const response = await request.get(`${base}${path}`);
+      expect([400, 404]).toContain(response.status());
+      expect(await response.text()).not.toContain(SECRET);
+    }
+  });
+
+  test("a NUL byte or a malformed escape gets 400 or 404, and the server keeps serving", async ({
+    request,
+  }) => {
+    for (const path of ["/page.html%00", "/%E0%A4%A", "/%zz"]) {
+      const response = await request.get(`${base}${path}`);
+      expect([400, 404]).toContain(response.status());
+    }
+    expect((await request.get(`${base}/page.html`)).status()).toBe(200);
+  });
+
+  test("only GET and HEAD are served", async ({ request }) => {
+    expect((await request.post(`${base}/page.html`, { data: "x" })).status()).toBe(405);
+    const head = await request.head(`${base}/page.html`);
+    expect(head.status()).toBe(200);
+  });
+
+  test("300 parallel requests are all answered", async ({ request }) => {
+    const statuses = await Promise.all(
+      Array.from({ length: 300 }, async () => (await request.get(`${base}/page.html`)).status()),
+    );
+    expect(statuses.filter((status) => status !== 200)).toEqual([]);
+  });
+
+  test("a port that is taken is refused with a clear message", async () => {
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const address = taken.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    try {
+      const { code, stderr } = await runServer([site, String(port)]);
+      expect(code).not.toBe(0);
+      expect(stderr).toMatch(new RegExp(`port ${port} is already in use`));
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+  });
+
+  test("a missing folder is refused with a clear message", async () => {
+    const { code, stderr } = await runServer([join(root, "missing"), String(await freePort())]);
+    expect(code).not.toBe(0);
+    expect(stderr).toMatch(/folder .* does not exist/);
   });
 });
