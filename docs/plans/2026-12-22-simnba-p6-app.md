@@ -185,6 +185,17 @@ Each line has a test in the named task.
 - **Tests:** `npm --prefix web run e2e -- shell`
 - **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** hallmark, unslop
 
+### T21 — Test server that drops no requests
+- **Files:** `web/playwright.config.ts`, `web/tests/e2e/server.mjs`, `web/tests/e2e/shell.spec.ts`, `web/components/TopNav.tsx`
+- **Shared resources:** none
+- **Depends on:** T20
+- **Acceptance criteria:**
+  - [ ] e2e serves `web/out` with a small Node server (standard library only) instead of `python3 -m http.server`, which drops script requests under load (2 to 13% of runs of one test); each checkout gets its own port and never reuses another checkout's server
+  - [ ] "a hint appears when the links grow wider" passes 200 of 200; no retries, no longer timeouts
+  - [ ] Tests that need a running page wait for it; comment and code lines at most 100 characters
+- **Tests:** `npm --prefix web run e2e`
+- **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** superpowers:systematic-debugging, engineering:testing-strategy
+
 ### T4 — Data contract, loader, URL state, golden cases
 - **Files:** `web/lib/data/types.ts`, `web/lib/data/load.ts`, `web/lib/state/url.ts`, `web/tests/unit/data.test.ts`, `web/tests/unit/url.test.ts`, `web/tests/fixtures`, `web/tests/golden`, `src/simnba/app_golden.py`, `tests/test_app_golden.py`
 - **Shared resources:** `web data contract`
@@ -333,15 +344,15 @@ Each line has a test in the named task.
 |---|---|---|
 | 1 | T1 Web project, tokens, shell, T2 App ratings, T3 Sampled fives check | — |
 | 2 | T17 Learned miss for the ranges, T19 Leftovers in the app ratings, T20 Leftovers in the web shell, T4 Data contract, loader, URL state, golden cases | W1 |
-| 3 | T18 Simulator check with scaled ratings, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage, T8 Model: era translation, 3-point, system fit | W2 |
-| 4 | T9 Model: simulator and worker, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W3 |
+| 3 | T18 Simulator check with scaled ratings, T21 Test server that drops no requests, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage | W2 |
+| 4 | T8 Model: era translation, 3-point, system fit, T9 Model: simulator and worker, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W3 |
 | 5 | T5 Export: teams, ratings, statements, T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W4 |
 | 6 | T15 Full export run and output check | W5 |
 | 7 | T16 Finish pass, docs, commands | W6 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.
-2. **Team ranges were too narrow (62% coverage).** Fixed with a learned miss (M7, T17) at the user's request. On the held-out teams it holds about 88%, still a little under 95%; the testing page says so.
+2. **Team ranges were too narrow (62% coverage).** Fixed with a learned miss (M7, T17) at the user's request. On the held-out teams it holds 49 of 60 (82%) after the shrink, was 37 of 60; still under 95%, the testing page says so.
 3. **Haiku on visual work.** The mockup fixes the look, and T16 has an Opus audit.
 4. **Merge with `feat/simnba-fixes-2`.** New files only; imports are the one contact point.
 5. **Public data.** The site would publish figures derived from stats.nba.com. The user should be comfortable with that before deploying.
