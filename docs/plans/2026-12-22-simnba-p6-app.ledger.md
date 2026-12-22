@@ -44,3 +44,5 @@ Task T3: complete (branch feat/simnba-p6-t3, commits 2a0605d..d816aad, approved 
 Wave 1: merged into feat/simnba-p6 (af9b796), integration gate green: 1564 passed, 24 skipped; ruff, format, mypy clean; web typecheck, lint, test, build clean; e2e 22 passed, 8 skipped by design
 Decision: real five-man units go into their own file, units.json, loaded only by the simulator — keeps the first load of the other pages small — cost if wrong: merge two files
 Decision: the orchestrator wrote the types of the data contract itself and T4 installs them — it is the interface every later task depends on — cost if wrong: a contract version bump
+Wave 2: dispatched T4 (implementer, Haiku, worktree simNBA-worktrees/p6-t4, branch from bb83dbd)
+Decision: T4 also owns web/lib/data/useData.ts and web/tests/e2e/data.ts (loading hook and fixture routing), not in the plan's list — every page and page test needs them — cost if wrong: none
