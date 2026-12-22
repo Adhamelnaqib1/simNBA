@@ -54,7 +54,6 @@ from simnba.config import (
 from simnba.exposure import COUNT_STATS, player_age, player_exposure, team_game_poss
 from simnba.factor_validation import (
     AblationFit,
-    _clustered_se,
     fit_ablation,
     heldout_movers,
     validate_factors_detailed,
@@ -83,6 +82,7 @@ from simnba.report_util import (
     write_json,
     write_parquet,
 )
+from simnba.stats_util import paired_gain, usable
 from simnba.stints import build_season_stints, possession_diagnostic, write_stints
 from simnba.system_factors import (
     MIN_MOVERS,
@@ -1009,13 +1009,9 @@ def draw_failures(table: pd.DataFrame, B: int) -> dict[str, int]:
 # ------------------------------------------------------------------ report: verdict lines
 
 
-def _usable(se: float) -> bool:
-    return bool(np.isfinite(se) and se > 0)
-
-
 def _beats(diff: float, se: float) -> bool:
     """True when the difference is positive and outside the tie band."""
-    return diff >= TIE_Z * se if _usable(se) else diff > 0
+    return diff >= TIE_Z * se if usable(se) else diff > 0
 
 
 def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
@@ -1025,7 +1021,7 @@ def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
     Without a usable SE the sign decides.
     """
     amount = f"{fmt_diff(abs(diff))} {unit}"
-    if not _usable(se):
+    if not usable(se):
         if diff == 0:
             return f"ties {name}"
         return f"beats {name} by {amount}" if diff > 0 else f"**loses to {name}** by {amount}"
@@ -1109,17 +1105,6 @@ def rmse_sentence(validation: pd.DataFrame) -> str:
     )
 
 
-def _paired_gain(units: pd.DataFrame, worse: str, better: str) -> tuple[float, float, float]:
-    """Mean of ``units[worse] - units[better]``, its player-clustered SE (CR1) and z.
-
-    z is NaN without a usable SE.
-    """
-    diff = (units[worse] - units[better]).to_numpy(dtype=float)
-    se = _clustered_se(diff, units["player_id"].to_numpy())
-    mean = float(diff.mean())
-    return mean, se, (mean / se if _usable(se) else float("nan"))
-
-
 def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, float]:
     """Mean paired deviance difference (baseline minus ablation), its clustered SE and z.
 
@@ -1127,12 +1112,12 @@ def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, flo
     deviance column, ``dev_b1`` or ``dev_b2``. Positive favours the ablation. The SE is
     clustered by player, as in the factor validation (CR1). z is NaN without a usable SE.
     """
-    return _paired_gain(units, baseline, "dev_ablation")
+    return paired_gain(units, baseline, "dev_ablation")
 
 
 def _gain_verdict(diff: float, se: float) -> str:
     """ "beats", "ties" or "loses to" by the verdict rule; without a usable SE the sign decides."""
-    if not _usable(se):
+    if not usable(se):
         return "ties" if diff == 0 else ("beats" if diff > 0 else "loses to")
     if abs(diff) < TIE_Z * se:
         return "ties"
@@ -1140,7 +1125,7 @@ def _gain_verdict(diff: float, se: float) -> str:
 
 
 def _gain_text(verb: str, name: str, diff: float, se: float, z: float) -> str:
-    ztext = f"clustered z {z:.1f}" if _usable(se) else "clustered z n/a"
+    ztext = f"clustered z {z:.1f}" if usable(se) else "clustered z n/a"
     if verb == "ties":
         return f"ties {name} (difference {fmt_diff(diff)}; {ztext})"
     return f"{verb} {name} by {fmt_diff(abs(diff))} ({ztext})"
@@ -1165,11 +1150,11 @@ def gain_source_sentence(units: pd.DataFrame) -> str:
         f"The no-system ablation alone {' and '.join(clauses)} in mean Poisson deviance per unit "
         "over all held-out stat-units (SE clustered by player)"
     )
-    m_diff, m_se, m_z = _paired_gain(units, "dev_ablation", "dev_model")
+    m_diff, m_se, m_z = paired_gain(units, "dev_ablation", "dev_model")
     m_verb = _gain_verdict(m_diff, m_se)
     vs_ablation = _gain_text(m_verb, "the ablation", m_diff, m_se, m_z)
     if m_verb == "beats":
-        m_ztext = f"clustered z {m_z:.1f}" if _usable(m_se) else "clustered z n/a"
+        m_ztext = f"clustered z {m_z:.1f}" if usable(m_se) else "clustered z n/a"
         return (
             f"{head}. The full model {vs_ablation}, so the style terms add {fmt_diff(m_diff)} "
             f"per unit ({m_ztext}) over the ablation."
@@ -1195,11 +1180,11 @@ def target_verdict_line(validation: pd.DataFrame) -> str:
             label = "the no-system ablation" if baseline == "ablation" else baseline
             r = rows[rows["predictor"] == baseline].iloc[0]
             diff, se = float(r["dev_diff_vs_model"]), float(r["se_dev_diff"])
-            if (_usable(se) and abs(diff) < TIE_Z * se) or (not _usable(se) and diff == 0):
+            if (usable(se) and abs(diff) < TIE_Z * se) or (not usable(se) and diff == 0):
                 verb = "ties"
             else:
                 verb = "beats" if diff > 0 else "loses to"
-            z = f"z {diff / se:.2f}" if _usable(se) else "z n/a"
+            z = f"z {diff / se:.2f}" if usable(se) else "z n/a"
             clauses.append(f"{verb} {label} ({z})")
         parts.append(f"{target} alone: " + ", ".join(clauses))
     return "; ".join(parts) + "."
@@ -1304,7 +1289,7 @@ def usage_basis_sentence(
         if basis == chosen:
             continue
         diff, se = cv_mse[basis] - cv_mse[chosen], cv_diff_se[basis]
-        if _usable(se):
+        if usable(se):
             z = diff / se
             tied = abs(z) < TIE_Z
             parts.append(

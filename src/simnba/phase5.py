@@ -29,7 +29,6 @@ import pandas as pd
 from scipy import special
 
 from simnba import era_data, era_segments, era_translate, three_point
-from simnba.benchmarks import _wilson
 from simnba.config import (
     DUCKDB_PATH,
     REPORTS_GENERATED_DIR,
@@ -39,7 +38,6 @@ from simnba.config import (
     season_range,
 )
 from simnba.exposure import COUNT_STATS
-from simnba.factor_validation import _clustered_se
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
 from simnba.phase3 import verdict_clause
 from simnba.phase4 import NOMINAL_COVERAGE, previous_season
@@ -53,6 +51,7 @@ from simnba.report_util import (
     write_json,
     write_parquet,
 )
+from simnba.stats_util import clustered_se, wilson
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -118,7 +117,7 @@ def _covered(units: pd.DataFrame) -> tuple[int, float, float, float]:
     if n == 0:
         return 0, np.nan, np.nan, np.nan
     k = int(((units["y"] >= units["lo"]) & (units["y"] <= units["hi"])).sum())
-    lo, hi = _wilson(k, n)
+    lo, hi = wilson(k, n)
     return n, k / n, lo, hi
 
 
@@ -495,7 +494,7 @@ def _rank_row(label: str, sub: pd.DataFrame) -> dict[str, Any]:
         "n": n,
         "n_players": int(sub["player_id"].nunique()),
         "coverage": float(covered.mean()),
-        "se": _clustered_se(covered, sub["player_id"].to_numpy()),
+        "se": clustered_se(covered, sub["player_id"].to_numpy()),
         "below": float((sub["y"] < sub["lo"]).mean()),
         "above": float((sub["y"] > sub["hi"]).mean()),
     }

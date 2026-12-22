@@ -34,7 +34,6 @@ from scipy.special import ndtr
 
 from simnba import era_data
 from simnba.benchmarks import (
-    _wilson,
     add_axes,
     benchmark_table,
     heldout_coverage,
@@ -63,8 +62,6 @@ from simnba.phase3 import (
 )
 from simnba.phase3 import (
     TARGETS,
-    _paired_gain,
-    _usable,
     ablation_gain,
     verdict_clause,
 )
@@ -102,6 +99,7 @@ from simnba.simulator import (
     simulate_games,
     usage_adjustment,
 )
+from simnba.stats_util import paired_gain, usable, wilson
 from simnba.usage_curve import UsageCurve, usage_frame
 
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/phase4"
@@ -258,10 +256,10 @@ def gate_verdict(units: pd.DataFrame) -> dict[str, Any]:
     SE and z. Style terms are used iff gain > 0 and z >= 1.96. Also the 95% interval of the gain
     and the ablation's pooled gain over B1 (the scale for what a style gain could add).
     """
-    gain, se, z = _paired_gain(units, "dev_ablation", "dev_model")
+    gain, se, z = paired_gain(units, "dev_ablation", "dev_model")
     abl, abl_se, abl_z = ablation_gain(units, "dev_b1")
-    used = bool(gain > 0 and _usable(se) and z >= TIE_Z)
-    half = TIE_Z * se if _usable(se) else float("nan")
+    used = bool(gain > 0 and usable(se) and z >= TIE_Z)
+    half = TIE_Z * se if usable(se) else float("nan")
     return {
         "gain": float(gain),
         "se": float(se),
@@ -334,7 +332,7 @@ def sim_season_losses(scores: pd.DataFrame) -> str:
 
 def _verdict(diff: float, se: float) -> str:
     """'beats' / 'ties' / 'loses to' by the report's tie rule (same as ``verdict_clause``)."""
-    if _usable(se):
+    if usable(se):
         if abs(diff) < TIE_Z * se:
             return "ties"
     elif diff == 0:
@@ -429,7 +427,7 @@ def coverage_lines(cov: pd.DataFrame) -> list[str]:
     out = []
     for r in cov.to_dict("records"):
         n, coverage = int(r["n"]), float(r["coverage"])
-        lo, hi = _wilson(coverage * n, n)
+        lo, hi = wilson(coverage * n, n)
         if hi < NOMINAL_COVERAGE:
             verdict = "the intervals are too narrow"
         elif lo > NOMINAL_COVERAGE:
@@ -494,7 +492,7 @@ def _model_wilson_low(val: pd.DataFrame, season: str, rating: str) -> bool:
     if row.empty or not np.isfinite(row["coverage"].iloc[0]):
         return False
     n = int(row["n"].iloc[0])
-    return _wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
+    return wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
 
 
 def _model_rmse(val: pd.DataFrame, season: str, rating: str) -> float:
@@ -676,7 +674,7 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     """Coverage of the 95% margin intervals with a Wilson interval and its verdict."""
     inside = (games["margin_lo"] <= games["margin"]) & (games["margin"] <= games["margin_hi"])
     n, k = len(games), int(inside.sum())
-    lo, hi = _wilson(k, n)
+    lo, hi = wilson(k, n)
     if hi < NOMINAL_COVERAGE:
         verdict = "the margin intervals are too narrow"
     elif lo > NOMINAL_COVERAGE:

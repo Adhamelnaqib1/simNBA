@@ -15,6 +15,7 @@ import pandas as pd
 from simnba.config import TIE_Z
 from simnba.exposure import team_game_poss
 from simnba.games import PLAYED_PREDICATE
+from simnba.stats_util import wilson
 from simnba.system_factors import _axis_table
 
 QS = (0.1, 0.25, 0.5, 0.75, 0.9)
@@ -146,14 +147,6 @@ def benchmark_table(stats: pd.DataFrame, mask: pd.Series, qs: Sequence[float] = 
     return pd.DataFrame(rows, columns=["stat", "group", "q", "value", "n"])
 
 
-def _wilson(k: float, n: int, z: float = TIE_Z) -> tuple[float, float]:
-    """Wilson score interval for a binomial share (z is the two-sided 95% normal quantile)."""
-    p = k / n
-    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
-    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return float(centre - half), float(centre + half)
-
-
 def heldout_coverage(table: pd.DataFrame, heldout: pd.DataFrame) -> pd.DataFrame:
     """Share of held-out benchmark teams inside the benchmark p10-p90 band, per stat.
 
@@ -172,6 +165,6 @@ def heldout_coverage(table: pd.DataFrame, heldout: pd.DataFrame) -> pd.DataFrame
             rows.append((stat, 0, np.nan, np.nan, np.nan, EXPECTED_COVERAGE))
             continue
         k = int(((values >= lo_q) & (values <= hi_q)).sum())
-        lo, hi = _wilson(k, n)
+        lo, hi = wilson(k, n)
         rows.append((stat, n, k / n, lo, hi, EXPECTED_COVERAGE))
     return pd.DataFrame(rows, columns=["stat", "n", "inside", "lo", "hi", "expected"])
