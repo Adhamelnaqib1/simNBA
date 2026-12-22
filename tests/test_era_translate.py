@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import math
+from collections.abc import Mapping
 
 import numpy as np
 import numpy.typing as npt
@@ -192,14 +192,15 @@ def test_build_refs_and_pooled_ref_exclude_heldout() -> None:
 
 CROSS_ERAS = {"2000-01": 1, "2001-02": 2}
 SAME_ERAS = {"2000-01": 1, "2001-02": 2, "1990-91": 1, "1991-92": 1}
-# Planted M3d truth: z_t = intercept + slope * z_s + sqrt(var) * eps.
+# Planted M3d truth for a symmetric bivariate normal: b is the correlation, a = 0, and the
+# conditional variance has the const, distance and minutes terms only (rank_sq = 0).
 PLANTED = {
-    "intercept": 0.1,
+    "intercept": 0.0,
     "slope": 0.7,
     "const": 0.1,
     "distance": 0.3,
     "inv_minutes": 0.5,
-    "rank_sq": 0.2,
+    "rank_sq": 0.0,
 }
 
 
@@ -208,31 +209,38 @@ def _m3d_errors(
     rng: np.random.Generator,
     *,
     skew: bool = False,
+    delta: float = 0.0,
     same_era: int = 0,
     same_era_scale: float = 1.0,
     noise_scale: npt.NDArray[np.float64] | None = None,
 ) -> pd.DataFrame:
-    """Planted M3d errors with z_t = a + b z_s + sqrt(var) * eps (PLANTED).
+    """Forward training pairs drawn so that the both-direction fit is the right model.
 
-    The first ``n - same_era`` pairs cross eras (2000-01 to 2001-02); the rest stay in one era
-    (1990-91 to 1991-92) and have their noise multiplied by ``same_era_scale``. ``skew`` draws eps
-    from a centred chi-square(2), mean 0 and variance 1, instead of a normal.
+    Each row draws (z_s, z_t) from a bivariate normal with equal variance and correlation
+    ``PLANTED["slope"]``, so the swapped pair has the same law. The conditional variance of z_t
+    given z_s is ``const + distance*D + inv_minutes*h`` times the row's noise factor. ``delta``
+    is ageing: the earlier season sits ``delta/2`` higher and the later one ``delta/2`` lower.
+    ``skew`` draws the two underlying shocks from a centred chi-square(2) (mean 0, variance 1), so
+    the forward residual is skewed. The first ``n - same_era`` rows cross eras (2000-01 to
+    2001-02); the rest stay in one era (1990-91 to 1991-92) with noise times ``same_era_scale``.
     """
+    rho = PLANTED["slope"]
     d = rng.uniform(0.0, 2.0, size=n)
     h = rng.uniform(0.05, 1.0, size=n)
-    z_s = rng.standard_normal(n)
-    var = (
-        PLANTED["const"]
-        + PLANTED["distance"] * d
-        + PLANTED["inv_minutes"] * h
-        + PLANTED["rank_sq"] * z_s**2
-    )
-    eps = (rng.chisquare(2, size=n) - 2.0) / 2.0 if skew else rng.standard_normal(n)
     cross = np.arange(n) < n - same_era
-    eps = np.where(cross, eps, same_era_scale * eps)
+    factor = np.where(cross, 1.0, same_era_scale)
     if noise_scale is not None:
-        eps = eps * noise_scale
-    z_t = PLANTED["intercept"] + PLANTED["slope"] * z_s + np.sqrt(var) * eps
+        factor = factor * noise_scale
+    cond_var = (PLANTED["const"] + PLANTED["distance"] * d + PLANTED["inv_minutes"] * h) * factor**2
+    v = cond_var / (1.0 - rho**2)
+    if skew:
+        u = (rng.chisquare(2, size=n) - 2.0) / 2.0
+        w = (rng.chisquare(2, size=n) - 2.0) / 2.0
+    else:
+        u = rng.standard_normal(n)
+        w = rng.standard_normal(n)
+    z_s = np.sqrt(v) * u + delta / 2.0
+    z_t = np.sqrt(v) * (rho * u + np.sqrt(1.0 - rho**2) * w) - delta / 2.0
     min_s = 2000.0 / h
     return pd.DataFrame(
         {
@@ -250,8 +258,48 @@ def _m3d_errors(
     )
 
 
+def _swap(errors: pd.DataFrame) -> pd.DataFrame:
+    """The same pairs read backwards: the later season is the source, the earlier the target."""
+    return errors.assign(
+        season_s=errors["season_t"],
+        season_t=errors["season_s"],
+        z_s=errors["z_t"],
+        z_t=errors["z_s"],
+        min_s=errors["min_t"],
+        min_t=errors["min_s"],
+        e=-errors["e"],
+    )
+
+
+def _both(errors: pd.DataFrame) -> pd.DataFrame:
+    """Every pair once forward and once backward, as the fit sees them."""
+    return pd.concat([errors, _swap(errors)], ignore_index=True)
+
+
+def _cross_mask(frame: pd.DataFrame, eras: Mapping[str, int]) -> np.ndarray:
+    return np.array(
+        [
+            eras[str(s)] != eras[str(t)]
+            for s, t in zip(frame["season_s"], frame["season_t"], strict=True)
+        ],
+        dtype=bool,
+    )
+
+
+def _coverage(model: et.IntervalModel, frame: pd.DataFrame) -> float:
+    """Share of pairs whose z_t lies inside the model's normal-score interval."""
+    z_s = frame["z_s"].to_numpy()
+    z_t = frame["z_t"].to_numpy()
+    sigma = model.sigma(
+        frame["distance"].to_numpy(), frame["min_s"].to_numpy(), frame["min_t"].to_numpy(), z_s
+    )
+    centre = model.centre(z_s)
+    inside = (z_t >= centre + model.q_lo * sigma) & (z_t <= centre + model.q_hi * sigma)
+    return float(inside.mean())
+
+
 def test_planted_recovery_of_the_centre_and_variance_terms() -> None:
-    # Planted a, b, c0, cD, ch, cz with normal errors: recovered within 0.02 (n = 200,000).
+    # Symmetric planted pairs (slope = correlation 0.7, no rank term): recovered within 0.02.
     rng = np.random.default_rng(3)
     errors = _m3d_errors(200_000, rng)
     model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
@@ -263,6 +311,36 @@ def test_planted_recovery_of_the_centre_and_variance_terms() -> None:
     assert set(model.coef) == set(et.VAR_TERMS)
     for term in ("const", "distance", "inv_minutes", "rank_sq"):
         assert model.coef[term] == pytest.approx(PLANTED[term], abs=0.02)
+
+
+def test_the_fit_does_not_depend_on_which_season_is_called_the_source() -> None:
+    rng = np.random.default_rng(21)
+    errors = _m3d_errors(5000, rng, delta=0.3)
+    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
+    flipped = et.fit_interval_model(_swap(errors), "pts", CROSS_ERAS)
+    assert flipped.intercept == pytest.approx(model.intercept, abs=1e-9)
+    assert flipped.slope == pytest.approx(model.slope, abs=1e-9)
+    assert flipped.q_lo == pytest.approx(model.q_lo, abs=1e-9)
+    assert flipped.q_hi == pytest.approx(model.q_hi, abs=1e-9)
+    assert flipped.coef == pytest.approx(model.coef, abs=1e-9)
+    assert (flipped.n_pairs, flipped.n_cross) == (model.n_pairs, model.n_cross)
+
+
+def test_ageing_drift_stays_out_of_the_intercept_and_coverage_is_nominal_both_ways() -> None:
+    # Earlier seasons sit delta/2 higher. Forward-only, the intercept would absorb about
+    # -delta(1 + rho)/2 = -0.255; the both-direction fit leaves it near 0, and the interval covers
+    # about 0.95 on average over the two directions.
+    rng = np.random.default_rng(22)
+    errors = _m3d_errors(200_000, rng, delta=0.3)
+    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
+    h = 1000.0 / errors["min_s"].to_numpy() + 1000.0 / errors["min_t"].to_numpy()
+    forward_only, *_ = et._fit_centre_and_variance(
+        errors["z_s"].to_numpy(), errors["z_t"].to_numpy(), errors["distance"].to_numpy(), h
+    )
+    assert forward_only == pytest.approx(-0.3 * (1.0 + PLANTED["slope"]) / 2.0, abs=0.02)
+    assert abs(model.intercept) < 0.02
+    both_ways = (_coverage(model, errors) + _coverage(model, _swap(errors))) / 2.0
+    assert both_ways == pytest.approx(0.95, abs=0.02)
 
 
 def test_planted_zero_distance_term_is_nonnegative_and_small(
@@ -291,21 +369,17 @@ def test_normal_errors_give_learned_quantiles_near_plus_minus_1_96() -> None:
     assert model.q_hi == pytest.approx(1.96, abs=0.03)
 
 
-def test_skewed_errors_give_asymmetric_learned_quantiles() -> None:
-    # Centred chi-square(2) errors have 2.5% and 97.5% points (-2 ln(1 - p) - 2) / 2 = -0.975
-    # and 2.689: the learned quantiles follow the skew instead of the normal's +-1.96.
+def test_skewed_errors_give_skewed_learned_quantiles() -> None:
+    # Centred chi-square(2) shocks: the forward residual is skewed, and so is the stacked one.
+    # The learned upper quantile sits further from zero than the lower one.
     rng = np.random.default_rng(5)
     model = et.fit_interval_model(_m3d_errors(200_000, rng, skew=True), "pts", CROSS_ERAS)
-    expected_lo = (-2.0 * math.log(1.0 - 0.025) - 2.0) / 2.0
-    expected_hi = (-2.0 * math.log(1.0 - 0.975) - 2.0) / 2.0
-    assert model.q_lo == pytest.approx(expected_lo, abs=0.1)
-    assert model.q_hi == pytest.approx(expected_hi, abs=0.15)
-    assert model.q_hi - abs(model.q_lo) > 0.5
+    assert model.q_hi > abs(model.q_lo) + 0.2
 
 
 def test_regression_to_the_mean_top_rank_coverage_is_near_nominal_under_m3d() -> None:
     # Planted slope 0.7 pulls top-rank players toward the average. Centred on the source rank
-    # the interval misses them; centred on a + b z_s (M3d) it covers about 0.95.
+    # the interval covers fewer top-rank pairs; centred on a + b z_s (M3d) it covers about 0.95.
     rng = np.random.default_rng(6)
     errors = _m3d_errors(200_000, rng)
     model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
@@ -321,18 +395,18 @@ def test_regression_to_the_mean_top_rank_coverage_is_near_nominal_under_m3d() ->
     centre = model.centre(z_s)
     covered = (z_t >= centre + model.q_lo * sigma) & (z_t <= centre + model.q_hi * sigma)
     assert float(covered[top].mean()) == pytest.approx(0.95, abs=0.02)
-    # The same widths centred on the source rank cover fewer top-rank pairs: the centre matters.
     centred_on_source = (z_t >= z_s + model.q_lo * sigma) & (z_t <= z_s + model.q_hi * sigma)
     assert float(centred_on_source[top].mean()) < float(covered[top].mean()) - 0.01
 
 
-def test_learned_quantiles_are_the_cross_era_percentiles_of_standardised_residuals() -> None:
-    # Same-era pairs carry four times the noise. The quantiles must ignore them: a quantile over
-    # all pairs would differ from the cross-era one by far more than 1e-12.
+def test_learned_quantiles_are_the_cross_era_percentiles_of_both_directions() -> None:
+    # Same-era pairs carry four times the noise and must not enter; the quantiles run over the
+    # forward and the swapped copy of every cross-era pair.
     rng = np.random.default_rng(52)
     errors = _m3d_errors(6000, rng, same_era=3000, same_era_scale=4.0)
     model = et.fit_interval_model(errors, "pts", SAME_ERAS)
-    cross = errors.loc[errors["season_s"] == "2000-01"]
+    both = _both(errors)
+    cross = both.loc[_cross_mask(both, SAME_ERAS)]
     sigma = model.sigma(
         cross["distance"].to_numpy(),
         cross["min_s"].to_numpy(),
@@ -342,17 +416,20 @@ def test_learned_quantiles_are_the_cross_era_percentiles_of_standardised_residua
     std = (
         cross["z_t"].to_numpy() - model.intercept - model.slope * cross["z_s"].to_numpy()
     ) / sigma
-    assert model.n_cross == len(cross)
+    assert model.n_cross == int((errors["season_s"] == "2000-01").sum())
     assert model.q_lo == pytest.approx(float(np.quantile(std, 0.025)), abs=1e-12)
     assert model.q_hi == pytest.approx(float(np.quantile(std, 0.975)), abs=1e-12)
-    everything = errors["z_t"].to_numpy() - model.intercept - model.slope * errors["z_s"].to_numpy()
-    all_sigma = model.sigma(
-        errors["distance"].to_numpy(),
-        errors["min_s"].to_numpy(),
-        errors["min_t"].to_numpy(),
-        errors["z_s"].to_numpy(),
+    # Using every pair, same-era ones included, gives different quantiles.
+    sigma_all = model.sigma(
+        both["distance"].to_numpy(),
+        both["min_s"].to_numpy(),
+        both["min_t"].to_numpy(),
+        both["z_s"].to_numpy(),
     )
-    assert abs(model.q_hi - float(np.quantile(everything / all_sigma, 0.975))) > 0.05
+    std_all = (
+        both["z_t"].to_numpy() - model.intercept - model.slope * both["z_s"].to_numpy()
+    ) / sigma_all
+    assert abs(model.q_hi - float(np.quantile(std_all, 0.975))) > 0.05
 
 
 def test_fit_interval_model_needs_cross_era_pairs() -> None:
@@ -360,6 +437,19 @@ def test_fit_interval_model_needs_cross_era_pairs() -> None:
     errors = _m3d_errors(100, rng)
     with pytest.raises(ValueError, match="cross-era"):
         et.fit_interval_model(errors, "pts", {"2000-01": 1, "2001-02": 1})
+
+
+@pytest.mark.parametrize(
+    ("q_lo", "q_hi"),
+    [(0.5, 1.0), (-1.0, -0.5), (0.5, -0.5), (0.0, 1.0), (-1.0, 0.0)],
+)
+def test_learned_quantiles_must_bracket_zero_strictly(q_lo: float, q_hi: float) -> None:
+    with pytest.raises(ValueError, match="bracket"):
+        et._require_bracket("pts", q_lo, q_hi)
+
+
+def test_bracketing_quantiles_pass_the_check() -> None:
+    et._require_bracket("pts", -1.9, 2.1)
 
 
 def test_learned_quantiles_must_bracket_zero() -> None:
@@ -1009,10 +1099,11 @@ def test_block_fit_satisfies_the_gaussian_ml_score_and_the_weighted_line() -> No
     rng = np.random.default_rng(51)
     errors = _m3d_errors(400, rng)
     model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
-    d = errors["distance"].to_numpy()
-    z_s = errors["z_s"].to_numpy()
-    z_t = errors["z_t"].to_numpy()
-    h = 1000.0 / errors["min_s"].to_numpy() + 1000.0 / errors["min_t"].to_numpy()
+    both = _both(errors)
+    d = both["distance"].to_numpy()
+    z_s = both["z_s"].to_numpy()
+    z_t = both["z_t"].to_numpy()
+    h = 1000.0 / both["min_s"].to_numpy() + 1000.0 / both["min_t"].to_numpy()
     ones = np.ones(len(d))
     design = np.column_stack([ones, d, h, z_s**2])
     coef = np.array([model.coef[t] for t in et.VAR_TERMS])
