@@ -268,7 +268,7 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** typescript-pro
 
 ### T22 — Results interface and test pages
-- **Files:** `web/lib/results`, `web/tests/fixtures/sampleEngine.ts`, `web/tests/unit/results.test.ts`, `web/next.config.ts`, `web/package.json`, `web/app/parts/page.parts.tsx`, `web/tests/e2e/parts.spec.ts`
+- **Files:** `web/lib/results`, `web/tests/fixtures/sampleEngine.ts`, `web/tests/unit/results.test.ts`, `web/next.config.ts`, `web/package.json`, `web/eslint.config.mjs`, `web/app/parts/page.parts.tsx`, `web/tests/e2e/parts.spec.ts`
 - **Shared resources:** `web results interface`
 - **Depends on:** T4, T21
 - **Acceptance criteria:**
