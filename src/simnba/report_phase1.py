@@ -44,6 +44,7 @@ from simnba.fetch.requests import (
     teams_and_games,
 )
 from simnba.nba_client import RawCache, RequestKey
+from simnba.report_util import md_table
 from simnba.store import connect, row_counts
 
 __all__ = ["main", "build_report"]
@@ -87,14 +88,6 @@ def read_view(con: duckdb.DuckDBPyConnection, table: str, season: str) -> pd.Dat
     return df
 
 
-def _md_table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
-    """Render a markdown table; ``|`` inside cells is escaped."""
-    out = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
-    for row in rows:
-        out.append("| " + " | ".join(str(c).replace("|", "\\|") for c in row) + " |")
-    return "\n".join(out)
-
-
 def _capped(items: Sequence[str]) -> list[str]:
     """First ``MAX_LISTED`` items plus a trailing 'and N more' line when truncated."""
     lines = list(items[:MAX_LISTED])
@@ -110,7 +103,7 @@ def render_row_counts(counts: pd.DataFrame | None) -> str:
     """Table of rows per table for one season; 'no data' when empty."""
     if counts is None or counts.empty:
         return NO_DATA
-    return _md_table(["table", "rows"], [(r.table, r.rows) for r in counts.itertuples()])
+    return md_table(["table", "rows"], [(r.table, r.rows) for r in counts.itertuples()])
 
 
 # ---------------------------------------------------------------- request coverage
@@ -178,7 +171,7 @@ def render_coverage(covs: Sequence[TierCoverage], season: str) -> str:
             details.append(f"- {c.tier}: {c.note}")
         else:
             rows.append((c.tier, c.expected, c.cached, len(c.missing)))
-    parts = [_md_table(["tier", "expected", "cached", "missing"], rows)]
+    parts = [md_table(["tier", "expected", "cached", "missing"], rows)]
     if details:
         parts.append("\n".join(details))
     for c in covs:
@@ -246,7 +239,7 @@ def render_fetch_log(summary: FetchLogSummary | None) -> str:
     """Status counts per endpoint and the capped list of real gaps."""
     if summary is None or summary.counts.empty:
         return NO_DATA
-    table = _md_table(
+    table = md_table(
         ["endpoint", "ok", "empty", "failed"],
         [(r.endpoint, r.ok, r.empty, r.failed) for r in summary.counts.itertuples()],
     )
@@ -596,7 +589,7 @@ def render_coaches(
         )
         for r in segments.itertuples()
     ]
-    table = _md_table(
+    table = md_table(
         [
             "team",
             "segment",
@@ -627,7 +620,7 @@ def render_playtypes(counts: pd.DataFrame | None) -> str:
     """Player-row counts with the censoring note."""
     if counts is None or counts.empty:
         return NO_DATA
-    table = _md_table(
+    table = md_table(
         ["type_grouping", "play_type", "player rows"],
         [(r.type_grouping, r.play_type, r.players) for r in counts.itertuples()],
     )
