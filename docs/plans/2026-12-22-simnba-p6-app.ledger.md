@@ -88,3 +88,5 @@ Decision: T4 merged before its wave-mates — nothing else in the wave touches i
 Decision: if the shrink criterion fails, T17 stops and no factor is written — the export never has to handle that case
 Note for T5: check that exported ratings equal league mean + k * (rating - league mean) and that nothing is scaled twice
 Task T19: complete (branch feat/simnba-p6-t19, commits d50a36a..01b6c90, approved in review round 1 | 1 parked, Minor: `covers` could say "point ratings"); merged. Real data: 0 of 1,117 training team-seasons lack coach information
+Task T20: implementer report accepted (feat/simnba-p6-t20, d50a36a..a8991a9; shell e2e 29 passed, 15 skipped by design, five times in a row); review running (reviewer-routine)
+Decision: the rare e2e failure is Chrome hanging at launch on the overloaded machine, not our code — no config change, no retries; e2e is not run next to heavy jobs — cost if wrong: a flaky gate now and then
