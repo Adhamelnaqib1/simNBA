@@ -109,15 +109,61 @@ nav {
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  /* Keeps a link brought into view clear of the scroll hints at each end. */
+  scroll-padding-inline: var(--space-8);
+}
+
+/* Holds the nav and the scroll hints drawn over its two edges. */
+.nav-frame {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
+
+/* Drawn over the nav's own edge, so nothing moves when one appears. */
+.nav-hint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: var(--space-8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.nav-hint svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-hint-start {
+  inset-inline-start: 0;
+  border-inline-end: 1px solid var(--rule);
+}
+
+.nav-hint-end {
+  inset-inline-end: 0;
+  border-inline-start: 1px solid var(--rule);
 }
 
 nav::-webkit-scrollbar {
   display: none;
 }
 
+/* The list is as wide as its links, so a change in their width resizes it and the hints follow. */
 nav ul {
   display: flex;
   gap: var(--space-1);
+  width: max-content;
+  min-width: 100%;
 }
 
 nav li {
