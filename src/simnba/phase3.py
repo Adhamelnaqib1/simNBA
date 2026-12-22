@@ -868,11 +868,16 @@ def run_rapm(
 ) -> dict[str, Any]:
     """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25.
 
-    Raises ValueError when a cached season file is partial (fewer covered games than the game
-    log), ``stint_skipped.parquet`` is missing from ``outputs_dir``, and ``rebuild`` is False:
-    the skipped games are then unknown. This is checked after the stints are loaded and before
-    any output or model file is written, but stints built earlier in this run may already be in
-    the shared cache under ``processed_dir``.
+    Raises ValueError in two cases, both before this part writes any output or model file (the
+    factors and usage parts of a run may already have written theirs):
+
+    - a cached season file is partial (fewer covered games than the game log),
+      ``stint_skipped.parquet`` is missing from ``outputs_dir`` and ``rebuild`` is False, since the
+      skipped games are then unknown; checked after all seasons are loaded;
+    - ``load_season_stints`` finds a game listed as unavailable that has rotation rows at the
+      source; this stops the run while that season is loaded.
+
+    Stints built earlier in this run may already be in the shared cache under ``processed_dir``.
     """
     start = time.perf_counter()
     seasons = season_range(RAPM_FIRST, RAPM_LAST)
@@ -949,7 +954,7 @@ def run_rapm(
         checks.append(_stint_check_row(con, season, got, coef, n_skipped))
         if got.stints is not None:
             stints[season] = got.stints
-    # raised before any output or model is written; stints built in this run may already be cached
+    # raised before this part writes any output or model file; stints built here may be cached
     if unrecorded:
         raise ValueError(
             f"cached stints look partial for {', '.join(unrecorded)} but "
