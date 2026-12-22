@@ -48,3 +48,7 @@ Wave 2: dispatched T4 (implementer, Haiku, worktree simNBA-worktrees/p6-t4, bran
 Decision: T4 also owns web/lib/data/useData.ts and web/tests/e2e/data.ts (loading hook and fixture routing), not in the plan's list — every page and page test needs them — cost if wrong: none
 Task T4: implementer report accepted (feat/simnba-p6-t4, bb83dbd..f58bb35; 31 web unit tests, 6 golden tests, full suite 1570 passed); review running
 Note for T5: a player absent from a bootstrap draw gets his point estimate in draws.bin (fill_draws), as in Phase 4 and the golden files
+Task T4: review round 1: changes needed, 1 Critical (one golden before/after pair is wrong: a player listed twice), 8 Important (two dull era goldens, shared links lose the 240-minute total, five loaders skip the version check, guards let bad numbers through, most guards untested, contract gaps, fixture generator not committed), 7 Minor; sent back
+Decision: contract gains eras/players.json (Michael Jordan is not in players.json, which starts in 2007-08), a key, pages and stat on each test result, and the share of possessions without usage adjustment; CONTRACT_VERSION stays 1 because nothing has shipped — cost if wrong: none
+Decision: shared links keep minutes in tenths, with the rounding spread so the total stays exactly the same (largest remainder) — short links that never break the 240 rule — cost if wrong: one function
+Note for T9: compare with the golden at 20,000 games, and add an own test for overtime and for the home term, which the golden cannot catch
