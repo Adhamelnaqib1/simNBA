@@ -874,8 +874,8 @@ def run_rapm(
     - a cached season file is partial (fewer covered games than the game log),
       ``stint_skipped.parquet`` is missing from ``outputs_dir`` and ``rebuild`` is False, since the
       skipped games are then unknown; checked after all seasons are loaded;
-    - ``load_season_stints`` finds a game listed as unavailable that has rotation rows at the
-      source; this stops the run while that season is loaded.
+    - ``load_season_stints`` finds a game listed as unavailable that has rotation rows in the
+      database; this stops the run while that season is loaded.
 
     Stints built earlier in this run may already be in the shared cache under ``processed_dir``.
     """
