@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
@@ -193,7 +195,7 @@ CROSS_ERAS = {"2000-01": 1, "2001-02": 2}
 
 def _planted_errors(
     n: int,
-    true_var: npt.NDArray[np.float64],
+    true_var: Callable[[npt.NDArray[np.float64], npt.NDArray[np.float64]], npt.NDArray[np.float64]],
     rng: np.random.Generator,
     noise: npt.NDArray[np.float64] | None = None,
 ) -> pd.DataFrame:
