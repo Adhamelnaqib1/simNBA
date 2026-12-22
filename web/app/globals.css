@@ -103,8 +103,16 @@ main {
   color: var(--ink);
 }
 
+/* The nav takes the row and scrolls sideways inside itself at any width, never the page. */
 nav {
+  flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+nav::-webkit-scrollbar {
+  display: none;
 }
 
 nav ul {
@@ -145,7 +153,11 @@ nav a[aria-current="page"] {
   background: var(--well);
 }
 
-/* Under 720px the links scroll sideways inside the nav, not the page. */
+/* Inset the ring: the nav clips anything that sits outside its box. */
+nav a:focus-visible {
+  outline-offset: -2px;
+}
+
 @media (max-width: 720px) {
   .wrap {
     padding-inline: var(--space-4);
@@ -153,15 +165,6 @@ nav a[aria-current="page"] {
 
   .top .wrap {
     gap: var(--space-4);
-  }
-
-  nav {
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  nav::-webkit-scrollbar {
-    display: none;
   }
 }
 
