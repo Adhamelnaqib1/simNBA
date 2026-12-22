@@ -226,6 +226,34 @@ describe("failures and retries", () => {
   });
 });
 
+describe("a single load starts its requests together", () => {
+  const loads: [string, string, (l: DataLoaders) => Promise<unknown>][] = [
+    ["loadTeams", "teams.json", (l) => l.loadTeams()],
+    ["loadUnits", "units.json", (l) => l.loadUnits()],
+    ["loadFit", "fit.json", (l) => l.loadFit()],
+  ];
+
+  it.each(loads)("%s asks for its file before meta.json has answered", async (_name, file, load) => {
+    const requests: string[] = [];
+    let answerMeta: () => void = () => undefined;
+    const metaAnswered = new Promise<void>((resolve) => {
+      answerMeta = resolve;
+    });
+    const fixtures = fixtureIo();
+    const io: DataIo = {
+      fetch: (url) => {
+        requests.push(url.slice(BASE.length));
+        if (url !== "/data/meta.json") return fixtures.fetch(url);
+        return metaAnswered.then(() => fixtures.fetch(url));
+      },
+    };
+    const pending = load(createDataLoaders(io));
+    expect(requests).toContain(file);
+    answerMeta();
+    await pending;
+  });
+});
+
 describe("shared loads", () => {
   it("fetches a file once when several callers ask at the same time", async () => {
     const requests: string[] = [];
@@ -775,6 +803,30 @@ const guardCases: GuardCase[] = [
       delete obj(r.coverage).change;
     }),
     load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a provenance block with no training tiers",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.provenance).projection).tiers = [];
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "an accuracy test on no pages",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(arr(r.tests)[0]).pages = [];
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "an era player in no season",
+    file: "eras/players.json",
+    override: edited("eras/players.json", (r) => {
+      obj(arr(r.players)[0]).seasons = [];
+    }),
+    load: (l) => l.loadEraPlayers(),
   },
   {
     name: "an accuracy test on a stat that does not exist",

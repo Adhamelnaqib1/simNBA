@@ -108,6 +108,18 @@ function memo<T>(slot: Cell<T>, load: () => Promise<T>): Promise<T> {
   return fresh;
 }
 
+/**
+ * Passes one file's load on once the meta check has passed. The caller starts both together, so
+ * the requests do not wait for each other, and a failed meta check is the error reported whatever
+ * else failed. The file gets a handler here so an early failure is never an unhandled rejection;
+ * it is still returned, so its own error still reaches the caller.
+ */
+async function behindMeta<T>(meta: Promise<Meta>, file: Promise<T>): Promise<T> {
+  file.catch(() => undefined);
+  await meta;
+  return file;
+}
+
 /** Builds loaders over the given IO. The app uses the module exports; tests pass a fake IO. */
 export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
   const meta = cell<Meta>();
@@ -134,9 +146,12 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     });
   const loadTeams = (): Promise<TeamsFile> =>
     memo(teams, async () => {
-      await loadMeta();
-      const raw = await readJson(io, "teams.json");
-      return parseTeams(raw, playerIds(await loadPlayers()));
+      const meta = loadMeta();
+      const [raw, known] = await Promise.all([
+        behindMeta(meta, readJson(io, "teams.json")),
+        behindMeta(meta, loadPlayers().then(playerIds)),
+      ]);
+      return parseTeams(raw, known);
     });
   const loadField = (): Promise<FieldFile> =>
     memo(field, async () => {
@@ -155,9 +170,13 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     });
   const loadUnits = (): Promise<UnitsFile> =>
     memo(units, async () => {
-      await loadMeta();
-      const raw = await readJson(io, "units.json");
-      return parseUnits(raw, playerIds(await loadPlayers()), teamIds(await loadTeams()));
+      const meta = loadMeta();
+      const [raw, known, knownTeams] = await Promise.all([
+        behindMeta(meta, readJson(io, "units.json")),
+        behindMeta(meta, loadPlayers().then(playerIds)),
+        behindMeta(meta, loadTeams().then(teamIds)),
+      ]);
+      return parseUnits(raw, known, knownTeams);
     });
   const loadEraIndex = (): Promise<EraIndex> =>
     memo(eraIndex, async () => {
@@ -171,9 +190,13 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     });
   const loadFit = (): Promise<FitFile> =>
     memo(fit, async () => {
-      await loadMeta();
-      const raw = await readJson(io, "fit.json");
-      return parseFit(raw, playerIds(await loadPlayers()), teamIds(await loadTeams()));
+      const meta = loadMeta();
+      const [raw, known, knownTeams] = await Promise.all([
+        behindMeta(meta, readJson(io, "fit.json")),
+        behindMeta(meta, loadPlayers().then(playerIds)),
+        behindMeta(meta, loadTeams().then(teamIds)),
+      ]);
+      return parseFit(raw, known, knownTeams);
     });
   const loadEraSeason = (season: string): Promise<EraSeason> => {
     const file = `eras/${season}.json`;
@@ -403,6 +426,12 @@ class Reader {
     return this.list(value, path, length).map((v, i) => this.str(v, `${path}[${i}]`));
   }
 
+  /** A list that must hold at least one item; `expected` names the item for the message. */
+  nonEmpty<T>(items: T[], path: string, expected: string): T[] {
+    if (items.length === 0) this.fail(path, `at least one ${expected}`);
+    return items;
+  }
+
   nullable<T>(value: unknown, path: string, read: (v: unknown, p: string) => T): T | null {
     return value === null ? null : read(value, path);
   }
@@ -440,9 +469,13 @@ function readProvenance(r: Reader, value: unknown, path: string): Provenance {
   const o = r.obj(value, path);
   const trainSeasons = r.strings(r.field(o, "trainSeasons", path), `${path}.trainSeasons`, 2);
   return {
-    tiers: r
-      .list(r.field(o, "tiers", path), `${path}.tiers`)
-      .map((t, i) => r.oneOf(t, `${path}.tiers[${i}]`, TIERS)),
+    tiers: r.nonEmpty(
+      r
+        .list(r.field(o, "tiers", path), `${path}.tiers`)
+        .map((t, i) => r.oneOf(t, `${path}.tiers[${i}]`, TIERS)),
+      `${path}.tiers`,
+      "tier",
+    ),
     trainSeasons: [trainSeasons[0] ?? "", trainSeasons[1] ?? ""],
     seed: r.int(r.field(o, "seed", path), `${path}.seed`),
     gitCommit: r.str(r.field(o, "gitCommit", path), `${path}.gitCommit`),
@@ -466,9 +499,13 @@ function readTest(r: Reader, value: unknown, path: string): TestResult {
   const num = (key: string): number => r.num(r.field(o, key, path), `${path}.${key}`);
   return {
     key: str("key"),
-    pages: r
-      .list(r.field(o, "pages", path), `${path}.pages`)
-      .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
+    pages: r.nonEmpty(
+      r
+        .list(r.field(o, "pages", path), `${path}.pages`)
+        .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
+      `${path}.pages`,
+      "page",
+    ),
     stat: r.nullable(r.field(o, "stat", path), `${path}.stat`, (v, p) => r.oneOf(v, p, TEST_STATS)),
     model: str("model"),
     target: str("target"),
@@ -1022,15 +1059,19 @@ export function parseEraPlayers(raw: unknown, seasonCount: number): EraPlayersFi
   const players = rows.map((row, i) => {
     const path = `players.players[${i}]`;
     const o = r.obj(row, path);
-    const seasons = r
-      .list(r.field(o, "seasons", path), `${path}.seasons`)
-      .map((v, j) => {
-        const index = r.int(v, `${path}.seasons[${j}]`);
-        if (index < 0 || index >= seasonCount) {
-          r.fail(`${path}.seasons[${j}]`, `a season from 0 to ${seasonCount - 1}`);
-        }
-        return index;
-      });
+    const seasons = r.nonEmpty(
+      r
+        .list(r.field(o, "seasons", path), `${path}.seasons`)
+        .map((v, j) => {
+          const index = r.int(v, `${path}.seasons[${j}]`);
+          if (index < 0 || index >= seasonCount) {
+            r.fail(`${path}.seasons[${j}]`, `a season from 0 to ${seasonCount - 1}`);
+          }
+          return index;
+        }),
+      `${path}.seasons`,
+      "season",
+    );
     if (seasons.some((index, j) => j > 0 && index <= (seasons[j - 1] ?? index))) {
       r.fail(`${path}.seasons`, "ascending");
     }
