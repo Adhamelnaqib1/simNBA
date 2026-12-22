@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,6 @@ from simnba.era_segments import (
     pca_scores,
     season_jumps,
     segment,
-    segment_sse,
     select_k,
     standardize,
 )
@@ -198,6 +198,19 @@ def test_select_k_recovers_three_planted_clusters() -> None:
     assert set(grid["cov_type"].unique()) == {"diag", "tied", "full"}
     assert set(grid["k"].unique()) == set(range(1, 7))
     assert grid["bic"].iloc[0] == model.bic(points, np.ones(len(points)))
+
+
+def segment_sse(x: np.ndarray, starts: Sequence[int]) -> float:
+    """Total within-segment SSE of a contiguous partition, summed segment by segment.
+
+    Plain NumPy with no prefix sums, so it is independent of ``segment``'s DP and can check it.
+    """
+    bounds = [0, *starts, len(x)]
+    total = 0.0
+    for a, b in zip(bounds[:-1], bounds[1:], strict=True):
+        seg = x[a:b]
+        total += float(np.sum((seg - seg.mean(axis=0)) ** 2))
+    return total
 
 
 def _brute_force_sse(x: np.ndarray, k: int) -> tuple[float, list[list[int]]]:
