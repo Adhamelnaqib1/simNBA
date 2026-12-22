@@ -34,8 +34,10 @@ async function expectHints(page: Page, edges: readonly ("start" | "end")[]): Pro
   }
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+
 /** Tests whether two boxes share any area. */
-function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean {
+function overlaps(a: Box, b: Box): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
@@ -214,6 +216,44 @@ test.describe("nav scroll hint", () => {
     });
   }
 
+  // The links grow wider while the nav and the page stay the same size, as when a font
+  // or a letter-spacing rule arrives late. The hint must follow the content, not the box.
+  test("a hint appears when the links grow wider and the nav does not", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 850 });
+    await page.goto("/");
+    await expectHints(page, []);
+
+    await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
+    await expectHints(page, ["end"]);
+  });
+
+  test("the hint goes when the links shrink back and the nav does not change", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1024, height: 850 });
+    await page.goto("/");
+    const style = await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
+    await expectHints(page, ["end"]);
+
+    await style.evaluate((element) => (element as Element).remove());
+    await expectHints(page, []);
+  });
+
+  // The content is wider than the nav at both sizes, so only the nav's own size changes.
+  test("the hint follows a nav that narrows while its links stay wide", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 850 });
+    await page.goto("/");
+    await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
+    const nav = page.getByRole("navigation", { name: "Tools" });
+    await nav.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+    });
+    await expectHints(page, ["start"]);
+
+    await page.setViewportSize({ width: 900, height: 850 });
+    await expectHints(page, ["start", "end"]);
+  });
+
   test("the hints follow a resize, on the way up and down", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 850 });
     await page.goto("/");
@@ -265,7 +305,7 @@ test.describe("nav scroll hint", () => {
 test.describe("layout width", () => {
   test.beforeEach(({}, testInfo) => skipUnlessFirstProject(testInfo));
 
-  for (const width of [390, 768, 1360]) {
+  for (const width of [320, 390, 768, 1360]) {
     test(`no sideways scroll at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 });
       await page.goto("/");
