@@ -24,3 +24,9 @@ Task T1: fix round 1 in (9c661df..9d6727d), scoped re-review running
 Task T2: implementer report accepted (feat/simnba-p6-t2, commit 02cd4a7); real run: 2,100 players, 22,751 games, 207 new players; reproduces the saved ratings and factor intervals (worst difference 0.0 reported); review running
 Task T3: implementer report accepted (feat/simnba-p6-t3, commit c1a3774); 2,454 held-out games: sampled lineups are worse than real ones, Brier +0.000215, clustered SE 0.000092, z 2.34, verdict sampled_worse; review running
 Decision: follow the rule fixed in the plan: a team nobody has edited uses its real five-man units in the simulator, an edited team uses lineups sampled from minutes, and the page says which — no second seed is tried, since that would be choosing the result — cost if wrong: one extra data file (T5) and one branch in T9
+Task T1: review round 2: changes needed, 2 Important (keyboard focus lands on links cut off at 390 and 768px; e2e fails at random with 4 workers), 3 Minor; second failed review, so a fresh implementer takes over
+Task T2: review round 1: changes needed, 0 Critical, 3 Important (a NaN disables the match checks; the factor half and the saved files are nearly untested; saved files name a commit without the code), 4 Minor; the numbers themselves match an independent refit to 1e-12; sent back
+Note for T5: player 201191 has no offensive possessions and an offence rating of 0.0; treat a side without possessions as unrated
+Note for T6: take percentiles of exp(draws), not exp of percentiles
+Note for T16: at 768px nothing hints that the nav scrolls on to "How it was tested"
+Note for the merge with feat/simnba-fixes-2: app_model.py imports HELDOUT_SEASONS from phase2 and TRAIN_LAST from phase3; both move to config
