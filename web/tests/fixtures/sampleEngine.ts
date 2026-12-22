@@ -6,7 +6,7 @@
  *
  * The problems follow the rules the real engine checks (minutes, players, seasons). This file does
  * not check everything the real engine will. Only the test pages under /parts/ use it; a normal
- * build must not contain it (tests/unit/normalBuild.test.ts).
+ * build must not contain it (tests/unit/results.test.ts).
  */
 import { ERA_STATS, type EraStat, type Slot, type Tier } from "@/lib/data/types";
 import { MAX_MINUTES, TEAM_MINUTES } from "@/lib/data/load";
