@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -17,6 +19,7 @@ from simnba.app_range import (
     BacktestJob,
     OriginFit,
     TeamDraws,
+    _criterion,
     backtest_origin,
     backtest_rows,
     centre_errors,
@@ -896,6 +899,78 @@ def test_forward_stage_evaluates_each_requested_origin(tmp_path: Path) -> None:
     assert set(out["criterion"]) >= {"z", "met", "net_rmse_unscaled", "net_rmse_scaled"}
     assert np.isfinite(out["criterion"]["z"])
     assert np.isfinite(out["by_origin"]["2010-11"]["k"]["factor"])
+
+
+# --- the criterion gate (M8) -------------------------------------------------------------------
+# Hand-made arrays. Unless a test says otherwise, the rmse of the scaled ortg and drtg is 0.9
+# times the unscaled one, and the z comes from d_net alone.
+
+
+def _gate(d_net: np.ndarray, *, o_ratio: float = 0.9, d_ratio: float = 0.9) -> dict[str, Any]:
+    n = d_net.size
+    teams = np.arange(n)
+    base = np.linspace(-3.0, 3.0, n)
+    return _criterion(d_net, teams, base, base * o_ratio, base, base * d_ratio, base, base)
+
+
+_NOISE = np.random.default_rng(42).standard_normal(200)
+
+
+def test_criterion_is_met_when_z_is_high_and_both_rmse_fall() -> None:
+    out = _gate(1.0 + _NOISE)
+    assert out["z"] >= 1.96
+    assert out["met"] is True
+    assert out["ortg_rmse_scaled"] < out["ortg_rmse_unscaled"]
+    assert out["drtg_rmse_scaled"] < out["drtg_rmse_unscaled"]
+
+
+def test_criterion_is_not_met_when_z_is_below_1_96() -> None:
+    out = _gate(0.1 + _NOISE)
+    assert 0.0 < out["z"] < 1.96
+    assert out["met"] is False
+
+
+def test_criterion_is_not_met_when_ortg_rmse_is_higher_even_with_z_high() -> None:
+    out = _gate(1.0 + _NOISE, o_ratio=1.2)
+    assert out["z"] >= 1.96
+    assert out["ortg_rmse_scaled"] > out["ortg_rmse_unscaled"]
+    assert out["met"] is False
+
+
+def test_criterion_is_not_met_when_drtg_rmse_is_higher_even_with_z_high() -> None:
+    out = _gate(1.0 + _NOISE, d_ratio=1.2)
+    assert out["z"] >= 1.96
+    assert out["drtg_rmse_scaled"] > out["drtg_rmse_unscaled"]
+    assert out["met"] is False
+
+
+def test_criterion_rmse_equal_counts_as_not_higher() -> None:
+    assert _gate(1.0 + _NOISE, o_ratio=1.0, d_ratio=1.0)["met"] is True
+
+
+def test_criterion_gain_has_the_sign_of_the_scaled_model_being_better() -> None:
+    better = _gate(1.0 + _NOISE)
+    worse = _gate(-(1.0 + _NOISE))
+    assert better["mean_sq_gain"] > 0.0 and better["z"] > 0.0
+    assert worse["mean_sq_gain"] < 0.0 and worse["z"] < 0.0
+    assert worse["met"] is False
+
+
+def test_criterion_z_is_clustered_by_team() -> None:
+    # Team 0 has gains 3 and -1, team 1 has 1 and -1. Mean 0.5. The team sums of the deviations
+    # are +1 and -1, so se = sqrt(2) / 4 and z = sqrt(2). Independent rows would give 0.60.
+    d = np.array([3.0, -1.0, 1.0, -1.0])
+    zeros = np.zeros(4)
+    out = _criterion(d, np.array([0, 0, 1, 1]), zeros, zeros, zeros, zeros, zeros, zeros)
+    assert out["mean_sq_gain"] == pytest.approx(0.5)
+    assert out["z"] == pytest.approx(np.sqrt(2.0))
+    assert out["met"] is False
+
+
+def test_criterion_with_no_spread_in_the_gain_has_no_z_and_is_not_met() -> None:
+    out = _gate(np.full(20, 0.5))
+    assert math.isnan(out["z"])
+    assert out["met"] is False
 
 
 def test_centre_errors_centres_ortg_and_drtg_only() -> None:
