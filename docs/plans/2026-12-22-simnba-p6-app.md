@@ -46,10 +46,14 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 **M7. Learned miss (added 2026-12-22 at the user's request: fix the range or call it an estimate; both are done).** The Phase 4 range counted rating uncertainty and game luck, not how far the model itself misses. Learned on training seasons only:
 - Back-test: for every origin season Y from 2010-11 to 2022-23, fit `fit_app_rapm` (saved lambda, B = 100, seed 42) on 2007-08 to Y, project every team of Y+1 and Y+2 (as the Phase 4 test does) up to 2023-24. 750 team seasons.
 - Error e = actual - projected; for ortg and drtg e is centred on its origin-season mean, because the app knows the season's scoring level. `miss_sd_r^2 = max(0, mean(e^2 - draw_var - noise_sd^2))`, all rows equal weight.
-- Change: for each origin and team, de = e(Y+2) - e(Y+1); least squares of de^2 - (noise variances) on [1, C]; `change_miss_sd_r^2 = max(0, slope)`. The intercept is what changes with time at a team whose players stay; the tools change players, not time, so it is reported and not used.
+- Change: for each origin and team, de = e(Y+2) - e(Y+1); least squares of de^2 - (noise variances) - (variance over the draws of the paired projected change) on [1, C]; `change_miss_sd_r^2 = max(0, slope)`. The intercept is what changes with time at a team whose players stay; the tools change players, not time, so it is reported and not used.
 - Honest checks: (a) forward: miss_sd learned only from targets no later than the origin, coverage on later targets; (b) held-out 2024-25 and 2025-26, once, with values from training only. The recipe was fixed before (b) and is not changed after it.
+- Correction after review (2026-12-22): the first version did not subtract the draw variance of the change, although the tool adds it again through the mixture, so it was counted twice. This is a correction of the definition, decided before the new held-out counts were known.
+- Change coverage is reported twice: the range the tools show (slope only) and with the intercept (a real season change also has a year passing). Neither is a clean test of a swap, and the testing page says so.
+- Spread of the projections: slope of actual on projected net (team, centred by origin-season; and season change), training and held-out, 95% interval by team bootstrap (seed 42). Reported on the testing page; projections are not rescaled.
+- Miss of 0 with C above 0: the ends are the plain 2.5 and 97.5 percentiles of the draws (linear interpolation, as numpy).
 - Disclosure for the testing page: the miss was added after the first held-out test had shown the range too narrow (37 of 60).
-- Prototype (orchestrator, scratch): miss_sd net 2.89, ortg 2.06, drtg 1.85; change 1.88, 1.43, 1.04; forward coverage 96%, 95%, 97% of 570; held-out 53, 56, 53 of 60; held-out changes 24, 29, 26 of 30.
+- Prototype (orchestrator, scratch, before the correction): miss_sd net 2.89, ortg 2.06, drtg 1.85; change 1.88, 1.43, 1.04; forward coverage 96%, 95%, 97% of 570; held-out 53, 56, 53 of 60; held-out changes 24, 29, 26 of 30.
 - The simulator does not use it: its margin ranges already hold 97%.
 
 **What each screen must say (from the reports; T5 exports the numbers, nobody types them):**
