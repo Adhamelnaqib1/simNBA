@@ -110,3 +110,12 @@ Finding: the distance coefficient is now above 0 for all 11 stats, so hypothetic
 Finding: 3P predictive coverage is 0.971 pooled and 0.964 at ≥ 100 target attempts (was 0.957 and 0.939): now wider than needed. Not tuned.
 Finding: hypothetical intervals are wide, e.g. 1995-96 Jordan pts in 2023-24: 34.9 [16.8, 37.0]; Rodman 8.1 [4.2, 19.1]. The distance term also carries ageing, which this data cannot separate from era.
 Phase 5 Step 4: scoped re-review and T9 output validation dispatched together (final reviewer, opus)
+Task T6: complete (first run and validation; its wording findings were fixed by T7, its interval findings by T8)
+Task T9: complete (run exit 0; outputs recomputed independently by the final reviewer: coverage, drift, coefficients, pts and dreb intervals, 192 example rows)
+Finding: (N1, final review) intervals under-cover top-ranked players: held-out coverage is 0.820 (player-clustered SE 0.021) for the top 5% by source-season rank and 0.928 for the 90th–95th percentile, against 0.958 for the middle half; the actual falls below the lower end in 14.5% of top-5% pairs. T6 had it too (0.810). For the top 10% with both seasons above 1,000 minutes it is 0.873. Likely cause: D5 keeps the rank with no regression to the mean, and the back-test includes ageing. The generated report does not say so. Settle it before the Era Machine shows stars; any method change is the user's decision and must be chosen on training players.
+Finding: (N3) with player-clustered SEs no single stat is significantly below 0.95 (largest shortfall dreb, 1.6 SE); the report's "5 of 11" uses Wilson.
+Parked for Phase 6 (Minor, N2): interval ends clipped to the point (277 of 70,884 pairs) are not mentioned in the generated report.
+Wave 6: T9 complete; gate without the DB green (1440 passed, 24 skipped, 1464 collected; ruff, format, mypy clean); plan_waves exit 0
+Phase 5 Step 4: final review complete, approved (reviewer, opus); I1, I2, M1–M3 closed; success criterion 3 met for the back-test, hypotheticals and 3P%
+Phase 6 prerequisites: N1; low-minute rows not shown as ordinary projections; the two deferred Phase 4 follow-ups (newcomer prior, back-test of projection interval width)
+Phase 5: reported to user on 2026-12-22; waiting for approval. Do not start Phase 6 until the user says so.
