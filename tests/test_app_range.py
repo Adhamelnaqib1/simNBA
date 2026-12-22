@@ -742,26 +742,24 @@ def test_forward_results_do_not_move_when_seasons_after_their_targets_change(
 ) -> None:
     fits = _forward_fits(tmp_path)
 
-    def shifted(fit: OriginFit) -> OriginFit:
+    # Times 3 rather than a shift: a shift adds the same number to every team, which the centring
+    # of ortg and drtg removes, so a k learned from all rows would not notice it.
+    def scaled_later(fit: OriginFit) -> OriginFit:
         targets = []
         for t in fit.targets:
             if t.season == "2013-14":
                 targets.append(
-                    replace(
-                        t,
-                        actual=t.actual.assign(
-                            ortg=t.actual["ortg"] + 50.0,
-                            drtg=t.actual["drtg"] - 50.0,
-                            net=t.actual["net"] + 100.0,
-                        ),
-                    )
+                    replace(t, actual=t.actual.assign(**{r: t.actual[r] * 3.0 for r in RATINGS}))
                 )
             else:
                 targets.append(t)
         return replace(fit, targets=tuple(targets))
 
     base = forward_stage(fits, ["2010-11"])
-    moved = forward_stage([shifted(f) for f in fits], ["2010-11"])
+    moved = forward_stage([scaled_later(f) for f in fits], ["2010-11"])
+    assert base["by_origin"]["2010-11"]["k"] == moved["by_origin"]["2010-11"]["k"]
+    assert base["by_origin"]["2010-11"]["miss_sd"] == moved["by_origin"]["2010-11"]["miss_sd"]
+    assert base["by_origin"]["2010-11"]["coverage"] == moved["by_origin"]["2010-11"]["coverage"]
     assert base["by_origin"] == moved["by_origin"]
     assert base["criterion"] == moved["criterion"]
 
