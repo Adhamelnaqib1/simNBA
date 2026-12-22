@@ -95,12 +95,12 @@ A difference beyond the second decimal in shift, stretch or RMSE means a bug: st
 - **Depends on:** none
 - **Acceptance criteria:**
   - [ ] `league_env(con, seasons, coef) -> pd.DataFrame` indexed by season, columns ENV; its pace equals `league_pace`
-  - [ ] `league_means(box, stat) -> pd.Series`; `EnvScale` holds each ENV mean and sd and each stat's sd of `m`
+  - [ ] `league_means(box, stat) -> pd.Series`; the model carries each ENV mean and sd and the stat's sd of `m`, all over the seasons with a pace
   - [ ] `fit(...) -> EraRegression` (frozen: stat, shift, stretch, env and env-by-rel coefficients, nuisance coefficients, lambda, cv table, interval parameters, scale, seed) per R1 to R3
   - [ ] `EraRegression.predict(rate, minutes, source: LeagueState, target: LeagueState) -> (point, lo, hi)`; `LeagueState` = the stat's league average plus the 4 ENV values, so made-up leagues work. Non-finite, or non-positive minutes or league average: `ValueError`
   - [ ] `backtest_units(...)` returns the pairs with regression, rank, pace-only and raw predictions, `lo`, `hi`
-  - [ ] No row of a held-out player reaches any fit
-- **Tests:** planted recovery of shift 1.0, stretch 0.5 and one ENV effect with ageing in the data (0.1); lambda goes to `inf` or shrinks a pure-noise ENV block; no league change returns the source rate exactly; shift 1/stretch 1 equals the ratio, shift 1/stretch 0 the shift; planted 95% interval covers 0.93 to 0.97; intervals widen with D and with fewer minutes; changing held-out rows leaves the fit identical; bad input raises. `uv run pytest -q tests/test_era_regression.py`
+  - [ ] Held-out players reach the fit only through the league averages, which cover all players (R0, D4); `fit_regression` and `backtest_units` take those averages as an argument
+- **Tests:** planted recovery of shift 1.0, stretch 0.5 and one ENV effect with ageing in the data (0.1); lambda goes to `inf` or shrinks a pure-noise ENV block; no league change returns the source rate exactly; shift 1/stretch 1 equals the ratio, shift 1/stretch 0 the shift; planted 95% interval covers 0.93 to 0.97; intervals widen with D and with fewer minutes; with the league averages held fixed, changing held-out rows leaves the fit identical; bad input raises. `uv run pytest -q tests/test_era_regression.py`
 - **Model:** haiku (`implementer`)
 - **Reviewer:** `reviewer` (statistical method)
 - **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, superpowers:verification-before-completion

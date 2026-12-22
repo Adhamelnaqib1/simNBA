@@ -8,3 +8,5 @@ Decision: pace, ORtg, 3P% and 3P rate are in the regression but ridge-shrunk, wi
 Decision: ageing and regression to the mean are fitted as nuisance terms and left out of the translation — cost if wrong: part of a league effect is read as ageing, or the reverse.
 Decision: the suggested method per stat comes from training CV and is fixed before the held-out run — cost if wrong: none, held-out scores are printed beside it.
 Decision: the full suite runs as 3 parallel pytest processes split by file, every test included — cost if wrong: an order-dependent test could behave differently; counts are compared with the baseline.
+Wave 1: dispatched T1 (branch feat/simnba-era-regression-t1, worktree simNBA-worktrees/er-t1)
+Decision: league averages use all players (Phase 5 D4) and are passed to the fit as an argument; the plan's "no held-out row reaches any fit" was too strong and is corrected — one player is about 1/400 of a season — cost if wrong: negligible leakage.
