@@ -32,3 +32,6 @@ Task T2: review round 2 (61ecbb6): changes needed, 0 Critical, 3 Important (tie 
 Task T2: fix round 2 in from the fresh implementer (61ecbb6..3a2ea01; 58 tests, suite 1751 passed, 3 skipped, 76 s; 70 of 70 mutations killed; fit hash and five train tables unchanged)
 Correction: the plan's risk "scaling blocks by a league ratio overshoots" is not supported by the prototype (0.446 ratio against 0.450 stretch); corrected in the plan, and the report sentence now covers 3PA only
 Task T2: limit sentence corrected (efdcdd6); scoped re-review of 61ecbb6..efdcdd6 running (reviewer)
+Task T2: complete (branch feat/simnba-era-regression-t2, commits f795a8f..efdcdd6, approved in review round 3 | 3 Minor parked for the final fix pass: two small test gaps, wording of the 44-seasons limit, "same interval" text printed without such a cell)
+Wave 2: merged into feat/simnba-era-regression (934c838), integration gate green (1751 passed, 3 skipped with DB; ruff, format, mypy clean; 116 s)
+Wave 3: T3 real run started by the orchestrator
