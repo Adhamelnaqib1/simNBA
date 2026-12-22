@@ -41,3 +41,10 @@ Incident: two wait loops of the T12 reviewer matched each other and never ended;
 Merge: T7a 386cd47, T12 f84c013 into feat/simnba-fixes-2 (no conflicts)
 Wave 2: merged into feat/simnba-fixes-2 (f84c013), integration gate green (1605 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktrees and task branches t7a, t12 removed (-d)
 Wave 3: dispatched T7b (implementer, worktree simNBA-worktrees/fx2-t7b)
+Task T7b: implementer report accepted (branch feat/simnba-fixes-2-t7b, commits 91dc9e6, 940a7ab, de2d8e8, 1c9f639; coefficient step red then green; suite 1621 passed, 3 skipped with DB; gate OK); review dispatched (reviewer)
+Task T7b: review approved first pass (reviewer): old and new syntax trees differ only in the two intended behaviour changes; the saved coefficient reads the same (0.3790851139153653). Three Minors, all missing tests; sent back as one test-only commit before the merge.
+Note: load_possession_coef now also rejects a numeric string or a boolean in phase3 and phase4 (before: silently converted). Intended by the plan.
+Task T7b: complete (branch feat/simnba-fixes-2-t7b, commits 91dc9e6..94bd4e6, review approved; the three Minors closed by 94bd4e6, tests only, read by the orchestrator, 7 of 7 source breaks caught)
+Merge: T7b efac383 into feat/simnba-fixes-2 (no conflicts)
+Wave 3: merged into feat/simnba-fixes-2 (efac383), integration gate green (1626 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktree and task branch t7b removed (-d)
+Wave 4: dispatched T8 (implementer, worktree simNBA-worktrees/fx2-t8)
