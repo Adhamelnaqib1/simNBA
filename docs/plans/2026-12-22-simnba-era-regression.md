@@ -68,6 +68,9 @@ Rows: every ordered pair of a training player's seasons, both directions. Weight
 - **Suggested method per stat** is fixed from the training CV of R2 (regression at the chosen lambda against rank with fold references, both directions), before the held-out run. "either" when |z| < 1.96. Held-out scores never change it.
 - Disclosure: these held-out players were already scored for the Phase 5 method, and the idea for this model came after seeing that rank lost to pace-only there. This is not a fresh test.
 
+### R6. Sensitivity checks (added after the final review; they change no choice)
+League averages include the held-out players, who play 16% to 24% of each season's minutes, so the averages carry a little of the answer. Three checks on the held-out result: the scored player taken out of the averages; averages from training players only, refitted; standard errors clustered by player and target season. A result is called firm only when it survives Holm over all 33 comparisons and keeps its verdict in all three checks.
+
 ### R5. Made-up leagues
 A made-up league starts from 2023-24, sets one input to its 1995-96 value and moves every average that follows from it by definition: pace scales every per-36 average, ORtg scales points, the 3PA share scales 3PA, and 3P% moves nothing else because ORtg is held. "All four" applies them together. Holding a stat's own average fixed while pace changes was the first version; it is wrong because the own average carries most of the effect.
 
@@ -132,9 +135,21 @@ The prototype split players into folds in box-table order. The plan's rule (R2, 
 - **Model:** opus (orchestrator run)
 - **Reviewer:** `reviewer` (final whole-branch review)
 
+### T4 — Final fixes and sensitivity checks
+- **Files:** `src/simnba/era_regression_run.py`, `tests/test_era_regression_run.py`
+- **Shared resources:** `outputs/era_regression/` (new files only)
+- **Depends on:** T3
+- **Acceptance criteria:**
+  - [ ] `--stage sensitivity` per R6 writes its own files and changes no existing one
+  - [ ] The summary separates firm results from those near the line
+- **Tests:** `uv run pytest -q tests/test_era_regression_run.py`
+- **Model:** haiku (`implementer`)
+- **Reviewer:** `reviewer` (statistical claims)
+
 ## Dependency analysis
 - T2 -> T1 (sequential): the runner calls the model's functions
 - T3 -> T2 (sequential): the run needs the runner
+- T4 -> T3 (sequential): it follows the final review of the real run
 
 ## Execution waves
 | Wave | Tasks (run simultaneously) | Waits for |
@@ -142,6 +157,7 @@ The prototype split players into folds in box-table order. The plan's rule (R2, 
 | 1 | T1 Regression model, interval and what-if | — |
 | 2 | T2 Runner and report | W1 |
 | 3 | T3 Real run | W2 |
+| 4 | T4 Final fixes and sensitivity checks | W3 |
 
 ## Risks and open questions
 - Ageing and league trends both move with time. The nuisance block separates them only as far as players of different ages lived through the same league change.
