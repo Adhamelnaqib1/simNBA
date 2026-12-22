@@ -28,13 +28,30 @@ export interface Ratings {
   readonly drtg: Estimate;
 }
 
-/** Why there is no answer. The page words it; the engine only says what is wrong. */
+/** The team a problem is about, on pages with two teams. */
+export type Side = "home" | "away" | "a" | "b";
+
+/**
+ * Why there is no answer. The page words it; the engine only says what is wrong. A page asks
+ * nothing (`ask` is null) while something is still to be chosen; an engine that is asked anyway
+ * answers `incomplete`. A file that cannot be loaded is a rejection, not a problem.
+ */
 export type Problem =
   | { readonly kind: "not_connected" }
-  | { readonly kind: "minutes_total"; readonly total: number }
-  | { readonly kind: "minutes_player"; readonly playerId: number; readonly minutes: number }
-  | { readonly kind: "too_few_players"; readonly count: number }
-  | { readonly kind: "not_recorded"; readonly season: string };
+  | { readonly kind: "incomplete" }
+  | { readonly kind: "minutes_total"; readonly total: number; readonly side?: Side }
+  | {
+      readonly kind: "minutes_player";
+      readonly playerId: number;
+      readonly minutes: number;
+      readonly side?: Side;
+    }
+  | { readonly kind: "too_few_players"; readonly count: number; readonly side?: Side }
+  | { readonly kind: "duplicate_player"; readonly playerId: number }
+  | { readonly kind: "unknown_player"; readonly playerId: number }
+  /** The player is known, but the data this tool needs about him is missing. */
+  | { readonly kind: "no_player_data"; readonly playerId: number }
+  | { readonly kind: "did_not_play"; readonly playerId: number; readonly season: string };
 
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
@@ -50,13 +67,17 @@ export interface TeamAnswer extends Sourced {
   /** Each player's own impact; null for a player with no rating. */
   readonly players: readonly { readonly playerId: number; readonly impact: Estimate | null }[];
   /**
-   * Usage of the five on the floor added up (1 is 100%), and points per 100 possessions that
-   * cutting it to 100% costs. Null when fewer than five are on the floor or a usage is unknown.
+   * Usage of the five on the floor added up (1 is 100%), and the points per 100 possessions
+   * that bringing it to 100% changes: negative is a loss, positive a gain. A description of the
+   * five, not a forecast, so it has no range. Null when fewer than five are on the floor or a
+   * usage is unknown.
    */
-  readonly fiveUsage: { readonly total: number; readonly cost: number } | null;
+  readonly fiveUsage: { readonly total: number; readonly effect: number } | null;
 }
 
 export interface ChangeAnswer extends Sourced {
+  /** Players in it without a rating. They count as 0, and the page says so. */
+  readonly unrated: readonly number[];
   readonly before: Ratings;
   readonly after: Ratings;
   readonly change: Ratings;
@@ -80,22 +101,33 @@ export interface EraAnswer extends Sourced {
   /** Per 36 minutes; `fg3_pct` is a fraction. */
   readonly rows: readonly {
     readonly stat: EraStat | "fg3_pct";
+    /** What the player really did, as recorded; null when the season did not record it. */
     readonly then: number | null;
     readonly translated: Estimate | null;
-    /** The translated value is above every real season of the target year. */
+    /** The upper end is above every real season of the target year. False without a value. */
     readonly aboveReal: boolean;
   }[];
 }
 
 export interface SimAnswer extends Sourced {
-  /** Share of the simulated games the home team won, 0 to 1. */
-  readonly homeWins: number;
+  /**
+   * Home win chance, 0 to 1. The range is the noise of simulating a limited number of games,
+   * nothing else; the uncertainty of the ratings is already averaged into the point.
+   */
+  readonly homeWins: Estimate;
   /** Home points minus away points: average and the middle 95% of games. */
   readonly margin: Estimate;
-  /** Games per margin, one entry per whole point, ascending. */
+  /**
+   * Games per margin, one entry per whole point, ascending. A game still level after the last
+   * overtime stands at 0 and counts as half a win for each side.
+   */
   readonly margins: readonly { readonly margin: number; readonly games: number }[];
   readonly games: number;
   readonly seed: number;
+  /** Where each side's fives came from: real five-man units, or sampled from the minutes. */
+  readonly lineups: { readonly home: "real" | "sampled"; readonly away: "real" | "sampled" };
+  /** Players in it without a rating. They count as 0, and the page says so. */
+  readonly unrated: readonly number[];
 }
 
 /** Answers the tools' questions. Every call rejects with an AbortError once `signal` aborts. */
