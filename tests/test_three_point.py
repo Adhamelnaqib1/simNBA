@@ -930,9 +930,9 @@ def test_backtest_units_league_error_precedes_distance_error_in_same_pair() -> N
         backtest_units(**case)
 
 
-def test_backtest_units_reports_first_bad_player_in_order() -> None:
-    # Player 5 is processed before player 8, so the league error for player 5 is reported
-    # even though player 8's pairs fail on the distance row for 2011-12.
+def test_backtest_units_reports_a_league_error_before_a_distance_error() -> None:
+    # League values are checked for every pair before any distance is read, so the league error
+    # wins although other pairs miss the distance row for 2011-12.
     case = _golden_case()
     case["league_fg3_pct"] = case["league_fg3_pct"].drop(_GOLDEN_SEASONS[0])
     case["distances"] = case["distances"].drop(index=_GOLDEN_SEASONS[2])
