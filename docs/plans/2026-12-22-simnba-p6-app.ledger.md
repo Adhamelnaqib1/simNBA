@@ -91,3 +91,4 @@ Task T19: complete (branch feat/simnba-p6-t19, commits d50a36a..01b6c90, approve
 Task T20: implementer report accepted (feat/simnba-p6-t20, d50a36a..a8991a9; shell e2e 29 passed, 15 skipped by design, five times in a row); review running (reviewer-routine)
 Decision: the rare e2e failure is Chrome hanging at launch on the overloaded machine, not our code — no config change, no retries; e2e is not run next to heavy jobs — cost if wrong: a flaky gate now and then
 Task T20: review round 1: changes needed, 1 Important (the hint goes stale when the links change width, for example when fonts arrive late), 5 Minor (3 sent back, 2 ruled as intended: clicks pass through the hint, 195px viewport); fix round 1 sent to the same implementer
+Task T20: fix round 1 in (a8991a9..2a9a0b1; shell e2e 33 passed, 19 skipped by design, three times); scoped re-review running
