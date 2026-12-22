@@ -61,6 +61,12 @@ async function locate(root, target) {
     throw new HttpError(400, "Bad request: malformed escape");
   }
   if (decoded.includes("\0")) throw new HttpError(400, "Bad request: NUL byte");
+  // "//host" and backslashes make a browser read the path as another host, so a redirect built
+  // from them could leave the site. Refused here, raw or escaped, before any redirect is made.
+  const hostLike = /^\/\//.test(pathname) || pathname.includes("\\");
+  if (hostLike || decoded.startsWith("//") || decoded.includes("\\")) {
+    throw new HttpError(400, "Bad request: path starts with // or holds a backslash");
+  }
   const file = resolve(root, decoded.slice(1));
   if (!isInside(root, file)) throw new HttpError(404, "Not found");
   if (decoded.endsWith("/")) return { file: join(file, "index.html") };
@@ -163,14 +169,20 @@ async function main(args) {
   const info = await stat(root).catch(() => null);
   if (!info) return fail(`folder ${root} does not exist`);
   if (!info.isDirectory()) return fail(`folder ${root} is not a directory`);
+  // An empty folder (web/out before the build) would otherwise answer every request with 404
+  // and leave the e2e run waiting for its server until Playwright's timeout.
+  if (!(await stat(join(root, "index.html")).catch(() => null))) {
+    return fail(`no index.html in ${root}, run npm run build first`);
+  }
   const realRoot = await realpath(root);
 
   const server = createServer(createHandler(root, realRoot));
   server.keepAliveTimeout = KEEP_ALIVE_MS;
   server.headersTimeout = HEADERS_MS;
   server.on("error", (error) => {
-    if (error.code === "EADDRINUSE") fail(`port ${port} is already in use on ${HOST}`);
-    fail(error.message);
+    const message =
+      error.code === "EADDRINUSE" ? `port ${port} is already in use on ${HOST}` : error.message;
+    fail(message);
   });
   server.listen({ host: HOST, port, backlog: LISTEN_BACKLOG }, () => {
     const address = server.address();

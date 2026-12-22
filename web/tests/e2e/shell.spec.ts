@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -232,6 +232,15 @@ test.describe("nav scroll hint", () => {
     });
   }
 
+  test("a fresh load at 1360px finds no hint once the page is seen to run", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto("/");
+    // Next's client bootstrap sets window.next, so this shows the scripts ran without using a
+    // hint as the sign, since this case expects none.
+    await page.waitForFunction(() => "next" in window);
+    await expectHints(page, []);
+  });
+
   // The links grow wider while the nav and the page stay the same size, as when a font
   // or a letter-spacing rule arrives late. The hint must follow the content, not the box.
   test("a hint appears when the links grow wider and the nav does not", async ({ page }) => {
@@ -417,7 +426,45 @@ async function runServer(args: string[]): Promise<{ code: number | null; stderr:
   });
 }
 
+/** The port in a base URL such as http://127.0.0.1:4321. */
+function portOf(base: string): number {
+  return Number(new URL(base).port);
+}
+
+/**
+ * Sends one raw HTTP/1.1 request, so the target reaches the server exactly as written. Resolves
+ * with the status and the Location header, if any.
+ */
+async function rawGet(
+  port: number,
+  target: string,
+): Promise<{ status: number; location: string | undefined }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    let response = "";
+    socket.setTimeout(10_000, () => socket.destroy(new Error(`no answer to ${target}`)));
+    socket.on("connect", () => {
+      socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+    });
+    socket.on("data", (chunk: Buffer) => {
+      response += chunk.toString("latin1");
+    });
+    socket.on("error", reject);
+    socket.on("close", () => {
+      const status = /^HTTP\/1\.1 (\d{3})/.exec(response)?.[1];
+      if (status === undefined) {
+        reject(new Error(`no status line for ${target}`));
+        return;
+      }
+      const location = /^location: (.*)$/im.exec(response)?.[1]?.trim();
+      resolve({ status: Number(status), location });
+    });
+  });
+}
+
 test.describe("test server", () => {
+  test.beforeEach(({}, testInfo) => skipUnlessFirstProject(testInfo));
+
   const SECRET = "outside-the-folder-secret";
   let root: string;
   let site: string;
@@ -434,6 +481,8 @@ test.describe("test server", () => {
     writeFileSync(join(site, "sub", "index.html"), "sub home");
     writeFileSync(join(site, "404.html"), "custom missing");
     writeFileSync(join(site, "page.html"), "page");
+    symlinkSync(join(root, "outside", "secret.txt"), join(site, "link.txt"));
+    mkdirSync(join(root, "empty"));
     for (const name of ["app.js", "site.css", "data.json", "icon.svg", "font.woff2"]) {
       writeFileSync(join(site, name), name);
     }
@@ -509,14 +558,55 @@ test.describe("test server", () => {
     expect(head.status()).toBe(200);
   });
 
-  test("300 parallel requests are all answered", async ({ request }) => {
-    const statuses = await Promise.all(
-      Array.from({ length: 300 }, async () => (await request.get(`${base}/page.html`)).status()),
+  // 100 connections opened in one tick. Under 128, the most macOS allows as a listen queue, so
+  // a server with a small backlog (5 in python's http.server) resets most of them.
+  test("100 connections opened at once are all answered", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 100 }, () => rawGet(portOf(base), "/page.html")),
     );
-    expect(statuses.filter((status) => status !== 200)).toEqual([]);
+    expect(results.map((result) => result.status)).toEqual(Array.from({ length: 100 }, () => 200));
   });
 
-  test("a port that is taken is refused with a clear message", async () => {
+  test("a folder URL without its slash is redirected to the slash form", async ({ request }) => {
+    const response = await request.get(`${base}/sub`, { maxRedirects: 0 });
+    expect(response.status()).toBe(301);
+    expect(response.headers()["location"]).toBe("/sub/");
+  });
+
+  test("a folder outside the site is not redirected to", async ({ request }) => {
+    const response = await request.get(`${base}/%2e%2e%2foutside`, { maxRedirects: 0 });
+    expect(response.status()).toBe(404);
+    expect(response.headers()["location"]).toBeUndefined();
+  });
+
+  test("a redirect never leaves the host, raw or escaped", async () => {
+    const port = portOf(base);
+    for (const target of [
+      "//evil.com/..",
+      "//evil.com/..%2foutside",
+      "/\\evil.com/..",
+      "/%2f%2fevil.com",
+      "/%5cevil.com/..",
+    ]) {
+      const result = await rawGet(port, target);
+      expect(result.status, target).toBe(400);
+      expect(result.location, target).toBeUndefined();
+    }
+  });
+
+  test("a query string or fragment does not change the file served", async ({ request }) => {
+    const response = await request.get(`${base}/page.html?v=2#top`);
+    expect(response.status()).toBe(200);
+    expect(await response.text()).toBe("page");
+  });
+
+  test("a symlink that points out of the folder is not followed", async ({ request }) => {
+    const response = await request.get(`${base}/link.txt`);
+    expect(response.status()).toBe(404);
+    expect(await response.text()).not.toContain(SECRET);
+  });
+
+  test("a port that is taken is refused with one clear line", async () => {
     const taken = createServer();
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
     const address = taken.address();
@@ -524,10 +614,17 @@ test.describe("test server", () => {
     try {
       const { code, stderr } = await runServer([site, String(port)]);
       expect(code).not.toBe(0);
+      expect(stderr.trim().split("\n")).toHaveLength(1);
       expect(stderr).toMatch(new RegExp(`port ${port} is already in use`));
     } finally {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
+  });
+
+  test("a folder with no index.html is refused at once, with the build hint", async () => {
+    const { code, stderr } = await runServer([join(root, "empty"), String(await freePort())]);
+    expect(code).not.toBe(0);
+    expect(stderr).toMatch(/no index\.html in .*, run npm run build first/);
   });
 
   test("a missing folder is refused with a clear message", async () => {
