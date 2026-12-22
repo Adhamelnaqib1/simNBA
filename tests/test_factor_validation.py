@@ -465,6 +465,16 @@ def test_validate_returns_per_unit_scores_that_reproduce_the_summary(
 # ---------------------------------------------------------------- ablation
 
 
+def test_both_fit_classes_share_one_frozen_coefficient_reader() -> None:
+    """alpha, delta and age2 are defined once, on a base class both fits inherit."""
+    for cls in (sf.FactorFit, fv.AblationFit):
+        assert issubclass(cls, sf.FactorFitBase)
+        assert cls.__dataclass_params__.frozen
+        assert [f.name for f in dataclasses.fields(cls)][:2] == ["design", "fit"]
+        for name in ("alpha", "delta", "age2"):
+            assert getattr(cls, name) is getattr(sf.FactorFitBase, name)
+
+
 def test_fit_ablation_drops_terms_and_is_unpenalized(planted_world: World) -> None:
     train = planted_world.exposure[planted_world.exposure["season"].isin(TRAIN)]
     d = sf.build_design(

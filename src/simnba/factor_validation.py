@@ -43,6 +43,7 @@ from simnba.stats_util import clustered_se
 from simnba.system_factors import (
     Design,
     FactorFit,
+    FactorFitBase,
     _role_table,
     _team_season_coach,
     rate_start,
@@ -58,32 +59,13 @@ _SYSTEM_SOURCES = ("coach_segment", "team_fallback")
 
 
 @dataclass(frozen=True)
-class AblationFit:
+class AblationFit(FactorFitBase):
     """The system-factor GLM refit with the role-by-axis terms removed (beta = 0).
 
     Columns are the design's players, seasons (all but the first) and `age2`; nothing is
-    penalized, so lambda is 0 and the fit is deterministic (no seed).
+    penalized, so lambda is 0 and the fit is deterministic (no seed). The alpha, delta and
+    age2 readers are inherited from `FactorFitBase`, the same ones `FactorFit` uses.
     """
-
-    design: Design
-    fit: glm.PoissonFit
-
-    def alpha(self) -> dict[int, float]:
-        """Player effects by player_id."""
-        return {p: float(self.fit.coef[i]) for i, p in enumerate(self.design.players)}
-
-    def delta(self) -> dict[str, float]:
-        """Season effects by season; the first season is the reference (0)."""
-        d = self.design
-        n_p = len(d.players)
-        out = {d.seasons[0]: 0.0}
-        for k, season in enumerate(d.seasons[1:]):
-            out[season] = float(self.fit.coef[n_p + k])
-        return out
-
-    def age2(self) -> float:
-        """Coefficient on the squared standardised age."""
-        return float(self.fit.coef[self.design.term_start - 1])
 
     def beta(self) -> dict[tuple[int, int], float]:
         """Role-by-axis coefficients: identically 0 by construction, keyed (r, j)."""

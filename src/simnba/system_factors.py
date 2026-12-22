@@ -105,24 +105,16 @@ class Design:
 
 
 @dataclass(frozen=True)
-class FactorFit:
-    """A fitted system-factor model with its CV, overdispersion and bootstrap draws.
+class FactorFitBase:
+    """The design and GLM fit shared by the system-factor fit and its ablation.
 
-    `boot` holds B x n_terms bootstrap draws of beta (NaN rows for replicates that did not
-    converge, counted in `n_boot_failed`). `pearson_phi` is Pearson chi2 / (n - p).
+    Both classes read one coefficient layout: player effects, then season effects (the first
+    season is the reference), then the squared age term, then any role-by-axis terms. The
+    readers of that shared layout live here once, so the two models cannot drift apart.
     """
 
     design: Design
     fit: glm.PoissonFit
-    lam: float
-    cv_table: pd.DataFrame
-    lam_at_edge: bool
-    boot: FloatArray
-    n_boot_failed: int
-    cv_nonconverged_at_best: int
-    pearson_phi: float
-    seed: int
-    B: int
 
     def alpha(self) -> dict[int, float]:
         """Player effects by player_id."""
@@ -140,6 +132,25 @@ class FactorFit:
     def age2(self) -> float:
         """Coefficient on the squared standardised age."""
         return float(self.fit.coef[self.design.term_start - 1])
+
+
+@dataclass(frozen=True)
+class FactorFit(FactorFitBase):
+    """A fitted system-factor model with its CV, overdispersion and bootstrap draws.
+
+    `boot` holds B x n_terms bootstrap draws of beta (NaN rows for replicates that did not
+    converge, counted in `n_boot_failed`). `pearson_phi` is Pearson chi2 / (n - p).
+    """
+
+    lam: float
+    cv_table: pd.DataFrame
+    lam_at_edge: bool
+    boot: FloatArray
+    n_boot_failed: int
+    cv_nonconverged_at_best: int
+    pearson_phi: float
+    seed: int
+    B: int
 
     def beta(self) -> dict[tuple[int, int], float]:
         """Role-by-axis coefficients on the log scale, keyed (r, j)."""
