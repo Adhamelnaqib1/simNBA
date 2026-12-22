@@ -40,3 +40,7 @@ Finding: 51% of held-out possessions got no usage adjustment in Phase 4, because
 Task T2: complete (branch feat/simnba-p6-t2, commits 2a0605d..35e3a76, approved in review round 2 | 3 parked, all Minor: check.covers text with --train-last 2023-24, no test of the factor branch of main, warnings from synthetic data)
 Merge: T1 (ae9f8ca) and T2 (c27699d) into feat/simnba-p6, no conflicts; ratings outputs copied to the p6 worktree (gitignored); integration gate runs after T3
 Task T3: fix round 1 in (c1a3774..d816aad), headline unchanged after the rerun, scoped re-review running
+Task T3: complete (branch feat/simnba-p6-t3, commits 2a0605d..d816aad, approved in review round 2 | 4 parked, all Minor)
+Wave 1: merged into feat/simnba-p6 (af9b796), integration gate green: 1564 passed, 24 skipped; ruff, format, mypy clean; web typecheck, lint, test, build clean; e2e 22 passed, 8 skipped by design
+Decision: real five-man units go into their own file, units.json, loaded only by the simulator — keeps the first load of the other pages small — cost if wrong: merge two files
+Decision: the orchestrator wrote the types of the data contract itself and T4 installs them — it is the interface every later task depends on — cost if wrong: a contract version bump
