@@ -63,9 +63,6 @@ from simnba.phase2 import (
     DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR,
 )
 from simnba.phase2 import (
-    _fmt,
-    _fmt_diff,
-    _md_table,
     _timed,
     git_commit,
 )
@@ -76,6 +73,7 @@ from simnba.rapm import (
     fit_rapm,
     validate_rapm,
 )
+from simnba.report_util import bullets, by_predictor, fmt, fmt_diff, interval, md_table
 from simnba.stints import build_season_stints, possession_diagnostic, write_stints
 from simnba.system_factors import (
     MIN_MOVERS,
@@ -1056,14 +1054,14 @@ def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
     Reporting rule: "ties" when |diff| < 1.96 SE (two-sided 95%), otherwise "beats" or "loses".
     Without a usable SE the sign decides.
     """
-    amount = f"{_fmt_diff(abs(diff))} {unit}"
+    amount = f"{fmt_diff(abs(diff))} {unit}"
     if not _usable(se):
         if diff == 0:
             return f"ties {name}"
         return f"beats {name} by {amount}" if diff > 0 else f"**loses to {name}** by {amount}"
-    noise = f"SE {_fmt_diff(se)}, {abs(diff) / se:.1f} SE"
+    noise = f"SE {fmt_diff(se)}, {abs(diff) / se:.1f} SE"
     if abs(diff) < TIE_Z * se:
-        return f"ties {name} (difference {_fmt_diff(diff)} {unit}; {noise})"
+        return f"ties {name} (difference {fmt_diff(diff)} {unit}; {noise})"
     if diff > 0:
         return f"beats {name} by {amount} ({noise})"
     return f"**loses to {name}** by {amount} ({noise})"
@@ -1174,8 +1172,8 @@ def _gain_verdict(diff: float, se: float) -> str:
 def _gain_text(verb: str, name: str, diff: float, se: float, z: float) -> str:
     ztext = f"clustered z {z:.1f}" if _usable(se) else "clustered z n/a"
     if verb == "ties":
-        return f"ties {name} (difference {_fmt_diff(diff)}; {ztext})"
-    return f"{verb} {name} by {_fmt_diff(abs(diff))} ({ztext})"
+        return f"ties {name} (difference {fmt_diff(diff)}; {ztext})"
+    return f"{verb} {name} by {fmt_diff(abs(diff))} ({ztext})"
 
 
 def gain_source_sentence(units: pd.DataFrame) -> str:
@@ -1203,7 +1201,7 @@ def gain_source_sentence(units: pd.DataFrame) -> str:
     if m_verb == "beats":
         m_ztext = f"clustered z {m_z:.1f}" if _usable(m_se) else "clustered z n/a"
         return (
-            f"{head}. The full model {vs_ablation}, so the style terms add {_fmt_diff(m_diff)} "
+            f"{head}. The full model {vs_ablation}, so the style terms add {fmt_diff(m_diff)} "
             f"per unit ({m_ztext}) over the ablation."
         )
     if beaten == 2:
@@ -1243,7 +1241,7 @@ def rapm_verdict(validation: pd.DataFrame | None, pending_note: str | None = Non
         if pending_note:
             return f"RAPM held-out validation: **{_PENDING} ({pending_note})**."
         return f"RAPM held-out validation: **{_PENDING}** (no {TARGETS[0]} stints cached yet)."
-    by = _by_predictor(validation)
+    by = by_predictor(validation)
     clauses = [
         verdict_clause(float(by[b]["rmse_diff"]), float(by[b]["se_diff"]), b, "RMSE points per 100")
         for b in ("B1", "B2")
@@ -1275,7 +1273,7 @@ def interval_width_sentence(table: pd.DataFrame, B: int) -> str:
     for label, lo, hi in zip(labels, edges[:-1], edges[1:], strict=True):
         in_band = (poss >= lo) & (poss < hi)
         median = width[in_band].median()
-        cells.append(f"{label}: {_fmt(median, '.2f') if np.isfinite(median) else 'n/a'} "
+        cells.append(f"{label}: {fmt(median, '.2f') if np.isfinite(median) else 'n/a'} "
                      f"(n {int(in_band.sum())})")  # fmt: skip
     failed = draw_failures(table, B)
     below, none = failed["n_below_B"], failed["n_zero"]
@@ -1294,12 +1292,12 @@ def home_term_sentence(home: Mapping[str, float]) -> str:
     """Per-season home terms are noisy; held-out seasons borrow the latest training season's."""
     values = np.array(list(home.values()), dtype=float)
     latest = max(home, key=season_start_year)
-    spread = f" (SD {_fmt(values.std(ddof=1))})" if len(values) > 1 else ""
+    spread = f" (SD {fmt(values.std(ddof=1))})" if len(values) > 1 else ""
     return (
         f"Per-season home terms are noisy: across {len(values)} training seasons they range from "
-        f"{_fmt(values.min())} to {_fmt(values.max())}{spread}, each rests on one season of "
+        f"{fmt(values.min())} to {fmt(values.max())}{spread}, each rests on one season of "
         "stints and no SE is computed for the level or home terms. The held-out seasons use "
-        f"the {latest} level and home terms (home {_fmt(home[latest])})."
+        f"the {latest} level and home terms (home {fmt(home[latest])})."
     )
 
 
@@ -1318,7 +1316,7 @@ def skip_reason_note(skipped: pd.DataFrame) -> str | None:
 
 def usage_verdict(validation: pd.DataFrame) -> str:
     """One-line verdict of the usage curve against carry-over (``difference`` > 0 favours it)."""
-    diff = _by_predictor(validation.rename(columns={"model": "predictor"}))["difference"]
+    diff = by_predictor(validation.rename(columns={"model": "predictor"}))["difference"]
     clause = verdict_clause(float(diff["rmse"]), float(diff["se"]), "carry-over", "RMSE")
     return f"The usage curve {clause} on held-out player-seasons."
 
@@ -1473,18 +1471,6 @@ def cv_sentence(diag: pd.DataFrame) -> str:
 # ------------------------------------------------------------------ report: sections
 
 
-def _by_predictor(frame: pd.DataFrame) -> dict[str, dict[Any, Any]]:
-    return {str(r["predictor"]): r for r in frame.to_dict("records")}
-
-
-def _ci(lo: object, hi: object, spec: str = ".2f") -> str:
-    return f"[{_fmt(lo, spec)}, {_fmt(hi, spec)}]"
-
-
-def _bullets(items: Sequence[str]) -> str:
-    return "\n".join(f"- {item}" for item in items)
-
-
 def _read(out: Path, name: str) -> pd.DataFrame:
     return pd.read_parquet(out / name)
 
@@ -1506,7 +1492,7 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) ->
                 f"{d['k']} of {d['n_grid']}",
                 "none" if np.isnan(upper) else f"{upper:.4g}",
                 "yes" if d["lower_flat"] else "no",
-                _fmt(v["pearson_phi"], ".2f"),
+                fmt(v["pearson_phi"], ".2f"),
                 v["cv_nonconverged_at_best"],
                 d["n_excluded_zero"],
                 v["n_boot_failed"],
@@ -1514,7 +1500,7 @@ def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) ->
                 v["n_all_zero"],
             ]  # fmt: skip
         )
-    return _md_table(
+    return md_table(
         ["stat", "side", "units", "λ", "edge", "λ index", "upper rejected from", "lower flat",
          "φ", "CV non-converged at best λ", "Σ n_excluded_zero", "bootstrap failed",
          "units excluded (by reason)", "all-zero players"],
@@ -1535,14 +1521,15 @@ def _main_term_table(table: pd.DataFrame, tier: str) -> str:
                 r["stat"],
                 f"R{r['r']}",
                 f"axis {r['j']}",
-                _fmt(r["axis_sd"]),
-                f"{_fmt(r['w_at_minus1'])} {_ci(r['w_at_minus1_lo'], r['w_at_minus1_hi'], '.3f')}",
-                f"{_fmt(r['w_at_plus1'])} {_ci(r['w_at_plus1_lo'], r['w_at_plus1_hi'], '.3f')}",
+                fmt(r["axis_sd"]),
+                f"{fmt(r['w_at_minus1'])} "
+                f"{interval(r['w_at_minus1_lo'], r['w_at_minus1_hi'], '.3f')}",
+                f"{fmt(r['w_at_plus1'])} {interval(r['w_at_plus1_lo'], r['w_at_plus1_hi'], '.3f')}",
                 r["n_movers"],
                 "; ".join(flags),
             ]  # fmt: skip
         )
-    return _md_table(
+    return md_table(
         ["stat", "role", "axis", "axis SD", "w at -1 SD", "w at +1 SD", "n_movers", "flags"], rows
     )
 
@@ -1555,7 +1542,7 @@ def axis_sd_sentence(ident: pd.DataFrame, tier: str) -> str:
         axes = sel[sel["side"] == side].sort_values("j")
         if len(axes):
             listed = ", ".join(
-                f"axis {r['j']} {_fmt(r['axis_sd'])}" for r in axes.to_dict("records")
+                f"axis {r['j']} {fmt(r['axis_sd'])}" for r in axes.to_dict("records")
             )
             sides.append(f"{side}: {listed}")
     return (
@@ -1573,15 +1560,15 @@ def _ident_table(ident: pd.DataFrame, tier: str) -> str:
             f"R{r['r']}",
             f"axis {r['j']}",
             r["n_movers"],
-            _fmt(r["axis_sd"]),
-            _fmt(r["axis_shift_raw"]),
-            _fmt(r["axis_shift_sd"]),
-            _fmt(r["exposure_mass"]),
+            fmt(r["axis_sd"]),
+            fmt(r["axis_shift_raw"]),
+            fmt(r["axis_shift_sd"]),
+            fmt(r["exposure_mass"]),
             "FLAGGED" if r["flagged"] else "",
         ]  # fmt: skip
         for r in sel.to_dict("records")
     ]
-    return _md_table(
+    return md_table(
         ["side", "role", "axis", "n_movers", "axis SD", "axis shift (axis units)",
          "axis shift (SD units)", "exposure mass", f"< {MIN_MOVERS}"],
         rows,
@@ -1591,11 +1578,11 @@ def _ident_table(ident: pd.DataFrame, tier: str) -> str:
 def _validation_table(val: pd.DataFrame) -> str:
     rows = []
     for (stat, season), g in val.groupby(["stat", "target_season"], sort=False):
-        by = _by_predictor(g)
+        by = by_predictor(g)
 
         def d(name: str, by: dict[str, dict[Any, Any]] = by) -> str:
-            diff = _fmt_diff(by[name]["dev_diff_vs_model"])
-            return f"{diff} ({_fmt_diff(by[name]['se_dev_diff'])})"
+            diff = fmt_diff(by[name]["dev_diff_vs_model"])
+            return f"{diff} ({fmt_diff(by[name]['se_dev_diff'])})"
 
         rows.append(
             [
@@ -1603,14 +1590,14 @@ def _validation_table(val: pd.DataFrame) -> str:
                 season,
                 int(by["model"]["n"]),
                 int(by["model"]["n_players"]),
-                _fmt(by["model"]["mean_dev"]),
+                fmt(by["model"]["mean_dev"]),
                 d("B1"),
                 d("B2"),
                 d("ablation"),
-                *(_fmt(by[p]["rmse"]) for p in ("model", "B1", "B2", "ablation")),
+                *(fmt(by[p]["rmse"]) for p in ("model", "B1", "B2", "ablation")),
             ]  # fmt: skip
         )
-    return _md_table(
+    return md_table(
         ["stat", "target", "n units", "n players", "model mean dev",
          "B1 − model dev (clustered SE)", "B2 − model dev (clustered SE)",
          "ablation − model dev (clustered SE)", "RMSE model", "RMSE B1",
@@ -1647,7 +1634,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         target_verdict_line(val),
         f"Tiers: {', '.join(f['tiers'])}. Training seasons {f['train_seasons'][0]} to "
         f"{f['train_seasons'][-1]}; held-out movers in {', '.join(TARGETS)}; B = {f['B']}; "
-        f"possession coefficient c = {_fmt(f['possession_coef'])}.",
+        f"possession coefficient c = {fmt(f['possession_coef'])}.",
         axis_source_sentence(f),
         *([edge] if edge else []),
         "SEs are clustered by player: a player's stats and seasons are correlated.",
@@ -1671,7 +1658,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         "unit (positive favours the model), with the player-clustered paired SE; RMSE is per 100 "
         "possessions.\n\n" + _validation_table(val),
         "### Movers and system source\n\n"
-        + _bullets(
+        + bullets(
             [
                 f"Mover units scored: {movers['n_movers']} "
                 f"({', '.join(f'{k}: {n}' for k, n in sorted(movers['by_season'].items()))}); "
@@ -1684,9 +1671,9 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
             ]
         )
         + "\n\n"
-        + _md_table(["stat", "coach segment", "team fallback"], source_rows)
+        + md_table(["stat", "coach segment", "team fallback"], source_rows)
         + "\n\nMover units excluded before scoring, by reason:\n\n"
-        + _md_table(["stat", *excl_keys], excl_rows),
+        + md_table(["stat", *excl_keys], excl_rows),
     ]
     return "\n\n".join(parts)
 
@@ -1712,16 +1699,16 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
             "### Box versus full multipliers\n\nCorrelation, over the training units in both "
             "tiers' designs, of the unit system multiplier (the sum of the style terms, on the "
             "log scale) from the box fit and from the full fit.\n\n"
-            + _md_table(
+            + md_table(
                 ["stat", "side", "n units", "r", "SD box", "SD full"],
                 [
                     [
                         r["stat"],
                         r["side"],
                         r["n_units"],
-                        _fmt(r["r"], ".2f"),
-                        _fmt(r["sd_box"]),
-                        _fmt(r["sd_full"]),
+                        fmt(r["r"], ".2f"),
+                        fmt(r["sd_box"]),
+                        fmt(r["sd_full"]),
                     ]
                     for r in agree.to_dict("records")
                 ],
@@ -1751,7 +1738,7 @@ def _curve_column(curve: UsageCurve) -> list[str]:
         f"{curve.train_seasons[0]} to {curve.train_seasons[-1]}",
         f"{curve.n_rows} / {curve.n_players}",
         curve.basis,
-        f"{_fmt(curve.anchor_usg, '.3f')}",
+        f"{fmt(curve.anchor_usg, '.3f')}",
         f"{slope:.4f} [{lo:.4f}, {hi:.4f}]",
         f"{band['slope_median'] * _USAGE_POINT:.4f}",
         ", ".join(f"{b} {band['basis_freq'][b]:.2f}" for b in BASES),
@@ -1768,16 +1755,16 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     band = curve.band
     anchor = curve.anchor_usg
     per_basis = [
-        [b, f"{band['slope_by_basis'][b] * _USAGE_POINT:.4f}", _fmt(curve.cv_mse[b], ".2e"),
-         _fmt(curve.cv_mse[b] - curve.cv_mse[curve.basis], ".2e"), _fmt(curve.cv_diff_se[b], ".2e")]
+        [b, f"{band['slope_by_basis'][b] * _USAGE_POINT:.4f}", fmt(curve.cv_mse[b], ".2e"),
+         fmt(curve.cv_mse[b] - curve.cv_mse[curve.basis], ".2e"), fmt(curve.cv_diff_se[b], ".2e")]
         for b in BASES
     ]  # fmt: skip
     deciles = [i for i, q in enumerate(GRID_QUANTILES) if abs(q * 10 - round(q * 10)) < 1e-9]
     grid = np.asarray(band["grid"])
     g = curve.predict(grid)
     decile_rows = [
-        [f"{GRID_QUANTILES[i]:.0%}", _fmt(grid[i], ".3f"), _fmt(g[i], ".4f"),
-         _ci(band["g_lo"][i], band["g_hi"][i], ".4f")]
+        [f"{GRID_QUANTILES[i]:.0%}", fmt(grid[i], ".3f"), fmt(g[i], ".4f"),
+         interval(band["g_lo"][i], band["g_hi"][i], ".4f")]
         for i in deciles
     ]  # fmt: skip
     labels = ["train seasons", "rows / players", "CV-chosen basis", "anchor usage (median)",
@@ -1791,15 +1778,15 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     diff = val["difference"]
     names = {"usage_curve": "usage curve", "carry_over": "carry over"}
     val_rows = [
-        [label, _fmt(val[key]["rmse"], ".5f"), int(val[key]["n"]), ""]
+        [label, fmt(val[key]["rmse"], ".5f"), int(val[key]["n"]), ""]
         for key, label in names.items()
     ]
     val_rows.append(
         [
             "carry over − curve (positive favours the curve)",
-            _fmt(diff["rmse"], ".5f"),
+            fmt(diff["rmse"], ".5f"),
             int(diff["n"]),
-            _fmt(diff["se"], ".5f"),
+            fmt(diff["se"], ".5f"),
         ]  # fmt: skip
     )
     pair = u["validation_pair"]
@@ -1808,9 +1795,9 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             head,
             usage_verdict(_read(out, "usage_validation.parquet")),
             f"Tiers: {', '.join(u['tiers'])}. k (free-throw trips per FTA, fitted on play-by-play "
-            f"{u['k_seasons'][0]} to {u['k_seasons'][1]}) = {_fmt(u['k'], '.4f')}; B = {u['B']}.",
+            f"{u['k_seasons'][0]} to {u['k_seasons'][1]}) = {fmt(u['k'], '.4f')}; B = {u['B']}.",
             f"Headline: basis **{curve.basis}** (CV argmin). Slope at the anchor usage "
-            f"{_fmt(anchor, '.3f')} is {curve.slope_at(anchor) * _USAGE_POINT:.4f} efficiency per "
+            f"{fmt(anchor, '.3f')} is {curve.slope_at(anchor) * _USAGE_POINT:.4f} efficiency per "
             f"usage point, 95% band [{band['slope_lo'] * _USAGE_POINT:.4f}, "
             f"{band['slope_hi'] * _USAGE_POINT:.4f}]. Bootstrap median slope "
             f"{band['slope_median'] * _USAGE_POINT:.4f}; the basis chosen in bootstrap draws: "
@@ -1818,23 +1805,23 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             + ".",
             "### Per-basis slopes\n\nEach basis fitted on all training rows; the MSE difference "
             "is from the chosen basis, with the paired SE over CV folds.\n\n"
-            + _md_table(
+            + md_table(
                 ["basis", "slope per usage point", "CV MSE", "MSE − chosen", "paired SE"], per_basis
             ),
             usage_range_sentence(band["slope_by_basis"]),
             usage_basis_sentence(curve.cv_mse, curve.cv_diff_se, curve.basis),
             "### Band at usage deciles\n\n"
-            + _md_table(["usage quantile", "usage", "g (anchored)", "95% band of g"], decile_rows)
+            + md_table(["usage quantile", "usage", "g (anchored)", "95% band of g"], decile_rows)
             + "\n\n"
             + usage_band_zero_sentence(
                 GRID_QUANTILES, band["grid"], band["g_lo"], band["g_hi"], anchor
             ),
             f"### Headline beside the {sens.train_seasons[0]}+ sensitivity fit\n\n"
-            + _md_table(["", "headline", "sensitivity"], side),
+            + md_table(["", "headline", "sensitivity"], side),
             f"### Validation: {pair[0]} to {pair[1]}\n\nThe model predicts the change in "
             "efficiency from the change in usage; the baseline carries efficiency over. RMSE "
             "is weighted by target-season attempts; the SE is paired.\n\n"
-            + _md_table(["predictor", "RMSE", "n", "SE"], val_rows),
+            + md_table(["predictor", "RMSE", "n", "SE"], val_rows),
             "Caveats: the usage-efficiency relationship is endogenous (coaches give usage to hot "
             "shooters), so the curve is descriptive within a player, not causal. k is fitted once "
             f"over {u['k_seasons'][0]} to {u['k_seasons'][1]} and applied to every season.",
@@ -1854,10 +1841,14 @@ def _rapm_rows(table: pd.DataFrame, intervals: bool) -> list[list[object]]:
     rows: list[list[object]] = []
     for r in table.to_dict("records"):
         poss = (r["poss_o"] + r["poss_d"]) / 2
-        base = [r["player_id"], _fmt(r["o_rapm"], ".2f"), _fmt(r["d_rapm"], ".2f"),
-                _fmt(r["net_rapm"], ".2f")]  # fmt: skip
+        base = [r["player_id"], fmt(r["o_rapm"], ".2f"), fmt(r["d_rapm"], ".2f"),
+                fmt(r["net_rapm"], ".2f")]  # fmt: skip
         extra = (
-            [_ci(r["net_lo"], r["net_hi"]), _ci(r["o_lo"], r["o_hi"]), _ci(r["d_lo"], r["d_hi"])]
+            [
+                interval(r["net_lo"], r["net_hi"], ".2f"),
+                interval(r["o_lo"], r["o_hi"], ".2f"),
+                interval(r["d_lo"], r["d_hi"], ".2f"),
+            ]
             if intervals
             else []
         )
@@ -1870,8 +1861,8 @@ def _top_bottom(table: pd.DataFrame, intervals: bool) -> str:
     if intervals:
         headers += ["net 95%", "O 95%", "D 95%"]
     headers += ["possessions", "flag"]
-    top = _md_table(headers, _rapm_rows(table.nlargest(_TOP, "net_rapm"), intervals))
-    bottom = _md_table(headers, _rapm_rows(table.nsmallest(_TOP, "net_rapm"), intervals))
+    top = md_table(headers, _rapm_rows(table.nlargest(_TOP, "net_rapm"), intervals))
+    bottom = md_table(headers, _rapm_rows(table.nsmallest(_TOP, "net_rapm"), intervals))
     return f"Top {_TOP} by net:\n\n{top}\n\nBottom {_TOP} by net:\n\n{bottom}"
 
 
@@ -1900,12 +1891,12 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     ]
     if val is not None:
         v = r["validation"]
-        fallback = int(_by_predictor(val)["model"]["n_season_fallback"])
+        fallback = int(by_predictor(val)["model"]["n_season_fallback"])
         parts.append(
             f"### Validation: {v['season']}\n\nStint margin per 100, weighted by possessions; "
             f"B1 is the training mean margin, B2 adds each team's {v['previous_net_season']} net "
             "rating. `rmse_diff` is baseline minus model RMSE (positive favours RAPM). "
-            f"{fallback} of the model's {_by_predictor(val)['model']['n_stints']} held-out "
+            f"{fallback} of the model's {by_predictor(val)['model']['n_stints']} held-out "
             "stints use the latest training season's level and home terms, because the "
             "held-out season has none of its own. "
             + home_term_sentence(json.loads((models / "rapm_pooled.json").read_text())["home"])
@@ -1913,10 +1904,10 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             "independent). Per stint, d is the baseline's squared error minus the model's, "
             "weighted by p-bar like the RMSE; the SE is that weighted mean's CR1 SE, then the "
             "delta method for the RMSE.\n\n"
-            + _md_table(
+            + md_table(
                 list(val.columns),
                 [
-                    [_fmt(x, ".4g") if isinstance(x, float) else x for x in row]
+                    [fmt(x, ".4g") if isinstance(x, float) else x for x in row]
                     for row in val.to_numpy(dtype=object).tolist()
                 ],
             )
@@ -1924,10 +1915,10 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     if r["pooled"] is not None:
         pooled = _read(out, "rapm_pooled.parquet")
         meta = json.loads((models / "rapm_pooled.json").read_text())
-        level_rows = [[ss, _fmt(meta["level"][ss]), _fmt(meta["home"][ss])] for ss in meta["level"]]
+        level_rows = [[ss, fmt(meta["level"][ss]), fmt(meta["home"][ss])] for ss in meta["level"]]
         parts += [
             "### Pooled fit\n\n"
-            + _bullets(
+            + bullets(
                 [
                     f"Seasons: {', '.join(r['pooled']['seasons'])}; B = {r['B']}.",
                     f"λ = {meta['lam']:.4g} ({meta['lam_edge'] or 'interior of the grid'}).",
@@ -1939,7 +1930,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             + "\n\n"
             + "A season's level is the prediction for a lineup whose player effects are all 0, "
             "not the league offensive rating.\n\n"
-            + _md_table(["season", "level", "home offence"], level_rows)
+            + md_table(["season", "level", "home offence"], level_rows)
             + "\n\n"
             + _top_bottom(pooled, True),
             "Bootstrap intervals are percentile intervals of the shrunken estimator. In synthetic "
@@ -1968,7 +1959,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             + (f"; {c['n_unavailable']} unavailable at source)" if c["n_unavailable"] else ")"),
             _stint_coverage(c),
             *(
-                _fmt(c[k], ".0f")
+                fmt(c[k], ".0f")
                 for k in (
                     "n_games",
                     "n_skipped_games",
@@ -1978,7 +1969,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
                 )
             ),
             *(
-                _fmt(c[k], ".2f")
+                fmt(c[k], ".2f")
                 for k in ("poss_diff_mean", "poss_abs_diff_median", "poss_abs_diff_p95")
             ),
         ]  # fmt: skip
@@ -1997,7 +1988,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         "denominator). "
         "Possession difference is stint possessions minus the M1 formula per team-game "
         "(a diagnostic, not a threshold).\n\n"
-        + _md_table(
+        + md_table(
             [
                 "season",
                 "status",
@@ -2019,7 +2010,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         note = skip_reason_note(skipped)
         parts.append(
             "Skipped games by reason:\n\n"
-            + _md_table(["season", "reason", "games"], skipped.to_numpy(dtype=object).tolist())
+            + md_table(["season", "reason", "games"], skipped.to_numpy(dtype=object).tolist())
             + (f"\n\n{note}" if note else "")
         )
     if not listed.empty:
@@ -2034,13 +2025,13 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             )
         parts.append(
             "Rotation unavailable at source (removed from the coverage denominator, not counted "
-            "as covered):\n\n" + _bullets(lines)
+            "as covered):\n\n" + bullets(lines)
         )
     return "\n\n".join(parts)
 
 
 def _notes_section(s: Mapping[str, Any]) -> str:
-    return "## 5. Method notes and disclosures\n\n" + _bullets(
+    return "## 5. Method notes and disclosures\n\n" + bullets(
         [
             "**System-factor intervals.** In synthetic tests (50 worlds) the 95% percentile "
             "bootstrap interval covered 92.3% of planted terms at B=200; bootstrap SD matched "
@@ -2104,7 +2095,7 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
     ran = [p for p in PARTS if p in s["parts"]]
     header = [
         "# Phase 3 report: system factors, usage curve and RAPM",
-        _bullets(
+        bullets(
             [
                 f"Held-out seasons: {', '.join(s['heldout_seasons'])}",
                 *(
