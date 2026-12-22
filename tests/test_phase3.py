@@ -1237,6 +1237,8 @@ def test_rotation_unavailable_csv_loads_and_a_missing_file_is_empty(tmp_path: Pa
         ("season,game_id\n2010-11,0021000384\n", "columns"),
         ("season,game_id,evidence\n2010,0021000384,x\n", "season"),
         ("season,game_id,evidence\n2010-12,0021000384,x\n", "season"),
+        ("season,game_id,evidence\n2023-99,0021000384,x\n", "season"),
+        ('season,game_id,evidence\n"2023-24\n",0021000384,x\n', "season"),
         ("season,game_id,evidence\n2010-11,21000384,x\n", "game_id"),
         ("season,game_id,evidence\n2010-11,00210003x4,x\n", "game_id"),
         ("season,game_id,evidence\n2010-11,0021000384,  \n", "evidence"),

@@ -125,7 +125,6 @@ _PARTIAL = "partial"
 UNAVAILABLE_REASON = "rotation unavailable at source"
 DEFAULT_ROTATION_UNAVAILABLE = REFERENCE_DIR / "rotation_unavailable.csv"
 _UNAVAILABLE_COLUMNS = ["season", "game_id", "evidence"]
-_SEASON_RE = re.compile(r"^(\d{4})-(\d{2})$")
 _GAME_ID_RE = re.compile(r"^\d{10}$")
 CV_Z = 2.0  # a lambda is "rejected" against the best when its paired z is at least this
 _CV_COLUMNS = [
@@ -331,9 +330,12 @@ def load_rotation_unavailable(path: Path) -> pd.DataFrame:
             f"{path}: columns must be {_UNAVAILABLE_COLUMNS}, got {list(frame.columns)}"
         )
     for row, season in enumerate(frame["season"], start=2):
-        m = _SEASON_RE.match(season)
-        if m is None or (int(m[1]) + 1) % 100 != int(m[2]):
-            raise ValueError(f"{path} line {row}: season {season!r} is not of the form YYYY-YY")
+        try:
+            season_start_year(season)
+        except ValueError as exc:
+            raise ValueError(
+                f"{path} line {row}: season {season!r} is not of the form YYYY-YY"
+            ) from exc
     for row, game_id in enumerate(frame["game_id"], start=2):
         if not _GAME_ID_RE.match(game_id):
             raise ValueError(f"{path} line {row}: game_id {game_id!r} is not 10 digits")
