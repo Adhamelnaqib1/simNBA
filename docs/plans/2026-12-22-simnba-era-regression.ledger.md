@@ -51,3 +51,4 @@ Decision: the two-way SE uses player-by-season clusters with CR1 on each term, a
 Decision: "keeps its verdict" means equal to the main run's verdict; every beats or loses that is not firm is listed as undecided — cost if wrong: wording only
 Parked: `league_means` in the model JSON is outside `fit_sha256`; the stages recompute it from the data, so an edited value reaches only the report text
 Skill: data:validate-data read by the orchestrator before the headline number is reported
+Task T4: text fixes in (c990498; 75 module tests, ruff, format, mypy clean; report diff = the two intended lines); re-review of ce41679..55ab43c running (reviewer)
