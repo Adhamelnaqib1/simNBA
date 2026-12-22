@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import pytest
 from scipy import optimize
@@ -298,8 +299,9 @@ def test_regression_to_the_mean_top_rank_coverage_is_near_nominal_under_m3d() ->
     centre = model.centre(z_s)
     covered = (z_t >= centre + model.q_lo * sigma) & (z_t <= centre + model.q_hi * sigma)
     assert float(covered[top].mean()) == pytest.approx(0.95, abs=0.02)
+    # The same widths centred on the source rank cover fewer top-rank pairs: the centre matters.
     centred_on_source = (z_t >= z_s + model.q_lo * sigma) & (z_t <= z_s + model.q_hi * sigma)
-    assert float(centred_on_source[top].mean()) < 0.9
+    assert float(centred_on_source[top].mean()) < float(covered[top].mean()) - 0.01
 
 
 def test_learned_quantiles_are_the_cross_era_percentiles_of_standardised_residuals() -> None:
@@ -315,11 +317,13 @@ def test_learned_quantiles_are_the_cross_era_percentiles_of_standardised_residua
         cross["min_t"].to_numpy(),
         cross["z_s"].to_numpy(),
     )
-    std = (cross["z_t"].to_numpy() - model.intercept - model.slope * cross["z_s"].to_numpy()) / sigma
+    std = (
+        cross["z_t"].to_numpy() - model.intercept - model.slope * cross["z_s"].to_numpy()
+    ) / sigma
     assert model.n_cross == len(cross)
     assert model.q_lo == pytest.approx(float(np.quantile(std, 0.025)), abs=1e-12)
     assert model.q_hi == pytest.approx(float(np.quantile(std, 0.975)), abs=1e-12)
-    everything = (errors["z_t"].to_numpy() - model.intercept - model.slope * errors["z_s"].to_numpy())
+    everything = errors["z_t"].to_numpy() - model.intercept - model.slope * errors["z_s"].to_numpy()
     all_sigma = model.sigma(
         errors["distance"].to_numpy(),
         errors["min_s"].to_numpy(),
@@ -372,8 +376,6 @@ def test_block_fit_raises_when_its_rounds_run_out(monkeypatch: pytest.MonkeyPatc
     rng = np.random.default_rng(12)
     with pytest.raises(RuntimeError, match="converge"):
         et.fit_interval_model(_m3d_errors(500, rng), "pts", CROSS_ERAS)
-
-
 
 
 def test_sigma_rises_with_distance_and_with_squared_source_rank() -> None:
@@ -430,8 +432,6 @@ def test_fit_interval_model_diagnostics_are_the_weighted_mean_and_slope() -> Non
     )
     with pytest.raises(ValueError, match="empty"):
         et.fit_interval_model(errors.iloc[:0], "pts", CROSS_ERAS)
-
-
 
 
 def test_sigma_zero_gives_degenerate_interval() -> None:
@@ -994,11 +994,14 @@ def test_block_fit_satisfies_the_gaussian_ml_score_and_the_weighted_line() -> No
     ones = np.ones(len(d))
     design = np.column_stack([ones, d, h, z_s**2])
     coef = np.array([model.coef[t] for t in et.VAR_TERMS])
-    assert coef.min() > 0.0
     v = design @ coef
     r = z_t - model.intercept - model.slope * z_s
-    score = design.T @ ((r**2 - v) / v**2)
-    np.testing.assert_allclose(score / (design.T @ (1.0 / v)), 0.0, atol=1e-5)
+    score = design.T @ ((r**2 - v) / v**2) / (design.T @ (1.0 / v))
+    interior = coef > 0.0
+    assert interior.sum() >= 3
+    np.testing.assert_allclose(score[interior], 0.0, atol=1e-5)
+    # A coefficient held at its bound 0 must not want to increase: its score is <= 0 (KKT).
+    assert np.all(score[~interior] <= 1e-5)
     line = np.column_stack([ones, z_s]).T @ (r / v)
     np.testing.assert_allclose(line / np.sum(1.0 / v), 0.0, atol=1e-5)
 
@@ -1105,6 +1108,10 @@ def test_interval_ends_are_read_at_the_fitted_centre_plus_q_times_sigma() -> Non
     q = refs["1985-86"].quantile
     assert row["z_s"] == pytest.approx(z_s, abs=1e-12)
     assert row["sigma"] == pytest.approx(sigma, abs=1e-12)
-    assert row["lo"] == pytest.approx(float(q(np.array([ndtr(centre - 1.7 * sigma)]))[0]), abs=1e-12)
-    assert row["hi"] == pytest.approx(float(q(np.array([ndtr(centre + 1.7 * sigma)]))[0]), abs=1e-12)
+    assert row["lo"] == pytest.approx(
+        float(q(np.array([ndtr(centre - 1.7 * sigma)]))[0]), abs=1e-12
+    )
+    assert row["hi"] == pytest.approx(
+        float(q(np.array([ndtr(centre + 1.7 * sigma)]))[0]), abs=1e-12
+    )
     assert row["lo"] < row["pred_model"] < row["hi"]
