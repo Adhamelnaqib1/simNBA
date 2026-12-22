@@ -125,3 +125,6 @@ Decision: D15 — a form 0.5% better on score (slope shrinking with source minut
 Decision: D16 — `interval_models.parquet` and `translation_units.parquet` change columns and `translation_coverage_rank.parquet` is new. These are regenerated Phase 5 outputs that no other module reads, and the approved fix needs them. Cost if wrong: a reader of the T9 files must adapt; T9 copies are kept.
 Finding: (training CV) full-time stars (top 5%, both seasons > 1000 min) stay below nominal under M3d: 0.908 (SE 0.012), 0.067 above and 0.025 below; was 0.845.
 Wave 7: dispatched T10 (plan_waves exit 0, 8 waves)
+Task T10: implementer report accepted (branch feat/simnba-p5-t10, commits d22abd3..6c65c42; 1481 passed, 3 skipped with DB; 1460 passed, 24 skipped without; 1484 collected; ruff, format, mypy clean; all 13 mutations caught; points, gains, SEs and 3P outputs identical to T9; coefficients within 0.0004 of the reference). Review dispatched (fresh reviewer, opus).
+Decision: the four T10 commits lack a Co-Authored-By trailer; history is not rewritten, the merge commit carries one. Cost if wrong: attribution is visible only on the merge.
+Incident: the T10 implementer ran `rm -f /dev/null` by mistake; it was refused and changed nothing.
