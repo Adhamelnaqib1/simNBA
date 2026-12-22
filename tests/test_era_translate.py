@@ -589,3 +589,126 @@ def test_backtest_interval_is_ordered_and_maps_through_phi_then_q() -> None:
     assert row["lo"] == pytest.approx(float(q(np.array([ndtr(z_s - 1.7 * sigma)]))[0]), abs=1e-12)
     assert row["hi"] == pytest.approx(float(q(np.array([ndtr(z_s + 1.7 * sigma)]))[0]), abs=1e-12)
     assert row["lo"] < row["pred_model"] < row["hi"]
+
+
+# ------------------------------------------------------------------ M3c: noise-matched ends
+
+
+def _noise_reference(rng: np.random.Generator, n: int, tau2: float, s2: float) -> et.Reference:
+    """Rows with Var(r | w) = tau2 + s2 * 1000 / w and minutes uniform on [100, 3000]."""
+    w = rng.uniform(100.0, 3000.0, size=n)
+    r = 20.0 + rng.standard_normal(n) * np.sqrt(tau2 + s2 * 1000.0 / w)
+    return et.build_reference(r, w)
+
+
+def test_noise_model_recovers_planted_tau2_and_s2() -> None:
+    # Gaussian ML on 200,000 rows: planted tau2 = 0.04 and s2 = 0.5 recovered within 0.01 and 0.05.
+    rng = np.random.default_rng(41)
+    ref = _noise_reference(rng, 200_000, tau2=0.04, s2=0.5)
+    noise = et.fit_noise_model(ref)
+    assert noise.tau2 == pytest.approx(0.04, abs=0.01)
+    assert noise.s2 == pytest.approx(0.5, abs=0.05)
+    assert noise.mean == pytest.approx(20.0, abs=0.05)
+
+
+def test_matched_reference_hand_example_scales_deviations_by_the_noise_ratio() -> None:
+    # Rows at 1000 minutes; target 250 minutes. Var(1000) = tau2 + s2, Var(250) = tau2 + 4 s2.
+    ref = et.build_reference([16.0, 20.0, 24.0], [1000.0, 1000.0, 1000.0])
+    s2_only = et.NoiseModel(mean=20.0, tau2=0.0, s2=1.0)
+    matched = et.matched_reference(ref, s2_only, 250.0)
+    # factor = sqrt(4 / 1) = 2: deviations -4, 0, +4 become -8, 0, +8
+    np.testing.assert_allclose(matched.sorted_values, [12.0, 20.0, 28.0], atol=1e-12)
+    np.testing.assert_allclose(matched.sorted_weights, [1000.0, 1000.0, 1000.0], atol=1e-12)
+
+    with_tau2 = et.NoiseModel(mean=20.0, tau2=1.0, s2=1.0)
+    matched = et.matched_reference(ref, with_tau2, 250.0)
+    # factor = sqrt((1 + 4) / (1 + 1)) = sqrt(2.5), so the top row moves to 20 + 4 sqrt(2.5)
+    assert matched.sorted_values[2] == pytest.approx(20.0 + 4.0 * np.sqrt(2.5), abs=1e-12)
+
+
+def test_matched_reference_leaves_rows_at_the_target_minutes_unchanged() -> None:
+    ref = et.build_reference([10.0, 20.0, 30.0, 40.0], [250.0, 1000.0, 3000.0, 1000.0])
+    noise = et.NoiseModel(mean=22.0, tau2=0.5, s2=2.0)
+    matched = et.matched_reference(ref, noise, 1000.0)
+    at_target = ref.sorted_weights == 1000.0
+    np.testing.assert_allclose(
+        matched.sorted_values[at_target], ref.sorted_values[at_target], atol=1e-12
+    )
+    assert not np.allclose(matched.sorted_values, ref.sorted_values)
+
+
+def test_one_minute_outlier_does_not_set_the_upper_end_of_a_long_season() -> None:
+    # 200 players with 3,000 minutes near 20 per 36, and one 1-minute player at 108 per 36.
+    rng = np.random.default_rng(43)
+    rates = np.concatenate([20.0 + 0.5 * rng.standard_normal(200), [108.0]])
+    weights = np.concatenate([np.full(200, 3000.0), [1.0]])
+    refs = {"A": et.build_reference(rates, weights), "B": et.build_reference(rates, weights)}
+    z = _make_z({"A": (0.0,), "B": (1.0,)})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 3.0, "distance": 0.0, "inv_minutes": 0.0},
+        n_pairs=1,
+        n_cross=1,
+        mean_e=0.0,
+        rho=1.0,
+        q95=1.96,
+    )
+    _, _, hi = et.translate_hypothetical(
+        20.0, 3000.0, "A", ["B"], refs, refs["B"], model, z, member=False
+    )
+    # The 1-minute row's deviation scales by sqrt(Var(3000) / Var(1)) = sqrt(1/3000), so it
+    # lands just above the body (about 21.6), not at 108.
+    assert hi < 25.0
+
+
+def _mixed_minutes_league() -> tuple[pd.DataFrame, dict[str, et.Reference], dict[str, int]]:
+    """Training players with noisy rates at mixed minutes in two eras, plus held-out player 9."""
+    rng = np.random.default_rng(47)
+    train = list(range(100, 160))
+    rows: list[tuple[str, int, float, float]] = []
+    for pid in train:
+        for season, shift in (("1979-80", 0.0), ("1985-86", 2.0)):
+            minutes = float(rng.uniform(250.0, 3000.0))
+            rate = 20.0 + shift + rng.standard_normal() * np.sqrt(0.1 + 2.0 * 1000.0 / minutes)
+            rows.append((season, pid, rate * minutes / 36.0, minutes))
+    rows += [("1979-80", 9, 8.0, 250.0), ("1985-86", 9, 30.0, 3000.0)]
+    r = et.rates(_make_box(rows), "pts")
+    return r, et.build_refs(r, train), {"1979-80": 1, "1985-86": 2}
+
+
+def test_backtest_ends_are_matched_to_the_target_minutes_and_point_is_not() -> None:
+    r, refs, eras = _mixed_minutes_league()
+    z = _make_z({"1979-80": (0.0,), "1985-86": (1.0,)})
+    pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 1.0, "distance": 0.0, "inv_minutes": 0.0},
+        n_pairs=2,
+        n_cross=2,
+        mean_e=0.0,
+        rho=1.0,
+        q95=1.96,
+    )
+    row = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
+    assert row["min_t"] == 3000.0 and row["min_s"] == 250.0
+    ref_t = refs["1985-86"]
+    u_s = refs["1979-80"].outsider_midrank(np.array([36.0 * 8.0 / 250.0]), np.array([250.0]))
+    z_s = float(ndtri(u_s[0]))
+    sigma = float(row["sigma"])
+    noise_t = et.fit_noise_model(ref_t)
+    matched = et.matched_reference(ref_t, noise_t, 3000.0)
+    assert row["pred_model"] == pytest.approx(float(ref_t.quantile(u_s)[0]), abs=1e-12)
+    lo_hand = min(
+        row["pred_model"], float(matched.quantile(np.array([ndtr(z_s - 1.96 * sigma)]))[0])
+    )
+    hi_hand = max(
+        row["pred_model"], float(matched.quantile(np.array([ndtr(z_s + 1.96 * sigma)]))[0])
+    )
+    assert row["lo"] == pytest.approx(lo_hand, abs=1e-12)
+    assert row["hi"] == pytest.approx(hi_hand, abs=1e-12)
+    # Source minutes (250) would match the target reference to a different exposure: the ends
+    # then move, so this test tells the two apart.
+    at_source = et.matched_reference(ref_t, noise_t, 250.0)
+    assert float(at_source.quantile(np.array([ndtr(z_s + 1.96 * sigma)]))[0]) != pytest.approx(
+        hi_hand, abs=1e-6
+    )

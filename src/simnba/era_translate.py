@@ -10,6 +10,8 @@ variance ``sigma^2 = c0 + cD * D + ch * (1000/min_s + 1000/min_t)`` (all c >= 0)
 Gaussian maximum likelihood, and the interval maps ``Phi(z_s +- q95 * sigma)`` through ``Q_T``.
 ``q95`` is learned from the cross-era training pairs, not assumed normal (M3b). The season gap is
 reported but not modelled: it correlates with distance at 0.74 and a hypothetical has none.
+The ends are read from the target reference rescaled to the noise of the target's own minutes, so
+few-minute seasons do not set them (M3c). The point stays on the unmatched reference.
 Point estimates keep the player's rank with no regression to the mean (D5); hypothetical queries
 use ``min_t = min_s`` (D6), with the same formula as the back-test.
 """
@@ -434,20 +436,89 @@ class IntervalModel:
         return np.asarray(np.sqrt(var), dtype=np.float64)
 
 
-def _fit_gaussian_variance(design: FloatArray, y: FloatArray) -> FloatArray:
+def _fit_gaussian_variance(
+    design: FloatArray, y: FloatArray, *, relative_tol: bool = False
+) -> FloatArray:
     """Gaussian ML for ``var = design @ c`` with ``c >= 0``, by iteratively reweighted NNLS.
 
     Each step divides rows and ``y`` by the current variance, the fixed point of the Gaussian
-    likelihood's score. Raises ``RuntimeError`` if it does not settle within the iteration cap.
+    likelihood's score. The stop rule is ``max|dc| < 1e-8``, or ``1e-8 * max(1, max|c|)`` when
+    ``relative_tol`` is set (M3c, for variances in rate units). Raises ``RuntimeError`` if it
+    does not settle within the iteration cap.
     """
     coef, _ = optimize.nnls(design, y)
     for _ in range(_MAX_IRLS_ITER):
         var = np.maximum(design @ coef, _VAR_FLOOR)
         new, _ = optimize.nnls(design / var[:, None], y / var)
-        if float(np.max(np.abs(new - coef))) < _IRLS_TOL:
+        tol = _IRLS_TOL * max(1.0, float(np.max(np.abs(new)))) if relative_tol else _IRLS_TOL
+        if float(np.max(np.abs(new - coef))) < tol:
             return np.asarray(new, dtype=np.float64)
         coef = new
     raise RuntimeError(f"variance fit did not converge in {_MAX_IRLS_ITER} iterations")
+
+
+@dataclass(frozen=True)
+class NoiseModel:
+    """Noise of one reference's rates: mean, and Var(rate | w) = tau2 + s2 * 1000 / w (M3c)."""
+
+    mean: float
+    tau2: float
+    s2: float
+
+
+def fit_noise_model(ref: Reference) -> NoiseModel:
+    """Fit the M3c noise model to a reference's own rows by Gaussian ML on ``(r - m)^2``.
+
+    ``m`` is the minutes-weighted mean rate. Every row counts once, so the fit sees the same rows
+    the translation reads.
+    """
+    values = ref.sorted_values
+    weights = ref.sorted_weights
+    mean = float(np.sum(values * weights) / weights.sum())
+    design = np.column_stack([np.ones_like(values), MINUTES_UNIT / weights])
+    coef = _fit_gaussian_variance(design, (values - mean) ** 2, relative_tol=True)
+    return NoiseModel(mean=mean, tau2=float(coef[0]), s2=float(coef[1]))
+
+
+def matched_reference(ref: Reference, noise: NoiseModel, minutes: float) -> Reference:
+    """Reference whose rows carry the sampling noise of ``minutes`` instead of their own (M3c).
+
+    Each deviation from the mean scales by ``sqrt(Var(minutes) / Var(w))``, with the same
+    weights. A row already at ``minutes`` does not move. Where both variances vanish the factor
+    is 1, since nothing separates the two exposures.
+    """
+    if minutes <= 0 or not np.isfinite(minutes):
+        raise ValueError("minutes must be positive and finite")
+    weights = ref.sorted_weights
+    target_var = noise.tau2 + noise.s2 * MINUTES_UNIT / minutes
+    own_var = noise.tau2 + noise.s2 * MINUTES_UNIT / weights
+    factor = np.sqrt(np.divide(target_var, own_var, out=np.ones_like(own_var), where=own_var > 0.0))
+    values = np.maximum(0.0, noise.mean + (ref.sorted_values - noise.mean) * factor)
+    return build_reference(values, weights)
+
+
+def _matched_ends(
+    target_ref: Reference,
+    noise: NoiseModel,
+    z_s: FloatArray,
+    sigma: FloatArray,
+    q95: float,
+    minutes: FloatArray,
+    point: FloatArray,
+) -> tuple[FloatArray, FloatArray]:
+    """Interval ends read from the target reference matched to each row's target minutes (M3c).
+
+    The ends come from ``matched_reference`` at the row's own target minutes, once per unique
+    value, and are then clipped so that ``lo <= point <= hi``. The point itself is not matched.
+    """
+    lo = np.empty_like(point)
+    hi = np.empty_like(point)
+    for value in np.unique(minutes):
+        mask = minutes == value
+        matched = matched_reference(target_ref, noise, float(value))
+        lo[mask] = matched.quantile(special.ndtr(z_s[mask] - q95 * sigma[mask]))
+        hi[mask] = matched.quantile(special.ndtr(z_s[mask] + q95 * sigma[mask]))
+    return np.minimum(lo, point), np.maximum(hi, point)
 
 
 def fit_interval_model(
@@ -568,8 +639,6 @@ def backtest_units(
     z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
     distance = _pairwise_distances(season_s, season_t, z)
     sigma = model.sigma(distance, min_s, min_t)
-    u_lo = np.asarray(special.ndtr(z_s - model.q95 * sigma), dtype=np.float64)
-    u_hi = np.asarray(special.ndtr(z_s + model.q95 * sigma), dtype=np.float64)
 
     pred_model = np.empty(n, dtype=np.float64)
     lo = np.empty(n, dtype=np.float64)
@@ -578,8 +647,15 @@ def backtest_units(
         mask = season_t == season
         target_ref = refs[str(season)]
         pred_model[mask] = target_ref.quantile(u_s[mask])
-        lo[mask] = target_ref.quantile(u_lo[mask])
-        hi[mask] = target_ref.quantile(u_hi[mask])
+        lo[mask], hi[mask] = _matched_ends(
+            target_ref,
+            fit_noise_model(target_ref),
+            z_s[mask],
+            sigma[mask],
+            model.q95,
+            min_t[mask],
+            pred_model[mask],
+        )
 
     pace_s = pace.reindex(season_s).to_numpy(dtype=np.float64)
     pace_t = pace.reindex(season_t).to_numpy(dtype=np.float64)
@@ -635,13 +711,15 @@ def translate_hypothetical(
     else:
         u_s = src_ref.outsider_midrank(r_arr, np.array([minutes], dtype=np.float64))
 
-    z_s = float(special.ndtri(u_s[0]))
+    z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
     dist = era_distance(z, source, targets)
-    sigma = float(model.sigma(dist, minutes, minutes))
-    point = float(target_ref.quantile(u_s)[0])
-    lo = float(target_ref.quantile(np.array([special.ndtr(z_s - model.q95 * sigma)]))[0])
-    hi = float(target_ref.quantile(np.array([special.ndtr(z_s + model.q95 * sigma)]))[0])
-    return point, lo, hi
+    minutes_arr = np.array([minutes], dtype=np.float64)
+    sigma = model.sigma(np.full(1, dist), minutes_arr, minutes_arr)
+    point = target_ref.quantile(u_s)
+    lo, hi = _matched_ends(
+        target_ref, fit_noise_model(target_ref), z_s, sigma, model.q95, minutes_arr, point
+    )
+    return float(point[0]), float(lo[0]), float(hi[0])
 
 
 def weighted_comparison(
