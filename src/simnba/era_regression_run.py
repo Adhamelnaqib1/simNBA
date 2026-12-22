@@ -1251,8 +1251,9 @@ def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -
         "as far as players of different ages lived through the same league change.",
         f"Only {n_with_pace} of {len(env)} seasons carry the extra league averages, so their "
         "effects are weakly pinned down.",
-        "Scaling rare stats such as blocks and 3PA by a league ratio overshoots, which is why the "
-        "stretch term exists.",
+        "Scaling 3PA by the league ratio would overshoot: its fitted stretch is "
+        f"{payload['models']['fg3a']['stretch']:.2f}, well below 1. That is why the stretch is "
+        "fitted and not set to 1.",
         "A made-up league far from any real season is extrapolation; the interval widening for "
         "each stat is in section 4, and the stats that print 0% there widen by less than "
         f"{PRINTS_ZERO}%.",

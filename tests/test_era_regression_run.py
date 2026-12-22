@@ -1263,8 +1263,9 @@ def test_limits_items_are_stated_by_their_text(planted: World) -> None:
     expected = [
         f"Only {with_pace} of {len(env)} seasons carry the extra league averages, so their "
         "effects are weakly pinned down.",
-        "Scaling rare stats such as blocks and 3PA by a league ratio overshoots, which is why the "
-        "stretch term exists.",
+        f"Scaling 3PA by the league ratio would overshoot: its fitted stretch is "
+        f"{payload['models']['fg3a']['stretch']:.2f}, well below 1. That is why the stretch is "
+        "fitted and not set to 1.",
         "Each stat is fitted alone. Translated points are not forced to agree with FGA, FTA or "
         "3P%.",
         "Rates are per 36 minutes, not per game.",
