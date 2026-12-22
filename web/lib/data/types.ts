@@ -1,0 +1,241 @@
+/**
+ * The data contract between the Python exporters and the site.
+ *
+ * Python writes these files into `web/public/data/`; the site only reads them. A change here is a
+ * change to `CONTRACT_VERSION`, the exporters, the golden generator and the fixtures together.
+ * A missing value is `null` or an absent key. It is never 0 and never a league average.
+ */
+export const CONTRACT_VERSION = 1;
+
+export type Tier = "pbp" | "rotation" | "box" | "shot zones";
+export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
+/** "beats", "ties" or "loses" against the named baseline: |z| < 1.96 is a tie. */
+export type Verdict = "beats" | "ties" | "loses";
+
+export interface Provenance {
+  tiers: Tier[];
+  trainSeasons: [first: string, last: string];
+  seed: number;
+  gitCommit: string;
+}
+
+/** One model-against-baseline result, read from a saved output. */
+export interface TestResult {
+  model: string;
+  target: string;
+  baseline: string;
+  metric: string;
+  modelScore: number;
+  baselineScore: number;
+  z: number;
+  verdict: Verdict;
+  n: number;
+  heldout: string;
+}
+
+/** How often a 95% range held the true value on held-out cases. */
+export interface Coverage {
+  what: string;
+  held: number;
+  n: number;
+  coverage: number;
+  nominal: number;
+}
+
+/** meta.json */
+export interface Meta {
+  version: number;
+  latestSeason: string;
+  ratings: Provenance & {
+    lambda: number;
+    draws: number;
+    /** True when the ratings also use the two seasons the accuracy tests held out. */
+    includesHeldout: boolean;
+    /** Last training season of the ratings the accuracy tests used. */
+    testedThrough: string;
+  };
+  drawsFile: { file: string; players: number; draws: number; scale: number };
+  coverage: { net: Coverage; ortg: Coverage; drtg: Coverage; margin: Coverage };
+  tests: TestResult[];
+  /** Style terms against the same model without them, for the System fit page. */
+  styleTest: { difference: number; z: number; used: false };
+  provenance: { projection: Provenance; simulator: Provenance; era: Provenance; fit: Provenance };
+}
+
+/** players.json: rated players first, in draw-column order, then unrated 2025-26 roster players. */
+export interface PlayersFile {
+  players: Player[];
+}
+export interface Player {
+  id: number;
+  name: string;
+  pos: Position | null;
+  lastSeason: string;
+  /** Column in draws.bin; null when the player has no rating. */
+  draw: number | null;
+  /** Points per 100 possessions added on offence and saved on defence (both: higher is better). */
+  o: number | null;
+  d: number | null;
+  poss: number | null;
+  /** Usage as a fraction and attempt share of used possessions, latest season; null if unknown. */
+  usg: number | null;
+  shot: number | null;
+}
+
+/** teams.json */
+export interface TeamsFile {
+  season: string;
+  teams: Team[];
+}
+export interface Team {
+  id: number;
+  abbr: string;
+  city: string;
+  name: string;
+  /** Possessions per game. */
+  pace: number;
+  /** Minutes per game scaled so that the team totals 240, largest first. */
+  roster: Slot[];
+}
+export interface Slot {
+  playerId: number;
+  minutes: number;
+}
+
+/** field.json: every real team season since 2007-08. */
+export interface FieldFile {
+  seasons: FieldPoint[];
+}
+export interface FieldPoint {
+  season: string;
+  teamId: number;
+  abbr: string;
+  name: string;
+  net: number;
+  ortg: number;
+  drtg: number;
+}
+
+/** league.json: everything a projection needs besides the players. Arrays are one value per draw. */
+export interface League {
+  season: string;
+  level: number;
+  home: number;
+  pace: number;
+  /** Possession-weighted league sums for five players, point value and per draw. */
+  oBar: number;
+  dBar: number;
+  oBarDraws: number[];
+  dBarDraws: number[];
+  noiseSd: { ortg: number; drtg: number; net: number };
+  usage: UsageCurve;
+}
+export interface UsageCurve {
+  basis: "linear" | "quadratic" | "spline";
+  center: number;
+  scale: number;
+  knots: number[];
+  coef: number[];
+}
+
+/** sim.json */
+export interface SimFile {
+  /** Probability of 0, 1, 2, 3 and 4 points on a possession. */
+  pi: [number, number, number, number, number];
+  sims: number;
+  seed: number;
+  regulationMinutes: number;
+  overtimeMinutes: number;
+  maxOvertimes: number;
+  /**
+   * Held-out check of lineups sampled from minutes against real five-man units. The rule was fixed
+   * before the run; `note` carries the finding that the gap is the size of simulation noise.
+   */
+  lineupCheck: {
+    verdict: "sampled_ok" | "sampled_worse";
+    difference: number;
+    z: number;
+    n: number;
+    note: string;
+  };
+}
+
+/** units.json, loaded only by the simulator: real five-man units of the 30 unedited teams. */
+export interface UnitsFile {
+  season: string;
+  teams: { teamId: number; players: number[]; o: UnitTable; d: UnitTable }[];
+}
+export interface UnitTable {
+  /** Each five as positions in the team's `players` list. */
+  fives: number[][];
+  /** Possessions the five played on that side. */
+  weights: number[];
+}
+
+export const ERA_STATS = [
+  "pts", "fga", "fg3a", "fta", "oreb", "dreb", "ast", "stl", "blk", "tov", "pf",
+] as const;
+export type EraStat = (typeof ERA_STATS)[number];
+
+/** eras/index.json. Season-indexed arrays follow `seasons`. */
+export interface EraIndex {
+  seasons: string[];
+  eras: { id: number; first: string; last: string; label: string }[];
+  /** distance[s][t], symmetric, zero on the diagonal. */
+  distance: number[][];
+  models: Record<EraStat, EraIntervalModel>;
+  /** null where the season did not record the stat. */
+  noise: Record<EraStat, (NoiseModel | null)[]>;
+  /** Largest actual per-36 rate among players above 1,000 minutes, the group of the Phase 5 finding. */
+  actualMax: Record<EraStat, (number | null)[]>;
+  three: { intercept: (number | null)[]; drift: number };
+}
+export interface EraIntervalModel {
+  const: number;
+  distance: number;
+  invMinutes: number;
+  rankSq: number;
+  intercept: number;
+  slope: number;
+  qLo: number;
+  qHi: number;
+}
+export interface NoiseModel {
+  mean: number;
+  tau2: number;
+  s2: number;
+}
+
+/** eras/<season>.json. Column arrays follow `ids`. */
+export interface EraSeason {
+  season: string;
+  ids: number[];
+  names: string[];
+  /** Training player: his own row is part of the season's reference. */
+  train: boolean[];
+  /** Totals and the minutes they were recorded in; null where not recorded. */
+  total: Partial<Record<EraStat, (number | null)[]>>;
+  minutes: Partial<Record<EraStat, (number | null)[]>>;
+  /** Shrunk 3-point skill: posterior median and 95% ends; null without attempts data. */
+  three: ({ median: number; lo: number; hi: number; attempts: number } | null)[];
+}
+
+/** fit.json: the style terms. They lost their test; no other tool uses them. */
+export interface FitFile {
+  season: string;
+  /** One set of roles; both sides use the same membership. */
+  roles: string[];
+  axes: { o: string[]; d: string[] };
+  stats: FitStat[];
+  teams: { teamId: number; o: number[]; d: number[] }[];
+  /** Role membership probabilities in the latest season, one per role, summing to 1. */
+  players: { playerId: number; season: string; teamId: number | null; roles: number[] }[];
+}
+export interface FitStat {
+  stat: EraStat;
+  side: "o" | "d";
+  terms: { role: number; axis: number }[];
+  beta: number[];
+  /** draws[b][term] */
+  draws: number[][];
+}
