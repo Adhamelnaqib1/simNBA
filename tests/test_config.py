@@ -1,8 +1,22 @@
 """Tests for season helpers and tier availability."""
 
+import ast
+from pathlib import Path
+from types import ModuleType
+
 import pytest
 
-from simnba import config
+from simnba import (
+    benchmarks,
+    config,
+    era_data,
+    phase2,
+    phase3,
+    phase4,
+    phase5,
+    rapm,
+    system_factors,
+)
 
 
 def test_season_str_boundaries() -> None:
@@ -54,3 +68,78 @@ def test_tier_available(tier: config.Tier, season: str, expected: bool) -> None:
 def test_season_start_year_rejects_trailing_newline() -> None:
     with pytest.raises(ValueError):
         config.season_start_year("2023-24\n")
+
+
+def test_season_range_spans_the_1999_00_boundary() -> None:
+    assert config.season_range("1998-99", "2000-01") == ["1998-99", "1999-00", "2000-01"]
+
+
+def test_season_range_includes_both_ends_and_is_empty_when_reversed() -> None:
+    assert config.season_range("2023-24", "2023-24") == ["2023-24"]
+    assert config.season_range("2000-01", "1998-99") == []
+
+
+def test_season_range_rejects_a_malformed_end() -> None:
+    with pytest.raises(ValueError):
+        config.season_range("2023", "2024-25")
+
+
+def test_training_range_is_the_plan_45_seasons() -> None:
+    seasons = config.season_range("1979-80", config.TRAIN_LAST)
+    assert len(seasons) == 45
+    assert seasons[0] == "1979-80"
+    assert seasons[-1] == "2023-24"
+
+
+def test_held_out_seasons_follow_training_in_the_plan() -> None:
+    assert config.TRAIN_LAST == "2023-24"
+    assert config.HELDOUT_SEASONS == ("2024-25", "2025-26")
+    assert config.season_start_year(config.TRAIN_LAST) + 1 == config.season_start_year(
+        config.HELDOUT_SEASONS[0]
+    )
+    assert config.TIE_Z == 1.96
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [
+        (phase2, "HELDOUT_SEASONS"),
+        (rapm, "HELDOUT_SEASONS"),
+        (system_factors, "HELDOUT_SEASONS"),
+        (phase3, "TRAIN_LAST"),
+        (phase3, "TIE_Z"),
+        (phase4, "TRAIN_LAST"),
+        (phase4, "TIE_Z"),
+        (phase5, "TIE_Z"),
+        (benchmarks, "TIE_Z"),
+    ],
+)
+def test_importers_use_the_config_objects(module: ModuleType, name: str) -> None:
+    assert getattr(module, name) is getattr(config, name)
+
+
+def test_targets_are_the_config_heldout_seasons() -> None:
+    assert phase3.TARGETS is config.HELDOUT_SEASONS
+
+
+def test_era_last_is_the_config_train_last() -> None:
+    assert era_data.ERA_LAST is config.TRAIN_LAST
+
+
+def _simnba_phase_imports(source: str) -> set[str]:
+    """Every simnba.phase* module the source names, in any import form."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            # "from simnba import phase2" names the module only in the alias list.
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return {name for name in found if name.startswith("simnba.phase")}
+
+
+@pytest.mark.parametrize("module", ["rapm", "system_factors", "benchmarks", "usage_curve"])
+def test_library_modules_import_no_phase_script(module: str) -> None:
+    source = Path(config.__file__).with_name(f"{module}.py").read_text()
+    assert _simnba_phase_imports(source) == set()

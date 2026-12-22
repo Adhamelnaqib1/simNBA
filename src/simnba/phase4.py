@@ -46,6 +46,9 @@ from simnba.config import (
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
+    TIE_Z,
+    TRAIN_LAST,
+    season_range,
     season_start_year,
     season_str,
 )
@@ -60,8 +63,6 @@ from simnba.phase3 import (
 )
 from simnba.phase3 import (
     TARGETS,
-    TIE_Z,
-    TRAIN_LAST,
     _bullets,
     _by_predictor,
     _ci,
@@ -135,10 +136,6 @@ SIM_LABELS = {
 
 
 # ------------------------------------------------------------------ pure helpers
-
-
-def _season_range(first: str, last: str) -> list[str]:
-    return [season_str(y) for y in range(season_start_year(first), season_start_year(last) + 1)]
 
 
 def previous_season(season: str) -> str:
@@ -882,7 +879,7 @@ class _RapmInputs:
     """Stints, the refitted pooled RAPM and its bootstrap draws, shared by projection and sim."""
 
     def __init__(self, args: argparse.Namespace) -> None:
-        train_seasons = _season_range(STINT_FIRST, TRAIN_LAST)
+        train_seasons = season_range(STINT_FIRST, TRAIN_LAST)
         self.train_seasons = train_seasons
         self.heldout = list(TARGETS)
         stints = {s: _read_stints(args.processed_dir, s) for s in [*train_seasons, *self.heldout]}
@@ -923,7 +920,7 @@ def run_benchmarks(
     outputs_dir: Path,
 ) -> dict[str, Any]:
     """Benchmark teams, the percentile table and the held-out coverage check (plan M2)."""
-    train_seasons = _season_range(BENCH_FIRST, TRAIN_LAST)
+    train_seasons = season_range(BENCH_FIRST, TRAIN_LAST)
     train = team_season_stats(con, train_seasons, coef)
     excluded_train = int(train.attrs["games_excluded"])  # attrs do not survive the merge
     train = add_axes(train, systems)
@@ -1050,7 +1047,7 @@ def run_projection(
 
 
 def _usage_table(con: duckdb.DuckDBPyConnection, curve: UsageCurve) -> pd.DataFrame:
-    seasons = _season_range(USAGE_FIRST, TRAIN_LAST)
+    seasons = season_range(USAGE_FIRST, TRAIN_LAST)
     frame = usage_frame(con, seasons, curve.k)
     tov = con.execute(
         "SELECT season, player_id, tov FROM raw_leaguedashplayerstats__base WHERE season = any(?)",
@@ -1075,7 +1072,7 @@ def _games_without_stints(con: duckdb.DuckDBPyConnection, games: pd.DataFrame) -
 
 def _r1_r2_seasons() -> list[str]:
     """Seasons whose games fit R1 and R2 (the first stint season has no previous one)."""
-    return _season_range(season_str(season_start_year(STINT_FIRST) + 1), TRAIN_LAST)
+    return season_range(season_str(season_start_year(STINT_FIRST) + 1), TRAIN_LAST)
 
 
 def _projection_meta(args: argparse.Namespace) -> dict[str, Any]:
@@ -1160,7 +1157,7 @@ def run_sim(
     proj_meta = _projection_meta(args)
     pi, n_rows, n_over4 = points_distribution(inp.train)
     curve = UsageCurve.load(args.phase3_models_dir / "usage_curve.json")
-    usage_seasons = _season_range(USAGE_FIRST, TRAIN_LAST)
+    usage_seasons = season_range(USAGE_FIRST, TRAIN_LAST)
     usage = _usage_table(con, curve)
     r1_r2_seasons = _r1_r2_seasons()
 

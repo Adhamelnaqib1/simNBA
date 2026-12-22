@@ -37,6 +37,13 @@ LAST_COMPLETE_SEASON = "2025-26"
 PBP_BACKFILL_FIRST_SEASON = "2007-08"
 SEED = 42
 
+# Seasons are fixed by the plan before any fitting. Held-out seasons never touch training:
+# every training-side module reads these names, and the guards derive from HELDOUT_SEASONS.
+TRAIN_LAST = "2023-24"
+HELDOUT_SEASONS: tuple[str, ...] = ("2024-25", "2025-26")
+# Two-sided 95% normal quantile: the tie limit for verdicts and the half-width of 95% intervals.
+TIE_Z = 1.96
+
 ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / "data/raw"
 PROCESSED_DIR = ROOT / "data/processed"
@@ -62,6 +69,15 @@ def season_start_year(season: str) -> int:
     if int(match.group(2)) != (start + 1) % 100:
         raise ValueError(f"invalid season {season!r}; suffix must be {season_str(start)[-2:]}")
     return start
+
+
+def season_range(first: str, last: str) -> list[str]:
+    """Return the season labels from ``first`` to ``last`` inclusive, in order.
+
+    Both ends are validated by ``season_start_year``. When ``first`` is after ``last`` the
+    result is empty.
+    """
+    return [season_str(y) for y in range(season_start_year(first), season_start_year(last) + 1)]
 
 
 def season_id(season: str) -> str:

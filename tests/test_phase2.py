@@ -25,7 +25,7 @@ from synthetic import planted_centers, planted_gaussians
 from test_pbp_features import make_con as make_pbp_con
 from test_pbp_features import shot as pbp_shot
 
-from simnba import bref_coaches, phase2
+from simnba import bref_coaches, config, phase2
 from simnba import roles as roles_mod
 from simnba import systems as systems_mod
 from simnba.config import DUCKDB_PATH, season_str
@@ -326,6 +326,7 @@ def test_constants_match_the_plan() -> None:
     assert phase2.TRAIN_SEASONS[0] == "1979-80"
     assert phase2.TRAIN_SEASONS[-1] == "2023-24"
     assert len(phase2.TRAIN_SEASONS) == 45
+    assert phase2.TRAIN_SEASONS == tuple(config.season_range("1979-80", config.TRAIN_LAST))
     assert phase2.HELDOUT_SEASONS == ("2024-25", "2025-26")
 
 

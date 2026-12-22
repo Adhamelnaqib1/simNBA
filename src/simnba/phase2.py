@@ -38,9 +38,12 @@ from simnba.coaches import (
 from simnba.config import (
     DUCKDB_PATH,
     FIRST_SEASON,
+    HELDOUT_SEASONS,
     REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
+    TRAIN_LAST,
+    season_range,
     season_start_year,
     season_str,
 )
@@ -56,8 +59,7 @@ from simnba.systems import write_outputs as write_system_outputs
 from simnba.team_features import SYSTEM_TIER_FIRST_SEASON, Side, SystemTier, team_features
 
 # Seasons are fixed by the plan before any fitting; held-out seasons never touch training.
-TRAIN_SEASONS: tuple[str, ...] = tuple(season_str(y) for y in range(1979, 2024))
-HELDOUT_SEASONS: tuple[str, ...] = ("2024-25", "2025-26")
+TRAIN_SEASONS: tuple[str, ...] = tuple(season_range("1979-80", TRAIN_LAST))
 ROLE_TIERS: tuple[Tier, ...] = ("box", "shots", "full")
 ALL_SYSTEM_TIERS: tuple[SystemTier, ...] = ("box", "pbp", "full")
 SIDES: tuple[Side, ...] = ("O", "D")
