@@ -484,7 +484,7 @@ def test_fit_interval_model_raises_if_irls_does_not_converge(
 
 
 def _cycling_system() -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Design and squared residuals of seed 121 (n = 600), on which the undamped iteration cycles."""
+    """Design and squared residuals of seed 121 (n = 600), ; the undamped iteration cycles on it."""
     rng = np.random.default_rng(121)
     n = 600
     d = rng.uniform(0.0, 2.0, n)
@@ -525,9 +525,7 @@ def _gaussian_gradient(
     raw = design @ c
     var = np.maximum(raw, 1e-6)
     free = raw >= 1e-6
-    return np.asarray(
-        0.5 * design.T @ ((1.0 / var - y / var**2) * free) / len(y), dtype=np.float64
-    )
+    return np.asarray(0.5 * design.T @ ((1.0 / var - y / var**2) * free) / len(y), dtype=np.float64)
 
 
 def test_undamped_iteration_cycles_on_the_seeded_system() -> None:

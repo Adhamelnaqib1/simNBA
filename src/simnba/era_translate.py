@@ -42,6 +42,8 @@ VAR_TERMS: tuple[str, ...] = ("const", "distance", "inv_minutes", "rank_sq")
 # Solver guard against division by a vanishing fitted variance, and the stopping rules.
 _VAR_FLOOR: float = 1e-6
 _IRLS_TOL: float = 1e-8
+# Smallest step length of the damped variance solver (2**-30).
+_MIN_STEP: float = 2.0**-30
 _MAX_IRLS_ITER: int = 200
 _MAX_BLOCK_ROUNDS: int = 200
 # Learned quantile levels of the standardised cross-era residuals (M3d).
@@ -456,19 +458,36 @@ class IntervalModel:
         return np.asarray(np.sqrt(var), dtype=np.float64)
 
 
-def _fit_gaussian_variance(design: FloatArray, y: FloatArray) -> FloatArray:
-    """Gaussian ML for ``var = design @ c`` with ``c >= 0``, by iteratively reweighted NNLS.
+def _gaussian_nll_gradient(design: FloatArray, y: FloatArray, coef: FloatArray) -> FloatArray:
+    """Gradient of the Gaussian NLL, up to the constant 1/2, with floored rows contributing 0."""
+    raw = design @ coef
+    var = np.maximum(raw, _VAR_FLOOR)
+    free = raw >= _VAR_FLOOR
+    return np.asarray(design.T @ ((1.0 / var - y / var**2) * free), dtype=np.float64)
 
-    Each step divides rows and ``y`` by the current variance, the fixed point of the Gaussian
-    likelihood's score. Raises ``RuntimeError`` if it does not settle within the iteration cap.
+
+def _fit_gaussian_variance(design: FloatArray, y: FloatArray) -> FloatArray:
+    """Gaussian ML for ``var = design @ c`` with ``c >= 0``, by damped reweighted NNLS.
+
+    Each step solves the reweighted NNLS problem, whose solution ``n`` gives the direction
+    ``d = n - c``. The undamped iteration can cycle (seen on a seeded system), so a step length
+    ``t`` is halved from 1 while the gradient at ``c + t d`` points uphill along ``d``, down to
+    ``2**-30``. When no step overshoots, this is the undamped iteration. Raises ``RuntimeError`` if
+    it does not settle within the iteration cap.
     """
     coef, _ = optimize.nnls(design, y)
     for _ in range(_MAX_IRLS_ITER):
         var = np.maximum(design @ coef, _VAR_FLOOR)
         new, _ = optimize.nnls(design / var[:, None], y / var)
-        if float(np.max(np.abs(new - coef))) < _IRLS_TOL:
+        step = new - coef
+        if float(np.max(np.abs(step))) < _IRLS_TOL:
             return np.asarray(new, dtype=np.float64)
-        coef = new
+        t = 1.0
+        while (
+            t > _MIN_STEP and float(_gaussian_nll_gradient(design, y, coef + t * step) @ step) > 0.0
+        ):
+            t /= 2.0
+        coef = coef + t * step
     raise RuntimeError(f"variance fit did not converge in {_MAX_IRLS_ITER} iterations")
 
 
