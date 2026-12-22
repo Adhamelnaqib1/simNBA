@@ -383,7 +383,20 @@ def _factor_run(tmp_path: Path, world: World) -> dict:
 
 @pytest.fixture(scope="module")
 def factor_world() -> World:
-    return make_world(seed=7, n_per_role=15)
+    return _with_coach_segments(make_world(seed=7, n_per_role=15))
+
+
+def _with_coach_segments(world: World) -> World:
+    """Add a box-tier segment row to every team-season, as the real systems table has.
+
+    The head coach is read from segment rows only, so without them `identification` finds no coach
+    for any team-season and warns. The copy keeps the team-season's axes and coach; the fits read
+    team-season rows only, so their numbers do not change.
+    """
+    team_seasons = world.systems[world.systems["unit"] == "team_season"]
+    segments = team_seasons.assign(unit="segment")
+    systems = pd.concat([world.systems, segments], ignore_index=True)
+    return World(world.exposure, world.ages, world.roles, systems)
 
 
 @pytest.fixture(scope="module")
@@ -481,10 +494,14 @@ def test_main_runs_exactly_the_requested_parts(
     calls: list[str] = []
     _stub_main_inputs(monkeypatch)
     monkeypatch.setattr(
-        app_model, "run_ratings", lambda **kw: calls.append("ratings") or {"n_players": 0, "n_games": 0, "check": None}
+        app_model,
+        "run_ratings",
+        lambda **kw: calls.append("ratings") or {"n_players": 0, "n_games": 0, "check": None},
     )
     monkeypatch.setattr(
-        app_model, "run_factors", lambda *a, **kw: calls.append("factors") or {"stats": [], "check": None}
+        app_model,
+        "run_factors",
+        lambda *a, **kw: calls.append("factors") or {"stats": [], "check": None},
     )
     monkeypatch.setattr(app_model, "_saved_lam", lambda path: LAM)
     assert main(_main_args(tmp_path, parts)) == 0
@@ -496,7 +513,9 @@ def test_main_factor_part_passes_count_stats_and_the_factor_settings(
 ) -> None:
     seen: dict[str, Any] = {}
     _stub_main_inputs(monkeypatch)
-    monkeypatch.setattr(app_model, "run_factors", lambda *a, **kw: seen.update(kw) or {"stats": [], "check": None})
+    monkeypatch.setattr(
+        app_model, "run_factors", lambda *a, **kw: seen.update(kw) or {"stats": [], "check": None}
+    )
     assert main([*_main_args(tmp_path, "factors"), "--B-factors", "7", "--seed", "9"]) == 0
     assert seen["stats"] == COUNT_STATS
     assert seen["B"] == 7
@@ -528,7 +547,9 @@ def test_main_stops_before_the_factor_part_when_the_ratings_part_fails(
     monkeypatch.setattr(app_model, "_saved_lam", lambda path: LAM)
     monkeypatch.setattr(app_model, "run_ratings", failing_ratings)
     monkeypatch.setattr(
-        app_model, "run_factors", lambda *a, **kw: ran.append("factors") or {"stats": [], "check": None}
+        app_model,
+        "run_factors",
+        lambda *a, **kw: ran.append("factors") or {"stats": [], "check": None},
     )
     with pytest.raises(ValueError, match="rapm_pooled"):
         main(_main_args(tmp_path, "ratings,factors"))
