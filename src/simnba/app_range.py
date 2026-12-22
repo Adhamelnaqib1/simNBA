@@ -18,10 +18,12 @@ import argparse
 import json
 import math
 import os
+import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from multiprocessing import get_context
 from pathlib import Path
 from statistics import NormalDist
@@ -62,6 +64,7 @@ PAIR_COLUMNS = [
     "draw_var",
     "scale",
 ]
+HELDOUT_LOG = "heldout_log.jsonl"  # one line per held-out run, appended before the stage starts
 FIRST_SEASON = "2007-08"
 LAST_LEARNING = "2023-24"
 ORIGIN_FIRST = "2010-11"
@@ -1058,6 +1061,42 @@ def _write_range(models_dir: Path, doc: Mapping[str, Any]) -> None:
     (models_dir / "range.json").write_text(text)
 
 
+def _tree_state() -> str:
+    """``clean`` when git reports no changes in the working tree, ``changed`` otherwise."""
+    try:
+        done = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return "changed" if done.stdout.strip() else "clean"
+
+
+def heldout_record(
+    args: argparse.Namespace, *, commit: str, tree: str, now: datetime
+) -> dict[str, Any]:
+    """One line of the held-out log: when the stage started, the code state and the arguments."""
+    arguments = {k: str(v) if isinstance(v, Path) else v for k, v in sorted(vars(args).items())}
+    return {
+        "time": now.isoformat(timespec="seconds"),
+        "commit": commit,
+        "tree": tree,
+        "arguments": arguments,
+    }
+
+
+def append_heldout_log(path: Path, record: Mapping[str, Any]) -> None:
+    """Append one held-out record as a line of strict JSON. Earlier lines are never rewritten."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
+
+
 def _disclosure(published_net_hits: int, published_net_n: int) -> str:
     return (
         "The miss and the shrink were added after the first held-out test had shown the ranges "
@@ -1116,6 +1155,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     change = change_miss(learn_pairs)
     print(f"shrink {shrink}; miss_sd {miss}; change {change}", flush=True)
 
+    append_heldout_log(
+        args.outputs_dir / HELDOUT_LOG,
+        heldout_record(args, commit=git_commit(), tree=_tree_state(), now=datetime.now(UTC)),
+    )
     phase4 = pd.read_parquet(args.phase4_outputs / "projection.parquet")
     held_fit = fit_origin(
         args.processed_dir, FIRST_SEASON, LAST_LEARNING, HELDOUT_SEASONS, lam, args.B, args.seed

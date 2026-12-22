@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1040,28 +1041,12 @@ def test_range_json_is_strict_json_with_non_finite_values_written_as_null(tmp_pa
     assert doc == {"z": None, "inner": {"a": [1.0, None]}, "ok": 2.5}
 
 
-def test_run_stops_before_the_held_out_stage_when_the_criterion_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fits = _forward_fits(tmp_path / "world")
-    fitted: list[tuple[str, ...]] = []
-    real_fit_origin = app_range.fit_origin
-
-    def spy(*args: Any, **kwargs: Any) -> Any:
-        fitted.append(tuple(args[3]))
-        return real_fit_origin(*args, **kwargs)
-
-    monkeypatch.setattr(app_range, "run_backtest", lambda *a, **k: fits)
-    monkeypatch.setattr(
-        app_range,
-        "forward_stage",
-        lambda *a, **k: {"criterion": _gate(np.full(20, 0.5))},
-    )
-    monkeypatch.setattr(app_range, "fit_origin", spy)
+def _run_args(tmp_path: Path) -> argparse.Namespace:
+    """Arguments for ``run`` on a synthetic world under ``tmp_path``, with the phase 3 lambda."""
     phase3 = tmp_path / "phase3"
     phase3.mkdir()
     (phase3 / "rapm_pooled.json").write_text(json.dumps({"lam": LAM}))
-    args = argparse.Namespace(
+    return argparse.Namespace(
         processed_dir=tmp_path / "world",
         phase3_models=phase3,
         phase4_outputs=tmp_path / "phase4",
@@ -1071,9 +1056,41 @@ def test_run_stops_before_the_held_out_stage_when_the_criterion_fails(
         seed=42,
         workers=1,
     )
+
+
+def _stub_run(
+    monkeypatch: pytest.MonkeyPatch, fits: list[OriginFit], criterion: dict[str, Any]
+) -> list[tuple[str, ...]]:
+    """Replace the back-test and the gate with stubs; return the held-out fits that were started."""
+    started: list[tuple[str, ...]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        started.append(tuple(args[3]))
+        raise _Stop
+
+    monkeypatch.setattr(app_range, "run_backtest", lambda *a, **k: fits)
+    monkeypatch.setattr(app_range, "forward_stage", lambda *a, **k: {"criterion": criterion})
+    monkeypatch.setattr(app_range, "fit_origin", spy)
+    return started
+
+
+class _Stop(Exception):
+    """Raised by a stub to end ``run`` at the start of the held-out stage."""
+
+
+def test_run_stops_before_the_held_out_stage_when_the_criterion_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fits = _forward_fits(tmp_path / "world")
+    monkeypatch.setattr(app_range, "run_backtest", lambda *a, **k: fits)
+    monkeypatch.setattr(
+        app_range, "forward_stage", lambda *a, **k: {"criterion": _gate(np.full(20, 0.5))}
+    )
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(app_range, "fit_origin", lambda *a, **k: started.append(tuple(a[3])))
     with pytest.raises(RuntimeError, match="criterion not met"):
-        run(args)
-    assert fitted == []  # the only fits were the back-test ones, made before the gate
+        run(_run_args(tmp_path))
+    assert started == []  # no fit at all: the held-out stage never starts
     doc = json.loads(
         (tmp_path / "models" / "range.json").read_text(), parse_constant=_no_json_constants
     )
@@ -1081,6 +1098,47 @@ def test_run_stops_before_the_held_out_stage_when_the_criterion_fails(
     assert "shrink" not in doc and "miss_sd" not in doc
     assert doc["criterion"]["z"] is None
     assert not (tmp_path / "outputs").exists()
+
+
+def test_heldout_record_is_appended_before_the_held_out_stage_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fits = _forward_fits(tmp_path / "world")
+    monkeypatch.setattr(app_range, "git_commit", lambda: "abc123")
+    monkeypatch.setattr(app_range, "_tree_state", lambda: "changed")
+    started = _stub_run(monkeypatch, fits, _gate(1.0 + _NOISE))
+    args = _run_args(tmp_path)
+    # run reads the saved phase 4 projection once the log is written; an empty one is enough here
+    args.phase4_outputs.mkdir()
+    pd.DataFrame({"season": ["2024-25"], "team_id": [1]}).to_parquet(
+        args.phase4_outputs / "projection.parquet", index=False
+    )
+    with pytest.raises(_Stop):
+        run(args)
+    lines = (tmp_path / "outputs" / "heldout_log.jsonl").read_text().splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["commit"] == "abc123"
+    assert record["tree"] == "changed"
+    assert record["arguments"]["B"] == 2
+    assert record["arguments"]["outputs_dir"] == str(tmp_path / "outputs")
+    assert len(started) == 1 and started[0] == tuple(HELDOUT_SEASONS)
+    assert not (tmp_path / "outputs" / "rows.parquet").exists()
+
+
+def test_heldout_log_gets_one_line_per_run_and_keeps_the_old_ones(tmp_path: Path) -> None:
+    args = _run_args(tmp_path)
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    first = app_range.heldout_record(args, commit="abc", tree="clean", now=now)
+    later = app_range.heldout_record(args, commit="def", tree="changed", now=now)
+    path = tmp_path / "outputs" / app_range.HELDOUT_LOG
+    app_range.append_heldout_log(path, first)
+    app_range.append_heldout_log(path, later)
+    lines = [json.loads(ln) for ln in path.read_text().splitlines()]
+    assert lines == [first, later]
+    assert first["time"] == "2026-12-22T12:00:00+00:00"
+    assert first["arguments"]["processed_dir"] == str(tmp_path / "world")
+    assert first["arguments"]["seed"] == 42
 
 
 def test_centre_errors_centres_ortg_and_drtg_only() -> None:
