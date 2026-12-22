@@ -145,24 +145,24 @@ function createHandler(root, realRoot) {
   };
 }
 
+/** Prints the error and exits. The exit waits for the write, so a piped message is not cut off. */
 function fail(message, code = 1) {
-  console.error(`server: ${message}`);
-  process.exit(code);
+  process.stderr.write(`server: ${message}\n`, () => process.exit(code));
 }
 
 async function main(args) {
   const [folder, portText] = args;
   if (folder === undefined || portText === undefined) {
-    fail("usage: node tests/e2e/server.mjs <folder> <port>", 2);
+    return fail("usage: node tests/e2e/server.mjs <folder> <port>", 2);
   }
   const port = Number(portText);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    fail(`port must be a whole number from 0 to 65535, got "${portText}"`, 2);
+    return fail(`port must be a whole number from 0 to 65535, got "${portText}"`, 2);
   }
   const root = resolve(folder);
   const info = await stat(root).catch(() => null);
-  if (!info) fail(`folder ${root} does not exist`);
-  if (!info.isDirectory()) fail(`folder ${root} is not a directory`);
+  if (!info) return fail(`folder ${root} does not exist`);
+  if (!info.isDirectory()) return fail(`folder ${root} is not a directory`);
   const realRoot = await realpath(root);
 
   const server = createServer(createHandler(root, realRoot));

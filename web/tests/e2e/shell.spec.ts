@@ -412,7 +412,8 @@ async function runServer(args: string[]): Promise<{ code: number | null; stderr:
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
     });
-    child.once("exit", (code) => resolve({ code, stderr }));
+    // "close", not "exit": exit can come before the error text has been read from the pipe.
+    child.once("close", (code) => resolve({ code, stderr }));
   });
 }
 
