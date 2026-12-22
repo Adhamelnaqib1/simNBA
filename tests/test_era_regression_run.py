@@ -28,7 +28,8 @@ from simnba import era_regression_run as run
 from simnba import era_translate as et
 from simnba.config import TIE_Z
 from simnba.exposure import COUNT_STATS
-from simnba.report_util import fmt
+from simnba.report_util import fmt, fmt_diff, interval
+from simnba.stats_util import verdict
 
 SEASONS = [f"{year}-{(year + 1) % 100:02d}" for year in range(1990, 2004)]
 ERA_OF = {season: 0 if i < 7 else 1 for i, season in enumerate(SEASONS)}
@@ -163,7 +164,7 @@ def _phase5_summary(db: Path, train: set[int], heldout: set[int]) -> pd.DataFram
     for stat in COUNT_STATS:
         r = et.rates(box, stat)
         refs = et.build_refs(r, train)
-        y, w, rank, raw, pacep = [], [], [], [], []
+        y, w, rank, raw, pacep, players = [], [], [], [], [], []
         for pid in sorted(heldout):
             recs = list(r.loc[r["player_id"] == pid].sort_values("season").itertuples())
             for a, s in enumerate(recs):
@@ -176,7 +177,12 @@ def _phase5_summary(db: Path, train: set[int], heldout: set[int]) -> pd.DataFram
                     rank.append(float(refs[t.season].quantile(u)[0]))
                     raw.append(s.rate)
                     pacep.append(s.rate * pace[t.season] / pace[s.season])
+                    players.append(pid)
         y_arr, w_arr = np.array(y), np.array(w)
+        # Phase 5's pace-only gain and its player-clustered SE, as the report reads them.
+        _, _, gain_b2, se_b2, _ = et.weighted_comparison(
+            y_arr, w_arr, np.array(rank), np.array(pacep), players
+        )
         rows.append(
             {
                 "stat": stat,
@@ -184,6 +190,8 @@ def _phase5_summary(db: Path, train: set[int], heldout: set[int]) -> pd.DataFram
                 "rmse_model": math.sqrt(np.average((np.array(rank) - y_arr) ** 2, weights=w_arr)),
                 "rmse_b1": math.sqrt(np.average((np.array(raw) - y_arr) ** 2, weights=w_arr)),
                 "rmse_b2": math.sqrt(np.average((np.array(pacep) - y_arr) ** 2, weights=w_arr)),
+                "gain_b2": gain_b2,
+                "se_b2": se_b2,
             }
         )
     return pd.DataFrame(rows)
@@ -653,23 +661,63 @@ def test_coverage_uses_each_stats_own_scale_and_counts_both_uncovered_sides() ->
 # ------------------------------------------------------------------ suggestion and disagreement
 
 
-def test_disagreements_name_either_against_a_beat_or_loss_but_not_a_tie() -> None:
+def test_held_out_checks_split_disagreements_from_unconfirmed_ties() -> None:
     suggested = pd.DataFrame(
         {
-            "stat": ["fga", "fg3a", "ast", "pts"],
-            "suggested": ["either", "regression", "regression", "rank"],
+            "stat": ["fga", "fg3a", "ast", "pts", "dreb"],
+            "suggested": ["either", "regression", "regression", "rank", "either"],
         }
     )
     summary = pd.DataFrame(
         {
-            "stat": ["fga", "fg3a", "ast", "pts"],
-            "verdict_rank": ["beats", "ties", "loses to", "loses to"],
+            "stat": ["fga", "fg3a", "ast", "pts", "dreb"],
+            "verdict_rank": ["beats", "ties", "loses to", "ties", "ties"],
         }
     )
-    assert run._disagreements(suggested, summary) == [
+    disagree, tied = run._held_out_checks(suggested, summary)
+    assert disagree == [
         "FGA (suggested either, held-out verdict against rank 'beats')",
         "AST (suggested regression, held-out verdict against rank 'loses to')",
     ]
+    # A tie confirms "either" but not a definite suggestion: 3PA and PTS are listed, DREB is not.
+    assert tied == ["3PA (suggested regression)", "PTS (suggested rank)"]
+
+
+def _checks_text(world: World, verdicts: dict[str, str], suggestions: dict[str, str]) -> str:
+    """Suggested section for given held-out verdicts and suggestions (default tie, either)."""
+    summary = pd.read_parquet(world.out / "summary.parquet")
+    summary["verdict_rank"] = [verdicts.get(s, "ties") for s in summary["stat"]]
+    suggested = pd.read_parquet(world.out / "suggested.parquet")
+    suggested["suggested"] = [suggestions.get(s, "either") for s in suggested["stat"]]
+    payload = json.loads((world.models / "era_regression.json").read_text(encoding="utf-8"))
+    cv = pd.read_parquet(world.out / "cv.parquet")
+    held = run._HeldOut(summary=summary, coverage=pd.DataFrame(), record={})
+    return run._suggested_section(payload, suggested, cv, held)
+
+
+def test_suggested_section_prints_each_held_out_list_or_the_agreement(planted: World) -> None:
+    agree = "Every suggestion agrees with the held-out verdict against rank."
+    disagree = (
+        "Suggestion and held-out verdict against rank disagree for: "
+        "FGA (suggested regression, held-out verdict against rank 'loses to')."
+    )
+    tie = "Suggested but not confirmed on held-out players (tie): PTS (suggested regression)."
+    both_verdicts = {"fga": "loses to", "pts": "ties"}
+    both_suggestions = {"fga": "regression", "pts": "regression"}
+    cases = {
+        "both empty": ({}, {}, [agree], []),
+        "disagreement alone": ({"fga": "loses to"}, {"fga": "regression"}, [disagree], []),
+        "tie alone": ({"pts": "ties"}, {"pts": "regression"}, [tie], [agree]),
+        "both": (both_verdicts, both_suggestions, [disagree, tie], [agree]),
+    }
+    for name, (verdicts, suggestions, shown, hidden) in cases.items():
+        text = _checks_text(planted, verdicts, suggestions)
+        for sentence in shown:
+            assert sentence in text, name
+        for sentence in hidden:
+            assert sentence not in text, name
+    empty_text = _checks_text(planted, {}, {})
+    assert disagree not in empty_text and tie not in empty_text
 
 
 def test_suggested_gains_match_fit_regression_units_and_sign_matches_the_suggestion(
@@ -871,24 +919,6 @@ def test_report_tables_follow_count_stats_order(planted: World) -> None:
     assert positions == sorted(positions)
 
 
-def test_whatif_reason_is_written_for_each_made_up_cell_that_equals_the_target(
-    planted: World,
-) -> None:
-    whatif = pd.read_parquet(planted.out / "whatif.parquet")
-    target = whatif.loc[whatif["scenario"] == TARGET].set_index("stat")
-    checked = 0
-    for r in whatif.loc[whatif["kind"] == "made-up league"].to_dict("records"):
-        if abs(r["point"] - target.loc[r["stat"], "point"]) < 1e-9:
-            label = run.STAT_LABELS[r["stat"]]
-            scenario = r["scenario"].removesuffix(f" at {SOURCE}")
-            assert f"{scenario} at {SOURCE}, {label}: " in planted.report_train, (
-                r["scenario"],
-                label,
-            )
-            checked += 1
-    assert checked > 0
-
-
 # ------------------------------------------------------------------ report text and guards
 
 
@@ -899,7 +929,7 @@ def test_widening_percent_prints_zero_and_is_named_when_distance_term_is_almost_
     payload["models"]["fta"]["var_coef"]["distance"] = 1e-12
     totals = pd.read_parquet(planted.out / "totals.parquet")
     text = run._coefficients_section(payload, totals)
-    flat_line = [line for line in text.splitlines() if "does not widen with league" in line]
+    flat_line = [line for line in text.splitlines() if "widens by less than 0.5%" in line]
     assert len(flat_line) == 1 and "FTA" in flat_line[0].split("for: ")[1]
     assert "FGA" not in flat_line[0].split("for: ")[1]
     fta_line = [line for line in text.splitlines() if line.startswith("| FTA |")][0]
@@ -1031,17 +1061,22 @@ def test_same_reason_names_the_inputs_when_the_stat_uses_them() -> None:
     unused = run._same_reason(
         {"league_average": 20.0, "changed": "ortg"}, ref, {"env_coef": zero, "env_rel_coef": zero}
     )
-    assert unused.startswith("nothing this stat uses changed")
+    assert unused == (
+        "their own league average did not move and their model does not use the changed input"
+    )
     used = run._same_reason(
         {"league_average": 20.0, "changed": "pace"},
         ref,
         {"env_coef": weighted, "env_rel_coef": zero},
     )
-    assert used.startswith("the inputs changed")
+    assert (
+        used
+        == "their league average or model uses the changed input, yet the rate is the same to 1e-9"
+    )
     moved = run._same_reason(
         {"league_average": 19.0, "changed": "pace"}, ref, {"env_coef": zero, "env_rel_coef": zero}
     )
-    assert moved.startswith("the inputs changed")
+    assert moved == used
 
 
 def test_heldout_rmse_table_shows_each_columns_own_value(planted: World) -> None:
@@ -1059,3 +1094,247 @@ def test_heldout_rmse_table_shows_each_columns_own_value(planted: World) -> None
     assert summary.loc["fga", "rmse_rank"] == pytest.approx(phase5.loc["fga", "rmse_model"])
     assert summary.loc["fga", "rmse_pace"] == pytest.approx(phase5.loc["fga", "rmse_b2"])
     assert summary.loc["fga", "rmse_raw"] == pytest.approx(phase5.loc["fga", "rmse_b1"])
+
+
+# ------------------------------------------------------------------ rendered tables and limits
+
+
+def _table(text: str, header_prefix: str) -> list[list[str]]:
+    """Cells of each row of the markdown table whose header line starts with ``header_prefix``."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(header_prefix))
+    rows = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([c.strip() for c in line.split("|")[1:-1]])
+    return rows
+
+
+def _english(items: list[str]) -> str:
+    """'A', 'A and B', 'A, B and C' written out in the test, not taken from the runner."""
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _section(text: str, heading: str, next_heading: str) -> str:
+    return text.split(heading)[1].split(next_heading)[0]
+
+
+def test_comparison_rows_show_each_baselines_own_gain(planted: World) -> None:
+    summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
+    section = _section(planted.report_heldout, "## 3. Held-out", "## 4.")
+    rows = {r[0]: r for r in _table(section, "| Stat | vs rank |")}
+    for stat in ("fga", "dreb"):
+        row = summary.loc[stat]
+        expected = [run.STAT_LABELS[stat]]
+        for key in ("rank", "pace", "raw"):
+            expected.append(
+                f"{fmt_diff(row[f'gain_{key}'])} (SE {fmt_diff(row[f'se_{key}'])}, "
+                f"z {fmt(row[f'z_{key}'], '.2f')}) {row[f'verdict_{key}']}"
+            )
+        assert rows[run.STAT_LABELS[stat]] == expected, stat
+
+
+def test_suggested_rows_show_each_stats_gain_and_its_own_suggestion(planted: World) -> None:
+    suggested = pd.read_parquet(planted.out / "suggested.parquet").set_index("stat")
+    section = _section(planted.report_train, "## 5.", "## 6.")
+    rows = {r[0]: r for r in _table(section, "| Stat | Lambda |")}
+    assert len(rows) == len(COUNT_STATS)
+    for stat in COUNT_STATS:
+        row = suggested.loc[stat]
+        cells = rows[run.STAT_LABELS[stat]]
+        assert cells[5] == (
+            f"{fmt_diff(row['gain'])} (SE {fmt_diff(row['se'])}, z {fmt(row['z'], '.2f')})"
+        ), stat
+        assert cells[6] == row["suggested"], stat
+
+
+def test_example_rows_show_the_source_rate_regression_interval_and_rank(planted: World) -> None:
+    example = pd.read_parquet(planted.out / "example.parquet")
+    section = _section(planted.report_train, "## 6. Worked example", "## 7.")
+    expected = []
+    for r in example.to_dict("records"):
+        dec = ".2f" if r["stat"] in ("stl", "blk") else ".1f"
+        expected.append(
+            [
+                r["player_name"],
+                "in training data" if r["member"] else "held out",
+                run.STAT_LABELS[r["stat"]],
+                fmt(r["source_rate"], dec),
+                f"{fmt(r['reg_point'], dec)} {interval(r['reg_lo'], r['reg_hi'], dec)}",
+                fmt(r["rank_point"], dec),
+            ]
+        )
+    assert _table(section, "| Player | Status |") == expected
+
+
+def test_whatif_rows_show_each_point_with_its_own_interval(planted: World) -> None:
+    whatif = pd.read_parquet(planted.out / "whatif.parquet")
+    section = _section(planted.report_train, "## 7. What-if", "## 8.")
+    stats = list(COUNT_STATS)
+    by_cell = {(r["scenario"], r["stat"]): r for r in whatif.to_dict("records")}
+    scenarios = list(dict.fromkeys(whatif["scenario"]))
+    dec = {s: ".2f" if s in ("stl", "blk") else ".1f" for s in stats}
+    expected = [
+        [
+            f"observed {SOURCE}",
+            *(fmt(by_cell[(scenarios[0], s)]["source_rate"], dec[s]) for s in stats),
+        ]
+    ]
+    for scenario in scenarios:
+        row = [scenario]
+        for s in stats:
+            r = by_cell[(scenario, s)]
+            target = by_cell[(TARGET, s)]
+            text = f"{fmt(r['point'], dec[s])} {interval(r['lo'], r['hi'], dec[s])}"
+            if scenario != TARGET and abs(r["point"] - target["point"]) < 1e-9:
+                same_interval = (
+                    abs(r["lo"] - target["lo"]) < 1e-9 and abs(r["hi"] - target["hi"]) < 1e-9
+                )
+                text += f" (= {TARGET}, same interval)" if same_interval else f" (= {TARGET})"
+            row.append(text)
+        expected.append(row)
+    assert _table(section, "| Scenario |") == expected
+
+
+def test_same_point_cells_keep_their_interval_and_each_scenario_lists_its_stats_once(
+    planted: World,
+) -> None:
+    whatif = pd.read_parquet(planted.out / "whatif.parquet")
+    by_cell = {(r["scenario"], r["stat"]): r for r in whatif.to_dict("records")}
+    section = _section(planted.report_train, "## 7. What-if", "## 8.")
+    checked = 0
+    for scenario in dict.fromkeys(whatif.loc[whatif["kind"] == "made-up league", "scenario"]):
+        same = [
+            s
+            for s in COUNT_STATS
+            if abs(by_cell[(scenario, s)]["point"] - by_cell[(TARGET, s)]["point"]) < 1e-9
+        ]
+        if not same:
+            continue
+        checked += len(same)
+        lines = [
+            line
+            for line in section.splitlines()
+            if line.startswith(f"- {scenario}: ") and " keep the " in line
+        ]
+        assert len(lines) == 1, scenario
+        labels = _english([run.STAT_LABELS[s] for s in same])
+        assert lines[0].startswith(f"- {scenario}: {labels} keep the {TARGET} point (")
+    assert checked > 0
+    assert f"Cells marked (= {TARGET}) have the same point. Their interval differs" in section
+
+
+def test_whatif_intro_gives_both_leagues_3p_pct_from_the_model_file(planted: World) -> None:
+    env = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))[
+        "league_env"
+    ]
+    sentence = (
+        f"League 3P% was {env[SOURCE]['fg3_pct']:.1%} in {SOURCE} and "
+        f"{env[TARGET]['fg3_pct']:.1%} in {TARGET}, so the 3P% row barely differs from {TARGET}."
+    )
+    assert sentence in planted.report_train
+
+
+def test_made_up_all_four_sentence_names_the_move_and_the_either_band(planted: World) -> None:
+    assert (
+        "The move comes from the changed league average, plus the partial effect of the changed "
+        "input where the model keeps the extra averages."
+    ) in planted.report_train
+    assert "use only that input's partial effect" not in planted.report_train
+    either = (
+        '"Either" means the gap between regression and rank is too small to call '
+        f"(within {TIE_Z} SE), so use either one."
+    )
+    assert either in planted.report_train
+
+
+def test_age_line_is_written_once_in_the_report(planted: World) -> None:
+    assert planted.report_train.count("fitted as extra terms of their own") == 1
+
+
+def test_limits_items_are_stated_by_their_text(planted: World) -> None:
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    env = payload["league_env"]
+    with_pace = sum(1 for v in env.values() if v["pace"] is not None)
+    limits = _section(planted.report_heldout, "## 8. Limits", "## 9.")
+    expected = [
+        f"Only {with_pace} of {len(env)} seasons carry the extra league averages, so their "
+        "effects are weakly pinned down.",
+        "Scaling rare stats such as blocks and 3PA by a league ratio overshoots, which is why the "
+        "stretch term exists.",
+        "Each stat is fitted alone. Translated points are not forced to agree with FGA, FTA or "
+        "3P%.",
+        "Rates are per 36 minutes, not per game.",
+        "The interval is for a season's observed rate, not for a player's true talent.",
+        "33 comparisons (11 stats x 3 baselines) are reported with no correction for multiplicity.",
+        "Risks: ageing and league trends both move with time.",
+        "Data tier: box (game logs) only.",
+        "Held-out runs recorded in heldout_runs.jsonl: 1.",
+        "A made-up league far from any real season is extrapolation",
+        "the stats that print 0% there widen by less than 0.5%.",
+    ]
+    for item in expected:
+        assert item in limits, item
+
+
+def test_thin_season_limit_names_the_team_games_from_the_model(
+    planted: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run, "THIN_SEASONS", (SEASONS[1],))
+    env = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))[
+        "league_env"
+    ]
+    text = run.render_report(planted.out, planted.models)
+    assert f"Thin season: {SEASONS[1]} has {env[SEASONS[1]]['n_used']} team-games" in text
+
+
+def test_phase5_rank_loss_to_pace_is_read_from_its_gain_and_se(tmp_path: Path) -> None:
+    rows = []
+    for stat in COUNT_STATS:
+        gain, se = {"fga": (-0.5, 0.1), "dreb": (0.5, 0.1), "pts": (-0.01, 0.1)}.get(
+            stat, (0.0, 1.0)
+        )
+        rows.append({"stat": stat, "gain_b2": gain, "se_b2": se})
+    pd.DataFrame(rows).to_parquet(tmp_path / "translation_summary.parquet", index=False)
+    assert run._phase5_rank_lost_to_pace(tmp_path) == ["fga"]
+
+
+def test_disclosure_names_the_phase5_stats_where_rank_lost_to_pace(planted: World) -> None:
+    phase5 = pd.read_parquet(planted.phase5 / "translation_summary.parquet").set_index("stat")
+    lost = [
+        s
+        for s in COUNT_STATS
+        if verdict(phase5.loc[s, "gain_b2"], phase5.loc[s, "se_b2"]) == "loses to"
+    ]
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    assert payload["phase5_rank_lost_to_pace"] == lost
+    labels = _english([run.STAT_LABELS[s] for s in lost])
+    clause = (
+        f"rank lost to pace-only on some stats there ({labels})"
+        if lost
+        else "rank lost to pace-only on no stat there"
+    )
+    assert clause in planted.report_heldout
+
+
+def test_log_line_is_written_before_the_tables(
+    planted: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(planted.out, out)
+    (out / run.HELDOUT_LOG).unlink()
+
+    def fail(*_: object, **__: object) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(run, "write_parquet", fail)
+    with pytest.raises(RuntimeError, match="disk full"):
+        run.main(_argv(planted, "--stage", "heldout", out=out, report=tmp_path / "r.md"))
+    lines = (out / run.HELDOUT_LOG).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["fit_sha256"] == _sha(
+        json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    )

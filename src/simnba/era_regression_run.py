@@ -101,6 +101,8 @@ GROUP_LABELS = {"top": "top 10% of source rates", "rest": "other source rates"}
 # Stats shown with two decimals in the worked example and the what-if (small rates).
 SMALL_RATE_STATS = ("stl", "blk")
 PRECISION = 1e-9
+# A widening below half a percent prints as 0% at whole-number precision in the coefficients table.
+PRINTS_ZERO = 0.5
 
 
 # ------------------------------------------------------------------ fit hash and model file
@@ -222,6 +224,21 @@ def _read_phase5(phase5_dir: Path, heldout: frozenset[int], seasons: list[str]) 
     if missing:
         raise ValueError(f"Phase 5 eras lack seasons {missing}")
     return {s: eras[s] for s in seasons}
+
+
+def _phase5_rank_lost_to_pace(phase5_dir: Path) -> list[str]:
+    """Stats where Phase 5's rank matching loses to pace-only, by the same verdict as the report.
+
+    Phase 5 stores the pace-only gain with its SE, positive when rank is better, so a loss is the
+    "loses to" verdict. Stored in the model file for the disclosure; not part of ``fit_sha256``.
+    """
+    table = pd.read_parquet(phase5_dir / "translation_summary.parquet")
+    lost = {
+        str(r["stat"])
+        for r in table.to_dict("records")
+        if verdict(float(r["gain_b2"]), float(r["se_b2"])) == "loses to"
+    }
+    return [stat for stat in COUNT_STATS if stat in lost]
 
 
 def _inputs_json(
@@ -616,6 +633,7 @@ def run_train(args: argparse.Namespace) -> None:
         "n_train_players": len(split.train),
         "n_heldout_players": len(split.heldout),
         "models": {stat: m.to_dict() for stat, m in models.items()},
+        "phase5_rank_lost_to_pace": _phase5_rank_lost_to_pace(args.phase5_dir),
         **_inputs_json(data, split, eras, seasons),
     }
     payload["fit_sha256"] = fit_sha256(payload)
@@ -951,12 +969,12 @@ def _coefficients_section(payload: Mapping[str, Any], totals: pd.DataFrame) -> s
         "A partial effect is the effect of one input with the others held. With a finite lambda, "
         "shift and stretch are partial effects and must not be read alone; the total effect table "
         "gives the translation as a whole.",
-        "Age and regression-to-the-mean are fitted as extra terms of their own and are not used "
-        "when translating.",
         "The interval column is how much wider the interval is at the league distance from "
         f"{SOURCE_SEASON} to {TARGET_SEASON} than at distance zero, for an average player at the "
         "median minutes.",
-        "The interval does not widen with league distance for: " + ", ".join(flat) + "."
+        f"The interval widens by less than {PRINTS_ZERO}% with league distance for: "
+        + ", ".join(flat)
+        + "."
         if flat
         else "The interval widens with league distance for every stat.",
     ]
@@ -972,23 +990,28 @@ def _coefficients_section(payload: Mapping[str, Any], totals: pd.DataFrame) -> s
     )
 
 
-def _disagreements(suggested: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
-    """Stats whose suggestion conflicts with the held-out verdict against rank.
+def _held_out_checks(suggested: pd.DataFrame, summary: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Each suggestion against the held-out verdict against rank: ``(disagree, tied)``.
 
-    A held-out tie is consistent with either suggestion. A beat or a loss must match the method it
-    implies, so an ``either`` suggestion against a beat or a loss is a disagreement too.
+    ``disagree`` lists a held-out beat or loss that points the other way, including an ``either``
+    suggestion against a beat or a loss. ``tied`` lists a regression or rank suggestion that a
+    held-out tie does not confirm; an ``either`` suggestion agrees with a tie.
     """
     verdicts = dict(zip(summary["stat"], summary["verdict_rank"], strict=True))
-    out = []
+    disagree: list[str] = []
+    tied: list[str] = []
     for r in _ordered(suggested).to_dict("records"):
         verdict_rank = verdicts[r["stat"]]
-        if verdict_rank == "ties" or VERDICT_METHOD[verdict_rank] == r["suggested"]:
-            continue
-        out.append(
-            f"{STAT_LABELS[r['stat']]} (suggested {r['suggested']}, held-out verdict against "
-            f"rank '{verdict_rank}')"
-        )
-    return out
+        label = STAT_LABELS[r["stat"]]
+        if verdict_rank == "ties":
+            if r["suggested"] != "either":
+                tied.append(f"{label} (suggested {r['suggested']})")
+        elif VERDICT_METHOD[verdict_rank] != r["suggested"]:
+            disagree.append(
+                f"{label} (suggested {r['suggested']}, held-out verdict against rank "
+                f"'{verdict_rank}')"
+            )
+    return disagree, tied
 
 
 def _suggested_section(
@@ -1032,8 +1055,9 @@ def _suggested_section(
         ],
     )
     fixed = (
-        'The suggestion compares the regression with rank only. "Either" means regression and '
-        f"rank both fit within the {TIE_Z} SE band. The suggested method was fixed from training "
+        "The suggestion compares the regression with rank only. "
+        '"Either" means the gap between regression and rank is too small to call '
+        f"(within {TIE_Z} SE), so use either one. The suggested method was fixed from training "
         "cross-validation before the held-out run; held-out scores did not change it."
     )
     lowest = (
@@ -1044,12 +1068,21 @@ def _suggested_section(
     if held is None:
         check = "The held-out stage has not run, so there is no held-out verdict to compare."
     else:
-        bad = _disagreements(suggested, held.summary)
-        check = (
-            "Suggestion and held-out verdict against rank disagree for: " + "; ".join(bad) + "."
-            if bad
-            else "Every suggestion agrees with the held-out verdict against rank."
-        )
+        disagree, tied = _held_out_checks(suggested, held.summary)
+        checks: list[str] = []
+        if disagree:
+            checks.append(
+                "Suggestion and held-out verdict against rank disagree for: "
+                + "; ".join(disagree)
+                + "."
+            )
+        if tied:
+            checks.append(
+                "Suggested but not confirmed on held-out players (tie): " + "; ".join(tied) + "."
+            )
+        if not checks:
+            checks.append("Every suggestion agrees with the held-out verdict against rank.")
+        check = " ".join(checks)
     return "\n\n".join(
         [
             "## 5. Training CV and suggested method",
@@ -1100,7 +1133,7 @@ def _example_section(example: pd.DataFrame) -> str:
 
 
 def _same_reason(made: Mapping[Any, Any], ref: Mapping[Any, Any], model: Mapping[str, Any]) -> str:
-    """Why a made-up cell equals the 2023-24 one: nothing that the stat uses changed.
+    """Why a made-up cell has the target season's point, in plain words.
 
     The stat uses a changed input when its league average moved or when the model gives the
     changed extra average a non-zero coefficient (plain or relative).
@@ -1109,11 +1142,31 @@ def _same_reason(made: Mapping[Any, Any], ref: Mapping[Any, Any], model: Mapping
     changed = [k for k in made["changed"].split(",") if k]
     weighted = any(model["env_coef"][k] != 0 or model["env_rel_coef"][k] != 0 for k in changed)
     if moved or weighted:
-        return "the inputs changed but the translated rate is the same to 1e-9"
-    return (
-        "nothing this stat uses changed: its league average is the same and its model gives the "
-        "changed extra averages zero weight (lambda is infinite)"
-    )
+        return (
+            "their league average or model uses the changed input, yet the rate is the same to 1e-9"
+        )
+    return "their own league average did not move and their model does not use the changed input"
+
+
+def _same_point_lines(
+    cells: Mapping[tuple[str, str], Mapping[Any, Any]],
+    scenarios: Sequence[str],
+    payload: Mapping[str, Any],
+) -> list[str]:
+    """One line per scenario: the stats whose point equals the target season's, and why."""
+    lines = []
+    for scenario in scenarios:
+        if scenario == TARGET_SEASON:
+            continue
+        groups: dict[str, list[str]] = {}
+        for stat in COUNT_STATS:
+            r, ref = cells[(scenario, stat)], cells[(TARGET_SEASON, stat)]
+            if abs(r["point"] - ref["point"]) < PRECISION:
+                reason = _same_reason(r, ref, payload["models"][stat])
+                groups.setdefault(reason, []).append(STAT_LABELS[stat])
+        for reason, labels in groups.items():
+            lines.append(f"{scenario}: {_join(labels)} keep the {TARGET_SEASON} point ({reason}).")
+    return lines
 
 
 def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
@@ -1127,7 +1180,6 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
             *(fmt(cells[(scenarios[0], s)]["source_rate"], _dec(s)) for s in stats),
         ]
     ]
-    reasons: list[str] = []
     for scenario in scenarios:
         row: list[object] = [scenario]
         for s in stats:
@@ -1136,13 +1188,15 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
             dec = _dec(s)
             text = f"{fmt(r['point'], dec)} {interval(r['lo'], r['hi'], dec)}"
             if scenario != TARGET_SEASON and abs(r["point"] - ref["point"]) < PRECISION:
-                text += f" (= {TARGET_SEASON})"
-                reasons.append(
-                    f"{scenario}, {STAT_LABELS[s]}: {_same_reason(r, ref, payload['models'][s])}"
+                same_interval = (
+                    abs(r["lo"] - ref["lo"]) < PRECISION and abs(r["hi"] - ref["hi"]) < PRECISION
                 )
+                marker = "same interval" if same_interval else ""
+                text += f" (= {TARGET_SEASON}{', ' + marker if marker else ''})"
             row.append(text)
         rows.append(row)
     table = md_table(["Scenario", *(STAT_LABELS[s] for s in stats)], rows)
+    league = payload["league_env"]
     sentences = [
         f"{first['player_name']} (player {JORDAN_ID}), {SOURCE_SEASON}. Cells are the point with "
         "its interval.",
@@ -1157,15 +1211,22 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
         "are held.",
         f"3P% at {SOURCE_SEASON}: no league average moves (ORtg is held, so scoring is held); only "
         "the 3P% input changes.",
+        f"League 3P% was {league[SOURCE_SEASON]['fg3_pct']:.1%} in {SOURCE_SEASON} and "
+        f"{league[TARGET_SEASON]['fg3_pct']:.1%} in {TARGET_SEASON}, so the 3P% row barely differs "
+        f"from {TARGET_SEASON}.",
         f"All four at {SOURCE_SEASON}: the pace ratio on every stat, the ORtg ratio on points and "
-        "the share ratio on 3PA. The made-up leagues that change one input use only that input's "
-        "partial effect.",
+        "the share ratio on 3PA. The move comes from the changed league average, plus the partial "
+        "effect of the changed input where the model keeps the extra averages.",
     ]
+    same_lines = _same_point_lines(cells, scenarios, payload)
     parts = ["## 7. What-if", bullets(sentences), table]
-    if reasons:
+    if same_lines:
         parts.append(
-            "Cells marked with an equals sign match the target season:\n\n" + bullets(reasons)
+            f"Cells marked (= {TARGET_SEASON}) have the same point. Their interval differs because "
+            "the league distance changed, except where the cell says same interval: there the "
+            "stat's interval does not depend on the league distance."
         )
+        parts.append(bullets(same_lines))
     return "\n\n".join(parts)
 
 
@@ -1177,15 +1238,24 @@ def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -
     no_pace = [s for s, v in env.items() if v["pace"] is None]
     n_with_pace = len(env) - len(no_pace)
     comparisons = len(COUNT_STATS) * len(BASELINES)
+    lost = payload["phase5_rank_lost_to_pace"]
+    clause = (
+        f"rank lost to pace-only on some stats there ({_join([STAT_LABELS[s] for s in lost])})"
+        if lost
+        else "rank lost to pace-only on no stat there"
+    )
     items = [
         "Disclosure: these held-out players were already scored for the Phase 5 method, and the "
-        "idea for this model came after seeing that rank lost to pace-only there. This is not a "
-        "fresh test.",
+        f"idea for this model came after seeing that {clause}. This is not a fresh test.",
         "Risks: ageing and league trends both move with time. The age terms separate them only "
         "as far as players of different ages lived through the same league change.",
-        f"{n_with_pace} of {len(env)} seasons carry the extra league averages. A made-up league "
-        "far from any real season is extrapolation; the interval widening for each stat is in "
-        "section 4, and the stats that print 0% there do not widen at all.",
+        f"Only {n_with_pace} of {len(env)} seasons carry the extra league averages, so their "
+        "effects are weakly pinned down.",
+        "Scaling rare stats such as blocks and 3PA by a league ratio overshoots, which is why the "
+        "stretch term exists.",
+        "A made-up league far from any real season is extrapolation; the interval widening for "
+        "each stat is in section 4, and the stats that print 0% there widen by less than "
+        f"{PRINTS_ZERO}%.",
         *(f"Thin season: {t}." for t in thin),
         f"Seasons without pace, excluded (no pair uses them): {', '.join(no_pace) or 'none'}.",
         "Each stat is fitted alone. Translated points are not forced to agree with FGA, "
