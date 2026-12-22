@@ -142,3 +142,11 @@ Parked (Minor): T10 m5, the floored-row mask in the solver gradient is untested;
 Finding: (held-out, both directions) 122 upper ends for targets above 1,000 minutes are more than 25% above the largest actual rate in that group (108 backward, 14 forward), from source seasons of 5 to 25 minutes. Phase 6 must warn on tiny source minutes.
 Task T10: complete (branch feat/simnba-p5-t10, commits d22abd3..d2ae8ea; the reviewer's closing condition is met: the branch diff equals the reviewed patch, gates green (1521 passed, 3 skipped with DB; 1500 passed, 24 skipped without; 1524 collected), 10 of 10 wiring mutations caught)
 Parked (Minor): T10 test_disclosure_eleven_names_the_second_look_… keeps an old name
+Wave 7: merged into feat/simnba-p5 (ac1ae12), integration gate green (1521 passed, 3 skipped with DB; 1500 passed, 24 skipped without; 1524 collected; ruff, format, mypy clean); worktree t10 removed, task branch deleted (-d)
+Wave 8: T11 run (feat/simnba-p5 @ ac1ae12) — exit 0; --report-only byte-identical; T9 outputs kept in p5-scratch/t9_outputs/. Points, baselines, RMSEs, gains, SEs and all 3P outputs equal T9.
+Decision: D21 — no separate T11 output validation. All 22 parquets are byte-identical to the T10 smoke outputs that the reviewer had rebuilt with independent code (units, fit, direction and per-stat tables). Cost if wrong: an error outside that rebuild goes unseen.
+Task T11: complete
+Finding: T11 held-out coverage (a repeat look), shortfalls first. Top 5% by source rank: forward 0.919 (SE 0.013), was 0.820; backward 0.936 (SE 0.012). Full-time stars 0.912 forward, 0.928 backward. Weakest stat among the top 5%: fg3a, 0.846 forward (24 players) and 0.837 backward (36). Bottom 5%: 0.937 forward, was 0.884; 0.918 backward.
+Finding: T11 cost: forward pooled coverage 0.943, was 0.946; per stat 0.929 (fta) to 0.958 (blk), 6 of 11 stats below nominal by Wilson, was 5; 7+ seasons apart 0.937, was 0.939. Intervals are 6% narrower on average.
+Finding: finding N1 is improved, not closed: stars stay below 0.95 forward. No further change without a user decision, because the held-out players have now been scored several times.
+Phase 5 (with the star-range fix): reported to user on 2026-12-22; waiting for approval. Do not start Phase 6 until the user says so.
