@@ -15,3 +15,6 @@ Task T1: implementer report in (4bfde90..1494aa8; 19 new tests, suite 1685 passe
 Decision: folds follow the plan's rule (sorted ids), not the prototype's box order — the rule was written first, and choosing the order by its score would be tuning — cost if wrong: none; RMSEs move by at most 0.012 and lambda is flat in that range.
 Finding: with the plan's folds the best lambda is inf for fga, fta, ast, tov and pts: pace, ORtg, 3P% and 3P rate add nothing measurable there once the stat's own league average is in.
 Finding: pts training CV is 4.120 against 4.117 for pace-only (prototype 4.108): level, not ahead.
+Task T1: review round 1: changes needed, 0 Critical, 2 Important (28 of 33 mutations survive the tests; a false docstring claim), 5 Minor. Model recomputed independently: coefficients equal to 1e-12, lambda choice and hidden-era RMSE equal. Nested coverage on training players 0.942 to 0.955 per stat; top 2% of source rates low for tov (.857), stl (.886), oreb (.891), pf (.897). Fix round 1 sent to the same implementer
+Finding: blk's learned interval distance term is 0, so its interval does not widen with league distance; the report must say so
+Finding: with a finite lambda (fg3a, oreb, dreb, stl, blk, pf) shift and stretch are partial effects; the report shows total effects too
