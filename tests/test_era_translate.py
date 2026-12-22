@@ -483,6 +483,110 @@ def test_fit_interval_model_raises_if_irls_does_not_converge(
         et.fit_interval_model(_m3d_errors(500, rng), "pts", CROSS_ERAS)
 
 
+def _cycling_system() -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Design and squared residuals of seed 121 (n = 600), on which the undamped iteration cycles."""
+    rng = np.random.default_rng(121)
+    n = 600
+    d = rng.uniform(0.0, 2.0, n)
+    h = rng.uniform(0.05, 1.0, n)
+    z_s = rng.standard_normal(n)
+    z_t = 0.7 * z_s + np.sqrt(0.1 + 0.3 * d + 0.5 * h) * rng.standard_normal(n)
+    design = np.column_stack([np.ones(n), d, h, z_s**2])
+    x = np.column_stack([np.ones(n), z_s])
+    line = np.linalg.lstsq(x, z_t, rcond=None)[0]
+    return design, (z_t - x @ line) ** 2
+
+
+def _undamped_iteration(
+    design: npt.NDArray[np.float64], y: npt.NDArray[np.float64], cap: int
+) -> bool:
+    """The M3b loop without a step length: True if it settles within ``cap`` rounds."""
+    coef, _ = optimize.nnls(design, y)
+    for _ in range(cap):
+        var = np.maximum(design @ coef, 1e-6)
+        new, _ = optimize.nnls(design / var[:, None], y / var)
+        if float(np.max(np.abs(new - coef))) < 1e-8:
+            return True
+        coef = new
+    return False
+
+
+def _gaussian_nll(
+    design: npt.NDArray[np.float64], y: npt.NDArray[np.float64], c: npt.NDArray[np.float64]
+) -> float:
+    var = np.maximum(design @ c, 1e-6)
+    return float(0.5 * np.mean(np.log(var) + y / var))
+
+
+def _gaussian_gradient(
+    design: npt.NDArray[np.float64], y: npt.NDArray[np.float64], c: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]:
+    """Gradient of the mean Gaussian NLL, with floored rows contributing nothing."""
+    raw = design @ c
+    var = np.maximum(raw, 1e-6)
+    free = raw >= 1e-6
+    return np.asarray(
+        0.5 * design.T @ ((1.0 / var - y / var**2) * free) / len(y), dtype=np.float64
+    )
+
+
+def test_undamped_iteration_cycles_on_the_seeded_system() -> None:
+    # Precondition for the damping tests: the M3b loop alone does not settle on this system.
+    design, y = _cycling_system()
+    assert not _undamped_iteration(design, y, cap=200)
+
+
+def test_damped_fit_reaches_the_direct_likelihood_optimum_on_the_cycling_system() -> None:
+    design, y = _cycling_system()
+    coef = et._fit_gaussian_variance(design, y)
+    best = optimize.minimize(
+        lambda c: _gaussian_nll(design, y, c),
+        coef,
+        jac=lambda c: _gaussian_gradient(design, y, c),
+        method="L-BFGS-B",
+        bounds=[(0.0, None)] * design.shape[1],
+        options=dict(maxiter=5000, ftol=1e-16, gtol=1e-11),
+    )
+    assert _gaussian_nll(design, y, coef) <= best.fun + 1e-10
+    np.testing.assert_allclose(coef, best.x, atol=1e-5)
+
+
+def test_damped_fit_satisfies_the_kkt_conditions() -> None:
+    design, y = _cycling_system()
+    coef = et._fit_gaussian_variance(design, y)
+    grad = _gaussian_gradient(design, y, coef)
+    interior = coef > 1e-8
+    assert interior.any()
+    np.testing.assert_allclose(grad[interior], 0.0, atol=1e-7)
+    # A coefficient held at its bound 0 must not want to increase: its gradient is >= 0.
+    assert np.all(grad[~interior] >= -1e-7)
+
+
+def test_damped_fit_raises_when_its_rounds_run_out_on_the_cycling_system(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    design, y = _cycling_system()
+    monkeypatch.setattr(et, "_MAX_IRLS_ITER", 1)
+    with pytest.raises(RuntimeError, match="converge"):
+        et._fit_gaussian_variance(design, y)
+
+
+def test_block_fit_recovers_a_planted_rank_term_without_stacking() -> None:
+    # Forward-only data with a nonzero z_s^2 term: all six parameters of M3d are recovered, so a
+    # dropped or mis-scaled rank term would fail here.
+    rng = np.random.default_rng(31)
+    n = 200_000
+    d = rng.uniform(0.0, 2.0, n)
+    h = rng.uniform(0.05, 1.0, n)
+    z_s = rng.standard_normal(n)
+    var = 0.1 + 0.3 * d + 0.5 * h + 0.2 * z_s**2
+    z_t = 0.1 + 0.7 * z_s + np.sqrt(var) * rng.standard_normal(n)
+    intercept, slope, coef = et._fit_centre_and_variance(z_s, z_t, d, h)
+    assert intercept == pytest.approx(0.1, abs=0.02)
+    assert slope == pytest.approx(0.7, abs=0.02)
+    np.testing.assert_allclose(coef, [0.1, 0.3, 0.5, 0.2], atol=0.02)
+
+
 def test_block_fit_raises_when_its_rounds_run_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(et, "_MAX_BLOCK_ROUNDS", 0)
     rng = np.random.default_rng(12)
