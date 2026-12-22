@@ -71,3 +71,4 @@ Check: a scratch merge with feat/simnba-p6 and feat/simnba-p6-t4 has no conflict
 Check: real Phase 3 (all parts) and Phase 4 (all parts) fits with 57f54c8 into a scratch folder, 85 files compared with the saved ones. Equal except: (1) the 22 factor models and the factors summary carry the key axis_source, which main already writes (43081d4) and the saved run predates; all other values are equal; (2) benchmark_teams net_se and net_z differ in the last digit (relative 1e-15 or less). The code of main differs from itself in the same way from run to run, so it is not from this work.
 Parked (follow-up): benchmark net_se is not bit-for-bit repeatable between runs (summation order); no printed number changes.
 Phase review-fixes-2: reported to user on 2026-12-22; waiting for approval (merge into main)
+Approved: the user approved the merge into local main in chat on 2026-12-22 ("Merge into main"); not pushed
