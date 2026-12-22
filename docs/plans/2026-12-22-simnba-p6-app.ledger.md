@@ -83,3 +83,7 @@ Task T19: implementer report accepted (feat/simnba-p6-t19, d50a36a..01b6c90; 30 
 Task T17: review round 1 (e7caeb2): changes needed, 0 Critical, 5 Important (change learning, back-test wiring, coverage blocks and centring hardly tested: 21 of 31 planted breaks pass; Phase 4 ortg and drtg coverage shown only centred), 6 Minor; every number reproduced by an independent refit, no leakage. Sent back together with M8
 Decision: the scaled number is a forecast ("from here"), so real unedited teams also show their actual 2025-26 net rating — the shrink makes it a worse description of the past season — cost if wrong: one more figure on the team screens
 Decision: one factor for both sides, one- and two-year rows together — two factors do not help, and the horizon effects nearly cancel — cost if wrong: about 5% in the pull
+Task T4: complete (branch feat/simnba-p6-t4, commits bb83dbd..98c2616, approved in review round 4 | 2 parked, both Minor: the row "a shrink factor of zero" does not test its rule, the meta comment in load.ts:138 names league.json wrongly; both to T16)
+Decision: T4 merged before its wave-mates — nothing else in the wave touches its files and T17 does not need it — the integration gate still runs once the whole wave is in — cost if wrong: none
+Decision: if the shrink criterion fails, T17 stops and no factor is written — the export never has to handle that case
+Note for T5: check that exported ratings equal league mean + k * (rating - league mean) and that nothing is scaled twice
