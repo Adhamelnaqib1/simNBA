@@ -706,7 +706,7 @@ def test_suggested_section_prints_each_held_out_list_or_the_agreement(planted: W
     both_suggestions = {"fga": "regression", "pts": "regression"}
     cases = {
         "both empty": ({}, {}, [agree], []),
-        "disagreement alone": ({"fga": "loses to"}, {"fga": "regression"}, [disagree], []),
+        "disagreement alone": ({"fga": "loses to"}, {"fga": "regression"}, [disagree], [agree]),
         "tie alone": ({"pts": "ties"}, {"pts": "regression"}, [tie], [agree]),
         "both": (both_verdicts, both_suggestions, [disagree, tie], [agree]),
     }
@@ -1259,10 +1259,12 @@ def test_limits_items_are_stated_by_their_text(planted: World) -> None:
     payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
     env = payload["league_env"]
     with_pace = sum(1 for v in env.values() if v["pace"] is not None)
+    no_pace = [s for s, v in env.items() if v["pace"] is None]
     limits = _section(planted.report_heldout, "## 8. Limits", "## 9.")
     expected = [
-        f"Only {with_pace} of {len(env)} seasons carry the extra league averages, so their "
-        "effects are weakly pinned down.",
+        f"Only {with_pace} seasons carry the extra league averages, few for {len(er.ENV)} extra "
+        "effects, so those effects are weakly pinned down.",
+        f"Seasons without pace, excluded (no pair uses them): {', '.join(no_pace) or 'none'}.",
         f"Scaling 3PA by the league ratio would overshoot: its fitted stretch is "
         f"{payload['models']['fg3a']['stretch']:.2f}, well below 1. That is why the stretch is "
         "fitted and not set to 1.",
@@ -1358,7 +1360,10 @@ def test_limits_count_only_the_seasons_that_carry_pace(planted: World, tmp_path:
     models = _model_copy(planted, tmp_path, drop_first_pace)
     text = run.render_report(planted.out, models)
     n = len(SEASONS)
-    assert f"Only {n - 1} of {n} seasons carry the extra league averages" in text
+    assert (
+        f"Only {n - 1} seasons carry the extra league averages, few for {len(er.ENV)} extra" in text
+    )
+    assert f"Seasons without pace, excluded (no pair uses them): {SEASONS[0]}." in text
 
 
 def test_disclosure_lists_the_phase5_stats_when_rank_lost_to_pace(
@@ -1370,3 +1375,21 @@ def test_disclosure_lists_the_phase5_stats_when_rank_lost_to_pace(
     models = _model_copy(planted, tmp_path, rank_lost_twice)
     text = run.render_report(planted.out, models)
     assert "rank lost to pace-only on some stats there (FGA and DREB)" in text
+
+
+def test_same_interval_explanation_is_printed_only_when_a_cell_has_it(planted: World) -> None:
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    whatif = pd.read_parquet(planted.out / "whatif.parquet")
+    lead = f"Cells marked (= {TARGET}) have the same point. Their interval differs"
+    explanation = "stat's interval does not depend on the league distance"
+    with_cells = run._whatif_section(payload, whatif)
+    assert f"(= {TARGET}, same interval)" in with_cells
+    assert lead in with_cells and explanation in with_cells
+    # Move every made-up cell's interval off the target's, so no cell says same interval.
+    apart = whatif.copy()
+    made_up = apart["kind"] == "made-up league"
+    apart.loc[made_up, "lo"] = apart.loc[made_up, "lo"] + 1.0
+    without = run._whatif_section(payload, apart)
+    assert "same interval" not in without
+    assert explanation not in without
+    assert lead in without

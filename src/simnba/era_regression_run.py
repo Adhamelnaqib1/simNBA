@@ -1180,6 +1180,7 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
             *(fmt(cells[(scenarios[0], s)]["source_rate"], _dec(s)) for s in stats),
         ]
     ]
+    has_same_interval = False
     for scenario in scenarios:
         row: list[object] = [scenario]
         for s in stats:
@@ -1191,6 +1192,7 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
                 same_interval = (
                     abs(r["lo"] - ref["lo"]) < PRECISION and abs(r["hi"] - ref["hi"]) < PRECISION
                 )
+                has_same_interval = has_same_interval or same_interval
                 marker = "same interval" if same_interval else ""
                 text += f" (= {TARGET_SEASON}{', ' + marker if marker else ''})"
             row.append(text)
@@ -1223,9 +1225,13 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
     if same_lines:
         parts.append(
             f"Cells marked (= {TARGET_SEASON}) have the same point. Their interval differs because "
-            "the league distance changed, except where the cell says same interval: there the "
-            "stat's interval does not depend on the league distance."
+            "the league distance changed."
         )
+        if has_same_interval:
+            parts.append(
+                "Cells marked same interval also have the same interval: there the stat's "
+                "interval does not depend on the league distance."
+            )
         parts.append(bullets(same_lines))
     return "\n\n".join(parts)
 
@@ -1249,8 +1255,8 @@ def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -
         f"idea for this model came after seeing that {clause}. This is not a fresh test.",
         "Risks: ageing and league trends both move with time. The age terms separate them only "
         "as far as players of different ages lived through the same league change.",
-        f"Only {n_with_pace} of {len(env)} seasons carry the extra league averages, so their "
-        "effects are weakly pinned down.",
+        f"Only {n_with_pace} seasons carry the extra league averages, few for {len(er.ENV)} extra "
+        "effects, so those effects are weakly pinned down.",
         "Scaling 3PA by the league ratio would overshoot: its fitted stretch is "
         f"{payload['models']['fg3a']['stretch']:.2f}, well below 1. That is why the stretch is "
         "fitted and not set to 1.",
