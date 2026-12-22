@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addPlayer, applyMove } from "@/components/board/moves";
-import { stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
+import { startBoardChecked, stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
 import type { BoardState } from "@/components/board/history";
 import {
   cutText,
@@ -219,9 +219,42 @@ describe("board history", () => {
   });
 
   it("replaces the whole placement as one undoable step", () => {
-    const next = stepReplace(start, { floor: [9, null, null, null, null], bench: [], lane: [] });
-    expect(next.placement.floor).toEqual([9, null, null, null, null]);
-    expect(stepUndo(next).placement).toEqual(base());
+    const next = stepReplace(zones, start, { floor: [9, null, null, null, null], bench: [], lane: [] });
+    expect(next.ok).toBe(true);
+    expect(next.state.placement.floor).toEqual([9, null, null, null, null]);
+    expect(stepUndo(next.state).placement).toEqual(base());
+  });
+
+  it("refuses a replacement that puts one player in two places, and keeps the board", () => {
+    const step = stepReplace(zones, start, { floor: [9, null, null, null, null], bench: [9], lane: [] }, "", names);
+    expect(step.ok).toBe(false);
+    expect(step.state.message).toMatch(/Sami Kowal/);
+    expect(step.state.placement).toEqual(base());
+    expect(step.state.past).toEqual(start.past);
+  });
+
+  it("refuses a replacement with a zone the board does not have", () => {
+    const step = stepReplace(zones, start, { floor: [9, null, null, null, null], bench: [], lane: [], bogus: [] });
+    expect(step.ok).toBe(false);
+    expect(step.state.placement).toEqual(base());
+  });
+
+  it("refuses a replacement with more players on the spots than the spots hold", () => {
+    const step = stepReplace(zones, start, { floor: [1, 2, 3, 4, 5, 9], bench: [], lane: [] });
+    expect(step.ok).toBe(false);
+    expect(step.state.placement).toEqual(base());
+  });
+
+  it("pads a spots zone to its places, so a short list still has five places", () => {
+    const step = stepReplace(zones, start, { floor: [9], bench: [], lane: [] });
+    expect(step.ok).toBe(true);
+    expect(step.state.placement.floor).toEqual([9, null, null, null, null]);
+  });
+
+  it("refuses a starting placement with a player twice, and starts empty with the reason", () => {
+    const state = startBoardChecked(zones, { floor: [1, 1, null, null, null], bench: [], lane: [] }, names);
+    expect(state.message).toMatch(/Dario Velasquez/);
+    expect(state.placement.floor).toEqual([null, null, null, null, null]);
   });
 
   it("says in plain words what moved", () => {

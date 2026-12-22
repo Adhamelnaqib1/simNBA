@@ -114,8 +114,65 @@ export function stepUndo(state: BoardState): BoardState {
   return { placement: previous, past: state.past.slice(0, -1), message: "Undid the last move." };
 }
 
-/** Sets a whole placement as one undo step. Nothing happens when it is the same placement. */
-export function stepReplace(state: BoardState, placement: Placement): BoardState {
-  if (sameLists(placement, state.placement)) return state;
-  return { placement, past: [...state.past, state.placement], message: "" };
+/**
+ * Checks a whole placement before the board takes it: only known zones, no player twice, and no
+ * more players on a spots zone than it has places. Returns the reason, or null when it is sound.
+ */
+function problemWith(zones: readonly Zone[], names: Names, placement: Placement): string | null {
+  for (const key of Object.keys(placement)) {
+    if (!zoneNamed(zones, key)) return `There is no ${key} on this board.`;
+  }
+  const seen = new Set<number>();
+  for (const zone of zones) {
+    const list = placement[zone.id] ?? [];
+    if (zone.kind === "spots" && list.length > (zone.places ?? 0)) {
+      return `${zone.label} has ${zone.places ?? 0} places, not ${list.length}.`;
+    }
+    for (const id of list) {
+      if (id === null) continue;
+      if (seen.has(id)) return `${nameOf(names, id)} is on the board twice.`;
+      seen.add(id);
+    }
+  }
+  return null;
+}
+
+/** Every zone as a list, spots padded with empty places, so the board always shows all of them. */
+function padded(zones: readonly Zone[], placement: Placement): Placement {
+  const out: Placement = {};
+  for (const zone of zones) {
+    const list = [...(placement[zone.id] ?? [])];
+    if (zone.kind === "spots") {
+      while (list.length < (zone.places ?? 0)) list.push(null);
+    }
+    out[zone.id] = list;
+  }
+  return out;
+}
+
+/**
+ * A starting placement, checked. A bad one leaves the board empty and says why, so a page never
+ * shows a placement the rules would not allow.
+ */
+export function startBoardChecked(zones: readonly Zone[], initial: Placement, names: Names = new Map()): BoardState {
+  const problem = problemWith(zones, names, initial);
+  if (problem !== null) {
+    return { placement: padded(zones, {}), past: [], message: problem };
+  }
+  return { placement: padded(zones, initial), past: [], message: "" };
+}
+
+/** Sets a whole placement as one undo step. A bad placement is refused and the board stays as it was. */
+export function stepReplace(
+  zones: readonly Zone[],
+  state: BoardState,
+  placement: Placement,
+  message = "",
+  names: Names = new Map(),
+): Step {
+  const problem = problemWith(zones, names, placement);
+  if (problem !== null) return refused(state, problem);
+  const next = padded(zones, placement);
+  if (sameLists(next, state.placement)) return { state, ok: true };
+  return { state: { placement: next, past: [...state.past, state.placement], message }, ok: true };
 }

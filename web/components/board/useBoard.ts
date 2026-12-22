@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import { stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "./history";
+import { stepAdd, stepMove, stepReplace, stepUndo, startBoardChecked } from "./history";
 import type { BoardState } from "./history";
 import type { BoardPlayer, Move, MoveGuard, Placement, Place, Zone } from "./types";
 
@@ -10,8 +10,8 @@ export interface Board {
   move(move: Move, guard?: MoveGuard): boolean;
   /** Adds a player who is not on the board yet. Returns false when refused. */
   add(playerId: number, to: Place): boolean;
-  /** Sets a whole placement as one undo step. */
-  replace(placement: Placement): void;
+  /** Sets a whole placement as one undo step. Refused, with a reason, when the placement is bad. */
+  replace(placement: Placement, message?: string): boolean;
   undo(): void;
   canUndo: boolean;
   /** The last move, refusal or undo, in plain words. */
@@ -19,6 +19,10 @@ export interface Board {
 }
 
 const NO_PLAYERS: readonly BoardPlayer[] = [];
+
+function playerNames(players: readonly BoardPlayer[]): Map<number, string> {
+  return new Map(players.map((p) => [p.id, p.name] as const));
+}
 
 /**
  * The state of one board. Moves are checked by the pure rules in moves.ts and recorded in an undo
@@ -29,8 +33,8 @@ export function useBoard(
   initial: Placement,
   players: readonly BoardPlayer[] = NO_PLAYERS,
 ): Board {
-  const [state, setState] = useState<BoardState>(() => startBoard(initial));
-  const names = useMemo(() => new Map(players.map((p) => [p.id, p.name] as const)), [players]);
+  const [state, setState] = useState<BoardState>(() => startBoardChecked(zones, initial, playerNames(players)));
+  const names = useMemo(() => playerNames(players), [players]);
 
   return {
     placement: state.placement,
@@ -44,8 +48,10 @@ export function useBoard(
       setState(step.state);
       return step.ok;
     },
-    replace(placement) {
-      setState(stepReplace(state, placement));
+    replace(placement, message) {
+      const step = stepReplace(zones, state, placement, message, names);
+      setState(step.state);
+      return step.ok;
     },
     undo() {
       setState(stepUndo(state));
