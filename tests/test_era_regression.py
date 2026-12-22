@@ -38,9 +38,9 @@ def _world(
     Rate per 36 for a player in season ``j``: ``m_j + e_i * sqrt(m_j / m_0)`` plus the planted
     environment effect on pace, ageing, and noise with variance ``noise**2 * 1000 / minutes``.
 
-    Source-rate noise attenuates the planted stretch (errors in variables). Over 25 seeds at noise
-    0.3 the mean stretch is 0.482 with a seed-to-seed sd of 0.073, so a single seed often misses
-    0.5 by more than 0.1. Noise 0.1 keeps the recovery check sharp.
+    Source-rate noise attenuates the planted stretch (errors in variables). At noise 0.3,
+    attenuation is slight (mean 0.482 over 25 seeds), but the seed-to-seed sd is 0.073, so about
+    one seed in five misses 0.5 by more than 0.1. Noise 0.1 keeps the recovery check sharp.
     """
     rng = np.random.default_rng(seed)
     t = np.arange(len(SEASONS), dtype=float)
@@ -560,3 +560,10 @@ def test_fit_matches_direct_plan_definition() -> None:
         assert row.pred_rank == pytest.approx(refs[row.season_t].quantile(u)[0], rel=1e-9)
         pace_ratio = env.pace[row.season_t] / env.pace[row.season_s]
         assert row.pred_pace == pytest.approx(src.rate * pace_ratio, rel=1e-9)
+        dst = by_key.loc[(row.player_id, row.season_t)]
+        assert row.y == pytest.approx(dst.rate)
+        assert row.pred_raw == pytest.approx(src.rate)
+        assert row.weight == pytest.approx(src.weight * dst.weight / (src.weight + dst.weight))
+    assert np.average(
+        (units.pred_regression - units.y) ** 2, weights=units.weight
+    ) == pytest.approx(mse[best], rel=1e-6)
