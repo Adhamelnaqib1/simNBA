@@ -46,3 +46,5 @@ Decision: real five-man units go into their own file, units.json, loaded only by
 Decision: the orchestrator wrote the types of the data contract itself and T4 installs them — it is the interface every later task depends on — cost if wrong: a contract version bump
 Wave 2: dispatched T4 (implementer, Haiku, worktree simNBA-worktrees/p6-t4, branch from bb83dbd)
 Decision: T4 also owns web/lib/data/useData.ts and web/tests/e2e/data.ts (loading hook and fixture routing), not in the plan's list — every page and page test needs them — cost if wrong: none
+Task T4: implementer report accepted (feat/simnba-p6-t4, bb83dbd..f58bb35; 31 web unit tests, 6 golden tests, full suite 1570 passed); review running
+Note for T5: a player absent from a bootstrap draw gets his point estimate in draws.bin (fill_draws), as in Phase 4 and the golden files
