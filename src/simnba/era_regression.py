@@ -148,22 +148,23 @@ class EraRegression:
         self, rate: float, source: LeagueState, target: LeagueState
     ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray, FloatArray]:
         """Validate one hypothetical and return ``(rate, m_s, m_t, dZ, D)`` as length-1 arrays."""
+        for league in (source, target):
+            missing = [k for k in ENV if k not in league.env]
+            if missing:
+                raise ValueError(f"league state is missing environment keys {missing}")
         env_s = np.array([[source.env[k] for k in ENV]], dtype=np.float64)
         env_t = np.array([[target.env[k] for k in ENV]], dtype=np.float64)
-        scalars = [rate, source.mean, target.mean]
-        if not all(math.isfinite(v) for v in scalars) or not np.isfinite(env_s).all():
+        finite = [rate, source.mean, target.mean, *env_s.ravel(), *env_t.ravel()]
+        if not all(math.isfinite(v) for v in finite):
             raise ValueError("rate, league averages and environment must be finite")
-        if not np.isfinite(env_t).all():
-            raise ValueError("target environment must be finite")
+        if rate < 0:
+            raise ValueError(f"rate must be non-negative, got {rate!r}")
         if source.mean <= 0 or target.mean <= 0:
             raise ValueError("league averages must be positive")
         m_s = np.array([source.mean], dtype=np.float64)
         m_t = np.array([target.mean], dtype=np.float64)
-        dz, dist = _league_change(m_s, m_t, env_s, env_t, self._sd(), self.mean_sd)
+        dz, dist = _league_change(m_s, m_t, env_s, env_t, _sd_array(self.env_sd), self.mean_sd)
         return np.array([rate], dtype=np.float64), m_s, m_t, dz, dist
-
-    def _sd(self) -> FloatArray:
-        return np.array([self.env_sd[k] for k in ENV], dtype=np.float64)
 
 
 def league_env(con: duckdb.DuckDBPyConnection, seasons: list[str], coef: float) -> pd.DataFrame:
@@ -212,6 +213,11 @@ def league_state(env: pd.DataFrame, means: pd.Series, season: str) -> LeagueStat
         mean=float(means.loc[season]),
         env={k: float(env.loc[season, k]) for k in ENV},  # type: ignore[arg-type]
     )
+
+
+def _sd_array(env_sd: Mapping[str, float]) -> FloatArray:
+    """Return the environment standard deviations in :data:`ENV` order."""
+    return np.array([env_sd[k] for k in ENV], dtype=np.float64)
 
 
 def _valid_seasons(env: pd.DataFrame) -> pd.Index:
@@ -291,6 +297,11 @@ def _clipped(rate: FloatArray, terms: FloatArray, coef: FloatArray) -> FloatArra
     return np.asarray(np.maximum(0.0, rate + terms @ coef), dtype=np.float64)
 
 
+def _minutes_term(min_s: FloatArray, min_t: FloatArray) -> FloatArray:
+    """Return ``h = 1000/min_s + 1000/min_t``, the minutes term of the variance model."""
+    return et.MINUTES_UNIT / min_s + et.MINUTES_UNIT / min_t
+
+
 def _sigma(
     var_coef: Mapping[str, float],
     distance: FloatArray,
@@ -299,7 +310,7 @@ def _sigma(
     point: FloatArray,
 ) -> FloatArray:
     """Return the predicted standard deviation ``sqrt(c0 + cD*D + ch*h + cp*point^2)``."""
-    h = et.MINUTES_UNIT / min_s + et.MINUTES_UNIT / min_t
+    h = _minutes_term(min_s, min_t)
     var = (
         var_coef["const"]
         + var_coef["distance"] * distance
@@ -487,12 +498,20 @@ def _rank(
     u = np.empty(len(rate_s), dtype=np.float64)
     for s in np.unique(season_s):
         m = season_s == s
-        u[m] = refs[str(s)].outsider_midrank(rate_s[m], min_s[m])
+        u[m] = _ref(refs, s).outsider_midrank(rate_s[m], min_s[m])
     out = np.empty(len(rate_s), dtype=np.float64)
     for t in np.unique(season_t):
         m = season_t == t
-        out[m] = refs[str(t)].quantile(u[m])
+        out[m] = _ref(refs, t).quantile(u[m])
     return out
+
+
+def _ref(refs: Mapping[str, et.Reference], season: object) -> et.Reference:
+    """Return the training reference of ``season``; ValueError names the season if absent."""
+    key = str(season)
+    if key not in refs:
+        raise ValueError(f"no training reference for season {key!r}")
+    return refs[key]
 
 
 def _cv_units(
@@ -591,7 +610,7 @@ def fit_regression(
         rows = f == k
         coef = _solve(x, y, w, ~rows)[best, :_N_TERMS]
         oof[rows] = _clipped(p.rate_s[rows], p.terms[rows], coef)
-    h = et.MINUTES_UNIT / p.min_s + et.MINUTES_UNIT / p.min_t
+    h = _minutes_term(p.min_s, p.min_t)
     a, b, c = et._fit_centre_and_variance(oof, p.rate_t, p.distance, h)
     var_coef = dict(zip(et.VAR_TERMS, c.tolist(), strict=True))
     sigma = _sigma(var_coef, p.distance, p.min_s, p.min_t, oof)
@@ -641,16 +660,20 @@ def backtest_units(
     matches outsiders against the training references; ``pred_pace`` and ``pred_raw`` are the
     pace-only and raw carry-over baselines. Only ``train`` players enter the references.
     """
-    refs = et.build_refs(et.rates(box, stat), list(train))
-    pairs = _pair_frame(
-        box, stat, sorted({int(pid) for pid in heldout}), eras, env, both_directions=False
-    )
+    if stat != model.stat:
+        raise ValueError(f"model is for {model.stat!r}, not {stat!r}")
+    train_ids = {int(pid) for pid in train}
+    heldout_ids = {int(pid) for pid in heldout}
+    overlap = train_ids & heldout_ids
+    if overlap:
+        raise ValueError(f"{len(overlap)} player(s) are both training and held-out")
+    refs = et.build_refs(et.rates(box, stat), sorted(train_ids))
+    pairs = _pair_frame(box, stat, sorted(heldout_ids), eras, env, both_directions=False)
     pairs = pairs.loc[pairs["era_s"] != pairs["era_t"]].reset_index(drop=True)
     if pairs.empty:
         return pd.DataFrame(columns=BACKTEST_COLS)
-    env_sd = np.array([model.env_sd[k] for k in ENV], dtype=np.float64)
-    p = _build(pairs, box, means, env, env_sd, model.mean_sd)
-    point = _clipped(p.rate_s, p.terms, _coef_vector(model))
+    p = _build(pairs, box, means, env, _sd_array(model.env_sd), model.mean_sd)
+    point = _point(model, p.rate_s, p.m_s, p.m_t, p.dz)
     lo, hi = _interval(model, point, p.distance, p.min_s, p.min_t)
     return pd.DataFrame(
         {
