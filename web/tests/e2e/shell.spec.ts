@@ -14,10 +14,30 @@ const NAV_LINKS = [
 const PHONE_ONLY = ({ viewport }: { viewport: { width: number } | null }) =>
   (viewport?.width ?? 0) > 720;
 
-// The tests below set their own viewport, so the desktop project alone covers them.
-const skipUnlessDesktop = (testInfo: TestInfo): void => {
-  test.skip(testInfo.project.name !== "desktop", "sets its own viewport; desktop project only");
+// The tests below set their own viewport, so every project gives the same result. Run them
+// once, in the first project in the config. The check reads the config, not a project name,
+// so renaming a project cannot switch these tests off.
+const skipUnlessFirstProject = (testInfo: TestInfo): void => {
+  const first = testInfo.config.projects[0];
+  test.skip(
+    testInfo.project.name !== first?.name,
+    "sets its own viewport; runs once, in the first project",
+  );
 };
+
+const HINT_SELECTOR = (edge: "start" | "end") => `[data-nav-hint="${edge}"]`;
+
+/** Asserts which scroll hints are drawn: each edge that has links hidden past it. */
+async function expectHints(page: Page, edges: readonly ("start" | "end")[]): Promise<void> {
+  for (const edge of ["start", "end"] as const) {
+    await expect(page.locator(HINT_SELECTOR(edge))).toHaveCount(edges.includes(edge) ? 1 : 0);
+  }
+}
+
+/** Tests whether two boxes share any area. */
+function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
 
 /**
  * Tabs through the nav and asserts the focused link lies inside the nav's visible box.
@@ -112,7 +132,7 @@ test("body background follows --paper, light and dark", async ({ page }) => {
 });
 
 test.describe("keyboard focus in the nav", () => {
-  test.beforeEach(({}, testInfo) => skipUnlessDesktop(testInfo));
+  test.beforeEach(({}, testInfo) => skipUnlessFirstProject(testInfo));
 
   for (const width of [390, 768]) {
     test(`every focused nav link is fully in view at ${width}px`, async ({ page }) => {
@@ -138,10 +158,112 @@ test.describe("keyboard focus in the nav", () => {
       expect(backward).toEqual(NAV_LINKS.slice(0, -1).map((link) => link.name).reverse());
     });
   }
+
+  test("a mouse press on a cut-off link does not scroll the nav at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "Tools" });
+    const navBox = await nav.boundingBox();
+    expect(navBox).not.toBeNull();
+    // The link that straddles the nav's right edge is the one a mouse press must not move.
+    let cut: { x: number; y: number; height: number } | null = null;
+    for (const link of await nav.getByRole("link").all()) {
+      const box = await link.boundingBox();
+      const right = (navBox?.x ?? 0) + (navBox?.width ?? 0);
+      if (box && box.x < right && box.x + box.width > right) {
+        cut = { x: box.x, y: box.y, height: box.height };
+      }
+    }
+    expect(cut).not.toBeNull();
+    const before = await nav.evaluate((element) => element.scrollLeft);
+    // Press on the visible part of the link, then release away from it so no click navigates.
+    await page.mouse.move((cut?.x ?? 0) + 4, (cut?.y ?? 0) + (cut?.height ?? 0) / 2);
+    await page.mouse.down();
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+    expect(await nav.evaluate((element) => element.scrollLeft)).toBe(before);
+  });
+});
+
+test.describe("nav scroll hint", () => {
+  test.beforeEach(({}, testInfo) => skipUnlessFirstProject(testInfo));
+
+  const CASES = [
+    { width: 390, atStart: ["end"], atEnd: ["start"] },
+    { width: 768, atStart: ["end"], atEnd: ["start"] },
+    // Everything fits at 1360px, so no hint at either end.
+    { width: 1360, atStart: [], atEnd: [] },
+  ] as const;
+
+  for (const { width, atStart, atEnd } of CASES) {
+    test(`a hint marks only the hidden end, at both ends of the nav at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto("/");
+      const nav = page.getByRole("navigation", { name: "Tools" });
+      await expectHints(page, atStart);
+
+      await nav.evaluate((element) => {
+        element.scrollLeft = element.scrollWidth;
+      });
+      await expectHints(page, atEnd);
+      if (width === 1360) {
+        expect(await nav.evaluate((element) => element.scrollLeft)).toBe(0);
+      }
+    });
+  }
+
+  test("the hints follow a resize, on the way up and down", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.goto("/");
+    await expectHints(page, ["end"]);
+
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await expectHints(page, []);
+
+    await page.setViewportSize({ width: 390, height: 850 });
+    await expectHints(page, ["end"]);
+  });
+
+  test("the hints are not focusable, not read aloud and take no clicks", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.goto("/");
+    const hint = page.locator(HINT_SELECTOR("end"));
+    await expect(hint).toHaveCount(1);
+    await expect(hint).toHaveAttribute("aria-hidden", "true");
+    await expect(hint).toHaveCSS("pointer-events", "none");
+    // A non-focusable element reports tabIndex -1 and cannot take keyboard focus.
+    expect(await hint.evaluate((element) => (element as HTMLElement).tabIndex)).toBe(-1);
+  });
+
+  test("no hint covers a focused link while the user tabs through the nav at 390px", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "Tools" });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    for (let index = 0; index < NAV_LINKS.length; index += 1) {
+      await page.keyboard.press("Tab");
+      const focused = await expectFocusedNavLinkInView(page, nav);
+      expect(focused).toBe(NAV_LINKS[index]?.name);
+      const linkBox = await page.locator("nav a:focus").boundingBox();
+      for (const edge of ["start", "end"] as const) {
+        const hint = page.locator(HINT_SELECTOR(edge));
+        // An absent hint has no box to check against; boundingBox would wait for it.
+        if ((await hint.count()) === 0) continue;
+        const hintBox = await hint.boundingBox();
+        if (!linkBox || !hintBox) throw new Error(`no box for the focused link or the ${edge} hint`);
+        expect(overlaps(linkBox, hintBox)).toBe(false);
+      }
+    }
+  });
 });
 
 test.describe("layout width", () => {
-  test.beforeEach(({}, testInfo) => skipUnlessDesktop(testInfo));
+  test.beforeEach(({}, testInfo) => skipUnlessFirstProject(testInfo));
 
   for (const width of [390, 768, 1360]) {
     test(`no sideways scroll at ${width}px`, async ({ page }) => {
