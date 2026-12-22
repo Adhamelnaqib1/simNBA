@@ -2,13 +2,16 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pytest
 from test_rapm import HIGH, HOME, PLAYER0, make_stints, make_truth
 from test_system_factors import SEASONS, World, make_world
 
+from simnba import app_model
 from simnba import system_factors as sf
 from simnba.app_model import (
     _saved_lam,
@@ -22,6 +25,7 @@ from simnba.app_model import (
     run_ratings,
     season_range,
 )
+from simnba.exposure import COUNT_STATS
 from simnba.phase3 import FactorInputs
 from simnba.rapm import bootstrap_rapm_draws, fit_rapm
 
@@ -246,7 +250,13 @@ def test_runner_writes_metadata_and_outputs(tmp_path: Path, train_last: str) -> 
         ["2024-25", "2025-26"] if train_last == "2025-26" else []
     )
     assert written["check"]["worst_abs_diff"] <= 1e-8
-    assert "2023-24 only" in written["check"]["covers"]
+    if train_last == "2023-24":
+        assert written["check"]["covers"] == ("full fit to 2023-24, against the saved pooled RAPM")
+    else:
+        assert written["check"]["covers"] == (
+            "refit to 2023-24 only, against the saved pooled RAPM; "
+            "the full fit to 2025-26 is not checked"
+        )
     assert pd.read_parquet(outputs / "ratings.parquet").shape[0] == written["n_players"]
     npz = np.load(outputs / "draws.npz")
     assert set(npz.files) == {"players", "draws_o", "draws_d"}
@@ -433,3 +443,93 @@ def test_run_factors_raises_when_a_saved_interval_is_changed(
     saved.to_parquet(path, index=False)
     with pytest.raises(ValueError, match="w_hi"):
         _factor_run(tmp_path, factor_world)
+
+
+def _main_args(tmp_path: Path, parts: str) -> list[str]:
+    """CLI arguments for ``main`` with every path inside ``tmp_path``; the DuckDB file is real."""
+    db = tmp_path / "simnba.duckdb"
+    duckdb.connect(str(db)).close()
+    return [
+        "--parts", parts,
+        "--db", str(db),
+        "--phase2-dir", str(tmp_path / "phase2"),
+        "--phase3-models-dir", str(tmp_path / "p3m"),
+        "--phase3-outputs-dir", str(tmp_path / "p3o"),
+        "--models-dir", str(tmp_path / "models"),
+        "--outputs-dir", str(tmp_path / "outputs"),
+    ]  # fmt: skip
+
+
+def _stub_main_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub the factor part's Phase 2 and DuckDB loaders, not the logic under test."""
+    monkeypatch.setattr(app_model, "_load_phase2", lambda path: (None, None, None))
+    monkeypatch.setattr(app_model, "load_factor_data", lambda con, coef, **kw: None)
+    monkeypatch.setattr(app_model, "git_commit", lambda: "testcommit")
+
+
+@pytest.mark.parametrize(
+    ("parts", "expected"),
+    [
+        ("factors", ["factors"]),
+        ("ratings", ["ratings"]),
+        ("ratings,factors", ["ratings", "factors"]),
+    ],
+)
+def test_main_runs_exactly_the_requested_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parts: str, expected: list[str]
+) -> None:
+    calls: list[str] = []
+    _stub_main_inputs(monkeypatch)
+    monkeypatch.setattr(
+        app_model, "run_ratings", lambda **kw: calls.append("ratings") or {"n_players": 0, "n_games": 0, "check": None}
+    )
+    monkeypatch.setattr(
+        app_model, "run_factors", lambda *a, **kw: calls.append("factors") or {"stats": [], "check": None}
+    )
+    monkeypatch.setattr(app_model, "_saved_lam", lambda path: LAM)
+    assert main(_main_args(tmp_path, parts)) == 0
+    assert calls == expected
+
+
+def test_main_factor_part_passes_count_stats_and_the_factor_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+    _stub_main_inputs(monkeypatch)
+    monkeypatch.setattr(app_model, "run_factors", lambda *a, **kw: seen.update(kw) or {"stats": [], "check": None})
+    assert main([*_main_args(tmp_path, "factors"), "--B-factors", "7", "--seed", "9"]) == 0
+    assert seen["stats"] == COUNT_STATS
+    assert seen["B"] == 7
+    assert seen["seed"] == 9
+    assert seen["phase3_models_dir"] == tmp_path / "p3m"
+
+
+def test_main_does_not_hide_an_error_from_the_factor_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing_factors(*args: object, **kwargs: Any) -> dict[str, Any]:
+        raise ValueError("factor beta differs from saved model: max abs diff 1e-02")
+
+    _stub_main_inputs(monkeypatch)
+    monkeypatch.setattr(app_model, "run_factors", failing_factors)
+    with pytest.raises(ValueError, match="factor beta differs"):
+        main(_main_args(tmp_path, "factors"))
+
+
+def test_main_stops_before_the_factor_part_when_the_ratings_part_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[str] = []
+
+    def failing_ratings(**kwargs: Any) -> dict[str, Any]:
+        raise ValueError("refit differs from saved rapm_pooled")
+
+    _stub_main_inputs(monkeypatch)
+    monkeypatch.setattr(app_model, "_saved_lam", lambda path: LAM)
+    monkeypatch.setattr(app_model, "run_ratings", failing_ratings)
+    monkeypatch.setattr(
+        app_model, "run_factors", lambda *a, **kw: ran.append("factors") or {"stats": [], "check": None}
+    )
+    with pytest.raises(ValueError, match="rapm_pooled"):
+        main(_main_args(tmp_path, "ratings,factors"))
+    assert ran == []
