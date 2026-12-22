@@ -11,7 +11,6 @@ without imputing the tracking features it lacks.
 from __future__ import annotations
 
 import json
-import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -36,6 +35,7 @@ from simnba.clustering import (
 )
 from simnba.config import season_start_year
 from simnba.player_features import ROLE_FEATURES, TIER_FIRST_SEASON, Tier, player_features
+from simnba.report_util import git_commit
 
 FloatArr = NDArray[np.float64]
 
@@ -401,20 +401,6 @@ def fit_roles(
 # ------------------------------------------------------------------ outputs
 
 
-def _git_commit() -> str:
-    try:
-        done = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=Path(__file__).resolve().parent,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-    return done.stdout.strip() or "unknown"
-
-
 def _records(df: pd.DataFrame) -> list[dict[str, object]]:
     """DataFrame rows as plain JSON values (NaN and inf become null)."""
     return list(json.loads(df.replace([np.inf, -np.inf], np.nan).to_json(orient="records")))
@@ -438,7 +424,7 @@ def write_outputs(result: RoleResult, models_dir: Path, outputs_dir: Path) -> No
     models_dir, outputs_dir = Path(models_dir), Path(outputs_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
     outputs_dir.mkdir(parents=True, exist_ok=True)
-    commit = _git_commit()
+    commit = git_commit()
     created = datetime.now(UTC).isoformat()
     for tier, t in result.tiers.items():
         meta = {

@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import ndtr
 
+from simnba import era_data
 from simnba.benchmarks import (
     _wilson,
     add_axes,
@@ -54,7 +55,6 @@ from simnba.config import (
 )
 from simnba.games import PLAYED_PREDICATE
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
-from simnba.phase2 import git_commit
 from simnba.phase3 import (
     DEFAULT_MODELS_DIR as PHASE3_MODELS_DIR,
 )
@@ -63,11 +63,8 @@ from simnba.phase3 import (
 )
 from simnba.phase3 import (
     TARGETS,
-    _model_meta,
     _paired_gain,
     _usable,
-    _write_json,
-    _write_parquet,
     ablation_gain,
     verdict_clause,
 )
@@ -79,7 +76,20 @@ from simnba.projection import (
     validate_projection,
 )
 from simnba.rapm import RapmFit, bootstrap_rapm_draws, fit_rapm
-from simnba.report_util import bullets, by_predictor, fmt, fmt_diff, interval, md_table
+from simnba.report_util import (
+    bullets,
+    by_predictor,
+    fmt,
+    fmt_diff,
+    git_commit,
+    interval,
+    md_table,
+    model_meta,
+    parse_subset,
+    read_table,
+    write_json,
+    write_parquet,
+)
 from simnba.simulator import (
     fit_margin_normal,
     fit_rating_logistic,
@@ -867,10 +877,8 @@ def _phase2(phase2_dir: Path) -> tuple[pd.DataFrame, float]:
     summary = phase2_dir / "systems_summary.json"
     if not summary.exists():
         raise FileNotFoundError(f"{summary} not found; run Phase 2 first")
-    coef = json.loads(summary.read_text()).get("possession_coef")
-    if coef is None:
-        raise ValueError(f"{summary} has no possession_coef")
-    return pd.read_parquet(phase2_dir / "systems_assign.parquet"), float(coef)
+    coef = era_data.load_possession_coef(phase2_dir)  # strict: rejects NaN and non-numeric values
+    return pd.read_parquet(phase2_dir / "systems_assign.parquet"), coef
 
 
 class _RapmInputs:
@@ -935,9 +943,9 @@ def run_benchmarks(
         ],
         ignore_index=True,
     )
-    _write_parquet(teams, outputs_dir / "benchmark_teams.parquet")
-    _write_parquet(table, outputs_dir / "benchmark_table.parquet")
-    _write_parquet(coverage, outputs_dir / "benchmark_coverage.parquet")
+    write_parquet(teams, outputs_dir / "benchmark_teams.parquet")
+    write_parquet(table, outputs_dir / "benchmark_table.parquet")
+    write_parquet(coverage, outputs_dir / "benchmark_coverage.parquet")
     per_season = mask.groupby(train["season"].to_numpy()).sum()
     return {
         "tiers": TIERS_BENCHMARKS,
@@ -1009,10 +1017,10 @@ def run_projection(
         on=["season", "team_id"],
         how="left",
     )
-    _write_parquet(merged, args.outputs_dir / "projection.parquet")
-    _write_parquet(validation, args.outputs_dir / "projection_validation.parquet")
+    write_parquet(merged, args.outputs_dir / "projection.parquet")
+    write_parquet(validation, args.outputs_dir / "projection_validation.parquet")
     wall = time.perf_counter() - start
-    model = _model_meta(
+    model = model_meta(
         seed=args.seed,
         B=args.B,
         train=inp.train_seasons,
@@ -1027,7 +1035,7 @@ def run_projection(
         "heldout_seasons": inp.heldout,
         "gate": dict(gate),
     }
-    _write_json(args.models_dir / "projection.json", model)
+    write_json(args.models_dir / "projection.json", model)
     return {
         "tiers": TIERS_PROJECTION,
         "B": args.B,
@@ -1195,9 +1203,9 @@ def run_sim(
     rel = pd.concat(
         [reliability(frame, c).assign(predictor=c) for c in CALIBRATED], ignore_index=True
     )
-    _write_parquet(frame, args.outputs_dir / "sim_games.parquet")
-    _write_parquet(scores, args.outputs_dir / "sim_scores.parquet")
-    _write_parquet(rel, args.outputs_dir / "sim_reliability.parquet")
+    write_parquet(frame, args.outputs_dir / "sim_games.parquet")
+    write_parquet(scores, args.outputs_dir / "sim_scores.parquet")
+    write_parquet(rel, args.outputs_dir / "sim_reliability.parquet")
 
     resid_sd = float(np.std(frame["margin"] - frame["margin_mean"], ddof=1))
     implied_sd = float(((frame["margin_hi"] - frame["margin_lo"]) / 3.92).mean())
@@ -1230,7 +1238,7 @@ def run_sim(
         "mean_margin_actual": float(frame["margin"].mean()),
     } | params
     wall = time.perf_counter() - start
-    model = _model_meta(
+    model = model_meta(
         seed=args.seed,
         B=args.B,
         train=inp.train_seasons,
@@ -1249,15 +1257,11 @@ def run_sim(
         "r1_r2_train_seasons": r1_r2_seasons,
         "gate": dict(gate),
     }
-    _write_json(args.models_dir / "sim.json", model)
+    write_json(args.models_dir / "sim.json", model)
     return summary
 
 
 # ------------------------------------------------------------------ report
-
-
-def _read(out: Path, name: str) -> pd.DataFrame:
-    return pd.read_parquet(out / name)
 
 
 def _gate_section(gate: Mapping[str, Any]) -> str:
@@ -1290,8 +1294,8 @@ def _gate_section(gate: Mapping[str, Any]) -> str:
 
 def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
     b = s["parts"]["benchmarks"]
-    coverage = _read(out, "benchmark_coverage.parquet")
-    table = _read(out, "benchmark_table.parquet")
+    coverage = read_table(out, "benchmark_coverage.parquet")
+    table = read_table(out, "benchmark_table.parquet")
     per = b["per_season_benchmarks"]
     headline = (
         f"Benchmarks: {b['n_benchmark']} of {b['n_team_seasons']} training team-seasons "
@@ -1363,8 +1367,8 @@ def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
 
 def _projection_section(s: Mapping[str, Any], out: Path) -> str:
     p = s["parts"]["projection"]
-    val = _read(out, "projection_validation.parquet")
-    proj = _read(out, "projection.parquet")
+    val = read_table(out, "projection_validation.parquet")
+    proj = read_table(out, "projection.parquet")
     both = val[val["target_season"] == "both"]
 
     def line(rating: str) -> str:
@@ -1459,10 +1463,10 @@ def _sim_section(
         raise FileNotFoundError(f"{sim_model_path} not found; the report needs the sim model")
     sim_model = json.loads(sim_model_path.read_text())
     home, r2_hca = float(sim_model["home"]), float(sim_model["r2"]["hca"])
-    games = _read(out, "sim_games.parquet")
-    proj = _read(out, "projection.parquet")
-    scores = _read(out, "sim_scores.parquet")
-    rel = _read(out, "sim_reliability.parquet")
+    games = read_table(out, "sim_games.parquet")
+    proj = read_table(out, "projection.parquet")
+    scores = read_table(out, "sim_scores.parquet")
+    rel = read_table(out, "sim_reliability.parquet")
     both = scores[scores["season"] == "both"]
     names = SIM_LABELS
     by_pred = by_predictor(both)
@@ -1634,14 +1638,6 @@ def render_report(
 # ------------------------------------------------------------------ CLI
 
 
-def _csv(raw: str, allowed: Sequence[str], parser: argparse.ArgumentParser) -> list[str]:
-    items = [x.strip() for x in raw.split(",") if x.strip()]
-    bad = [x for x in items if x not in allowed]
-    if bad or not items:
-        parser.error(f"--parts must be a non-empty subset of {list(allowed)}")
-    return items
-
-
 def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
     """Run the named parts and merge their summaries into ``phase4_summary.json``."""
     gate = load_gate(args.gate_dir)  # fails (or asks for a re-plan) before any heavy work
@@ -1670,7 +1666,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
             t0 = time.perf_counter()
             result = run_benchmarks(con, systems, coef, args.outputs_dir)
             summary["parts"]["benchmarks"] = stamp(time.perf_counter() - t0) | result
-            _write_json(summary_path, summary)
+            write_json(summary_path, summary)
         if "projection" in parts or "sim" in parts:
             t0 = time.perf_counter()
             inputs = _RapmInputs(args)
@@ -1679,12 +1675,12 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
             t0 = time.perf_counter()
             result = run_projection(inputs, args, gate, commit)
             summary["parts"]["projection"] = stamp(time.perf_counter() - t0, setup) | result
-            _write_json(summary_path, summary)
+            write_json(summary_path, summary)
         if "sim" in parts and inputs is not None:
             t0 = time.perf_counter()
             result = run_sim(con, inputs, args, gate, commit)
             summary["parts"]["sim"] = stamp(time.perf_counter() - t0, setup) | result
-            _write_json(summary_path, summary)
+            write_json(summary_path, summary)
     finally:
         con.close()
 
@@ -1708,7 +1704,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", type=Path, default=DUCKDB_PATH)
     parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
     args = parser.parse_args(argv)
-    parts = _csv(args.parts, PARTS, parser)
+    parts = parse_subset(args.parts, PARTS, "--parts", parser)
     if not args.report_only:
         run_parts(args, parts)
     rel_path = args.outputs_dir / "sim_reliability.parquet"

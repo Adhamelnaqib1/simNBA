@@ -16,10 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
-import time
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -50,7 +47,15 @@ from simnba.config import (
 from simnba.games import played_team_games
 from simnba.pbp_features import ZONES, pbp_zone_counts
 from simnba.player_features import Tier, player_features
-from simnba.report_util import bullets, fmt, fmt_diff, fmt_small, md_table
+from simnba.report_util import (
+    bullets,
+    fmt,
+    fmt_diff,
+    fmt_small,
+    git_commit,
+    md_table,
+    timed,
+)
 from simnba.roles import FitConfig as RoleConfig
 from simnba.roles import fit_roles
 from simnba.roles import write_outputs as write_role_outputs
@@ -102,22 +107,6 @@ Names = Mapping[tuple[str, int], tuple[str, str]]
 
 
 # ------------------------------------------------------------------ data helpers (fit time)
-
-
-def git_commit() -> str:
-    """HEAD commit of the repository this module lives in, or ``unknown``."""
-    try:
-        done = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=Path(__file__).resolve().parent,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return done.stdout.strip() or "unknown"
 
 
 def roster_positions(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.DataFrame:
@@ -314,15 +303,6 @@ def hidden_changes(
 # ------------------------------------------------------------------ fit run
 
 
-@contextmanager
-def _timed(timings: dict[str, float], step: str) -> Iterator[None]:
-    start = time.perf_counter()
-    try:
-        yield
-    finally:
-        timings[step] = round(time.perf_counter() - start, 2)
-
-
 def _configs(seed: int, fast: bool) -> tuple[RoleConfig, SystemConfig]:
     if not fast:
         return RoleConfig(seed=seed), SystemConfig(seed=seed)
@@ -354,7 +334,7 @@ def run_fit(
     outputs_dir.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(db), read_only=True)
     try:
-        with _timed(timings, "segments"):
+        with timed(timings, "segments"):
             team_games = played_team_games(con, seasons)
             bref = load_bref_coaches(seasons, cache_root=bref_cache)
             plain = team_games.drop(columns="wl")
@@ -365,7 +345,7 @@ def run_fit(
                 plain,
                 team_games[["season", "team_id", "game_id", "wl"]],
             )
-        with _timed(timings, "roles"):
+        with timed(timings, "roles"):
             roles = fit_roles(
                 con,
                 train=TRAIN_SEASONS,
@@ -374,7 +354,7 @@ def run_fit(
                 config=role_config,
             )
             write_role_outputs(roles, models_dir, outputs_dir)
-        with _timed(timings, "systems"):
+        with timed(timings, "systems"):
             systems = fit_systems(
                 con,
                 train=TRAIN_SEASONS,
@@ -384,7 +364,7 @@ def run_fit(
                 config=system_config,
             )
             write_system_outputs(systems, models_dir, outputs_dir)
-        with _timed(timings, "extras"):
+        with timed(timings, "extras"):
             _write_problems(outputs_dir, problems)
             if "full" in roles.tiers:
                 xtab = position_xtab(roster_positions(con, seasons), roles.assignments)

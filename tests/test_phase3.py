@@ -846,6 +846,15 @@ def test_cli_rejects_unknown_parts_and_stats() -> None:
         phase3.main(["--stats", "fga,bogus"])
 
 
+def test_cli_bad_subset_error_names_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        phase3.main(["--parts", "factors,nonsense"])
+    assert "--parts must be a non-empty subset" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        phase3.main(["--stats", "fga,bogus"])
+    assert "--stats must be a non-empty subset" in capsys.readouterr().err
+
+
 def test_report_only_without_outputs_fails_clearly(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         phase3.main(["--report-only", "--outputs-dir", str(tmp_path), "--models-dir", str(tmp_path),
@@ -1971,3 +1980,14 @@ def test_run_parts_full_run_records_every_part_with_its_provenance(
     for part in saved["parts"].values():
         assert part["seed"] == 7
         assert part["git_commit"] == "new-commit"
+
+
+def test_load_phase2_rejects_nan_possession_coef(tmp_path: Path) -> None:
+    (tmp_path / "systems_summary.json").write_text('{"possession_coef": NaN}')
+    with pytest.raises(ValueError, match="possession_coef"):
+        phase3._load_phase2(tmp_path)
+
+
+def test_load_phase2_missing_summary_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="run Phase 2 first"):
+        phase3._load_phase2(tmp_path)

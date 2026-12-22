@@ -1115,3 +1115,20 @@ def test_run_parts_full_run_records_every_part_with_its_provenance(
     for part in saved["parts"].values():
         assert part["seed"] == 7
         assert part["git_commit"] == "new-commit"
+
+
+def test_phase2_rejects_nan_possession_coef(tmp_path: Path) -> None:
+    (tmp_path / "systems_summary.json").write_text('{"possession_coef": NaN}')
+    with pytest.raises(ValueError, match="possession_coef"):
+        phase4._phase2(tmp_path)
+
+
+def test_phase2_missing_summary_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="run Phase 2 first"):
+        phase4._phase2(tmp_path)
+
+
+def test_cli_bad_parts_error_names_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        phase4.main(["--parts", "projection,nonsense"])
+    assert "--parts must be a non-empty subset" in capsys.readouterr().err

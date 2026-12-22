@@ -41,10 +41,18 @@ from simnba.config import (
 from simnba.exposure import COUNT_STATS
 from simnba.factor_validation import _clustered_se
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
-from simnba.phase2 import git_commit
-from simnba.phase3 import _model_meta, _write_json, _write_parquet, verdict_clause
+from simnba.phase3 import verdict_clause
 from simnba.phase4 import NOMINAL_COVERAGE, previous_season
-from simnba.report_util import bullets, fmt, interval, md_table
+from simnba.report_util import (
+    bullets,
+    fmt,
+    git_commit,
+    interval,
+    md_table,
+    model_meta,
+    write_json,
+    write_parquet,
+)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -932,12 +940,12 @@ def run(args: argparse.Namespace) -> None:
         "example_chi_1995_96": example,
     }
     for name, frame in frames.items():
-        _write_parquet(frame, out / f"{name}.parquet")
+        write_parquet(frame, out / f"{name}.parquet")
 
     commit = git_commit()
     wall = time.perf_counter() - started
     _write_models(args, seasons, commit, wall, eras, models, three)
-    _write_json(
+    write_json(
         out / SUMMARY_FILE,
         {
             "seed": args.seed,
@@ -972,11 +980,11 @@ def _write_models(
     three: _ThreeFit,
 ) -> None:
     def meta(draws: int) -> dict[str, Any]:
-        return _model_meta(
+        return model_meta(
             seed=args.seed, B=draws, train=seasons, tiers=TIERS, commit=commit, wall=wall
         )
 
-    _write_json(
+    write_json(
         args.models_dir / "era_model.json",
         meta(args.n_perm)
         | {
@@ -993,7 +1001,7 @@ def _write_models(
             "breakpoints": eras.breakpoints,
         },
     )
-    _write_json(
+    write_json(
         args.models_dir / "translation_model.json",
         meta(0)
         | {
@@ -1016,7 +1024,7 @@ def _write_models(
             "table, excluding the ids in heldout_players.parquet.",
         },
     )
-    _write_json(
+    write_json(
         args.models_dir / "three_point.json",
         meta(args.n_draws)
         | {
