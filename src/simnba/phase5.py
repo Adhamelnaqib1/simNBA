@@ -35,8 +35,8 @@ from simnba.config import (
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
-    season_start_year,
-    season_str,
+    TIE_Z,
+    season_range,
 )
 from simnba.exposure import COUNT_STATS
 from simnba.factor_validation import _clustered_se
@@ -82,8 +82,6 @@ RANK_BINS: tuple[tuple[str, float, float], ...] = (
 TOP_RANK_LABEL = "≥ 95%"
 TOP_LARGE_LABEL = "≥ 95%, both seasons > 1000 min"
 LARGE_MINUTES = 1000.0
-# Half-width of the verdict band around a coverage, in player-clustered SEs.
-SE_MULTIPLE = 1.96
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -597,8 +595,8 @@ def rank_verdict(row: Mapping[str, Any]) -> str:
     """Whether a rank bin's coverage is below, above or consistent with nominal (±1.96 SE)."""
     if not np.isfinite(float(row["se"])):
         return "the SE is undefined, so there is no verdict"
-    lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
-    hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
+    lo = float(row["coverage"]) - TIE_Z * float(row["se"])
+    hi = float(row["coverage"]) + TIE_Z * float(row["se"])
     nominal = _fmt(NOMINAL_COVERAGE, ".2f")
     if hi < NOMINAL_COVERAGE:
         return f"below the nominal {nominal}"
@@ -617,8 +615,8 @@ def rank_clause(row: Mapping[str, Any]) -> str:
 
 def rank_reading(row: Mapping[str, Any]) -> str:
     """The top-bin sentence of the back-test: coverage, its SE, the ±1.96 SE band and verdict."""
-    lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
-    hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
+    lo = float(row["coverage"]) - TIE_Z * float(row["se"])
+    hi = float(row["coverage"]) + TIE_Z * float(row["se"])
     if not np.isfinite(float(row["se"])):
         return f"Top-5% source ranks (≥ 95%) cover {_fmt(row['coverage'])}; {rank_verdict(row)}."
     return (
@@ -849,8 +847,7 @@ def _example_players(con: duckdb.DuckDBPyConnection) -> list[int]:
 def run(args: argparse.Namespace) -> None:
     """Fit everything on the real or given database and write outputs, models and summary."""
     started = time.perf_counter()
-    first, last = season_start_year(SEASONS_FIRST), season_start_year(SEASONS_LAST)
-    seasons = era_data.check_era_seasons([season_str(y) for y in range(first, last + 1)])
+    seasons = era_data.check_era_seasons(season_range(SEASONS_FIRST, SEASONS_LAST))
     con = duckdb.connect(str(args.db), read_only=True)
     try:
         box = era_data.player_season_box(con, seasons)

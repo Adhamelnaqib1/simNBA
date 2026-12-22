@@ -46,8 +46,7 @@ from scipy import sparse
 from scipy.linalg import LinAlgError, cho_factor, cho_solve
 from sklearn.model_selection import GroupKFold
 
-from simnba.config import SEED, season_start_year
-from simnba.phase2 import HELDOUT_SEASONS
+from simnba.config import HELDOUT_SEASONS, SEED, season_start_year
 
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]

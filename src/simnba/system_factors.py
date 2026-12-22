@@ -18,7 +18,7 @@ score measures the within-player system terms. Linear age is not in the model: i
 with the player and season effects (age-period-cohort identity). A unit missing a role, an
 axis score, an age or a stat, or with poss <= 0, is excluded and counted, never imputed.
 
-Training seasons only: `build_design` raises for any held-out season (`phase2.HELDOUT_SEASONS`).
+Training seasons only: `build_design` raises for any held-out season (`config.HELDOUT_SEASONS`).
 """
 
 from __future__ import annotations
@@ -34,9 +34,8 @@ import pandas as pd
 from scipy import sparse
 
 from simnba import glm
-from simnba.config import season_start_year
+from simnba.config import HELDOUT_SEASONS, season_start_year
 from simnba.exposure import COUNT_STATS
-from simnba.phase2 import HELDOUT_SEASONS
 
 FloatArray = npt.NDArray[np.float64]
 

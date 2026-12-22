@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from simnba.config import SEED
+from simnba.config import SEED, season_range
 from simnba.era_data import (
     ERA_FIRST,
     ERA_LAST,
@@ -19,7 +19,6 @@ from simnba.era_data import (
     HELDOUT_SHARE,
     RATE_STATS,
     check_era_seasons,
-    era_seasons,
     heldout_players,
     league_features,
     league_pace,
@@ -141,8 +140,8 @@ def test_constants_match_spec() -> None:
     assert FEATURE_INPUTS["ast_per_fgm"] == ("ast", "fgm")
 
 
-def test_era_seasons_and_validation() -> None:
-    seasons = era_seasons()
+def test_era_season_range_and_validation() -> None:
+    seasons = season_range(ERA_FIRST, ERA_LAST)
     assert len(seasons) == 45
     assert seasons[0] == "1979-80"
     assert seasons[-1] == "2023-24"
@@ -475,7 +474,7 @@ def real_con() -> Iterator[duckdb.DuckDBPyConnection]:
 
 @real
 def test_real_era_data_reference_values(real_con: duckdb.DuckDBPyConnection) -> None:
-    seasons = era_seasons()
+    seasons = season_range(ERA_FIRST, ERA_LAST)
     feats = league_features(real_con, seasons).set_index("season")
     assert len(feats) == 45
     assert feats.loc["2023-24", "fg3a_share"] == pytest.approx(0.3948, abs=0.0005)

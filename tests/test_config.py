@@ -1,8 +1,12 @@
 """Tests for season helpers and tier availability."""
 
+import ast
+from pathlib import Path
+from types import ModuleType
+
 import pytest
 
-from simnba import config
+from simnba import benchmarks, config, phase2, phase3, phase4, phase5, rapm, system_factors
 
 
 def test_season_str_boundaries() -> None:
@@ -84,3 +88,32 @@ def test_held_out_seasons_follow_training_in_the_plan() -> None:
         config.HELDOUT_SEASONS[0]
     )
     assert config.TIE_Z == 1.96
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [
+        (phase2, "HELDOUT_SEASONS"),
+        (rapm, "HELDOUT_SEASONS"),
+        (system_factors, "HELDOUT_SEASONS"),
+        (phase3, "TRAIN_LAST"),
+        (phase3, "TIE_Z"),
+        (phase4, "TRAIN_LAST"),
+        (phase4, "TIE_Z"),
+        (phase5, "TIE_Z"),
+        (benchmarks, "TIE_Z"),
+    ],
+)
+def test_importers_use_the_config_objects(module: ModuleType, name: str) -> None:
+    assert getattr(module, name) is getattr(config, name)
+
+
+@pytest.mark.parametrize("module", ["rapm", "system_factors", "benchmarks"])
+def test_library_modules_import_no_phase_script(module: str) -> None:
+    source = Path(config.__file__).with_name(f"{module}.py").read_text()
+    imported = [
+        node.module or ""
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ImportFrom)
+    ]
+    assert not [name for name in imported if name.startswith("simnba.phase")]

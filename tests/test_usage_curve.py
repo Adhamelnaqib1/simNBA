@@ -622,3 +622,13 @@ def test_run_provenance_fields_roundtrip(
     raw = json.loads(path.read_text())
     assert (raw["git_commit"], raw["wall_seconds"]) == ("abc123", 1.5)
     assert UsageCurve.load(path) == stamped
+
+
+def test_usage_guard_starts_at_the_first_heldout_season() -> None:
+    import simnba.usage_curve as uc
+    from simnba.config import HELDOUT_SEASONS, TRAIN_LAST, season_start_year
+
+    assert uc.FIRST_HELDOUT_YEAR == season_start_year(HELDOUT_SEASONS[0])
+    uc._check_not_heldout([TRAIN_LAST])
+    with pytest.raises(ValueError, match="held-out"):
+        uc._check_not_heldout([HELDOUT_SEASONS[0]])

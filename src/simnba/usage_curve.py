@@ -54,15 +54,15 @@ import numpy.typing as npt
 import pandas as pd
 from sklearn.model_selection import GroupKFold
 
-from simnba.config import SEED, season_start_year
+from simnba.config import HELDOUT_SEASONS, SEED, season_start_year
 
 FloatArray = npt.NDArray[np.float64]
 
 BASES = ("linear", "quadratic", "spline")
 FIRST_BOX_YEAR = 1996  # LeagueDashPlayerStats (usg_pct) starts in 1996-97
 FIRST_PBP_YEAR = 2007  # k is fitted on the PBP backfill era
-# Phase 3 plan: 2024-25 and later are held out of every fit.
-FIRST_HELDOUT_YEAR = 2024
+# Phase 3 plan: every season from the first held-out one on is held out of every fit.
+FIRST_HELDOUT_YEAR = min(season_start_year(s) for s in HELDOUT_SEASONS)
 N_FOLDS = 5
 N_BOOT = 200
 SPLINE_QUANTILES = (0.25, 0.50, 0.75)  # the plan's interior knot quantiles

@@ -7,7 +7,7 @@ byte-identically: nothing in the report depends on the clock, the git state or t
 (the seed, commit and ``created_at`` are read from ``phase3_summary.json``).
 
 Training seasons are every season up to 2023-24; 2024-25 and 2025-26 are held out
-(``phase2.HELDOUT_SEASONS``) and reach only the validation functions. A part whose data is not
+(``config.HELDOUT_SEASONS``) and reach only the validation functions. A part whose data is not
 cached (rotations for RAPM) is reported as "pending data" with the seasons listed, never
 imputed or skipped silently.
 
@@ -39,13 +39,16 @@ import pandas as pd
 
 from simnba.config import (
     DUCKDB_PATH,
+    HELDOUT_SEASONS,
     PROCESSED_DIR,
     REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
+    TIE_Z,
+    TRAIN_LAST,
+    season_range,
     season_start_year,
-    season_str,
 )
 from simnba.exposure import COUNT_STATS, player_age, player_exposure, team_game_poss
 from simnba.factor_validation import (
@@ -60,7 +63,6 @@ from simnba.phase2 import (
     DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR,
 )
 from simnba.phase2 import (
-    HELDOUT_SEASONS,
     _fmt,
     _fmt_diff,
     _md_table,
@@ -103,7 +105,6 @@ AXIS_SOURCES = ("own", "prior")
 
 # Seasons are fixed by the plan before any fitting. They are module-level so tests can shrink
 # the ranges; the functions read them at call time.
-TRAIN_LAST = "2023-24"
 TARGETS: tuple[str, ...] = HELDOUT_SEASONS
 EXPOSURE_FIRST = "1985-86"
 EXPOSURE_LAST = "2025-26"
@@ -131,7 +132,6 @@ _CV_COLUMNS = [
     "stat", "system_tier", "lam", "mean_dev", "se_dev", "diff_vs_best", "se_diff_vs_best",
     "n_nonconverged", "n_excluded_unseen", "n_excluded_zero",
 ]  # fmt: skip
-TIE_Z = 1.96  # a verdict says "ties" inside this many SEs of zero (two-sided 95%)
 _BASELINES = ("B1", "B2", "ablation")
 AGREE_R = 0.5  # box/full agreement is claimed or denied against this r (a reporting threshold)
 _USAGE_POINT = 0.01  # one usage point as a fraction: a unit conversion for display only
@@ -145,12 +145,8 @@ _TOP = 15  # rows shown at each end of a RAPM table; the parquet has every playe
 # ------------------------------------------------------------------ small helpers
 
 
-def _season_range(first: str, last: str) -> list[str]:
-    return [season_str(y) for y in range(season_start_year(first), season_start_year(last) + 1)]
-
-
 def _train_range(first: str) -> list[str]:
-    return _season_range(first, TRAIN_LAST)
+    return season_range(first, TRAIN_LAST)
 
 
 def _native(value: Any) -> Any:
@@ -430,7 +426,7 @@ def load_factor_data(
     con: duckdb.DuckDBPyConnection, coef: float, *, first: str, last: str
 ) -> FactorInputs:
     """Load M1 exposure and ages for ``first``..``last`` and the 2023-24 team pace."""
-    seasons = _season_range(first, last)
+    seasons = season_range(first, last)
     return FactorInputs(
         player_exposure(con, seasons, coef),
         player_age(con, seasons),
@@ -753,9 +749,9 @@ def run_usage(
 ) -> dict[str, Any]:
     """Fit k, the headline and 2007-08+ sensitivity usage curves, and validate on 2024-25."""
     start = time.perf_counter()
-    k_seasons = _season_range(K_FIRST, TRAIN_LAST)
+    k_seasons = season_range(K_FIRST, TRAIN_LAST)
     k = fit_ft_trip_coef(con, k_seasons)
-    frame = usage_frame(con, _season_range(USAGE_FIRST, USAGE_LAST), k)
+    frame = usage_frame(con, season_range(USAGE_FIRST, USAGE_LAST), k)
     summary: dict[str, Any] = {
         "tiers": TIERS_USAGE,
         "k": k,
@@ -766,7 +762,7 @@ def run_usage(
     }
     curves: dict[str, UsageCurve] = {}
     for name, first in (("usage_curve", USAGE_FIRST), ("usage_curve_2007", USAGE_SENS_FIRST)):
-        train = _season_range(first, TRAIN_LAST)
+        train = season_range(first, TRAIN_LAST)
         # Only training rows are handed to the fit: a held-out row never reaches it.
         train_frame = frame[frame["season"].isin(train)].reset_index(drop=True)
         timings: dict[str, float] = {}
@@ -873,7 +869,7 @@ def run_rapm(
 ) -> dict[str, Any]:
     """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25."""
     start = time.perf_counter()
-    seasons = _season_range(RAPM_FIRST, RAPM_LAST)
+    seasons = season_range(RAPM_FIRST, RAPM_LAST)
     last_train = season_start_year(TRAIN_LAST)
     stints: dict[str, pd.DataFrame] = {}
     checks: list[dict[str, Any]] = []

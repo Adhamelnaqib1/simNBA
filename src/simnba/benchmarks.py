@@ -12,9 +12,9 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from simnba.config import TIE_Z
 from simnba.exposure import team_game_poss
 from simnba.games import PLAYED_PREDICATE
-from simnba.phase3 import TIE_Z
 from simnba.system_factors import _axis_table
 
 QS = (0.1, 0.25, 0.5, 0.75, 0.9)
