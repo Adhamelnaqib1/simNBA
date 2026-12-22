@@ -1642,6 +1642,8 @@ def test_firm_needs_holm_and_the_same_verdict_in_all_three_checks() -> None:
         },
         # Beats with z 2.2: Holm keeps the three strong results first, so this one is not kept.
         ("tov", "pace"): {"verdict": "beats", "z": 2.2},
+        # Strong, but only the last check (two-way SE) disagrees: not firm.
+        ("oreb", "raw"): {"verdict": "beats", "z": 8.0, "checks": {"two_way_se": "loses to"}},
     }
     summary, table = _verdict_frames(overrides)
     rows = run._firm_rows(summary, table)
@@ -1655,7 +1657,7 @@ def test_firm_needs_holm_and_the_same_verdict_in_all_three_checks() -> None:
     )
     assert paragraphs[1] == (
         "Not firm, near the line: read these as undecided: DREB against rank matching (beats); "
-        "TOV against pace-only (beats)."
+        "TOV against pace-only (beats); OREB against raw carry-over (beats)."
     )
     assert paragraphs[2].startswith("Verdicts that change in each check, out of 11 stats:")
     assert "Training averages 1, Two-way SE 0" not in paragraphs[2]  # only rank changes here
