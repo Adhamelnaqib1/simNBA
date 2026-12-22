@@ -905,6 +905,22 @@ def test_forward_stage_evaluates_each_requested_origin(tmp_path: Path) -> None:
     assert np.isfinite(out["by_origin"]["2010-11"]["k"]["factor"])
 
 
+def test_forward_gain_is_unscaled_minus_scaled_squared_net_error(tmp_path: Path) -> None:
+    # The gate's gain is the unscaled squared error minus the scaled one (positive = the shrink
+    # helps). Recomputed here by hand from the same k, which is learned from earlier rows only.
+    fits = _forward_fits(tmp_path)
+    o = "2010-11"
+    base = project_all(fits, 1.0)
+    k = learn_shrink(base.rows[base.rows["season"] <= o])["factor"]
+    own0 = centre_errors(base.rows)
+    own0 = own0[own0["origin"] == o]
+    scaled = centre_errors(project_all(fits, k).rows)
+    own1 = scaled[scaled["origin"] == o]
+    expected = float(np.mean(own0["e_net"].to_numpy() ** 2 - own1["e_net"].to_numpy() ** 2))
+    out = forward_stage(fits, [o])
+    assert out["criterion"]["mean_sq_gain"] == pytest.approx(expected, rel=1e-12)
+
+
 # --- the criterion gate (M8) -------------------------------------------------------------------
 # Hand-made arrays. Unless a test says otherwise, the rmse of the scaled ortg and drtg is 0.9
 # times the unscaled one, and the z comes from d_net alone.
