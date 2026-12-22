@@ -162,8 +162,6 @@ describe("each guard rejects a broken copy with the right kind", () => {
   });
 
   it("rejects draws.bin that is one byte short", async () => {
-    const loaders = createDataLoaders(fixtureIo());
-    const meta = await loaders.loadMeta();
     const bytes = toArrayBuffer(readFileSync(FIXTURE_DIR + "draws.bin"));
     const error = await errorOf(
       createDataLoaders(fixtureIo({ "draws.bin": bytes.slice(0, -1) })).loadDraws(),
