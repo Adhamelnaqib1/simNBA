@@ -1,8 +1,8 @@
 """Phase 5 runner and report: era definition, era translation (I) and 3-point skill.
 
 ``python -m simnba.phase5`` builds the league style features and eras, fits the per-stat
-translation interval models and the 3-point model on training players only, back-tests them on the
-held-out players' cross-era season pairs, translates the worked example, writes tables under
+translation interval models (M3d) and the 3-point model on training players only, back-tests them on
+the held-out players' cross-era season pairs, translates the worked example, writes tables under
 ``outputs/phase5/`` and model JSON under ``models/phase5/``, and renders the report from those
 files alone. ``--report-only`` skips every fit and re-renders byte-identically (seed, commit and
 ``created_at`` are read from ``phase5_summary.json``; nothing in the report depends on the clock,
@@ -24,7 +24,9 @@ from typing import Any
 
 import duckdb
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
+from scipy import special
 
 from simnba import era_data, era_segments, era_translate, three_point
 from simnba.benchmarks import _wilson
@@ -37,10 +39,13 @@ from simnba.config import (
     season_str,
 )
 from simnba.exposure import COUNT_STATS
+from simnba.factor_validation import _clustered_se
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
 from simnba.phase2 import _fmt, _md_table, git_commit
 from simnba.phase3 import _model_meta, _write_json, _write_parquet, verdict_clause
 from simnba.phase4 import NOMINAL_COVERAGE, previous_season
+
+FloatArray = npt.NDArray[np.float64]
 
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/phase5"
 DEFAULT_MODELS_DIR = ROOT / "models/phase5"
@@ -64,7 +69,21 @@ _GAP_BINS = ("1", "2-3", "4-6", "7+")
 _DISTANCE_BINS = ("low", "mid", "high")
 # Reporting bin only: pairs with fewer target-season attempts have wide binomial noise.
 MIN_TARGET_ATTEMPTS = 100
-RISE_TERMS = ("distance", "minutes", "stat mix")
+RISE_TERMS = ("distance", "minutes", "stat mix", "rank")
+# Source-rank reporting bins on Phi(z_s) (M3d). They only describe the back-test: no fit reads them.
+RANK_BINS: tuple[tuple[str, float, float], ...] = (
+    ("< 5%", 0.0, 0.05),
+    ("5–25%", 0.05, 0.25),
+    ("25–75%", 0.25, 0.75),
+    ("75–90%", 0.75, 0.90),
+    ("90–95%", 0.90, 0.95),
+    ("≥ 95%", 0.95, np.inf),
+)
+TOP_RANK_LABEL = "≥ 95%"
+TOP_LARGE_LABEL = "≥ 95%, both seasons > 1000 min"
+LARGE_MINUTES = 1000.0
+# Half-width of the verdict band around a coverage, in player-clustered SEs.
+SE_MULTIPLE = 1.96
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -296,9 +315,10 @@ def large_volume_clause(units: pd.DataFrame) -> str:
 def variance_rise(units: pd.DataFrame, models: pd.DataFrame) -> dict[str, float]:
     """Rise of mean sigma² from the low to the high distance tertile, split by model term.
 
-    Each pair's sigma² is its stat's const + distance·D + inv_minutes·h (M3b), so the three terms
-    and the constant add up to the total. The constant is per stat, so its rise is a change in stat
-    mix across the tertiles. Pooled over stats; ``units`` must hold the pairs the tables use.
+    Each pair's sigma² is its stat's const + distance·D + inv_minutes·h + rank_sq·z_s² (M3d), so
+    the four terms and the constant add up to the total. The constant is per stat, so its rise is a
+    change in stat mix across the tertiles. Pooled over stats; ``units`` must hold the pairs the
+    tables use.
     """
     coef = models.set_index("stat").loc[units["stat"].to_numpy()]
     h = (
@@ -310,6 +330,7 @@ def variance_rise(units: pd.DataFrame, models: pd.DataFrame) -> dict[str, float]
             "distance": coef["distance"].to_numpy() * units["distance"].to_numpy(),
             "minutes": coef["inv_minutes"].to_numpy() * h,
             "stat mix": coef["const"].to_numpy(),
+            "rank": coef["rank_sq"].to_numpy() * units["z_s"].to_numpy() ** 2,
             "total": units["sigma"].to_numpy() ** 2,
         }
     )
@@ -331,7 +352,7 @@ def largest_term_sentence(rise: Mapping[str, float]) -> str:
 
 
 def rise_sentence(rise: Mapping[str, float]) -> str:
-    """The sigma² rise, its four terms, and the largest positive term."""
+    """The sigma² rise, its terms, and the largest positive term."""
     parts = ", ".join(f"{name} {_fmt(rise[name], '+.3f')}" for name in RISE_TERMS)
     return (
         f"Mean sigma² changes by {_fmt(rise['total'], '+.3f')} from the low to the high "
@@ -444,6 +465,95 @@ def gap_clause(by_gap: pd.DataFrame) -> str:
     return (
         f"the longest gap bin ({row['bin']} seasons apart) covers {_fmt(row['coverage'])}, "
         f"{verdict} (Wilson upper bound {_fmt(hi)})"
+    )
+
+
+def _rank_row(label: str, sub: pd.DataFrame) -> dict[str, Any]:
+    """Coverage, player-clustered SE and the below and above shares of one source-rank bin."""
+    n = len(sub)
+    if n == 0:
+        return {
+            "bin": label,
+            "n": 0,
+            "n_players": 0,
+            "coverage": np.nan,
+            "se": np.nan,
+            "below": np.nan,
+            "above": np.nan,
+        }
+    inside = (sub["y"] >= sub["lo"]) & (sub["y"] <= sub["hi"])
+    covered: FloatArray = np.asarray(inside, dtype=np.float64)
+    return {
+        "bin": label,
+        "n": n,
+        "n_players": int(sub["player_id"].nunique()),
+        "coverage": float(covered.mean()),
+        "se": _clustered_se(covered, sub["player_id"].to_numpy()),
+        "below": float((sub["y"] < sub["lo"]).mean()),
+        "above": float((sub["y"] > sub["hi"]).mean()),
+    }
+
+
+def rank_coverage(units: pd.DataFrame) -> pd.DataFrame:
+    """Back-test coverage by source rank Phi(z_s), over the pairs with a pace-only baseline (M3d).
+
+    ``below`` and ``above`` are the shares of pairs with ``y`` under ``lo`` and over ``hi``. The
+    rank is the source season's, never the target's. Reporting only: no fit reads this table.
+    """
+    used = units[units["pred_b2"].notna()]
+    rank = special.ndtr(used["z_s"].to_numpy(dtype=np.float64))
+    rows = [
+        _rank_row(label, used[(rank >= lower) & (rank < upper)])
+        for label, lower, upper in RANK_BINS
+    ]
+    top_lower = RANK_BINS[-1][1]
+    both_large = (
+        (rank >= top_lower)
+        & (used["min_s"].to_numpy() > LARGE_MINUTES)
+        & (used["min_t"].to_numpy() > LARGE_MINUTES)
+    )
+    rows.append(_rank_row(TOP_LARGE_LABEL, used[both_large]))
+    return pd.DataFrame(rows)
+
+
+def point_end_count(units: pd.DataFrame) -> tuple[int, int]:
+    """Pairs with a lower or upper end exactly at the point, and all pace-defined pairs.
+
+    Counts stat-pairs pooled over stats. A point of 0 whose lower end is also 0 counts like any
+    other pair with an end at the point.
+    """
+    used = units[units["pred_b2"].notna()]
+    at_point = (used["lo"] == used["pred_model"]) | (used["hi"] == used["pred_model"])
+    return int(at_point.sum()), len(used)
+
+
+def rank_verdict(row: Mapping[str, Any]) -> str:
+    """Whether a rank bin's coverage is below, above or consistent with nominal (±1.96 SE)."""
+    lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
+    hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
+    nominal = _fmt(NOMINAL_COVERAGE, ".2f")
+    if hi < NOMINAL_COVERAGE:
+        return f"below the nominal {nominal}"
+    if lo > NOMINAL_COVERAGE:
+        return f"above the nominal {nominal}"
+    return f"consistent with the nominal {nominal}"
+
+
+def rank_clause(row: Mapping[str, Any]) -> str:
+    """The Summary's short form of the top-bin coverage, its SE and the verdict."""
+    return (
+        f"source ranks in the top 5% cover {_fmt(row['coverage'])} (SE {_fmt(row['se'])}), "
+        f"{rank_verdict(row)}"
+    )
+
+
+def rank_reading(row: Mapping[str, Any]) -> str:
+    """The top-bin sentence of the back-test: coverage, its SE, the ±1.96 SE band and verdict."""
+    lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
+    hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
+    return (
+        f"Top-5% source ranks (≥ 95%) cover {_fmt(row['coverage'])} (player-clustered SE "
+        f"{_fmt(row['se'])}; 1.96 SE gives {_fmt(lo)} to {_fmt(hi)}), which is {rank_verdict(row)}."
     )
 
 
@@ -710,7 +820,10 @@ def run(args: argparse.Namespace) -> None:
                 {
                     "stat": s,
                     **m.coef,
-                    "q95": m.q95,
+                    "intercept": m.intercept,
+                    "slope": m.slope,
+                    "q_lo": m.q_lo,
+                    "q_hi": m.q_hi,
                     "n_pairs": m.n_pairs,
                     "n_cross": m.n_cross,
                     "mean_e": m.mean_e,
@@ -721,6 +834,7 @@ def run(args: argparse.Namespace) -> None:
         ),
         "translation_units": units,
         "translation_summary": summary_rows,
+        "translation_coverage_rank": rank_coverage(units),
         "translation_coverage_distance": by_distance,
         "translation_coverage_gap": by_gap,
         "three_posterior": three.posterior,
@@ -800,7 +914,10 @@ def _write_models(
             "stats": {
                 s: {
                     "coef": m.coef,
-                    "q95": m.q95,
+                    "intercept": m.intercept,
+                    "slope": m.slope,
+                    "q_lo": m.q_lo,
+                    "q_hi": m.q_hi,
                     "n_pairs": m.n_pairs,
                     "n_cross": m.n_cross,
                     "mean_e": m.mean_e,
@@ -845,6 +962,53 @@ def _read(out: Path, name: str) -> pd.DataFrame:
 def _one_row(out: Path, name: str) -> dict[str, Any]:
     # to_dict("records") keeps counts as integers; iloc[0] would upcast them to float.
     return {str(k): v for k, v in _read(out, name).to_dict("records")[0].items()}
+
+
+def _top_rank_row(out: Path) -> dict[str, Any]:
+    """The top-5% (``≥ 95%``) row of the source-rank table, as a plain dict."""
+    table = _read(out, "translation_coverage_rank")
+    return {str(k): v for k, v in table.loc[table["bin"] == TOP_RANK_LABEL].iloc[0].items()}
+
+
+def centre_sentence(models: pd.DataFrame) -> str:
+    """The fitted slope range, and what the centre does with it: the point keeps the rank (D5)."""
+    lo, hi = float(models["slope"].min()), float(models["slope"].max())
+    return (
+        f"The fitted slopes run from {_fmt(lo, '.3f')} to {_fmt(hi, '.3f')}. The point keeps the "
+        "player's rank (D5) while the interval centre a + b·z_s leans toward the average, so the "
+        "point can sit near one end of its interval: near the top end for a high-ranked player and "
+        "near the bottom end for a low-ranked one, where the slope is below 1."
+    )
+
+
+def _rank_section_text(out: Path) -> str:
+    """Source-rank table, its top-bin sentence and the count of pairs with an end at the point."""
+    table = _read(out, "translation_coverage_rank")
+    rows = [
+        [
+            r["bin"],
+            r["n"],
+            r["n_players"],
+            _fmt(r["coverage"]),
+            _fmt(r["se"]),
+            _fmt(r["below"]),
+            _fmt(r["above"]),
+        ]
+        for r in table.to_dict("records")
+    ]
+    counted, total = point_end_count(_read(out, "translation_units"))
+    return "\n\n".join(
+        [
+            "Back-test coverage by source rank (pace-defined pairs; bins on Φ(z_s), reporting "
+            "only, never in a fit; SE clustered by player; below and above are the shares of pairs "
+            "under lo and over hi):",
+            _md_table(["source rank", "n", "players", "coverage", "SE", "below", "above"], rows),
+            rank_reading(_top_rank_row(out)),
+            f"Held-out stat-pairs with an end equal to the point: {counted} of {total} "
+            "(pace-defined pairs, all stats pooled). A pair counts when its lower or upper end "
+            "equals the point exactly, including a point of 0 whose lower end is also 0.",
+        ]
+    )
 
 
 def _rise(out: Path) -> dict[str, float]:
@@ -905,7 +1069,8 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
             f"{coverage_clause(summary)}; {gap}. {wilson} "
             f"Mean interval sigma {rises} from the low to "
             f"the high era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
-            f"{largest_term_sentence(_rise(out))} {widening}",
+            f"{largest_term_sentence(_rise(out))} {widening} In the back-test, "
+            f"{rank_clause(_top_rank_row(out))}.",
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
             f"covers {_fmt(three['coverage'])} of held-out pairs "
             f"({large_volume_clause(_read(out, 'three_units'))}). "
@@ -1094,17 +1259,23 @@ def _translation_section(out: Path) -> str:
             + _wilson_note(
                 _span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True
             ),
-            "Interval model, sigma² = const + distance·D + inv_minutes·h, fitted by Gaussian ML on "
-            "training players (all pairs, equal weight). q95 is the 95th percentile of |e|/sigma "
-            "over the cross-era training pairs (n_cross), so it is learned, not the normal 1.96 "
-            "(M3b; ends from M3c). mean_e and rho are diagnostics:",
+            "Interval model (M3d): z_t | z_s ~ N(a + b·z_s, sigma²), with sigma² = const + "
+            "distance·D + inv_minutes·h + rank_sq·z_s², fitted by Gaussian ML on training players "
+            "(all pairs, equal weight). The centre a + b·z_s regresses the source rank toward the "
+            "average. q_lo and q_hi are the 2.5% and 97.5% points of the standardised residuals "
+            "over the cross-era training pairs (n_cross), so they are learned rather than normal "
+            "(M3d; ends from M3c). mean_e and rho are diagnostics:",
             _md_table(
                 [
                     "stat",
                     "const",
                     "distance",
                     "inv_minutes",
-                    "q95",
+                    "rank_sq",
+                    "a",
+                    "b",
+                    "q_lo",
+                    "q_hi",
                     "n_pairs",
                     "n_cross",
                     "mean_e",
@@ -1116,7 +1287,11 @@ def _translation_section(out: Path) -> str:
                         _fmt(r.const, ".4f"),
                         _fmt(r.distance, ".4f"),
                         _fmt(r.inv_minutes, ".4f"),
-                        _fmt(r.q95, ".3f"),
+                        _fmt(r.rank_sq, ".4f"),
+                        _fmt(r.intercept, ".4f"),
+                        _fmt(r.slope, ".4f"),
+                        _fmt(r.q_lo, ".3f"),
+                        _fmt(r.q_hi, ".3f"),
                         r.n_pairs,
                         r.n_cross,
                         _fmt(r.mean_e),
@@ -1127,6 +1302,8 @@ def _translation_section(out: Path) -> str:
             ),
             widening_sentence(_read(out, "interval_models")),
             rise_sentence(_rise(out)),
+            centre_sentence(_read(out, "interval_models")),
+            _rank_section_text(out),
             f"All stats pooled, by era-distance tertile (upper edges {_fmt(edges.iloc[0])}, "
             f"{_fmt(edges.iloc[1])}, {_fmt(edges.iloc[2])}):",
             widening("translation_coverage_distance", "distance"),
@@ -1281,6 +1458,9 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
                 "equal to source minutes (D6).",
                 "The 3P% interval is for the player's skill; the other stats' intervals are for a "
                 "season's observed rate.",
+                "The box interval's centre leans toward the average (M3d), so a top-ranked "
+                "player's point can sit near the top of his interval, and a low-ranked player's "
+                "near the bottom.",
             ]
         ),
         "Interval ends are read after rescaling every reference season to the noise of the "
@@ -1326,7 +1506,9 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "is mapped on its own, so translated pts are not forced to agree with translated "
             "fga/fta.",
             "Back-test errors include ageing and regression to the mean (D5; the `rho` "
-            "diagnostic). Hypothetical translations (the worked example) set target minutes equal "
+            "diagnostic). The point keeps the player's rank (D5) while the interval centre leans "
+            "toward the average (M3d). Hypothetical translations (the worked example) set target "
+            "minutes equal "
             "to source minutes (D6). The back-test uses the same interval formula with each pair's "
             "own minutes, so it checks that formula, not the equal-minutes shortcut itself. "
             "Pooled-era targets (the worked example's last-era rows) are not back-tested: the "
@@ -1341,15 +1523,16 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "modelled. Quantile mapping does not model cross-stat dependence.",
             "Era count from GMM BIC because plain BIC on contiguous segments does not stop on "
             "trending data (D3).",
-            "The interval method was changed after a first run (T6) on the same held-out players. "
-            "Its form was chosen by 5-fold cross-validation on training players only (plan: "
-            "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22), so the "
-            "held-out coverage here is a repeat look, not a fresh test: the held-out players were "
-            "scored in more than one version of the method. The distance term also carries ageing "
-            "between seasons, not only era change. The interval ends changed too: they are read "
-            "after rescaling every reference season to the noise of the player's own minutes "
-            "(M3c), so a few-minute season no longer enters at its raw rate, though its rescaled "
-            "rate can still set an end. The same cross-validation chose both.",
+            "The interval method has changed twice since the first run (T6) on the same held-out "
+            "players, each time by 5-fold cross-validation on training players only (plan: "
+            "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22 and "
+            "Amendment 2026-12-22b). The held-out coverage here is therefore a repeat look, not a "
+            "fresh test: the held-out players were scored in more than one version of the method. "
+            "The distance term also carries ageing between seasons, not only era change. The "
+            "interval ends are read after rescaling every reference season to the noise of the "
+            "player's own minutes (M3c), so a few-minute season no longer enters at its raw rate, "
+            "though its rescaled rate can still set an end. The centre and the learned quantiles "
+            "were chosen by the same cross-validation.",
         ]
     )
 
