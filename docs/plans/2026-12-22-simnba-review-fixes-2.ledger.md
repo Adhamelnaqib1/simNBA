@@ -55,3 +55,12 @@ Task T8: complete (branch feat/simnba-fixes-2-t8, commits df4b27c..bc317bc, revi
 Merge: T8 f3543c7 into feat/simnba-fixes-2 (no conflicts)
 Wave 4: merged into feat/simnba-fixes-2 (f3543c7), integration gate green (1663 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktree and task branch t8 removed (-d)
 Wave 5: dispatched T10, T14 (implementer, worktrees simNBA-worktrees/fx2-t<ID>)
+Task T10: implementer report accepted (branch feat/simnba-fixes-2-t10, commits d26bcf0, 2336dfb, fac3a9f; signatures and all alpha, delta, age2, beta values equal to the old code on the synthetic fixtures; suite 1664 passed, 3 skipped with DB; gate OK); review dispatched (reviewer)
+Task T14: implementer report accepted (branch feat/simnba-fixes-2-t14, commits 2ad4e34 golden on unchanged code, 431dfeb refactor, 14df7af text; old and new output files byte-identical on a synthetic world; suite 1663 passed, 3 skipped with DB; gate OK); review dispatched (reviewer)
+Task T10: complete (branch feat/simnba-fixes-2-t10, commits d26bcf0..53c3c51, review approved first pass (reviewer); a real stl fit gives exactly the old readers, movers, table and units, and the saved lambda; three Minors in the test file fixed by the orchestrator, the fourth (identity checks on shared methods) kept on purpose)
+Task T14: review 1 (reviewer) changes required: code correct, and on real stints (2022-23 to 2024-25, B=100) old and new files are identical and the season files equal the saved ones; Important: the golden test pins 6 of 16 JSON keys. Two Minors (timer coverage untested, wording). Fix round 1 sent to the same implementer.
+Task T14: fix round 1 report accepted (commits ef56fdd tests, 10b2605 wording; 4 of 4 mutations caught; new tests pass on the pre-refactor source; gate OK); scoped re-review dispatched
+Task T14: complete (branch feat/simnba-fixes-2-t14, commits 2ad4e34..54ecac8, re-review approved; its one wording nit fixed by the orchestrator)
+Merge: T10 f26d534, T14 57f54c8 into feat/simnba-fixes-2 (no conflicts)
+Wave 5: merged into feat/simnba-fixes-2 (57f54c8), integration gate green (1668 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktrees and task branches t10, t14 removed (-d)
+Step 4: final whole-branch review dispatched (reviewer), range main..57f54c8
