@@ -1289,9 +1289,14 @@ def test_disclosure_eleven_names_the_second_look_the_ageing_and_the_ends_method(
     bullet = [line for line in disclosures.splitlines() if line.startswith("- ")][10]
     assert "changed twice" in bullet
     assert "Amendment 2026-12-22b" in bullet
-    assert "repeat look" in bullet
-    assert "more than one version of the method" in bullet
+    assert "not a fresh test" in bullet
+    assert "prompted by the first held-out result for top-ranked players" in bullet
     assert "second look" not in bullet
+    assert "a + b·z_s replaces the source rank" in bullet
+    assert "two learned quantiles" in bullet
+    assert "fit on both time directions" in bullet
+    assert "Ageing is no longer in the centre" in bullet
+    assert "misses lean" in bullet
     assert "ageing between seasons" in bullet
     assert "M3c" in bullet
     assert "rescaling every reference season to the noise of the player's own minutes" in bullet
@@ -1484,6 +1489,50 @@ def test_rank_verdict_says_the_se_is_undefined_when_it_is_nan() -> None:
     row = {"bin": "≥ 95%", "coverage": 0.9, "se": float("nan")}
     assert "undefined" in phase5.rank_verdict(row)
     assert "nominal" not in phase5.rank_verdict(row)
+
+
+def test_miss_lean_reads_the_side_the_table_shows() -> None:
+    assert phase5.miss_lean({"below": 0.04, "above": 0.01}) == "below"
+    assert phase5.miss_lean({"below": 0.01, "above": 0.04}) == "above"
+    assert phase5.miss_lean({"below": 0.02, "above": 0.02}) == "on neither side"
+
+
+def test_direction_sentences_say_which_side_each_direction_misses_on() -> None:
+    rows = []
+    for direction, below, above in (("forward", 0.03, 0.02), ("backward", 0.01, 0.05)):
+        for label in ("all", phase5.RANK_BINS[0][0], phase5.TOP_RANK_LABEL, phase5.TOP_LARGE_LABEL):
+            rows.append(
+                {
+                    "direction": direction,
+                    "bin": label,
+                    "n": 100,
+                    "n_players": 50,
+                    "coverage": 0.93,
+                    "se": 0.01,
+                    "below": below,
+                    "above": above,
+                }
+            )
+    table = pd.DataFrame(rows)
+    star = pd.DataFrame(
+        [
+            {
+                "direction": "forward",
+                "stat": "pts",
+                "bin": phase5.TOP_RANK_LABEL,
+                "n": 100,
+                "n_players": 50,
+                "coverage": 0.9,
+                "se": 0.01,
+                "below": 0.05,
+                "above": 0.05,
+            }
+        ]
+    )
+    text = phase5.direction_sentences(table, star)
+    assert "Over all pace-defined forward pairs, misses lean below" in text
+    assert "Over all pace-defined backward pairs, misses lean above" in text
+    assert "The weakest top-5% cell is pts forward at 0.900" in text
 
 
 def test_report_says_the_point_keeps_the_rank_and_names_no_q95(run: Path) -> None:

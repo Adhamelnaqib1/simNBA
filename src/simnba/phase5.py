@@ -1122,6 +1122,102 @@ def _rank_section_text(out: Path) -> str:
     )
 
 
+def _direction_cell(table: pd.DataFrame, direction: str, label: str) -> dict[str, Any]:
+    sub = table[(table["direction"] == direction) & (table["bin"] == label)]
+    return {str(k): v for k, v in sub.iloc[0].items()}
+
+
+def _verdict_sentence(label: str, direction: str, row: Mapping[str, Any]) -> str:
+    return (
+        f"{label} ({direction}) cover {_fmt(row['coverage'])} (player-clustered SE "
+        f"{_fmt(row['se'])}, n {int(row['n'])} pairs), {rank_verdict(row)}; the shares under lo "
+        f"and over hi are {_fmt(row['below'])} and {_fmt(row['above'])}."
+    )
+
+
+def miss_lean(row: Mapping[str, Any]) -> str:
+    """Which side the misses fall on, read from the below and above shares of one row."""
+    below, above = float(row["below"]), float(row["above"])
+    if below > above:
+        return "below"
+    if above > below:
+        return "above"
+    return "on neither side"
+
+
+def direction_sentences(table: pd.DataFrame, star: pd.DataFrame) -> str:
+    """The weakest top-5% cell, the bottom-5% and full-time verdicts, and each miss lean.
+
+    The lean is read from the table, so it names whichever side the data shows.
+    """
+    sentences = [worst_top_cell_sentence(star)]
+    for direction in ("forward", "backward"):
+        sentences.append(
+            _verdict_sentence(
+                "Bottom-5% source ranks",
+                direction,
+                _direction_cell(table, direction, RANK_BINS[0][0]),
+            )
+        )
+        sentences.append(
+            _verdict_sentence(
+                "Full-time top-5% stars (both seasons > 1000 min)",
+                direction,
+                _direction_cell(table, direction, TOP_LARGE_LABEL),
+            )
+        )
+    for direction in ("forward", "backward"):
+        row = _direction_cell(table, direction, "all")
+        sentences.append(
+            f"Over all pace-defined {direction} pairs, misses lean {miss_lean(row)} (below "
+            f"{_fmt(row['below'])}, above {_fmt(row['above'])})."
+        )
+    return " ".join(sentences)
+
+
+def _direction_section_text(out: Path) -> str:
+    """Direction and per-stat top-5% tables, with the sentences the report needs (R4, R5)."""
+    table = _read(out, "translation_coverage_direction")
+    star = _read(out, "translation_coverage_star_stat")
+    rows = [
+        [
+            r["direction"],
+            r["bin"],
+            r["n"],
+            r["n_players"],
+            _fmt(r["coverage"]),
+            _fmt(r["se"]),
+            _fmt(r["below"]),
+            _fmt(r["above"]),
+        ]
+        for r in table.to_dict("records")
+    ]
+    star_rows = [
+        [
+            r["direction"],
+            r["stat"],
+            r["n"],
+            r["n_players"],
+            _fmt(r["coverage"]),
+            _fmt(r["se"]),
+            _fmt(r["below"]),
+            _fmt(r["above"]),
+        ]
+        for r in star.to_dict("records")
+    ]
+    head = ["direction", "n", "players", "coverage", "SE", "below", "above"]
+    return "\n\n".join(
+        [
+            "Coverage by direction (pace-defined pairs; forward is the earlier season as source, "
+            "backward the later one; reporting only, SE clustered by player):",
+            _md_table(["direction", "bin", *head[1:]], rows),
+            "Top-5% coverage by stat and direction:",
+            _md_table(["direction", "stat", *head[1:]], star_rows),
+            direction_sentences(table, star),
+        ]
+    )
+
+
 def _rise(out: Path) -> dict[str, float]:
     """The sigma² rise over the pairs with a defined pace-only baseline, as the tables use."""
     units = _read(out, "translation_units")
@@ -1156,6 +1252,20 @@ def _translation_counts(summary: pd.DataFrame) -> str:
     )
 
 
+def _top_both_directions(out: Path) -> str:
+    """Top-5% coverage forward and backward, and the weakest top-5% stat (reporting only)."""
+    table = _read(out, "translation_coverage_direction")
+    star = _read(out, "translation_coverage_star_stat")
+    fwd = _direction_cell(table, "forward", TOP_RANK_LABEL)
+    bwd = _direction_cell(table, "backward", TOP_RANK_LABEL)
+    worst = worst_top_cell(star)
+    return (
+        f"Top-5% coverage is {_fmt(fwd['coverage'])} forward and {_fmt(bwd['coverage'])} backward; "
+        f"the weakest top-5% stat is {worst['stat']} ({worst['direction']}, "
+        f"{_fmt(worst['coverage'])})."
+    )
+
+
 def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, Any]) -> str:
     summary = _read(out, "translation_summary")
     sigma = _read(out, "translation_coverage_distance")["mean_sigma"].tolist()
@@ -1181,7 +1291,7 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
             f"Mean interval sigma {rises} from the low to "
             f"the high era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
             f"{largest_term_sentence(_rise(out))} {widening} In the back-test, "
-            f"{rank_clause(_top_rank_row(out))}.",
+            f"{rank_clause(_top_rank_row(out))}. {_top_both_directions(out)}",
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
             f"covers {_fmt(three['coverage'])} of held-out pairs "
             f"({large_volume_clause(_read(out, 'three_units'))}). "
@@ -1415,6 +1525,7 @@ def _translation_section(out: Path) -> str:
             rise_sentence(_rise(out)),
             centre_sentence(_read(out, "interval_models")),
             _rank_section_text(out),
+            _direction_section_text(out),
             f"All stats pooled, by era-distance tertile (upper edges {_fmt(edges.iloc[0])}, "
             f"{_fmt(edges.iloc[1])}, {_fmt(edges.iloc[2])}):",
             widening("translation_coverage_distance", "distance"),
@@ -1602,6 +1713,7 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
 
 
 def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
+    direction = _read(out, "translation_coverage_direction")
     pace = _read(out, "league_pace")
     undefined = ", ".join(pace.loc[pace["pace"].isna(), "season"]) or "no season"
     thin = pace[pace["pace"].notna() & (pace["n_used"] < pace["n_played"])]
@@ -1638,9 +1750,18 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "The interval method has changed twice since the first run (T6) on the same held-out "
             "players, each time by 5-fold cross-validation on training players only (plan: "
             "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22 and "
-            "Amendment 2026-12-22b). The held-out coverage here is therefore a repeat look, not a "
-            "fresh test: the held-out players were scored in more than one version of the method. "
-            "The distance term also carries ageing between seasons, not only era change. The "
+            "Amendment 2026-12-22b). The second change was prompted by the first held-out result "
+            "for top-ranked players, so their held-out coverage is not a fresh test. The second "
+            "change moved four things: the centre (a + b·z_s replaces the source rank), the z_s² "
+            "term in the variance, two learned quantiles in place of the normal multiplier, and a "
+            "fit on both time directions. Ageing is no longer in the centre, so forward misses may "
+            "lean to one side. "
+            + " ".join(
+                f"Over all pace-defined {d} pairs, misses lean "
+                f"{miss_lean(_direction_cell(direction, d, 'all'))}."
+                for d in ("forward", "backward")
+            )
+            + " The distance term also carries ageing between seasons, not only era change. The "
             "interval ends are read after rescaling every reference season to the noise of the "
             "player's own minutes (M3c), so a few-minute season no longer enters at its raw rate, "
             "though its rescaled rate can still set an end. The centre and the learned quantiles "
