@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import math
 
 import numpy as np
-import numpy.typing as npt
 import pandas as pd
 import pytest
 from scipy import optimize
@@ -31,7 +30,7 @@ def _make_z(rows: dict[str, tuple[float, ...]], cols: list[str] | None = None) -
 
 def test_constants() -> None:
     assert et.MINUTES_UNIT == 1000.0
-    assert et.VAR_TERMS == ("const", "distance", "inv_minutes")
+    assert et.VAR_TERMS == ("const", "distance", "inv_minutes", "rank_sq")
 
 
 def test_rates_computes_per36_and_drops_nonpositive_minutes() -> None:
@@ -191,74 +190,172 @@ def test_build_refs_and_pooled_ref_exclude_heldout() -> None:
 
 
 CROSS_ERAS = {"2000-01": 1, "2001-02": 2}
+SAME_ERAS = {"2000-01": 1, "2001-02": 2, "1990-91": 1, "1991-92": 1}
+# Planted M3d truth: z_t = intercept + slope * z_s + sqrt(var) * eps.
+PLANTED = {
+    "intercept": 0.1,
+    "slope": 0.7,
+    "const": 0.1,
+    "distance": 0.3,
+    "inv_minutes": 0.5,
+    "rank_sq": 0.2,
+}
 
 
-def _planted_errors(
+def _m3d_errors(
     n: int,
-    true_var: Callable[[npt.NDArray[np.float64], npt.NDArray[np.float64]], npt.NDArray[np.float64]],
     rng: np.random.Generator,
-    noise: npt.NDArray[np.float64] | None = None,
+    *,
+    skew: bool = False,
+    same_era: int = 0,
+    same_era_scale: float = 1.0,
 ) -> pd.DataFrame:
-    """Cross-era errors e = noise * sqrt(true_var) with distance d and minutes h planted."""
+    """Planted M3d errors with z_t = a + b z_s + sqrt(var) * eps (PLANTED).
+
+    The first ``n - same_era`` pairs cross eras (2000-01 to 2001-02); the rest stay in one era
+    (1990-91 to 1991-92) and have their noise multiplied by ``same_era_scale``. ``skew`` draws eps
+    from a centred chi-square(2), mean 0 and variance 1, instead of a normal.
+    """
     d = rng.uniform(0.0, 2.0, size=n)
     h = rng.uniform(0.05, 1.0, size=n)
-    scale = np.ones(n) if noise is None else noise
-    e = rng.standard_normal(n) * scale * np.sqrt(true_var(d, h))
+    z_s = rng.standard_normal(n)
+    var = (
+        PLANTED["const"]
+        + PLANTED["distance"] * d
+        + PLANTED["inv_minutes"] * h
+        + PLANTED["rank_sq"] * z_s**2
+    )
+    eps = (rng.chisquare(2, size=n) - 2.0) / 2.0 if skew else rng.standard_normal(n)
+    cross = np.arange(n) < n - same_era
+    eps = np.where(cross, eps, same_era_scale * eps)
+    z_t = PLANTED["intercept"] + PLANTED["slope"] * z_s + np.sqrt(var) * eps
     min_s = 2000.0 / h
+    return pd.DataFrame(
+        {
+            "player_id": np.arange(n),
+            "season_s": np.where(cross, "2000-01", "1990-91"),
+            "season_t": np.where(cross, "2001-02", "1991-92"),
+            "gap": np.zeros(n),
+            "distance": d,
+            "min_s": min_s,
+            "min_t": min_s.copy(),
+            "z_s": z_s,
+            "z_t": z_t,
+            "e": z_t - z_s,
+        }
+    )
+
+
+def test_planted_recovery_of_the_centre_and_variance_terms() -> None:
+    # Planted a, b, c0, cD, ch, cz with normal errors: recovered within 0.02 (n = 200,000).
+    rng = np.random.default_rng(3)
+    errors = _m3d_errors(200_000, rng)
+    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
+    assert model.stat == "pts"
+    assert model.n_pairs == 200_000
+    assert model.n_cross == 200_000
+    assert model.intercept == pytest.approx(PLANTED["intercept"], abs=0.02)
+    assert model.slope == pytest.approx(PLANTED["slope"], abs=0.02)
+    assert set(model.coef) == set(et.VAR_TERMS)
+    for term in ("const", "distance", "inv_minutes", "rank_sq"):
+        assert model.coef[term] == pytest.approx(PLANTED[term], abs=0.02)
+
+
+def test_normal_errors_give_learned_quantiles_near_plus_minus_1_96() -> None:
+    rng = np.random.default_rng(4)
+    model = et.fit_interval_model(_m3d_errors(200_000, rng), "pts", CROSS_ERAS)
+    assert model.q_lo == pytest.approx(-1.96, abs=0.03)
+    assert model.q_hi == pytest.approx(1.96, abs=0.03)
+
+
+def test_skewed_errors_give_asymmetric_learned_quantiles() -> None:
+    # Centred chi-square(2) errors have 2.5% and 97.5% points (-2 ln(1 - p) - 2) / 2 = -0.975
+    # and 2.689: the learned quantiles follow the skew instead of the normal's +-1.96.
+    rng = np.random.default_rng(5)
+    model = et.fit_interval_model(_m3d_errors(200_000, rng, skew=True), "pts", CROSS_ERAS)
+    expected_lo = (-2.0 * math.log(1.0 - 0.025) - 2.0) / 2.0
+    expected_hi = (-2.0 * math.log(1.0 - 0.975) - 2.0) / 2.0
+    assert model.q_lo == pytest.approx(expected_lo, abs=0.1)
+    assert model.q_hi == pytest.approx(expected_hi, abs=0.15)
+    assert model.q_hi - abs(model.q_lo) > 0.5
+
+
+def test_regression_to_the_mean_top_rank_coverage_is_near_nominal_under_m3d() -> None:
+    # Planted slope 0.7 pulls top-rank players toward the average. Centred on the source rank
+    # the interval misses them; centred on a + b z_s (M3d) it covers about 0.95.
+    rng = np.random.default_rng(6)
+    errors = _m3d_errors(200_000, rng)
+    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
+    z_s = errors["z_s"].to_numpy()
+    z_t = errors["z_t"].to_numpy()
+    top = z_s > ndtri(0.95)
+    sigma = model.sigma(
+        errors["distance"].to_numpy(),
+        errors["min_s"].to_numpy(),
+        errors["min_t"].to_numpy(),
+        z_s,
+    )
+    centre = model.centre(z_s)
+    covered = (z_t >= centre + model.q_lo * sigma) & (z_t <= centre + model.q_hi * sigma)
+    assert float(covered[top].mean()) == pytest.approx(0.95, abs=0.02)
+    centred_on_source = (z_t >= z_s + model.q_lo * sigma) & (z_t <= z_s + model.q_hi * sigma)
+    assert float(centred_on_source[top].mean()) < 0.9
+
+
+def test_learned_quantiles_are_the_cross_era_percentiles_of_standardised_residuals() -> None:
+    # Same-era pairs carry four times the noise. The quantiles must ignore them: a quantile over
+    # all pairs would differ from the cross-era one by far more than 1e-12.
+    rng = np.random.default_rng(52)
+    errors = _m3d_errors(6000, rng, same_era=3000, same_era_scale=4.0)
+    model = et.fit_interval_model(errors, "pts", SAME_ERAS)
+    cross = errors.loc[errors["season_s"] == "2000-01"]
+    sigma = model.sigma(
+        cross["distance"].to_numpy(),
+        cross["min_s"].to_numpy(),
+        cross["min_t"].to_numpy(),
+        cross["z_s"].to_numpy(),
+    )
+    std = (cross["z_t"].to_numpy() - model.intercept - model.slope * cross["z_s"].to_numpy()) / sigma
+    assert model.n_cross == len(cross)
+    assert model.q_lo == pytest.approx(float(np.quantile(std, 0.025)), abs=1e-12)
+    assert model.q_hi == pytest.approx(float(np.quantile(std, 0.975)), abs=1e-12)
+    everything = (errors["z_t"].to_numpy() - model.intercept - model.slope * errors["z_s"].to_numpy())
+    all_sigma = model.sigma(
+        errors["distance"].to_numpy(),
+        errors["min_s"].to_numpy(),
+        errors["min_t"].to_numpy(),
+        errors["z_s"].to_numpy(),
+    )
+    assert abs(model.q_hi - float(np.quantile(everything / all_sigma, 0.975))) > 0.05
+
+
+def test_fit_interval_model_needs_cross_era_pairs() -> None:
+    rng = np.random.default_rng(9)
+    errors = _m3d_errors(100, rng)
+    with pytest.raises(ValueError, match="cross-era"):
+        et.fit_interval_model(errors, "pts", {"2000-01": 1, "2001-02": 1})
+
+
+def test_learned_quantiles_must_bracket_zero() -> None:
+    # 99% of residuals at +1 and 1% at -99 (mean 0): the 2.5% quantile is positive, so q_lo >= 0.
+    n = 2000
+    e = np.where(np.arange(n) < 1980, 1.0, -99.0)
     errors = pd.DataFrame(
         {
             "player_id": np.arange(n),
             "season_s": "2000-01",
             "season_t": "2001-02",
-            "gap": np.zeros(n),
-            "distance": d,
-            "min_s": min_s,
-            "min_t": min_s.copy(),
-            "z_s": np.zeros(n),
+            "gap": 0,
+            "distance": 0.0,
+            "min_s": 1000.0,
+            "min_t": 1000.0,
+            "z_s": 0.0,
             "z_t": e,
             "e": e,
         }
     )
-    return errors
-
-
-def test_nnls_recovery() -> None:
-    # Planted sigma^2 = 0.10 + 0.30 * D + 0.50 * h, Gaussian errors: coefficients recovered
-    # within 0.02 and q95 (the 95th percentile of |e|/sigma) close to the normal 1.96.
-    rng = np.random.default_rng(3)
-    errors = _planted_errors(200_000, lambda d, h: 0.10 + 0.30 * d + 0.50 * h, rng)
-    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
-    assert model.stat == "pts"
-    assert model.n_pairs == 200_000
-    assert model.n_cross == 200_000
-    assert model.coef["const"] == pytest.approx(0.10, abs=0.02)
-    assert model.coef["distance"] == pytest.approx(0.30, abs=0.02)
-    assert model.coef["inv_minutes"] == pytest.approx(0.50, abs=0.02)
-    assert model.q95 == pytest.approx(1.96, abs=0.03)
-
-
-def test_nnls_true_zero_distance_term_is_nonnegative_and_small() -> None:
-    rng = np.random.default_rng(3)
-    errors = _planted_errors(200_000, lambda d, h: 0.10 + 0.0 * d + 0.50 * h, rng)
-    model = et.fit_interval_model(errors, "ast", CROSS_ERAS)
-    assert 0.0 <= model.coef["distance"] <= 0.02
-
-
-def test_q95_exceeds_normal_quantile_for_variance_mixture() -> None:
-    # Half the pairs have 0.2x and half 1.8x the planted variance; the covariates cannot see the
-    # mix, so |e|/sigma has a fatter upper tail than a normal (q95 near 2.2, not 1.96).
-    rng = np.random.default_rng(5)
-    noise = np.where(rng.random(200_000) < 0.5, np.sqrt(0.2), np.sqrt(1.8))
-    errors = _planted_errors(200_000, lambda d, h: np.ones_like(d), rng, noise=noise)
-    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
-    assert model.q95 > 2.1
-
-
-def test_fit_interval_model_needs_cross_era_pairs() -> None:
-    rng = np.random.default_rng(9)
-    errors = _planted_errors(100, lambda d, h: 0.1 + 0.0 * d + 0.0 * h, rng)
-    with pytest.raises(ValueError, match="cross-era"):
-        et.fit_interval_model(errors, "pts", {"2000-01": 1, "2001-02": 1})
+    with pytest.raises(ValueError, match="bracket"):
+        et.fit_interval_model(errors, "pts", CROSS_ERAS)
 
 
 def test_fit_interval_model_raises_if_irls_does_not_converge(
@@ -266,49 +363,75 @@ def test_fit_interval_model_raises_if_irls_does_not_converge(
 ) -> None:
     monkeypatch.setattr(et, "_MAX_IRLS_ITER", 0)
     rng = np.random.default_rng(11)
-    errors = _planted_errors(500, lambda d, h: 0.1 + 0.3 * d + 0.5 * h, rng)
     with pytest.raises(RuntimeError, match="converge"):
-        et.fit_interval_model(errors, "pts", CROSS_ERAS)
+        et.fit_interval_model(_m3d_errors(500, rng), "pts", CROSS_ERAS)
 
 
-def test_sigma_rises_with_distance_when_distance_term_positive() -> None:
+def test_block_fit_raises_when_its_rounds_run_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(et, "_MAX_BLOCK_ROUNDS", 0)
+    rng = np.random.default_rng(12)
+    with pytest.raises(RuntimeError, match="converge"):
+        et.fit_interval_model(_m3d_errors(500, rng), "pts", CROSS_ERAS)
+
+
+
+
+def test_sigma_rises_with_distance_and_with_squared_source_rank() -> None:
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 0.05, "distance": 0.2, "inv_minutes": 0.1},
+        coef={"const": 0.05, "distance": 0.2, "inv_minutes": 0.1, "rank_sq": 0.3},
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-2.0,
+        q_hi=2.0,
         n_pairs=1,
         n_cross=1,
         mean_e=0.0,
         rho=1.0,
-        q95=2.0,
     )
-    sig = model.sigma(np.array([0.0, 0.5, 1.0]), 1000.0, 1000.0)
+    sig = model.sigma(np.array([0.0, 0.5, 1.0]), 1000.0, 1000.0, np.zeros(3))
     assert np.all(np.diff(sig) > 0.0)
+    by_rank = model.sigma(np.zeros(3), 1000.0, 1000.0, np.array([-2.0, 0.0, 2.0]))
+    assert by_rank[1] < by_rank[0] and by_rank[1] < by_rank[2]
+    assert by_rank[0] == pytest.approx(by_rank[2], abs=1e-12)
 
 
-def test_fit_interval_model_diagnostics_and_sigma() -> None:
-    # Simple weighted diagnostics check
-    errors = pd.DataFrame(
-        {
-            "player_id": [1, 2, 3],
-            "season_s": ["2000-01"] * 3,
-            "season_t": ["2001-02"] * 3,
-            "gap": [0.0, 0.0, 0.0],
-            "distance": [0.0, 0.0, 0.0],
-            "min_s": [1000.0, 1000.0, 1000.0],
-            "min_t": [1000.0, 1000.0, 1000.0],
-            "z_s": [-1.0, 0.0, 1.0],
-            "z_t": [-0.5, 0.2, 1.5],
-            "e": [0.5, 0.2, 0.5],
-        }
+def test_centre_is_the_fitted_line_not_the_source_rank() -> None:
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 0.0, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
+        intercept=0.2,
+        slope=0.5,
+        q_lo=-1.0,
+        q_hi=1.0,
+        n_pairs=1,
+        n_cross=1,
+        mean_e=0.0,
+        rho=0.5,
     )
-    model = et.fit_interval_model(errors, "pts", {"2000-01": 1, "2001-02": 2})
-    assert model.mean_e == pytest.approx(0.4, abs=1e-12)
-    # cov([-1, 0, 1], [-0.5, 0.2, 1.5]) = ((-1)*(-0.9) + 0 + 1*(1.1)) / 3 = 2.0/3
-    # var([-1, 0, 1]) = 2.0/3 -> rho = 1.0
-    assert model.rho == pytest.approx(1.0, abs=1e-12)
+    assert model.centre(np.array([2.0, -2.0])) == pytest.approx([1.2, -0.8], abs=1e-12)
 
+
+def test_fit_interval_model_diagnostics_are_the_weighted_mean_and_slope() -> None:
+    # Diagnostics only (never in the fit): omega-weighted mean error and slope rho, by hand.
+    rng = np.random.default_rng(13)
+    errors = _m3d_errors(2000, rng)
+    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
+    omega = errors["min_s"] * errors["min_t"] / (errors["min_s"] + errors["min_t"])
+    w = (omega / omega.sum()).to_numpy()
+    e = errors["e"].to_numpy()
+    z_s = errors["z_s"].to_numpy()
+    z_t = errors["z_t"].to_numpy()
+    assert model.mean_e == pytest.approx(float(np.sum(w * e)), abs=1e-12)
+    dzs = z_s - np.sum(w * z_s)
+    dzt = z_t - np.sum(w * z_t)
+    assert model.rho == pytest.approx(
+        float(np.sum(w * dzs * dzt) / np.sum(w * dzs * dzs)), abs=1e-12
+    )
     with pytest.raises(ValueError, match="empty"):
-        et.fit_interval_model(errors.iloc[:0], "pts", {"2000-01": 1, "2001-02": 2})
+        et.fit_interval_model(errors.iloc[:0], "pts", CROSS_ERAS)
+
+
 
 
 def test_sigma_zero_gives_degenerate_interval() -> None:
@@ -322,12 +445,15 @@ def test_sigma_zero_gives_degenerate_interval() -> None:
     refs = et.build_refs(r, [1, 2])
     zero_model = et.IntervalModel(
         stat="pts",
-        coef={"const": 0.0, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 0.0, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=1,
         n_cross=1,
         mean_e=0.0,
         rho=1.0,
-        q95=1.96,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.96,
+        q_hi=1.96,
     )
     z = _make_z({"2000-01": (0.0,), "2001-02": (1.0,)})
     rate_p1_s = float(r.loc[(r["season"] == "2000-01") & (r["player_id"] == 1), "rate"].iloc[0])
@@ -378,12 +504,15 @@ def test_backtest_units_b2_nan_when_pace_nan_and_exact_columns() -> None:
     pace = pd.Series({"1979-80": np.nan, "1985-86": 102.0})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 0.04, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 0.04, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=2,
         n_cross=2,
         mean_e=0.0,
         rho=1.0,
-        q95=2.0,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-2.0,
+        q_hi=2.0,
     )
     units = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts")
     expected_cols = [
@@ -397,6 +526,7 @@ def test_backtest_units_b2_nan_when_pace_nan_and_exact_columns() -> None:
         "distance",
         "min_s",
         "min_t",
+        "z_s",
         "weight",
         "y",
         "pred_model",
@@ -493,12 +623,15 @@ def test_translate_hypothetical_outsider_vs_member() -> None:
     z = _make_z({"2000-01": (0.0, 0.0), "2001-02": (3.0, 4.0)})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 0.01, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 0.01, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=2,
         n_cross=2,
         mean_e=0.0,
         rho=1.0,
-        q95=2.0,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-2.0,
+        q_hi=2.0,
     )
     rate_p1_s = float(r.loc[(r["season"] == "2000-01") & (r["player_id"] == 1), "rate"].iloc[0])
     rate_p1_t = float(r.loc[(r["season"] == "2001-02") & (r["player_id"] == 1), "rate"].iloc[0])
@@ -539,12 +672,15 @@ def test_hypothetical_and_backtest_share_the_interval_formula() -> None:
     pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 0.02, "distance": 0.05, "inv_minutes": 0.1},
+        coef={"const": 0.02, "distance": 0.05, "inv_minutes": 0.1, "rank_sq": 0.0},
         n_pairs=2,
         n_cross=2,
         mean_e=0.0,
         rho=1.0,
-        q95=1.7,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.7,
+        q_hi=1.7,
     )
     row = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
     point, lo, hi = et.translate_hypothetical(
@@ -575,12 +711,15 @@ def test_backtest_interval_is_ordered_and_maps_through_phi_then_q() -> None:
     pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 0.09, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 0.09, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=2,
         n_cross=2,
         mean_e=0.0,
         rho=1.0,
-        q95=1.7,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.7,
+        q_hi=1.7,
     )
     units = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts")
     row = units.iloc[0]
@@ -721,12 +860,15 @@ def test_one_minute_outlier_does_not_set_the_upper_end_of_a_long_season() -> Non
     z = _make_z({"A": (0.0,), "B": (1.0,)})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 3.0, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 3.0, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=1,
         n_cross=1,
         mean_e=0.0,
         rho=1.0,
-        q95=1.96,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.96,
+        q_hi=1.96,
     )
     _, _, hi = et.translate_hypothetical(
         20.0, 3000.0, "A", ["B"], refs, refs["B"], model, z, member=False
@@ -764,12 +906,15 @@ def test_backtest_ends_are_matched_to_the_target_minutes_and_point_is_not() -> N
     pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 1.0, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 1.0, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=2,
         n_cross=2,
         mean_e=0.0,
         rho=1.0,
-        q95=1.96,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.96,
+        q_hi=1.96,
     )
     row = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
     assert row["min_t"] == 3000.0 and row["min_s"] == 250.0
@@ -809,12 +954,15 @@ def test_hypothetical_matches_backtest_at_equal_minutes_on_mixed_minutes_league(
     pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
     model = et.IntervalModel(
         stat="pts",
-        coef={"const": 1.0, "distance": 0.0, "inv_minutes": 0.0},
+        coef={"const": 1.0, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
         n_pairs=2,
         n_cross=2,
         mean_e=0.0,
         rho=1.0,
-        q95=1.96,
+        intercept=0.0,
+        slope=1.0,
+        q_lo=-1.96,
+        q_hi=1.96,
     )
     row = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
     assert row["min_s"] == row["min_t"] == 1500.0
@@ -833,60 +981,130 @@ def test_hypothetical_matches_backtest_at_equal_minutes_on_mixed_minutes_league(
     assert (point, lo, hi) == pytest.approx((row["pred_model"], row["lo"], row["hi"]), abs=1e-12)
 
 
-def _mixed_era_errors(rng: np.random.Generator, n_cross: int, n_same: int) -> pd.DataFrame:
-    """Cross-era pairs with a shifted error; same-era pairs with four times the spread."""
-    n = n_cross + n_same
-    d = rng.uniform(0.0, 2.0, size=n)
-    h = rng.uniform(0.05, 1.0, size=n)
-    var = 0.10 + 0.30 * d + 0.50 * h
-    cross = np.arange(n) < n_cross
-    scale = np.where(cross, 1.0, 4.0)
-    e = 0.4 * np.sqrt(var) + scale * rng.standard_normal(n) * np.sqrt(var)
-    min_s = 2000.0 / h
-    return pd.DataFrame(
-        {
-            "player_id": np.arange(n),
-            "season_s": np.where(cross, "2000-01", "1990-91"),
-            "season_t": np.where(cross, "2001-02", "1991-92"),
-            "gap": np.zeros(n),
-            "distance": d,
-            "min_s": min_s,
-            "min_t": min_s.copy(),
-            "z_s": np.zeros(n),
-            "z_t": e,
-            "e": e,
-        }
-    )
-
-
-def test_variance_fit_satisfies_the_gaussian_ml_score() -> None:
-    # At the ML fit, sum_i x_i (e_i^2 - v_i) / v_i^2 = 0 for every coefficient (all interior).
-    # IRLS with weights 1/sigma^2, or a single NNLS, would not satisfy this.
+def test_block_fit_satisfies_the_gaussian_ml_score_and_the_weighted_line() -> None:
+    # At the fit: the variance coefficients are the Gaussian-ML score (all interior), and (a, b)
+    # is the 1/sigma^2-weighted least-squares line.
     rng = np.random.default_rng(51)
-    errors = _mixed_era_errors(rng, n_cross=400, n_same=0)
+    errors = _m3d_errors(400, rng)
     model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
     d = errors["distance"].to_numpy()
+    z_s = errors["z_s"].to_numpy()
+    z_t = errors["z_t"].to_numpy()
     h = 1000.0 / errors["min_s"].to_numpy() + 1000.0 / errors["min_t"].to_numpy()
-    design = np.column_stack([np.ones(len(d)), d, h])
-    v = design @ np.array([model.coef[t] for t in et.VAR_TERMS])
-    e2 = errors["e"].to_numpy() ** 2
-    score = design.T @ ((e2 - v) / v**2)
-    scale = design.T @ (1.0 / v)
-    assert min(model.coef.values()) > 0.0
-    np.testing.assert_allclose(score / scale, 0.0, atol=1e-6)
+    ones = np.ones(len(d))
+    design = np.column_stack([ones, d, h, z_s**2])
+    coef = np.array([model.coef[t] for t in et.VAR_TERMS])
+    assert coef.min() > 0.0
+    v = design @ coef
+    r = z_t - model.intercept - model.slope * z_s
+    score = design.T @ ((r**2 - v) / v**2)
+    np.testing.assert_allclose(score / (design.T @ (1.0 / v)), 0.0, atol=1e-5)
+    line = np.column_stack([ones, z_s]).T @ (r / v)
+    np.testing.assert_allclose(line / np.sum(1.0 / v), 0.0, atol=1e-5)
 
 
-def test_q95_is_the_cross_era_95th_percentile_of_abs_error_over_sigma() -> None:
-    # Hand formula from the fitted sigma: |e| / sigma on the cross-era pairs only. Same-era pairs
-    # have four times the spread and must not enter; a signed 97.5th percentile would differ.
-    rng = np.random.default_rng(52)
-    errors = _mixed_era_errors(rng, n_cross=3000, n_same=3000)
-    eras = {"2000-01": 1, "2001-02": 2, "1990-91": 1, "1991-92": 1}
-    model = et.fit_interval_model(errors, "pts", eras)
-    cross = errors.loc[errors["season_s"] == "2000-01"]
-    sigma = model.sigma(cross["distance"], cross["min_s"], cross["min_t"])
-    expected = float(np.quantile(np.abs(cross["e"].to_numpy()) / sigma, 0.95))
-    assert model.n_cross == len(cross)
-    assert model.q95 == pytest.approx(expected, abs=1e-12)
-    signed = float(np.quantile(cross["e"].to_numpy() / sigma, 0.975))
-    assert abs(expected - signed) > 0.05
+def test_mixed_era_fit_still_uses_every_training_pair() -> None:
+    # The variance and line fit use all pairs with equal weight: dropping the same-era pairs
+    # changes the fitted coefficients.
+    rng = np.random.default_rng(53)
+    errors = _m3d_errors(3000, rng, same_era=1500, same_era_scale=4.0)
+    everything = et.fit_interval_model(errors, "pts", SAME_ERAS)
+    cross_only = et.fit_interval_model(
+        errors.loc[errors["season_s"] == "2000-01"], "pts", SAME_ERAS
+    )
+    assert everything.n_pairs == 3000
+    assert cross_only.n_pairs == 1500
+    assert everything.coef["const"] != pytest.approx(cross_only.coef["const"], abs=1e-3)
+
+
+def test_wider_distance_gives_a_nested_wider_interval_at_every_rank() -> None:
+    # Same target reference, centre independent of D: a larger distance contains the smaller.
+    train = list(range(100, 150))
+    rows = [("1979-80", pid, 10.0 + i, 1000.0) for i, pid in enumerate(train)]
+    rows += [("1985-86", pid, 20.0 + 2.0 * i, 1000.0) for i, pid in enumerate(train)]
+    r = et.rates(_make_box(rows), "pts")
+    refs = et.build_refs(r, train)
+    z = _make_z({"1979-80": (0.0,), "1985-86": (0.5,), "2010-11": (2.0,)})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 0.01, "distance": 0.2, "inv_minutes": 0.0, "rank_sq": 0.05},
+        intercept=0.1,
+        slope=0.6,
+        q_lo=-1.9,
+        q_hi=2.0,
+        n_pairs=2,
+        n_cross=2,
+        mean_e=0.0,
+        rho=0.6,
+    )
+    for rate in (0.2, 1.0, 2.5):  # low, middle and top source ranks
+        point_n, lo_n, hi_n = et.translate_hypothetical(
+            rate, 1000.0, "1979-80", ["1985-86"], refs, refs["1985-86"], model, z, member=False
+        )
+        _, lo_f, hi_f = et.translate_hypothetical(
+            rate, 1000.0, "1979-80", ["2010-11"], refs, refs["1985-86"], model, z, member=False
+        )
+        assert lo_f <= lo_n <= point_n <= hi_n <= hi_f
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_ends_bracket_the_point_for_arbitrary_coefficients(seed: int) -> None:
+    r, refs, eras = _mixed_minutes_league()
+    rng = np.random.default_rng(seed)
+    z = _make_z({"1979-80": (0.0,), "1985-86": (1.0,)})
+    pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={
+            "const": float(rng.uniform(0.0, 2.0)),
+            "distance": float(rng.uniform(0.0, 1.0)),
+            "inv_minutes": float(rng.uniform(0.0, 1.0)),
+            "rank_sq": float(rng.uniform(0.0, 1.0)),
+        },
+        intercept=float(rng.normal(0.0, 0.5)),
+        slope=float(rng.uniform(0.0, 1.2)),
+        q_lo=-float(rng.uniform(0.5, 2.5)),
+        q_hi=float(rng.uniform(0.5, 2.5)),
+        n_pairs=2,
+        n_cross=2,
+        mean_e=0.0,
+        rho=1.0,
+    )
+    units = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts")
+    assert np.all(units["lo"] <= units["pred_model"])
+    assert np.all(units["pred_model"] <= units["hi"])
+
+
+def test_interval_ends_are_read_at_the_fitted_centre_plus_q_times_sigma() -> None:
+    train = list(range(100, 150))
+    rows = [("1979-80", pid, 10.0 + i, 1000.0) for i, pid in enumerate(train)]
+    rows += [("1985-86", pid, 20.0 + 2.0 * i, 1000.0) for i, pid in enumerate(train)]
+    rows += [("1979-80", 9, 34.5, 1000.0), ("1985-86", 9, 70.0, 1000.0)]
+    r = et.rates(_make_box(rows), "pts")
+    refs = et.build_refs(r, train)
+    eras = {"1979-80": 1, "1985-86": 2}
+    z = _make_z({"1979-80": (0.0,), "1985-86": (1.0,)})
+    pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 0.09, "distance": 0.0, "inv_minutes": 0.0, "rank_sq": 0.0},
+        intercept=0.2,
+        slope=0.5,
+        q_lo=-1.7,
+        q_hi=1.7,
+        n_pairs=2,
+        n_cross=2,
+        mean_e=0.0,
+        rho=1.0,
+    )
+    row = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
+    u_s = refs["1979-80"].outsider_midrank(np.array([36.0 * 34.5 / 1000.0]), np.array([1000.0]))
+    z_s = float(ndtri(u_s[0]))
+    centre = 0.2 + 0.5 * z_s
+    sigma = 0.3
+    q = refs["1985-86"].quantile
+    assert row["z_s"] == pytest.approx(z_s, abs=1e-12)
+    assert row["sigma"] == pytest.approx(sigma, abs=1e-12)
+    assert row["lo"] == pytest.approx(float(q(np.array([ndtr(centre - 1.7 * sigma)]))[0]), abs=1e-12)
+    assert row["hi"] == pytest.approx(float(q(np.array([ndtr(centre + 1.7 * sigma)]))[0]), abs=1e-12)
+    assert row["lo"] < row["pred_model"] < row["hi"]
