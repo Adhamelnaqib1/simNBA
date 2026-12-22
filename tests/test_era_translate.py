@@ -210,6 +210,7 @@ def _m3d_errors(
     skew: bool = False,
     same_era: int = 0,
     same_era_scale: float = 1.0,
+    noise_scale: npt.NDArray[np.float64] | None = None,
 ) -> pd.DataFrame:
     """Planted M3d errors with z_t = a + b z_s + sqrt(var) * eps (PLANTED).
 
@@ -229,6 +230,8 @@ def _m3d_errors(
     eps = (rng.chisquare(2, size=n) - 2.0) / 2.0 if skew else rng.standard_normal(n)
     cross = np.arange(n) < n - same_era
     eps = np.where(cross, eps, same_era_scale * eps)
+    if noise_scale is not None:
+        eps = eps * noise_scale
     z_t = PLANTED["intercept"] + PLANTED["slope"] * z_s + np.sqrt(var) * eps
     min_s = 2000.0 / h
     return pd.DataFrame(
@@ -260,6 +263,25 @@ def test_planted_recovery_of_the_centre_and_variance_terms() -> None:
     assert set(model.coef) == set(et.VAR_TERMS)
     for term in ("const", "distance", "inv_minutes", "rank_sq"):
         assert model.coef[term] == pytest.approx(PLANTED[term], abs=0.02)
+
+
+def test_planted_zero_distance_term_is_nonnegative_and_small(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(PLANTED, "distance", 0.0)
+    rng = np.random.default_rng(3)
+    model = et.fit_interval_model(_m3d_errors(200_000, rng), "ast", CROSS_ERAS)
+    assert 0.0 <= model.coef["distance"] <= 0.02
+
+
+def test_learned_quantiles_widen_for_a_variance_mixture() -> None:
+    # Half the pairs have 0.2x and half 1.8x the planted variance; the covariates cannot see the
+    # mix, so the standardised residuals have fatter tails than a normal (q near 2.2, not 1.96).
+    rng = np.random.default_rng(5)
+    scale = np.where(rng.random(200_000) < 0.5, np.sqrt(0.2), np.sqrt(1.8))
+    model = et.fit_interval_model(_m3d_errors(200_000, rng, noise_scale=scale), "pts", CROSS_ERAS)
+    assert model.q_hi > 2.1
+    assert model.q_lo < -2.1
 
 
 def test_normal_errors_give_learned_quantiles_near_plus_minus_1_96() -> None:
