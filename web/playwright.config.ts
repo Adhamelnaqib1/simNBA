@@ -7,6 +7,9 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
+  // Four workers made Chrome stall on launch ("Test timeout ... setting up context") in
+  // 4 of 11 runs; two workers ran 0 of 9 with that stall. Do not add retries to hide a stall.
+  workers: 2,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
