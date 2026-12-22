@@ -715,7 +715,7 @@ def test_backtest_ends_are_matched_to_the_target_minutes_and_point_is_not() -> N
 
 
 def _mixed_era_errors(rng: np.random.Generator, n_cross: int, n_same: int) -> pd.DataFrame:
-    """Cross-era pairs with a shifted, skewed error and same-era pairs with four times the spread."""
+    """Cross-era pairs with a shifted error; same-era pairs with four times the spread."""
     n = n_cross + n_same
     d = rng.uniform(0.0, 2.0, size=n)
     h = rng.uniform(0.05, 1.0, size=n)
