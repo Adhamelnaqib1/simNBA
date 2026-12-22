@@ -515,6 +515,58 @@ test.describe("a drag, and where the magnet is drawn", () => {
     await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the top/);
   });
 
+  test("the magnet in the air is what the pointer lands on, not a layer hidden behind the page", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = centre(await magnet(board, "Ben Harlow").boundingBox());
+    const empty = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(empty.x, empty.y, { steps: 8 });
+    // A layer with pointer-events none cannot be found by hit testing, so the pixel is read instead:
+    // inside the disc in the air, the colour is the disc's own, not the court's or the page's.
+    const disc = page.locator("[data-drag-layer] [data-disc]");
+    const box = await disc.boundingBox();
+    if (box === null) throw new Error("the disc in the air has no box");
+    const probe = { x: box.x + box.width / 2, y: box.y + box.height * 0.15 };
+    const expected = await disc.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const png = await page.screenshot({ clip: { x: probe.x, y: probe.y, width: 1, height: 1 } });
+    const pixel = await page.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const context = canvas.getContext("2d");
+      if (context === null) throw new Error("no canvas");
+      context.drawImage(image, 0, 0);
+      const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+      return [r, g, b];
+    }, png.toString("base64"));
+    const [er, eg, eb] = parseRgb(expected);
+    for (const [i, channel] of [er, eg, eb].entries()) {
+      expect(Math.abs((pixel[i] ?? -999) - (channel ?? 0)), `channel ${i} of the pixel on the disc in the air`).toBeLessThanOrEqual(4);
+    }
+    await page.mouse.up();
+  });
+
+  test("a magnet dropped back on its own place is not picked up by the click that follows", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = centre(await magnet(board, "Ben Harlow").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y + 10, { steps: 4 });
+    await page.mouse.move(start.x, start.y, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+    await expect(magnet(board, "Ben Harlow")).toHaveAttribute("aria-pressed", "false");
+    await expect(board.getByRole("status")).toHaveText("");
+  });
+
   test("a magnet follows the pointer off the board while held, and goes back when let go outside every board", async ({
     page,
   }) => {
@@ -755,6 +807,22 @@ test.describe("touch holds", () => {
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await session.detach();
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+  });
+
+  test("a touch the browser cancels while the magnet is held gives it back, and nothing moves", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const from = await discOf(board, "Dario Velasquez");
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+    await expect.poll(() => page.locator("[data-drag-layer]").count()).toBe(1);
+    await session.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await session.detach();
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the top/);
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "false");
   });
 });
 
