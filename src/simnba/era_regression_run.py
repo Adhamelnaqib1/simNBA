@@ -5,9 +5,9 @@ chooses the suggested method from training cross-validation, translates the work
 Jordan's what-if, writes the model JSON and Parquet tables, and renders the report.
 ``--stage heldout`` loads the model, refuses it when its inputs changed, back-tests the held-out
 players against rank matching, pace-only and raw carry-over, checks those three baselines against
-Phase 5's translation summary, writes the held-out tables and appends one line to
-``heldout_runs.jsonl``. ``--report-only`` renders the report from files alone, so it is
-byte-identical on every re-run.
+Phase 5's translation summary, appends one line to ``heldout_runs.jsonl`` and writes the held-out
+tables. ``--report-only`` renders the report from files alone, so it is byte-identical on every
+re-run.
 
 Tier: box (game logs) only.
 """
@@ -32,7 +32,7 @@ import pandas as pd
 from simnba import era_data
 from simnba import era_regression as er
 from simnba import era_translate as et
-from simnba.config import DUCKDB_PATH, REPORTS_GENERATED_DIR, ROOT, SEED, season_range
+from simnba.config import DUCKDB_PATH, REPORTS_GENERATED_DIR, ROOT, SEED, TIE_Z, season_range
 from simnba.exposure import COUNT_STATS
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
 from simnba.report_util import (
@@ -53,14 +53,16 @@ DEFAULT_MODELS_DIR = ROOT / "models/era_regression"
 DEFAULT_REPORT = REPORTS_GENERATED_DIR / "era_regression.md"
 MODEL_FILE = "era_regression.json"
 HELDOUT_LOG = "heldout_runs.jsonl"
+TRAIN_TABLES = ("cv", "suggested", "example", "whatif", "totals")
 TIERS = ["box"]
 # Keys hashed into fit_sha256: the per-stat models and every league input they were fitted on.
 HASH_KEYS = ("models", "league_means", "league_env", "eras", "heldout_players")
 
-# Season labels of the worked example and the what-if; the real values are the plan's.
+# Season labels of the worked example, the what-if and the totals (plan values).
 SOURCE_SEASON = "1995-96"
 TARGET_SEASON = "2023-24"
 EXAMPLE_TEAM = 1610612741
+EXAMPLE_TEAM_NAME = "Chicago Bulls"
 EXAMPLE_TOP = 8
 JORDAN_ID = 893
 WHATIF_SEASONS: tuple[str, ...] = ("1985-86", "2003-04", "2015-16", "2023-24")
@@ -68,6 +70,14 @@ THIN_SEASONS: tuple[str, ...] = ("1983-84", "1984-85")
 # The top decile of source rates is a reporting split, not a fit input.
 TOP_RATE_SHARE = 0.9
 NOMINAL_TEXT = "95%"
+# Made-up leagues: each entry is a label and the inputs set back to their source-season values.
+MADE_UP: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("pace", ("pace",)),
+    ("ORtg", ("ortg",)),
+    ("3PA share", ("fg3a_share",)),
+    ("3P%", ("fg3_pct",)),
+    ("all four", tuple(er.ENV)),
+)
 
 PHASE5_COLUMNS = {"pred_rank": "rmse_model", "pred_pace": "rmse_b2", "pred_raw": "rmse_b1"}
 BASELINE_PRED = {"rank": "pred_rank", "pace": "pred_pace", "raw": "pred_raw"}
@@ -87,6 +97,9 @@ STAT_LABELS = {
     "pts": "PTS",
 }
 ENV_LABELS = {"pace": "pace", "ortg": "ORtg", "fg3_pct": "3P%", "fg3a_share": "3PA share"}
+GROUP_LABELS = {"top": "top 10% of source rates", "rest": "other source rates"}
+# Stats shown with two decimals in the worked example and the what-if (small rates).
+SMALL_RATE_STATS = ("stl", "blk")
 PRECISION = 1e-9
 
 
@@ -111,6 +124,14 @@ def _load_model(models_dir: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"no model at {path}: run --stage train first")
     payload: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return payload
+
+
+def _require_train_tables(outputs_dir: Path) -> None:
+    """The held-out stage needs every table the train stage writes; checked before any scoring."""
+    for name in TRAIN_TABLES:
+        path = outputs_dir / f"{name}.parquet"
+        if not path.is_file():
+            raise FileNotFoundError(f"missing {path}: run --stage train first")
 
 
 def _f(value: Any) -> float:
@@ -221,7 +242,7 @@ def suggest_method(gain: float, se: float) -> str:
     """Method fixed from training CV: regression or rank outside the tie band, else either.
 
     ``gain`` is the regression's MSE advantage over rank (positive favours the regression).
-    A missing SE gives ``either``.
+    ``either`` means regression and rank both fit within the tie band. A missing SE gives it too.
     """
     if not usable(se):
         return "either"
@@ -251,6 +272,7 @@ def _fit_all(
 
 
 def _suggested_frame(units: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """Training CV comparison of the regression with rank (gain positive favours regression)."""
     rows = []
     for stat in COUNT_STATS:
         u = units[stat]
@@ -273,6 +295,31 @@ def _suggested_frame(units: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ worked example and what-if
+
+
+def made_up_state(
+    stat: str, keys: Sequence[str], source: er.LeagueState, target: er.LeagueState
+) -> er.LeagueState:
+    """The target league with the inputs in ``keys`` set to their source-season values.
+
+    Every league average that follows from a changed input moves by definition, and nothing else
+    is assumed: a pace change scales every stat's average by the pace ratio, an ORtg change scales
+    points by the ORtg ratio, and a 3PA share change scales 3PA by the share ratio. Each ratio is
+    source over target, so the made-up league starts from the target season.
+    """
+    mean = target.mean
+    env = {k: target.env[k] for k in er.ENV}
+    for key in keys:
+        ratio = source.env[key] / target.env[key]
+        env[key] = source.env[key]
+        follows = (
+            key == "pace"
+            or (key == "ortg" and stat == "pts")
+            or (key == "fg3a_share" and stat == "fg3a")
+        )
+        if follows:
+            mean *= ratio
+    return er.LeagueState(mean=mean, env=env)
 
 
 def _rank_point(
@@ -299,8 +346,8 @@ def _example(data: _Data, split: _Split, models: Mapping[str, er.EraRegression])
         r = et.rates(data.box, stat)
         refs = et.build_refs(r, split.train)
         src_rows = r.loc[r["season"] == SOURCE_SEASON].set_index("player_id")
-        src = er.league_state(data.env, data.means[stat], SOURCE_SEASON)
-        tgt = er.league_state(data.env, data.means[stat], TARGET_SEASON)
+        source = er.league_state(data.env, data.means[stat], SOURCE_SEASON)
+        target = er.league_state(data.env, data.means[stat], TARGET_SEASON)
         for player in top.to_dict("records"):
             pid = int(player["player_id"])
             member = pid not in split.heldout
@@ -325,7 +372,7 @@ def _example(data: _Data, split: _Split, models: Mapping[str, er.EraRegression])
                 continue
             rate = _f(src_rows.loc[pid, "rate"])
             minutes = _f(src_rows.loc[pid, "weight"])
-            point, lo, hi = models[stat].predict(rate, minutes, src, tgt)
+            point, lo, hi = models[stat].predict(rate, minutes, source, target)
             rank = _rank_point(refs, rate, minutes, member)
             rows.append(
                 {
@@ -341,39 +388,48 @@ def _example(data: _Data, split: _Split, models: Mapping[str, er.EraRegression])
 
 
 def _whatif(data: _Data, models: Mapping[str, er.EraRegression]) -> pd.DataFrame:
-    """Jordan's source-season rates into the listed seasons and into made-up 2023-24 leagues."""
-    env_src = {k: _f(data.env.loc[SOURCE_SEASON, k]) for k in er.ENV}
-    env_tgt = {k: _f(data.env.loc[TARGET_SEASON, k]) for k in er.ENV}
+    """Jordan's source-season rates, moved from the source league into each scenario league."""
     rows: list[dict[str, Any]] = []
     for stat in COUNT_STATS:
         r = et.rates(data.box, stat)
         jordan = r.loc[(r["season"] == SOURCE_SEASON) & (r["player_id"] == JORDAN_ID)]
-        src = er.league_state(data.env, data.means[stat], SOURCE_SEASON)
-        tgt_mean = float(data.means[stat][TARGET_SEASON])
-        scenarios: list[tuple[str, str, str, er.LeagueState]] = [
-            (season, "season", "", er.league_state(data.env, data.means[stat], season))
+        names = data.box.loc[
+            (data.box["season"] == SOURCE_SEASON) & (data.box["player_id"] == JORDAN_ID),
+            "player_name",
+        ]
+        source = er.league_state(data.env, data.means[stat], SOURCE_SEASON)
+        target = er.league_state(data.env, data.means[stat], TARGET_SEASON)
+        cases: list[tuple[str, str, tuple[str, ...], er.LeagueState]] = [
+            (season, "season", (), er.league_state(data.env, data.means[stat], season))
             for season in WHATIF_SEASONS
         ]
-        for key in er.ENV:
-            made = er.LeagueState(mean=tgt_mean, env={**env_tgt, key: env_src[key]})
-            label = f"made-up: {ENV_LABELS[key]} at {SOURCE_SEASON}"
-            scenarios.append((label, "made-up league", key, made))
-        for label, kind, changed, tgt in scenarios:
+        cases += [
+            (
+                f"{label} at {SOURCE_SEASON}",
+                "made-up league",
+                keys,
+                made_up_state(stat, keys, source, target),
+            )
+            for label, keys in MADE_UP
+        ]
+        for scenario, kind, keys, state in cases:
             if jordan.empty:
                 rate = minutes = point = lo = hi = math.nan
             else:
-                rate = float(jordan["rate"].iloc[0])
-                minutes = float(jordan["weight"].iloc[0])
-                point, lo, hi = models[stat].predict(rate, minutes, src, tgt)
+                rate = _f(jordan["rate"].iloc[0])
+                minutes = _f(jordan["weight"].iloc[0])
+                point, lo, hi = models[stat].predict(rate, minutes, source, state)
             rows.append(
                 {
-                    "scenario": label,
+                    "scenario": scenario,
                     "kind": kind,
-                    "env_changed": changed,
+                    "changed": ",".join(keys),
                     "stat": stat,
+                    "player_name": str(names.iloc[0]) if len(names) else "",
                     "source_rate": rate,
                     "minutes": minutes,
-                    "target_mean": tgt.mean,
+                    "league_average": state.mean,
+                    **{f"env_{k}": state.env[k] for k in er.ENV},
                     "point": point,
                     "lo": lo,
                     "hi": hi,
@@ -388,15 +444,15 @@ def _totals(data: _Data, models: Mapping[str, er.EraRegression]) -> pd.DataFrame
     for stat in COUNT_STATS:
         r = et.rates(data.box, stat)
         minutes = float(np.median(r.loc[r["season"] == SOURCE_SEASON, "weight"]))
-        src = er.league_state(data.env, data.means[stat], SOURCE_SEASON)
-        tgt = er.league_state(data.env, data.means[stat], TARGET_SEASON)
-        point_avg, _, _ = models[stat].predict(src.mean, minutes, src, tgt)
-        point_double, _, _ = models[stat].predict(2.0 * src.mean, minutes, src, tgt)
+        source = er.league_state(data.env, data.means[stat], SOURCE_SEASON)
+        target = er.league_state(data.env, data.means[stat], TARGET_SEASON)
+        point_avg, _, _ = models[stat].predict(source.mean, minutes, source, target)
+        point_double, _, _ = models[stat].predict(2.0 * source.mean, minutes, source, target)
         rows.append(
             {
                 "stat": stat,
-                "source_mean": src.mean,
-                "target_mean": tgt.mean,
+                "source_mean": source.mean,
+                "target_mean": target.mean,
                 "minutes": minutes,
                 "point_average": point_avg,
                 "point_double": point_double,
@@ -409,19 +465,18 @@ def _totals(data: _Data, models: Mapping[str, er.EraRegression]) -> pd.DataFrame
 
 
 def _check_phase5(units: pd.DataFrame, phase5: pd.DataFrame) -> None:
-    """Rank, pace-only and raw RMSEs and pair counts must equal Phase 5's to 1e-9."""
+    """Rank, pace-only and raw RMSEs and the pair counts must equal Phase 5's to 1e-9."""
     for stat in COUNT_STATS:
         rows = phase5.loc[phase5["stat"] == stat]
         if len(rows) != 1:
             raise ValueError(f"Phase 5 translation summary has {len(rows)} rows for {stat}")
         u = units.loc[units["stat"] == stat]
-        if len(u) != int(rows["n_pairs"].iloc[0]):
-            raise ValueError(
-                f"{stat}: {len(u)} held-out pairs, Phase 5 has {int(rows['n_pairs'].iloc[0])}"
-            )
+        pairs = int(rows["n_pairs"].iloc[0])
+        if len(u) != pairs:
+            raise ValueError(f"{stat}: {len(u)} held-out pairs, Phase 5 has {pairs}")
         for pred, col in PHASE5_COLUMNS.items():
             ours = _rmse(u, pred)
-            theirs = float(rows[col].iloc[0])
+            theirs = _f(rows[col].iloc[0])
             if abs(ours - theirs) > PRECISION:
                 raise ValueError(
                     f"{stat}: {pred} RMSE {ours!r} differs from Phase 5 {col} {theirs!r}"
@@ -465,9 +520,6 @@ def _summary_frame(units: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-GROUP_LABELS = {"top": "top 10% of source rates", "rest": "other source rates"}
-
-
 def coverage_by_rank(units: pd.DataFrame) -> pd.DataFrame:
     """Coverage of the top decile of source rates and of the rest, split within stat, pooled."""
     parts = []
@@ -484,7 +536,6 @@ def coverage_by_rank(units: pd.DataFrame) -> pd.DataFrame:
         rows.append(
             {
                 "group": group,
-                "label": GROUP_LABELS[group],
                 "n": n,
                 "n_players": int(g["player_id"].nunique()),
                 "n_covered": k,
@@ -496,19 +547,31 @@ def coverage_by_rank(units: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _join(items: Sequence[str]) -> str:
+    """'a', 'a and b', 'a, b and c'."""
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def loss_sentence(summary: pd.DataFrame) -> str:
-    """The first sentence of the summary: every stat the regression loses to, per baseline."""
-    parts = []
-    any_loss = False
+    """The summary's first sentence: each baseline the regression loses to, and the rest."""
+    lost: list[str] = []
+    silent = False
     for key, label in BASELINES:
         losing = [
             STAT_LABELS[s] for s in summary.loc[summary[f"verdict_{key}"] == "loses to", "stat"]
         ]
-        any_loss = any_loss or bool(losing)
-        parts.append(f"{label} ({', '.join(losing) if losing else 'none'})")
-    if not any_loss:
+        if losing:
+            lost.append(f"{label} ({', '.join(losing)})")
+        else:
+            silent = True
+    if not lost:
         return "The regression loses to none of the three baselines on held-out players."
-    return "On held-out players the regression loses to " + "; ".join(parts) + "."
+    text = f"On held-out players the regression loses to {_join(lost)}."
+    if silent:
+        text += " It loses to no other baseline."
+    return text
 
 
 def _counts_sentence(summary: pd.DataFrame) -> str:
@@ -522,46 +585,9 @@ def _counts_sentence(summary: pd.DataFrame) -> str:
     return f"Counts over {len(summary)} stats: " + "; ".join(bits) + "."
 
 
-def _write_heldout(
-    args: argparse.Namespace,
-    data: _Data,
-    split: _Split,
-    eras: Mapping[str, int],
-    payload: Mapping[str, Any],
-    models: Mapping[str, er.EraRegression],
-) -> None:
-    units = pd.concat(
-        [
-            er.backtest_units(
-                data.box,
-                stat,
-                models[stat],
-                split.train,
-                split.heldout,
-                data.env,
-                data.means[stat],
-                eras,
-            )
-            for stat in COUNT_STATS
-        ],
-        ignore_index=True,
-    )
-    phase5 = pd.read_parquet(args.phase5_dir / "translation_summary.parquet")
-    _check_phase5(units, phase5)
-    out = args.outputs_dir
-    write_parquet(units, out / "units.parquet")
-    write_parquet(_summary_frame(units), out / "summary.parquet")
-    write_parquet(coverage_by_rank(units), out / "coverage_rank.parquet")
-    record = {
-        "time": datetime.now(UTC).isoformat(timespec="seconds"),
-        "git_commit": git_commit(),
-        "fit_sha256": payload["fit_sha256"],
-        "n_pairs": len(units),
-        "n_heldout_players": len(split.heldout),
-        "phase5_check": f"rank, pace-only and raw RMSEs equal Phase 5 to {PRECISION:g}",
-    }
-    out.mkdir(parents=True, exist_ok=True)
-    with (out / HELDOUT_LOG).open("a", encoding="utf-8") as fh:
+def _append_log(outputs_dir: Path, record: Mapping[str, Any]) -> None:
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+    with (outputs_dir / HELDOUT_LOG).open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
 
 
@@ -581,8 +607,6 @@ def run_train(args: argparse.Namespace) -> None:
     whatif = _whatif(data, models)
     totals = _totals(data, models)
 
-    models_json = {stat: m.to_dict() for stat, m in models.items()}
-    inputs = _inputs_json(data, split, eras, seasons)
     payload: dict[str, Any] = {
         "seed": args.seed,
         "tiers": TIERS,
@@ -591,8 +615,8 @@ def run_train(args: argparse.Namespace) -> None:
         "wall_seconds": round(time.perf_counter() - started, 2),
         "n_train_players": len(split.train),
         "n_heldout_players": len(split.heldout),
-        "models": models_json,
-        **inputs,
+        "models": {stat: m.to_dict() for stat, m in models.items()},
+        **_inputs_json(data, split, eras, seasons),
     }
     payload["fit_sha256"] = fit_sha256(payload)
     write_json(args.models_dir / MODEL_FILE, payload)
@@ -608,6 +632,7 @@ def run_train(args: argparse.Namespace) -> None:
 
 def run_heldout(args: argparse.Namespace) -> None:
     """Score the held-out players once, after checking the model against the current inputs."""
+    _require_train_tables(args.outputs_dir)
     payload = _load_model(args.models_dir)
     seasons = _seasons()
     data = _read_data(args.db, args.phase2_dir, seasons)
@@ -620,7 +645,38 @@ def run_heldout(args: argparse.Namespace) -> None:
             "rerun --stage train"
         )
     models = {stat: er.EraRegression.from_dict(payload["models"][stat]) for stat in COUNT_STATS}
-    _write_heldout(args, data, split, eras, payload, models)
+    units = pd.concat(
+        [
+            er.backtest_units(
+                data.box,
+                stat,
+                models[stat],
+                split.train,
+                split.heldout,
+                data.env,
+                data.means[stat],
+                eras,
+            )
+            for stat in COUNT_STATS
+        ],
+        ignore_index=True,
+    )
+    _check_phase5(units, pd.read_parquet(args.phase5_dir / "translation_summary.parquet"))
+    _append_log(
+        args.outputs_dir,
+        {
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "git_commit": git_commit(),
+            "fit_sha256": payload["fit_sha256"],
+            "n_pairs": len(units),
+            "n_heldout_players": len(split.heldout),
+            "phase5_check": f"rank, pace-only and raw RMSEs equal Phase 5 to {PRECISION:g}",
+        },
+    )
+    out = args.outputs_dir
+    write_parquet(units, out / "units.parquet")
+    write_parquet(_summary_frame(units), out / "summary.parquet")
+    write_parquet(coverage_by_rank(units), out / "coverage_rank.parquet")
     _write_report(args)
 
 
@@ -631,7 +687,7 @@ def _write_report(args: argparse.Namespace) -> None:
     print(args.report)
 
 
-# ------------------------------------------------------------------ report
+# ------------------------------------------------------------------ report helpers
 
 
 @dataclass(frozen=True)
@@ -652,7 +708,7 @@ def _read_log(outputs_dir: Path) -> list[dict[str, Any]]:
 def _heldout_result(
     outputs_dir: Path, payload: Mapping[str, Any], records: list[dict[str, Any]]
 ) -> _HeldOut | None:
-    """Held-out tables, but only when the latest run was for this model."""
+    """Held-out tables, shown only when the latest logged run was for this model."""
     if not records or records[-1]["fit_sha256"] != payload["fit_sha256"]:
         return None
     return _HeldOut(
@@ -662,9 +718,21 @@ def _heldout_result(
     )
 
 
+def _ordered(frame: pd.DataFrame) -> pd.DataFrame:
+    """Rows of ``frame`` in ``COUNT_STATS`` order (the model JSON is key-sorted on disk)."""
+    order = {stat: i for i, stat in enumerate(COUNT_STATS)}
+    return (
+        frame.assign(_order=frame["stat"].map(order)).sort_values("_order").drop(columns="_order")
+    )
+
+
+def _dec(stat: str) -> str:
+    return ".2f" if stat in SMALL_RATE_STATS else ".1f"
+
+
 def _lam_text(value: Any) -> str:
     """Lambda as text; the model stores an infinite lambda as the string ``"inf"``."""
-    return "none (environment block dropped)" if value == "inf" else format(float(value), "g")
+    return "none (extra averages dropped)" if value == "inf" else format(float(value), "g")
 
 
 def _coverage_text(row: Mapping[Any, Any]) -> str:
@@ -672,6 +740,33 @@ def _coverage_text(row: Mapping[Any, Any]) -> str:
         f"{fmt(row['coverage'], '.1%')} "
         f"(Wilson {interval(row['coverage_lo'], row['coverage_hi'], '.1%')})"
     )
+
+
+def _league_distance(payload: Mapping[str, Any], stat: str) -> float:
+    """Standardised distance from the source to the target league, as ``_league_change`` defines."""
+    model = payload["models"][stat]
+    env = payload["league_env"]
+    src, tgt = env[SOURCE_SEASON], env[TARGET_SEASON]
+    means = payload["league_means"][stat]
+    terms = [((tgt[k] - src[k]) / model["env_sd"][k]) ** 2 for k in er.ENV]
+    terms.append(((means[TARGET_SEASON] - means[SOURCE_SEASON]) / model["mean_sd"]) ** 2)
+    return math.sqrt(sum(terms) / (len(er.ENV) + 1))
+
+
+def _widening_percent(payload: Mapping[str, Any], stat: str, totals: Mapping[Any, Any]) -> float:
+    """How much wider the interval's sigma is at the league distance than at distance zero.
+
+    Evaluated for an average player (the total-effect point) at the median minutes.
+    """
+    vc = payload["models"][stat]["var_coef"]
+    point = _f(totals["point_average"])
+    h = 2.0 * et.MINUTES_UNIT / _f(totals["minutes"])
+    base = vc["const"] + vc["inv_minutes"] * h + vc["rank_sq"] * point**2
+    wide = base + vc["distance"] * _league_distance(payload, stat)
+    return 100.0 * (math.sqrt(wide / base) - 1.0)
+
+
+# ------------------------------------------------------------------ report sections
 
 
 def _summary_section(held: _HeldOut | None) -> str:
@@ -700,8 +795,8 @@ def _how_section() -> str:
         "Stretch: how far that move is scaled by the player's own rate relative to the average.",
         "Extra averages: pace, ORtg, 3P% and the 3PA share, each standardised, with a ridge "
         "penalty (lambda) chosen by hiding whole eras.",
-        "Ageing left out: age and regression to the mean are fitted in their own block and are "
-        "not used when translating.",
+        "Age and regression to the mean are fitted as extra terms of their own and are not used "
+        "when translating.",
     ]
     note = (
         "The stretch is fitted on observed rates. That is right for translating an observed rate, "
@@ -714,19 +809,7 @@ def _heldout_section(held: _HeldOut | None) -> str:
     head = "## 3. Held-out"
     if held is None:
         return f"{head}\n\nHeld-out: not run yet for this model."
-    s = held.summary
-    rmse_rows = [
-        [
-            STAT_LABELS[r["stat"]],
-            r["n"],
-            r["n_players"],
-            fmt(r["rmse_regression"]),
-            fmt(r["rmse_rank"]),
-            fmt(r["rmse_pace"]),
-            fmt(r["rmse_raw"]),
-        ]
-        for r in s.to_dict("records")
-    ]
+    s = _ordered(held.summary)
     rmse = md_table(
         [
             "Stat",
@@ -737,7 +820,18 @@ def _heldout_section(held: _HeldOut | None) -> str:
             "RMSE pace-only",
             "RMSE raw carry-over",
         ],
-        rmse_rows,
+        [
+            [
+                STAT_LABELS[r["stat"]],
+                r["n"],
+                r["n_players"],
+                fmt(r["rmse_regression"]),
+                fmt(r["rmse_rank"]),
+                fmt(r["rmse_pace"]),
+                fmt(r["rmse_raw"]),
+            ]
+            for r in s.to_dict("records")
+        ],
     )
     cmp_rows = []
     for r in s.to_dict("records"):
@@ -748,21 +842,25 @@ def _heldout_section(held: _HeldOut | None) -> str:
         ]
         cmp_rows.append([STAT_LABELS[r["stat"]], *cells])
     comparisons = md_table(["Stat", "vs rank", "vs pace-only", "vs raw carry-over"], cmp_rows)
-    cov_rows = [
-        [STAT_LABELS[r["stat"]], r["n"], r["n_covered"], _coverage_text(r)]
-        for r in s.to_dict("records")
-    ]
-    coverage = md_table(["Stat", "Pairs", "Covered", "Coverage (Wilson)"], cov_rows)
-    rank_rows = [
-        [GROUP_LABELS[g["group"]], g["n"], g["n_players"], _coverage_text(g)]
-        for g in held.coverage.to_dict("records")
-    ]
-    rank_cov = md_table(["Source rates", "Pairs", "Players", "Coverage (Wilson)"], rank_rows)
+    coverage = md_table(
+        ["Stat", "Pairs", "Covered", "Coverage (Wilson)"],
+        [
+            [STAT_LABELS[r["stat"]], r["n"], r["n_covered"], _coverage_text(r)]
+            for r in s.to_dict("records")
+        ],
+    )
+    rank_cov = md_table(
+        ["Source rates", "Pairs", "Players", "Coverage (Wilson)"],
+        [
+            [GROUP_LABELS[g["group"]], g["n"], g["n_players"], _coverage_text(g)]
+            for g in held.coverage.to_dict("records")
+        ],
+    )
     return "\n\n".join(
         [
             head,
             "Gain is the regression's MSE advantage over the baseline, so positive favours the "
-            "regression. Verdicts use a 1.96 SE band.",
+            f"regression. Verdicts use a {TIE_Z} SE band.",
             rmse,
             comparisons,
             'The point answers "same season, other league". The interval covers an actual later '
@@ -777,45 +875,42 @@ def _heldout_section(held: _HeldOut | None) -> str:
 
 def _coefficients_section(payload: Mapping[str, Any], totals: pd.DataFrame) -> str:
     models = payload["models"]
+    totals_rows = {r["stat"]: r for r in totals.to_dict("records")}
+    widen = {s: _widening_percent(payload, s, totals_rows[s]) for s in COUNT_STATS}
     head = "## 4. Coefficients"
-    main_rows = [
+    main = md_table(
         [
-            STAT_LABELS[s],
-            fmt(m["shift"]),
-            fmt(m["stretch"]),
-            _lam_text(m["lam"]),
-            fmt(m["var_coef"]["distance"], ".4g"),
-        ]
-        for s, m in models.items()
-    ]
-    main = md_table(["Stat", "Shift", "Stretch", "Lambda", "Interval distance term"], main_rows)
+            "Stat",
+            "Shift",
+            "Stretch",
+            "Lambda",
+            f"Interval wider, {SOURCE_SEASON} to {TARGET_SEASON}",
+        ],
+        [
+            [
+                STAT_LABELS[s],
+                fmt(models[s]["shift"]),
+                fmt(models[s]["stretch"]),
+                _lam_text(models[s]["lam"]),
+                f"{widen[s]:.0f}%",
+            ]
+            for s in COUNT_STATS
+        ],
+    )
     env_cols = list(er.ENV)
-    env_rows = [
+    env = md_table(
+        ["Stat", *(ENV_LABELS[k] for k in env_cols), *(f"rel x {ENV_LABELS[k]}" for k in env_cols)],
         [
-            STAT_LABELS[s],
-            *(fmt(m["env_coef"][k]) for k in env_cols),
-            *(fmt(m["env_rel_coef"][k]) for k in env_cols),
-        ]
-        for s, m in models.items()
-    ]
-    env_head = [
-        "Stat",
-        *(ENV_LABELS[k] for k in env_cols),
-        *(f"rel x {ENV_LABELS[k]}" for k in env_cols),
-    ]
-    env = md_table(env_head, env_rows)
-    first = next(iter(models.values()))
+            [
+                STAT_LABELS[s],
+                *(fmt(models[s]["env_coef"][k]) for k in env_cols),
+                *(fmt(models[s]["env_rel_coef"][k]) for k in env_cols),
+            ]
+            for s in COUNT_STATS
+        ],
+    )
+    first = models[COUNT_STATS[0]]
     sd = ", ".join(f"{ENV_LABELS[k]} {fmt(first['env_sd'][k], '.3f')}" for k in env_cols)
-    total_rows = [
-        [
-            STAT_LABELS[r["stat"]],
-            fmt(r["source_mean"]),
-            fmt(r["target_mean"]),
-            fmt(r["point_average"]),
-            fmt(r["point_double"]),
-        ]
-        for r in totals.to_dict("records")
-    ]
     total = md_table(
         [
             "Stat",
@@ -824,30 +919,53 @@ def _coefficients_section(payload: Mapping[str, Any], totals: pd.DataFrame) -> s
             f"{SOURCE_SEASON} average player in {TARGET_SEASON}",
             f"{SOURCE_SEASON} double-average player in {TARGET_SEASON}",
         ],
-        total_rows,
+        [
+            [
+                STAT_LABELS[s],
+                fmt(totals_rows[s]["source_mean"]),
+                fmt(totals_rows[s]["target_mean"]),
+                fmt(totals_rows[s]["point_average"]),
+                fmt(totals_rows[s]["point_double"]),
+            ]
+            for s in COUNT_STATS
+        ],
     )
-    distance_zero = [STAT_LABELS[s] for s, m in models.items() if m["var_coef"]["distance"] == 0]
-    distance_text = (
-        "The interval does not widen with league distance for: " + ", ".join(distance_zero) + "."
-        if distance_zero
-        else "The interval widens with league distance for every stat."
+    flat = [STAT_LABELS[s] for s in COUNT_STATS if abs(widen[s]) < 0.5]
+    fl = models["fg3a"]
+    worked = (
+        f"For 3PA the shift is {fmt(fl['shift'])} and the stretch {fmt(fl['stretch'])}. A 3PA "
+        f"player at the {SOURCE_SEASON} average moves by {fmt(fl['shift'])} times the league "
+        "change; a player 50% above it moves by "
+        f"{fmt(fl['shift'] + 0.5 * fl['stretch'])} times the change, before the extra averages."
     )
     notes = [
-        f"One unit of an environment coefficient is one standard deviation of that average across "
-        f"seasons ({sd}). The rel x terms scale with how far the player sits above or below his "
-        "league's average.",
-        "With a finite lambda, shift and stretch are partial effects and must not be read alone. "
-        "The total effect table gives the translation as a whole.",
-        "A made-up league that changes only one average, relative to 2023-24, uses only that "
-        "average's partial effect.",
-        distance_text,
+        "Shift 1 and stretch 0 mean everyone moves by the league's change. Shift 1 and stretch 1 "
+        "mean a rate is scaled by the league ratio.",
+        worked,
+        f"Extra averages: pace, ORtg, 3P% and the 3PA share. Each coefficient is for one standard "
+        f"deviation of that average across seasons ({sd}).",
+        "The rel x columns multiply the same effect by rel, the player's rate relative to the "
+        "league average of the source season (0 at the average, 0.5 at 50% above).",
+        "Lambda is the ridge penalty on the extra averages, chosen by hiding whole eras. None "
+        "means they are dropped.",
+        "A partial effect is the effect of one input with the others held. With a finite lambda, "
+        "shift and stretch are partial effects and must not be read alone; the total effect table "
+        "gives the translation as a whole.",
+        "Age and regression-to-the-mean are fitted as extra terms of their own and are not used "
+        "when translating.",
+        "The interval column is how much wider the interval is at the league distance from "
+        f"{SOURCE_SEASON} to {TARGET_SEASON} than at distance zero, for an average player at the "
+        "median minutes.",
+        "The interval does not widen with league distance for: " + ", ".join(flat) + "."
+        if flat
+        else "The interval widens with league distance for every stat.",
     ]
     return "\n\n".join(
         [
             head,
             main,
             env,
-            "Total effect, " + SOURCE_SEASON + " to " + TARGET_SEASON + ":",
+            f"Total effect, {SOURCE_SEASON} to {TARGET_SEASON}:",
             total,
             bullets(notes),
         ]
@@ -855,38 +973,33 @@ def _coefficients_section(payload: Mapping[str, Any], totals: pd.DataFrame) -> s
 
 
 def _disagreements(suggested: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
+    """Stats whose suggestion conflicts with the held-out verdict against rank.
+
+    A held-out tie is consistent with either suggestion. A beat or a loss must match the method it
+    implies, so an ``either`` suggestion against a beat or a loss is a disagreement too.
+    """
     verdicts = dict(zip(summary["stat"], summary["verdict_rank"], strict=True))
     out = []
-    for r in suggested.to_dict("records"):
-        if r["suggested"] == "either":
+    for r in _ordered(suggested).to_dict("records"):
+        verdict_rank = verdicts[r["stat"]]
+        if verdict_rank == "ties" or VERDICT_METHOD[verdict_rank] == r["suggested"]:
             continue
-        implied = VERDICT_METHOD[verdicts[r["stat"]]]
-        if implied != r["suggested"]:
-            out.append(
-                f"{STAT_LABELS[r['stat']]}: suggested {r['suggested']}, "
-                f"but the held-out verdict against rank is '{verdicts[r['stat']]}'"
-            )
+        out.append(
+            f"{STAT_LABELS[r['stat']]} (suggested {r['suggested']}, held-out verdict against "
+            f"rank '{verdict_rank}')"
+        )
     return out
 
 
 def _suggested_section(
-    payload: Mapping[str, Any],
-    suggested: pd.DataFrame,
-    cv: pd.DataFrame,
-    held: _HeldOut | None,
+    payload: Mapping[str, Any], suggested: pd.DataFrame, cv: pd.DataFrame, held: _HeldOut | None
 ) -> str:
     models = payload["models"]
-    rows = [
-        [
-            STAT_LABELS[r["stat"]],
-            _lam_text(models[r["stat"]]["lam"]),
-            fmt(r["rmse_regression"]),
-            fmt(r["rmse_rank"]),
-            fmt(r["rmse_pace"]),
-            f"{fmt_diff(r['gain'])} (SE {fmt_diff(r['se'])}, z {fmt(r['z'], '.2f')})",
-            r["suggested"],
-        ]
-        for r in suggested.to_dict("records")
+    s = _ordered(suggested)
+    pace_best = [
+        STAT_LABELS[r["stat"]]
+        for r in s.to_dict("records")
+        if r["rmse_pace"] < min(r["rmse_regression"], r["rmse_rank"])
     ]
     table = md_table(
         [
@@ -898,32 +1011,52 @@ def _suggested_section(
             "Gain vs rank",
             "Suggested",
         ],
-        rows,
+        [
+            [
+                STAT_LABELS[r["stat"]],
+                _lam_text(models[r["stat"]]["lam"]),
+                fmt(r["rmse_regression"]),
+                fmt(r["rmse_rank"]),
+                fmt(r["rmse_pace"]),
+                f"{fmt_diff(r['gain'])} (SE {fmt_diff(r['se'])}, z {fmt(r['z'], '.2f')})",
+                r["suggested"],
+            ]
+            for r in s.to_dict("records")
+        ],
     )
-    grid_rows = []
-    for stat in COUNT_STATS:
-        sub = cv.loc[cv["stat"] == stat]
-        grid_rows.append([STAT_LABELS[stat], *(fmt(v) for v in sub["rmse"])])
-    grid = md_table(["Stat", *(_lam_text(v) for v in cv["lam"].unique())], grid_rows)
+    grid = md_table(
+        ["Stat", *(_lam_text(v) for v in cv["lam"].unique())],
+        [
+            [STAT_LABELS[stat], *(fmt(v) for v in cv.loc[cv["stat"] == stat, "rmse"])]
+            for stat in COUNT_STATS
+        ],
+    )
     fixed = (
-        "The suggested method was fixed from training cross-validation before the held-out run; "
-        'held-out scores did not change it. "Either" means the gain is inside the 1.96 SE band.'
+        'The suggestion compares the regression with rank only. "Either" means regression and '
+        f"rank both fit within the {TIE_Z} SE band. The suggested method was fixed from training "
+        "cross-validation before the held-out run; held-out scores did not change it."
+    )
+    lowest = (
+        f"Pace-only has the lowest training CV RMSE for: {', '.join(pace_best)}."
+        if pace_best
+        else "Pace-only has the lowest training CV RMSE for no stat."
     )
     if held is None:
         check = "The held-out stage has not run, so there is no held-out verdict to compare."
     else:
         bad = _disagreements(suggested, held.summary)
         check = (
-            "Suggestion and held-out verdict disagree for: " + "; ".join(bad) + "."
+            "Suggestion and held-out verdict against rank disagree for: " + "; ".join(bad) + "."
             if bad
-            else "Every definite suggestion agrees with the held-out verdict against rank."
+            else "Every suggestion agrees with the held-out verdict against rank."
         )
     return "\n\n".join(
         [
             "## 5. Training CV and suggested method",
             fixed,
             table,
-            "Training CV RMSE by lambda (the chosen lambda is the model's):",
+            lowest,
+            "Training CV RMSE by lambda:",
             grid,
             check,
         ]
@@ -931,17 +1064,19 @@ def _suggested_section(
 
 
 def _example_section(example: pd.DataFrame) -> str:
-    rows = [
-        [
-            r["player_name"],
-            "member" if r["member"] else "held-out",
-            STAT_LABELS[r["stat"]],
-            fmt(r["source_rate"]),
-            f"{fmt(r['reg_point'])} {interval(r['reg_lo'], r['reg_hi'], '.3f')}",
-            fmt(r["rank_point"]),
-        ]
-        for r in example.to_dict("records")
-    ]
+    rows = []
+    for r in example.to_dict("records"):
+        dec = _dec(r["stat"])
+        rows.append(
+            [
+                r["player_name"],
+                "in training data" if r["member"] else "held out",
+                STAT_LABELS[r["stat"]],
+                fmt(r["source_rate"], dec),
+                f"{fmt(r['reg_point'], dec)} {interval(r['reg_lo'], r['reg_hi'], dec)}",
+                fmt(r["rank_point"], dec),
+            ]
+        )
     table = md_table(
         [
             "Player",
@@ -954,75 +1089,111 @@ def _example_section(example: pd.DataFrame) -> str:
         rows,
     )
     text = (
-        f"The top {EXAMPLE_TOP} players by {SOURCE_SEASON} minutes on team {EXAMPLE_TEAM}, "
-        f"translated into {TARGET_SEASON}. Regression and rank sit side by side. Only the "
-        "regression has an interval, and that interval is for a season's observed rate."
+        f"The top {EXAMPLE_TOP} players by {SOURCE_SEASON} minutes on the {SOURCE_SEASON} "
+        f"{EXAMPLE_TEAM_NAME}, translated into {TARGET_SEASON}. Regression "
+        "and rank sit side by side. Only the regression has an interval, and that interval is "
+        'for a season\'s observed rate. The point answers "same season, other league"; the '
+        "interval covers an actual later season with ageing and regression to the mean included, "
+        "so it is lopsided for stars."
     )
     return "\n\n".join(["## 6. Worked example", text, table])
 
 
-def _whatif_section(whatif: pd.DataFrame) -> str:
-    stats = list(COUNT_STATS)
-    first = whatif.loc[whatif["stat"] == stats[0]]
-    rows: list[list[object]] = []
-    observed = [STAT_LABELS[s] for s in stats]
-    rates = [
-        fmt(
-            whatif.loc[
-                (whatif["stat"] == s) & (whatif["scenario"] == first["scenario"].iloc[0]),
-                "source_rate",
-            ].iloc[0]
-        )
-        for s in stats
-    ]
-    rows.append([f"observed {SOURCE_SEASON}", *rates])
-    for scenario in first["scenario"]:
-        cells = []
-        for s in stats:
-            r = whatif.loc[(whatif["stat"] == s) & (whatif["scenario"] == scenario)].iloc[0]
-            cells.append(f"{fmt(r['point'], '.2f')} {interval(r['lo'], r['hi'], '.2f')}")
-        rows.append([scenario, *cells])
-    table = md_table(["Scenario", *observed], rows)
-    text = (
-        "Michael Jordan (player 893). Cells are the point with its interval. The made-up leagues "
-        f"keep each stat's own {TARGET_SEASON} average and put one environment average back to "
-        f"its {SOURCE_SEASON} value. Relative to {TARGET_SEASON} each changes only one average, so "
-        "each uses only that average's partial effect."
+def _same_reason(made: Mapping[Any, Any], ref: Mapping[Any, Any], model: Mapping[str, Any]) -> str:
+    """Why a made-up cell equals the 2023-24 one: nothing that the stat uses changed.
+
+    The stat uses a changed input when its league average moved or when the model gives the
+    changed extra average a non-zero coefficient (plain or relative).
+    """
+    moved = abs(made["league_average"] - ref["league_average"]) >= PRECISION
+    changed = [k for k in made["changed"].split(",") if k]
+    weighted = any(model["env_coef"][k] != 0 or model["env_rel_coef"][k] != 0 for k in changed)
+    if moved or weighted:
+        return "the inputs changed but the translated rate is the same to 1e-9"
+    return (
+        "nothing this stat uses changed: its league average is the same and its model gives the "
+        "changed extra averages zero weight (lambda is infinite)"
     )
-    return "\n\n".join(["## 7. What-if", text, table])
 
 
-def _limits_section(
-    payload: Mapping[str, Any], records: list[dict[str, Any]], held: _HeldOut | None
-) -> str:
+def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
+    stats = list(COUNT_STATS)
+    cells = {(r["scenario"], r["stat"]): r for r in whatif.to_dict("records")}
+    scenarios = list(dict.fromkeys(whatif["scenario"]))
+    first = cells[(scenarios[0], stats[0])]
+    rows: list[list[object]] = [
+        [
+            f"observed {SOURCE_SEASON}",
+            *(fmt(cells[(scenarios[0], s)]["source_rate"], _dec(s)) for s in stats),
+        ]
+    ]
+    reasons: list[str] = []
+    for scenario in scenarios:
+        row: list[object] = [scenario]
+        for s in stats:
+            r = cells[(scenario, s)]
+            ref = cells[(TARGET_SEASON, s)]
+            dec = _dec(s)
+            text = f"{fmt(r['point'], dec)} {interval(r['lo'], r['hi'], dec)}"
+            if scenario != TARGET_SEASON and abs(r["point"] - ref["point"]) < PRECISION:
+                text += f" (= {TARGET_SEASON})"
+                reasons.append(
+                    f"{scenario}, {STAT_LABELS[s]}: {_same_reason(r, ref, payload['models'][s])}"
+                )
+            row.append(text)
+        rows.append(row)
+    table = md_table(["Scenario", *(STAT_LABELS[s] for s in stats)], rows)
+    sentences = [
+        f"{first['player_name']} (player {JORDAN_ID}), {SOURCE_SEASON}. Cells are the point with "
+        "its interval.",
+        f"Made-up leagues start from the {TARGET_SEASON} league and set inputs back to their "
+        f"{SOURCE_SEASON} values. Each league average that follows from a changed input moves by "
+        "definition, and nothing else is assumed.",
+        f"Pace at {SOURCE_SEASON}: every league average per 36 moves by the pace ratio, so the "
+        "per-possession output of the target season is kept and only the possession count changes.",
+        f"ORtg at {SOURCE_SEASON}: points per 36 move by the ORtg ratio; the other averages and "
+        "the pace stay as in the target season.",
+        f"3PA share at {SOURCE_SEASON}: 3PA per 36 moves by the share ratio; FGA, pace and ORtg "
+        "are held.",
+        f"3P% at {SOURCE_SEASON}: no league average moves (ORtg is held, so scoring is held); only "
+        "the 3P% input changes.",
+        f"All four at {SOURCE_SEASON}: the pace ratio on every stat, the ORtg ratio on points and "
+        "the share ratio on 3PA. The made-up leagues that change one input use only that input's "
+        "partial effect.",
+    ]
+    parts = ["## 7. What-if", bullets(sentences), table]
+    if reasons:
+        parts.append(
+            "Cells marked with an equals sign match the target season:\n\n" + bullets(reasons)
+        )
+    return "\n\n".join(parts)
+
+
+def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -> str:
     env = payload["league_env"]
     thin = [
         f"{s} has {env[s]['n_used']} team-games with pace inputs" for s in THIN_SEASONS if s in env
     ]
     no_pace = [s for s, v in env.items() if v["pace"] is None]
     n_with_pace = len(env) - len(no_pace)
-    n_stats = len(payload["models"])
+    comparisons = len(COUNT_STATS) * len(BASELINES)
     items = [
         "Disclosure: these held-out players were already scored for the Phase 5 method, and the "
         "idea for this model came after seeing that rank lost to pace-only there. This is not a "
         "fresh test.",
-        "Risks: ageing and league trends both move with time. The nuisance block separates them "
-        "only as far as players of different ages lived through the same league change.",
-        f"Only {n_with_pace} seasons carry the extra league averages, so they are weakly "
-        "pinned down. A made-up league far from any real season is extrapolation, and the "
-        "distance term widens its interval.",
-        "Multiplying rare stats (blocks, 3PA) by a league ratio overshoots. The stretch term is "
-        "there for that, and it is fitted on observed rates.",
+        "Risks: ageing and league trends both move with time. The age terms separate them only "
+        "as far as players of different ages lived through the same league change.",
+        f"{n_with_pace} of {len(env)} seasons carry the extra league averages. A made-up league "
+        "far from any real season is extrapolation; the interval widening for each stat is in "
+        "section 4, and the stats that print 0% there do not widen at all.",
         *(f"Thin season: {t}." for t in thin),
         f"Seasons without pace, excluded (no pair uses them): {', '.join(no_pace) or 'none'}.",
-        "Each stat is fitted alone. Translated points are not forced to agree with FGA, FTA "
-        "or 3P%.",
+        "Each stat is fitted alone. Translated points are not forced to agree with FGA, "
+        "FTA or 3P%.",
         "Rates are per 36 minutes, not per game.",
-        "The interval is for a season's observed rate, not for a player's true talent. The point "
-        'answers "same season, other league"; the interval covers an actual later season with '
-        "ageing and regression to the mean included, so it is lopsided for stars.",
-        f"{n_stats * len(BASELINES)} comparisons ({n_stats} stats x {len(BASELINES)} baselines) "
-        "are reported with no correction for multiplicity.",
+        "The interval is for a season's observed rate, not for a player's true talent.",
+        f"{comparisons} comparisons ({len(COUNT_STATS)} stats x {len(BASELINES)} baselines) are "
+        "reported with no correction for multiplicity.",
         f"Held-out runs recorded in {HELDOUT_LOG}: {len(records)}.",
         "Data tier: box (game logs) only.",
     ]
@@ -1033,10 +1204,18 @@ def _provenance_section(
     payload: Mapping[str, Any], records: list[dict[str, Any]], held: _HeldOut | None
 ) -> str:
     seasons = payload["train_seasons"]
+    env = payload["league_env"]
+    no_pace = [s for s, v in env.items() if v["pace"] is None]
+    no_pace_text = (
+        f"No pair uses {', '.join(no_pace)}, which has no pace."
+        if no_pace
+        else "Every season has pace, so every season is used."
+    )
     items = [
         f"Seed: {payload['seed']}. Tiers: {', '.join(payload['tiers'])}.",
-        f"Training seasons: {seasons[0]} to {seasons[-1]}. Training players: "
-        f"{payload['n_train_players']}. Held-out players: {payload['n_heldout_players']}.",
+        f"Training seasons: {seasons[0]} to {seasons[-1]}. {no_pace_text}",
+        f"Training players: {payload['n_train_players']}. Held-out players: "
+        f"{payload['n_heldout_players']}.",
         f"Train stage: commit {payload['git_commit']}, {fmt(payload['wall_seconds'], '.1f')} s.",
     ]
     if held is None:
@@ -1074,8 +1253,8 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
             held,
         ),
         _example_section(pd.read_parquet(out / "example.parquet")),
-        _whatif_section(pd.read_parquet(out / "whatif.parquet")),
-        _limits_section(payload, records, held),
+        _whatif_section(payload, pd.read_parquet(out / "whatif.parquet")),
+        _limits_section(payload, records),
         _provenance_section(payload, records, held),
     ]
     return "\n\n".join(parts) + "\n"

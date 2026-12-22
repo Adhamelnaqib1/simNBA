@@ -26,7 +26,9 @@ from simnba import era_data
 from simnba import era_regression as er
 from simnba import era_regression_run as run
 from simnba import era_translate as et
+from simnba.config import TIE_Z
 from simnba.exposure import COUNT_STATS
+from simnba.report_util import fmt
 
 SEASONS = [f"{year}-{(year + 1) % 100:02d}" for year in range(1990, 2004)]
 ERA_OF = {season: 0 if i < 7 else 1 for i, season in enumerate(SEASONS)}
@@ -316,52 +318,6 @@ def test_heldout_matches_phase5_baselines_and_logs_one_run(planted: World) -> No
     assert json.loads(lines[0])["fit_sha256"] == payload["fit_sha256"]
 
 
-def test_gain_sign_and_verdict_words_follow_the_comparison(planted: World) -> None:
-    summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
-    units = pd.read_parquet(planted.out / "units.parquet")
-    for stat in COUNT_STATS:
-        u = units.loc[units["stat"] == stat]
-        w = u["weight"].to_numpy()
-        mse_reg = np.average((u["pred_regression"] - u["y"]) ** 2, weights=w)
-        mse_raw = np.average((u["pred_raw"] - u["y"]) ** 2, weights=w)
-        gain = summary.loc[stat, "gain_raw"]
-        se = summary.loc[stat, "se_raw"]
-        assert gain == pytest.approx(mse_raw - mse_reg, rel=1e-9, abs=1e-12)
-        if gain >= 1.96 * se:
-            expected = "beats"
-        elif gain <= -1.96 * se:
-            expected = "loses to"
-        else:
-            expected = "ties"
-        assert summary.loc[stat, "verdict_raw"] == expected
-
-
-def test_summary_first_sentence_names_the_losses(planted: World) -> None:
-    summary = pd.read_parquet(planted.out / "summary.parquet")
-    first = planted.report_heldout.split("## 1. Summary\n\n", 1)[1].split("\n\n", 1)[0]
-    assert first == run.loss_sentence(summary)
-
-
-def test_loss_sentence_names_each_losing_stat_and_none_when_there_are_none() -> None:
-    summary = pd.DataFrame(
-        {
-            "stat": ["fga", "fg3a", "fta"],
-            "verdict_rank": ["loses to", "beats", "ties"],
-            "verdict_pace": ["loses to", "beats", "loses to"],
-            "verdict_raw": ["ties", "ties", "ties"],
-        }
-    )
-    text = run.loss_sentence(summary)
-    assert text.startswith("On held-out players the regression loses to")
-    assert "FGA" in text
-    assert "FTA" in text
-    assert "3PA" not in text
-    none = summary.assign(verdict_rank="beats", verdict_pace="ties", verdict_raw="beats")
-    assert run.loss_sentence(none) == (
-        "The regression loses to none of the three baselines on held-out players."
-    )
-
-
 def test_report_only_is_byte_identical(planted: World) -> None:
     before = planted.report.read_bytes()
     assert run.main(_argv(planted, "--report-only")) == 0
@@ -370,9 +326,9 @@ def test_report_only_is_byte_identical(planted: World) -> None:
 
 def test_suggest_method_follows_the_tie_band() -> None:
     assert run.suggest_method(2.0, 1.0) == "regression"
-    assert run.suggest_method(1.96, 1.0) == "regression"
+    assert run.suggest_method(TIE_Z, 1.0) == "regression"
     assert run.suggest_method(-2.0, 1.0) == "rank"
-    assert run.suggest_method(-1.96, 1.0) == "rank"
+    assert run.suggest_method(-TIE_Z, 1.0) == "rank"
     assert run.suggest_method(1.0, 1.0) == "either"
     assert run.suggest_method(5.0, float("nan")) == "either"
 
@@ -411,6 +367,13 @@ def _teams_of(db: Path) -> pd.DataFrame:
         con.close()
 
 
+def _trained_copy(world: World, tmp_path: Path) -> Path:
+    """A private copy of the trained tables, so a refusal test cannot touch the fixture's log."""
+    out = tmp_path / "out"
+    shutil.copytree(world.out, out)
+    return out
+
+
 def test_heldout_refuses_a_tampered_model_file(planted: World, tmp_path: Path) -> None:
     models = tmp_path / "models"
     shutil.copytree(planted.models, models)
@@ -419,7 +382,11 @@ def test_heldout_refuses_a_tampered_model_file(planted: World, tmp_path: Path) -
     payload["models"]["pts"]["shift"] += 0.01
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="fit_sha256"):
-        run.main(_argv(planted, "--stage", "heldout", models=models, out=tmp_path / "out"))
+        run.main(
+            _argv(
+                planted, "--stage", "heldout", models=models, out=_trained_copy(planted, tmp_path)
+            )
+        )
 
 
 def test_heldout_refuses_when_league_averages_changed(
@@ -432,7 +399,7 @@ def test_heldout_refuses_when_league_averages_changed(
 
     monkeypatch.setattr(er, "league_means", scaled)
     with pytest.raises(ValueError, match="fit_sha256"):
-        run.main(_argv(planted, "--stage", "heldout", out=tmp_path / "out"))
+        run.main(_argv(planted, "--stage", "heldout", out=_trained_copy(planted, tmp_path)))
 
 
 def test_heldout_refuses_a_phase5_summary_with_swapped_baselines(
@@ -443,8 +410,10 @@ def test_heldout_refuses_a_phase5_summary_with_swapped_baselines(
     table = pd.read_parquet(phase5 / "translation_summary.parquet")
     table[["rmse_b1", "rmse_b2"]] = table[["rmse_b2", "rmse_b1"]].to_numpy()
     table.to_parquet(phase5 / "translation_summary.parquet", index=False)
+    out = _trained_copy(planted, tmp_path)
     with pytest.raises(ValueError, match="Phase 5"):
-        run.main(_argv(planted, "--stage", "heldout", phase5=phase5, out=tmp_path / "out"))
+        run.main(_argv(planted, "--stage", "heldout", phase5=phase5, out=out))
+    assert len((out / run.HELDOUT_LOG).read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_train_refuses_a_phase5_held_out_list_that_differs(planted: World, tmp_path: Path) -> None:
@@ -477,24 +446,616 @@ def test_stage_and_report_only_are_exclusive_and_one_is_required() -> None:
         run.main(["--stage", "train", "--report-only"])
 
 
-def test_coverage_by_rank_splits_each_stat_at_its_own_top_decile() -> None:
-    rows = []
-    for stat in ("fga", "pts"):
-        for k in range(20):
-            rows.append(
-                {
-                    "stat": stat,
-                    "player_id": k,
-                    "y": float(k),
-                    "pred_raw": float(k),
-                    "lo": float(k) - 1.0,
-                    "hi": float(k) + 1.0,
-                    "weight": 1.0,
-                }
-            )
-    units = pd.DataFrame(rows)
+# ------------------------------------------------------------------ hand-built inputs
+
+
+MADE_UP_LABELS = ("pace", "ORtg", "3PA share", "3P%", "all four")
+
+
+def _env(pace: float, ortg: float, fg3_pct: float, share: float) -> dict[str, float]:
+    return {"pace": pace, "ortg": ortg, "fg3_pct": fg3_pct, "fg3a_share": share}
+
+
+def _pairs(
+    stat: str,
+    y: list[float],
+    reg: list[float],
+    rank: list[float],
+    pace: list[float],
+    raw: list[float],
+    lo: list[float] | None = None,
+    hi: list[float] | None = None,
+) -> pd.DataFrame:
+    """Held-out pairs with the unit columns the runner reads; one row per player."""
+    n = len(y)
+    return pd.DataFrame(
+        {
+            "stat": stat,
+            "player_id": list(range(n)),
+            "weight": [1.0] * n,
+            "y": y,
+            "pred_regression": reg,
+            "pred_rank": rank,
+            "pred_pace": pace,
+            "pred_raw": raw,
+            "lo": lo if lo is not None else [-1e9] * n,
+            "hi": hi if hi is not None else [1e9] * n,
+        }
+    )
+
+
+def _mse(pred: list[float], y: list[float]) -> float:
+    return float(np.mean((np.array(pred) - np.array(y)) ** 2))
+
+
+def _wilson_by_hand(k: int, n: int) -> tuple[float, float]:
+    """Wilson score interval written out here, not imported from the runner's library."""
+    z2 = TIE_Z * TIE_Z
+    p = k / n
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = TIE_Z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return centre - half, centre + half
+
+
+# ------------------------------------------------------------------ what-if states (hand-built)
+
+
+def test_made_up_pace_scales_every_stat_and_sets_pace_back() -> None:
+    src = er.LeagueState(mean=18.0, env=_env(100.0, 110.0, 0.35, 0.30))
+    tgt = er.LeagueState(mean=20.0, env=_env(110.0, 110.0, 0.36, 0.40))
+    made = run.made_up_state("fga", ["pace"], src, tgt)
+    assert made.mean == pytest.approx(20.0 * 100.0 / 110.0, rel=1e-12)
+    assert made.env == {**tgt.env, "pace": 100.0}
+
+
+def test_made_up_pace_moves_the_average_of_every_stat_by_the_same_ratio() -> None:
+    src = er.LeagueState(mean=18.0, env=_env(100.0, 110.0, 0.35, 0.30))
+    tgt = er.LeagueState(mean=20.0, env=_env(110.0, 110.0, 0.36, 0.40))
+    for stat in COUNT_STATS:
+        made = run.made_up_state(stat, ["pace"], src, tgt)
+        assert made.mean == pytest.approx(tgt.mean * 100.0 / 110.0, rel=1e-12), stat
+
+
+def test_made_up_ortg_scales_points_only() -> None:
+    src = er.LeagueState(mean=18.0, env=_env(100.0, 110.0, 0.35, 0.30))
+    tgt = er.LeagueState(mean=20.0, env=_env(100.0, 115.0, 0.36, 0.40))
+    pts = run.made_up_state("pts", ["ortg"], src, tgt)
+    assert pts.mean == pytest.approx(20.0 * 110.0 / 115.0, rel=1e-12)
+    assert pts.env == {**tgt.env, "ortg": 110.0}
+    fga = run.made_up_state("fga", ["ortg"], src, tgt)
+    assert fga.mean == pytest.approx(20.0, rel=1e-12)
+
+
+def test_made_up_share_scales_3pa_only_and_fg3_pct_keeps_every_mean() -> None:
+    src = er.LeagueState(mean=18.0, env=_env(100.0, 110.0, 0.35, 0.30))
+    tgt = er.LeagueState(mean=20.0, env=_env(100.0, 110.0, 0.36, 0.40))
+    fg3a = run.made_up_state("fg3a", ["fg3a_share"], src, tgt)
+    assert fg3a.mean == pytest.approx(20.0 * 0.30 / 0.40, rel=1e-12)
+    assert run.made_up_state("fga", ["fg3a_share"], src, tgt).mean == pytest.approx(20.0)
+    assert run.made_up_state("pts", ["fg3_pct"], src, tgt).mean == pytest.approx(20.0)
+    assert run.made_up_state("fg3a", ["fg3_pct"], src, tgt).env["fg3_pct"] == 0.35
+
+
+def test_made_up_all_four_gives_the_source_points_on_a_league_with_that_identity() -> None:
+    """pts per 36 = pace x ORtg x 36 / (100 x 240) in both leagues, so undoing the inputs of
+    1995-96 must return exactly the 1995-96 average."""
+
+    def pts_avg(pace: float, ortg: float) -> float:
+        return pace * ortg * 36.0 / (100.0 * 240.0)
+
+    src = er.LeagueState(mean=pts_avg(100.0, 110.0), env=_env(100.0, 110.0, 0.35, 0.30))
+    tgt = er.LeagueState(mean=pts_avg(96.0, 115.0), env=_env(96.0, 115.0, 0.36, 0.40))
+    made = run.made_up_state("pts", list(er.ENV), src, tgt)
+    assert made.mean == pytest.approx(src.mean, rel=1e-12)
+    assert made.env == src.env
+
+
+# ------------------------------------------------------------------ summary gains and verdicts
+
+
+def test_summary_row_gains_and_verdicts_for_all_three_baselines_use_their_own_columns() -> None:
+    y = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    noise = [0.5, -0.2, 0.3, -0.6, 0.1, 0.4]
+    reg = [a + b for a, b in zip(y, noise, strict=True)]
+    rank = [a + 10.0 * (-1.0) ** i for i, a in enumerate(y)]
+    pace = list(y)
+    raw = list(reg)
+    row = run._summary_row("fga", _pairs("fga", y, reg, rank, pace, raw))
+    assert row["rmse_regression"] == pytest.approx(math.sqrt(_mse(reg, y)), rel=1e-12)
+    assert row["rmse_rank"] == pytest.approx(math.sqrt(_mse(rank, y)), rel=1e-12)
+    assert row["rmse_pace"] == pytest.approx(0.0, abs=1e-12)
+    assert row["gain_rank"] == pytest.approx(_mse(rank, y) - _mse(reg, y), rel=1e-9)
+    assert row["gain_pace"] == pytest.approx(_mse(pace, y) - _mse(reg, y), rel=1e-9)
+    assert row["gain_raw"] == pytest.approx(0.0, abs=1e-12)
+    assert row["verdict_rank"] == "beats"
+    assert row["verdict_pace"] == "loses to"
+    assert row["verdict_raw"] == "ties"
+    assert row["se_rank"] > 0 and row["se_pace"] > 0
+
+
+def test_loss_sentence_names_different_losing_stats_per_baseline_exactly() -> None:
+    summary = pd.DataFrame(
+        {
+            "stat": ["fga", "fg3a", "pts"],
+            "verdict_rank": ["loses to", "beats", "beats"],
+            "verdict_pace": ["beats", "loses to", "ties"],
+            "verdict_raw": ["ties", "loses to", "beats"],
+        }
+    )
+    assert run.loss_sentence(summary) == (
+        "On held-out players the regression loses to rank matching (FGA), pace-only (3PA) "
+        "and raw carry-over (3PA)."
+    )
+    assert run._counts_sentence(summary) == (
+        "Counts over 3 stats: against rank matching it beats 2, ties 0 and loses to 1; "
+        "against pace-only it beats 1, ties 1 and loses to 1; "
+        "against raw carry-over it beats 1, ties 1 and loses to 1."
+    )
+
+
+def test_loss_sentence_leaves_out_baselines_without_a_loss_and_says_so() -> None:
+    summary = pd.DataFrame(
+        {
+            "stat": ["fga", "fg3a"],
+            "verdict_rank": ["loses to", "beats"],
+            "verdict_pace": ["beats", "ties"],
+            "verdict_raw": ["beats", "ties"],
+        }
+    )
+    assert run.loss_sentence(summary) == (
+        "On held-out players the regression loses to rank matching (FGA). "
+        "It loses to no other baseline."
+    )
+
+
+def test_loss_sentence_when_no_baseline_is_lost_to() -> None:
+    summary = pd.DataFrame(
+        {
+            "stat": ["fga"],
+            "verdict_rank": ["beats"],
+            "verdict_pace": ["ties"],
+            "verdict_raw": ["beats"],
+        }
+    )
+    assert run.loss_sentence(summary) == (
+        "The regression loses to none of the three baselines on held-out players."
+    )
+
+
+def test_coverage_uses_each_stats_own_scale_and_counts_both_uncovered_sides() -> None:
+    k = np.arange(10, dtype=float)
+    fga_lo, fga_hi = k - 1.0, k + 1.0
+    fga_lo[0] = 0.5  # y = 0 falls below its interval
+    fga_hi[9] = 8.5  # y = 9 falls above its interval
+    pts_y = 100.0 * k
+    pts_lo, pts_hi = pts_y - 150.0, pts_y + 150.0
+    pts_hi[0] = -50.0  # y = 0 falls above its interval
+    fga = _pairs("fga", list(k), list(k), list(k), list(k), list(k), list(fga_lo), list(fga_hi))
+    pts = _pairs(
+        "pts", list(pts_y), list(pts_y), list(pts_y), list(pts_y), list(pts_y),
+        list(pts_lo), list(pts_hi),
+    )  # fmt: skip
+    units = pd.concat([fga, pts], ignore_index=True)
+
+    row = run._summary_row("fga", units.loc[units["stat"] == "fga"])
+    assert (row["n"], row["n_covered"]) == (10, 8)
+    assert row["coverage_lo"] == pytest.approx(_wilson_by_hand(8, 10)[0], rel=1e-12)
+    assert row["coverage_hi"] == pytest.approx(_wilson_by_hand(8, 10)[1], rel=1e-12)
+    assert run._summary_row("pts", units.loc[units["stat"] == "pts"])["n_covered"] == 9
+
     table = run.coverage_by_rank(units).set_index("group")
-    assert table.loc["top", "n"] == 4
-    assert table.loc["rest", "n"] == 36
-    assert table.loc["top", "coverage"] == pytest.approx(1.0)
-    assert table.loc["rest", "coverage"] == pytest.approx(1.0)
+    assert (table.loc["top", "n"], table.loc["top", "n_covered"]) == (2, 1)
+    assert (table.loc["rest", "n"], table.loc["rest", "n_covered"]) == (18, 16)
+    assert table.loc["top", "coverage_lo"] == pytest.approx(_wilson_by_hand(1, 2)[0], rel=1e-12)
+    assert table.loc["rest", "coverage_hi"] == pytest.approx(_wilson_by_hand(16, 18)[1], rel=1e-12)
+
+
+# ------------------------------------------------------------------ suggestion and disagreement
+
+
+def test_disagreements_name_either_against_a_beat_or_loss_but_not_a_tie() -> None:
+    suggested = pd.DataFrame(
+        {
+            "stat": ["fga", "fg3a", "ast", "pts"],
+            "suggested": ["either", "regression", "regression", "rank"],
+        }
+    )
+    summary = pd.DataFrame(
+        {
+            "stat": ["fga", "fg3a", "ast", "pts"],
+            "verdict_rank": ["beats", "ties", "loses to", "loses to"],
+        }
+    )
+    assert run._disagreements(suggested, summary) == [
+        "FGA (suggested either, held-out verdict against rank 'beats')",
+        "AST (suggested regression, held-out verdict against rank 'loses to')",
+    ]
+
+
+def test_suggested_gains_match_fit_regression_units_and_sign_matches_the_suggestion(
+    planted: World,
+) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    heldout = planted.heldout
+    train = frozenset(int(p) for p in data.box["player_id"].unique()) - heldout
+    eras = {s: ERA_OF[s] + 1 for s in SEASONS}
+    suggested = pd.read_parquet(planted.out / "suggested.parquet").set_index("stat")
+    for stat in COUNT_STATS:
+        _, _, unit = er.fit_regression(
+            data.box, stat, train, data.env, data.means[stat], eras, seed=SEED
+        )
+        weights = unit["weight"].to_numpy(dtype=np.float64)
+        err_rank = (unit["pred_rank"] - unit["y"]).to_numpy(dtype=np.float64) ** 2
+        err_reg = (unit["pred_regression"] - unit["y"]).to_numpy(dtype=np.float64) ** 2
+        gain = float(np.average(err_rank, weights=weights) - np.average(err_reg, weights=weights))
+        row = suggested.loc[stat]
+        assert row["gain"] == pytest.approx(gain, rel=1e-9, abs=1e-12), stat
+        assert row["suggested"] == run.suggest_method(gain, float(row["se"])), stat
+        if row["suggested"] == "regression":
+            assert gain > 0, stat
+        if row["suggested"] == "rank":
+            assert gain < 0, stat
+
+
+@pytest.fixture(scope="module")
+def train_units(planted: World) -> dict[str, pd.DataFrame]:
+    """Training-CV units of every stat, refitted here with the public fitting function."""
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    train = frozenset(int(p) for p in data.box["player_id"].unique()) - planted.heldout
+    eras = {s: ERA_OF[s] + 1 for s in SEASONS}
+    return {
+        stat: er.fit_regression(data.box, stat, train, data.env, data.means[stat], eras, seed=SEED)[
+            2
+        ]
+        for stat in COUNT_STATS
+    }
+
+
+def _rmse_of(unit: pd.DataFrame, col: str) -> float:
+    err = (unit[col] - unit["y"]).to_numpy(dtype=np.float64) ** 2
+    return math.sqrt(float(np.average(err, weights=unit["weight"].to_numpy(dtype=np.float64))))
+
+
+def test_pace_only_sentence_names_the_stats_where_pace_has_the_lowest_cv_rmse(
+    planted: World, train_units: dict[str, pd.DataFrame]
+) -> None:
+    best = []
+    suggested = pd.read_parquet(planted.out / "suggested.parquet").set_index("stat")
+    for stat in COUNT_STATS:
+        unit = train_units[stat]
+        pace, reg, rank = (_rmse_of(unit, c) for c in ("pred_pace", "pred_regression", "pred_rank"))
+        assert suggested.loc[stat, "rmse_pace"] == pytest.approx(pace, rel=1e-9), stat
+        assert suggested.loc[stat, "rmse_regression"] == pytest.approx(reg, rel=1e-9), stat
+        if pace < min(reg, rank):
+            best.append(run.STAT_LABELS[stat])
+    expected = (
+        f"Pace-only has the lowest training CV RMSE for: {', '.join(best)}."
+        if best
+        else "Pace-only has the lowest training CV RMSE for no stat."
+    )
+    assert expected in planted.report_train
+
+
+def _states(data: run._Data, stat: str) -> tuple[er.LeagueState, er.LeagueState]:
+    return (
+        er.league_state(data.env, data.means[stat], SOURCE),
+        er.league_state(data.env, data.means[stat], TARGET),
+    )
+
+
+def _expected_made_up(
+    stat: str, scenario: str, src: er.LeagueState, tgt: er.LeagueState
+) -> er.LeagueState:
+    """The scenario table written out directly: which inputs go back, and which averages move."""
+    keys = {
+        "pace": ("pace",),
+        "ORtg": ("ortg",),
+        "3PA share": ("fg3a_share",),
+        "3P%": ("fg3_pct",),
+        "all four": ("pace", "ortg", "fg3a_share", "fg3_pct"),
+    }[scenario]
+    factor = 1.0
+    if "pace" in keys:
+        factor *= src.env["pace"] / tgt.env["pace"]
+    if "ortg" in keys and stat == "pts":
+        factor *= src.env["ortg"] / tgt.env["ortg"]
+    if "fg3a_share" in keys and stat == "fg3a":
+        factor *= src.env["fg3a_share"] / tgt.env["fg3a_share"]
+    env = {k: (src.env[k] if k in keys else tgt.env[k]) for k in er.ENV}
+    return er.LeagueState(mean=tgt.mean * factor, env=env)
+
+
+def _models(world: World) -> dict[str, er.EraRegression]:
+    payload = json.loads((world.models / "era_regression.json").read_text(encoding="utf-8"))
+    return {s: er.EraRegression.from_dict(payload["models"][s]) for s in COUNT_STATS}
+
+
+def test_whatif_rows_equal_predict_on_states_built_here(planted: World) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    models = _models(planted)
+    whatif = pd.read_parquet(planted.out / "whatif.parquet")
+    made_up = [f"{label} at {SOURCE}" for label in MADE_UP_LABELS]
+    assert set(whatif["scenario"]) == {*(str(s) for s in WHATIF), *made_up}
+    rates = {stat: et.rates(data.box, stat) for stat in COUNT_STATS}
+    for r in whatif.to_dict("records"):
+        stat = r["stat"]
+        src, tgt = _states(data, stat)
+        if r["kind"] == "season":
+            state = er.league_state(data.env, data.means[stat], r["scenario"])
+        else:
+            label = r["scenario"].removesuffix(f" at {SOURCE}")
+            state = _expected_made_up(stat, label, src, tgt)
+        row = rates[stat].loc[
+            (rates[stat]["season"] == SOURCE) & (rates[stat]["player_id"] == JORDAN)
+        ]
+        point, lo, hi = models[stat].predict(
+            float(row["rate"].iloc[0]), float(row["weight"].iloc[0]), src, state
+        )
+        assert r["league_average"] == pytest.approx(state.mean, rel=1e-12), (r["scenario"], stat)
+        assert r["point"] == pytest.approx(point, rel=1e-9), (r["scenario"], stat)
+        assert r["lo"] == pytest.approx(lo, rel=1e-9), (r["scenario"], stat)
+        assert r["hi"] == pytest.approx(hi, rel=1e-9), (r["scenario"], stat)
+        assert r["lo"] <= r["point"] <= r["hi"]
+        assert r["env_pace"] == pytest.approx(state.env["pace"], rel=1e-12)
+
+
+def test_totals_equal_predict_at_the_average_and_at_twice_it(planted: World) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    models = _models(planted)
+    totals = pd.read_parquet(planted.out / "totals.parquet").set_index("stat")
+    for stat in COUNT_STATS:
+        src, tgt = _states(data, stat)
+        r = et.rates(data.box, stat)
+        minutes = float(np.median(r.loc[r["season"] == SOURCE, "weight"]))
+        avg, _, _ = models[stat].predict(src.mean, minutes, src, tgt)
+        double, _, _ = models[stat].predict(2.0 * src.mean, minutes, src, tgt)
+        assert totals.loc[stat, "point_average"] == pytest.approx(avg, rel=1e-9), stat
+        assert totals.loc[stat, "point_double"] == pytest.approx(double, rel=1e-9), stat
+        assert totals.loc[stat, "source_mean"] == pytest.approx(src.mean, rel=1e-12), stat
+        assert totals.loc[stat, "target_mean"] == pytest.approx(tgt.mean, rel=1e-12), stat
+        assert totals.loc[stat, "minutes"] == pytest.approx(minutes, rel=1e-12), stat
+
+
+def test_example_is_the_top_eight_team_players_with_rank_refs_from_training_only(
+    planted: World,
+) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    models = _models(planted)
+    players = planted.players
+    team = players.loc[
+        (players["season"] == SOURCE)
+        & (players["team_id"] == run.EXAMPLE_TEAM)
+        & (players["min"] > 0)
+    ].sort_values(["min", "player_id"], ascending=[False, True])
+    expected_ids = list(team["player_id"].astype(int).head(run.EXAMPLE_TOP))
+    example = pd.read_parquet(planted.out / "example.parquet")
+    assert sorted(set(example["player_id"])) == sorted(expected_ids)
+    train = set(int(p) for p in players["player_id"]) - planted.heldout
+    for stat in COUNT_STATS:
+        src, tgt = _states(data, stat)
+        r = et.rates(data.box, stat)
+        refs = et.build_refs(r, train)
+        for row in example.loc[example["stat"] == stat].to_dict("records"):
+            pid = int(row["player_id"])
+            src_row = r.loc[(r["season"] == SOURCE) & (r["player_id"] == pid)].iloc[0]
+            rate, minutes = float(src_row["rate"]), float(src_row["weight"])
+            point, lo, hi = models[stat].predict(rate, minutes, src, tgt)
+            assert row["reg_point"] == pytest.approx(point, rel=1e-9), (stat, pid)
+            assert row["reg_lo"] == pytest.approx(lo, rel=1e-9), (stat, pid)
+            assert row["reg_hi"] == pytest.approx(hi, rel=1e-9), (stat, pid)
+            assert row["reg_lo"] <= row["reg_point"] <= row["reg_hi"]
+            if pid in planted.heldout:
+                u = refs[SOURCE].outsider_midrank([rate], [minutes])
+            else:
+                u = refs[SOURCE].member_midrank([rate])
+            rank = float(refs[TARGET].quantile(u)[0])
+            assert row["rank_point"] == pytest.approx(rank, rel=1e-9), (stat, pid)
+            assert row["member"] == (pid not in planted.heldout)
+
+
+def test_worked_example_rates_show_one_decimal_and_stl_blk_two(planted: World) -> None:
+    section = planted.report_train.split("## 6. Worked example")[1].split("## 7.")[0]
+    assert "(team " not in section
+    assert f"{run.EXAMPLE_TEAM_NAME}," in section
+    decimals = {}
+    for line in section.splitlines():
+        cells = [c.strip() for c in line.split("|")[1:-1]]
+        if len(cells) == 6 and cells[2] in run.STAT_LABELS.values():
+            decimals[cells[2]] = len(cells[3].split(".")[1])
+    assert decimals["FGA"] == 1 and decimals["PTS"] == 1
+    assert decimals["STL"] == 2 and decimals["BLK"] == 2
+
+
+def test_report_tables_follow_count_stats_order(planted: World) -> None:
+    positions = [planted.report_train.index(f"| {run.STAT_LABELS[s]} |") for s in COUNT_STATS]
+    assert positions == sorted(positions)
+
+
+def test_whatif_reason_is_written_for_each_made_up_cell_that_equals_the_target(
+    planted: World,
+) -> None:
+    whatif = pd.read_parquet(planted.out / "whatif.parquet")
+    target = whatif.loc[whatif["scenario"] == TARGET].set_index("stat")
+    checked = 0
+    for r in whatif.loc[whatif["kind"] == "made-up league"].to_dict("records"):
+        if abs(r["point"] - target.loc[r["stat"], "point"]) < 1e-9:
+            label = run.STAT_LABELS[r["stat"]]
+            scenario = r["scenario"].removesuffix(f" at {SOURCE}")
+            assert f"{scenario} at {SOURCE}, {label}: " in planted.report_train, (
+                r["scenario"],
+                label,
+            )
+            checked += 1
+    assert checked > 0
+
+
+# ------------------------------------------------------------------ report text and guards
+
+
+def test_widening_percent_prints_zero_and_is_named_when_distance_term_is_almost_zero(
+    planted: World,
+) -> None:
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    payload["models"]["fta"]["var_coef"]["distance"] = 1e-12
+    totals = pd.read_parquet(planted.out / "totals.parquet")
+    text = run._coefficients_section(payload, totals)
+    flat_line = [line for line in text.splitlines() if "does not widen with league" in line]
+    assert len(flat_line) == 1 and "FTA" in flat_line[0].split("for: ")[1]
+    assert "FGA" not in flat_line[0].split("for: ")[1]
+    fta_line = [line for line in text.splitlines() if line.startswith("| FTA |")][0]
+    fga_line = [line for line in text.splitlines() if line.startswith("| FGA |")][0]
+    assert fta_line.endswith("| 0% |")
+    assert not fga_line.endswith("| 0% |")
+
+
+def test_disclosure_risks_and_limits_are_in_the_report(planted: World) -> None:
+    assert "Disclosure: these held-out players were already scored" in planted.report_heldout
+    assert "Risks:" in planted.report_heldout
+    assert "## 8. Limits" in planted.report_heldout
+    assert "Held-out runs recorded in heldout_runs.jsonl: 1." in planted.report_heldout
+
+
+def test_log_whose_last_line_has_another_sha_is_not_shown(planted: World, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(planted.out, out)
+    record = json.loads((out / run.HELDOUT_LOG).read_text(encoding="utf-8").splitlines()[-1])
+    record["fit_sha256"] = "0" * 64
+    (out / run.HELDOUT_LOG).write_text(json.dumps(record) + "\n", encoding="utf-8")
+    text = run.render_report(out, planted.models)
+    assert "Held-out: not run yet for this model." in text
+    assert "## 3. Held-out\n\nHeld-out: not run yet" in text
+    assert "Held-out stage: not run for this model." in text
+
+
+def test_second_heldout_run_appends_a_line_and_both_lines_are_kept(
+    planted: World, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(planted.out, out)
+    report = tmp_path / "report.md"
+    assert run.main(_argv(planted, "--stage", "heldout", out=out, report=report)) == 0
+    lines = (out / run.HELDOUT_LOG).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    shas = {json.loads(line)["fit_sha256"] for line in lines}
+    assert shas == {json.loads(lines[0])["fit_sha256"]}
+    assert "Held-out runs recorded in heldout_runs.jsonl: 2." in report.read_text(encoding="utf-8")
+
+
+def _phase5_frames(rmse: float, pairs: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    units = pd.concat(
+        [_pairs(stat, [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0])
+         .assign(stat=stat) for stat in COUNT_STATS],
+        ignore_index=True,
+    )  # fmt: skip
+    summary = pd.DataFrame(
+        [
+            {
+                "stat": stat,
+                "n_pairs": pairs,
+                "rmse_model": rmse,
+                "rmse_b1": 0.0,
+                "rmse_b2": 0.0,
+            }
+            for stat in COUNT_STATS
+        ]
+    )
+    return units, summary
+
+
+def test_phase5_check_passes_on_equal_numbers_and_refuses_a_pair_count_or_rmse_gap() -> None:
+    units, summary = _phase5_frames(rmse=0.0, pairs=2)
+    run._check_phase5(units, summary)
+    _, short = _phase5_frames(rmse=0.0, pairs=3)
+    with pytest.raises(ValueError, match="held-out pairs, Phase 5 has 3"):
+        run._check_phase5(units, short)
+    _, off = _phase5_frames(rmse=0.5, pairs=2)
+    with pytest.raises(ValueError, match="differs from Phase 5"):
+        run._check_phase5(units, off)
+
+
+def test_heldout_writes_nothing_when_a_train_table_is_missing(
+    planted: World, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(planted.out, out)
+    (out / "suggested.parquet").unlink()
+    (out / "summary.parquet").unlink()
+    (out / run.HELDOUT_LOG).unlink()
+    report = tmp_path / "report.md"
+    with pytest.raises(FileNotFoundError, match="suggested.parquet"):
+        run.main(_argv(planted, "--stage", "heldout", out=out, report=report))
+    assert not (out / "summary.parquet").exists()
+    assert not (out / run.HELDOUT_LOG).exists()
+    assert not report.exists()
+
+
+def test_report_summary_opens_with_the_loss_sentence_then_the_counts(planted: World) -> None:
+    paragraphs = planted.report_heldout.split("## 1. Summary\n\n")[1].split("\n\n")
+    assert paragraphs[0].startswith("On held-out players the regression loses to") or (
+        paragraphs[0] == "The regression loses to none of the three baselines on held-out players."
+    )
+    assert paragraphs[1].startswith(f"Counts over {len(COUNT_STATS)} stats: against rank matching")
+
+
+def test_widening_matches_the_stated_formula_for_fga(planted: World) -> None:
+    """Sigma at the 1992-93 to 2003-04 distance over sigma at distance zero, written out here."""
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    model = payload["models"]["fga"]
+    vc = model["var_coef"]
+    vc["inv_minutes"] = 3.0  # a non-zero minutes term, so the test sees how it enters sigma
+    totals = pd.read_parquet(planted.out / "totals.parquet").set_index("stat").loc["fga"]
+    h = 2.0 * et.MINUTES_UNIT / float(totals["minutes"])
+    point = float(totals["point_average"])
+    base = vc["const"] + vc["inv_minutes"] * h + vc["rank_sq"] * point**2
+    src, tgt = payload["league_env"][SOURCE], payload["league_env"][TARGET]
+    terms = [((tgt[k] - src[k]) / model["env_sd"][k]) ** 2 for k in er.ENV]
+    means = payload["league_means"]["fga"]
+    terms.append(((means[TARGET] - means[SOURCE]) / model["mean_sd"]) ** 2)
+    distance = math.sqrt(sum(terms) / (len(er.ENV) + 1))
+    expected = 100.0 * (math.sqrt((base + vc["distance"] * distance) / base) - 1.0)
+    assert run._widening_percent(payload, "fga", totals) == pytest.approx(expected, rel=1e-12)
+
+
+def test_coefficients_table_prints_the_widening_percent_rounded(planted: World) -> None:
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    totals = pd.read_parquet(planted.out / "totals.parquet").set_index("stat").loc["fga"]
+    shown = run._widening_percent(payload, "fga", totals)
+    fga_line = [line for line in planted.report_train.splitlines() if line.startswith("| FGA |")]
+    assert fga_line[0].endswith(f"| {shown:.0f}% |")
+
+
+def test_same_reason_names_the_inputs_when_the_stat_uses_them() -> None:
+    zero = {k: 0.0 for k in er.ENV}
+    weighted = {**zero, "pace": 0.5}
+    ref = {"league_average": 20.0}
+    unused = run._same_reason(
+        {"league_average": 20.0, "changed": "ortg"}, ref, {"env_coef": zero, "env_rel_coef": zero}
+    )
+    assert unused.startswith("nothing this stat uses changed")
+    used = run._same_reason(
+        {"league_average": 20.0, "changed": "pace"},
+        ref,
+        {"env_coef": weighted, "env_rel_coef": zero},
+    )
+    assert used.startswith("the inputs changed")
+    moved = run._same_reason(
+        {"league_average": 19.0, "changed": "pace"}, ref, {"env_coef": zero, "env_rel_coef": zero}
+    )
+    assert moved.startswith("the inputs changed")
+
+
+def test_heldout_rmse_table_shows_each_columns_own_value(planted: World) -> None:
+    summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
+    phase5 = pd.read_parquet(planted.phase5 / "translation_summary.parquet").set_index("stat")
+    section = planted.report_heldout.split("## 3. Held-out")[1].split("## 4.")[0]
+    row = next(line for line in section.splitlines() if line.startswith("| FGA |"))
+    cells = [c.strip() for c in row.split("|")[1:-1]]
+    assert cells[3:] == [
+        fmt(summary.loc["fga", "rmse_regression"]),
+        fmt(summary.loc["fga", "rmse_rank"]),
+        fmt(summary.loc["fga", "rmse_pace"]),
+        fmt(summary.loc["fga", "rmse_raw"]),
+    ]
+    assert summary.loc["fga", "rmse_rank"] == pytest.approx(phase5.loc["fga", "rmse_model"])
+    assert summary.loc["fga", "rmse_pace"] == pytest.approx(phase5.loc["fga", "rmse_b2"])
+    assert summary.loc["fga", "rmse_raw"] == pytest.approx(phase5.loc["fga", "rmse_b1"])
