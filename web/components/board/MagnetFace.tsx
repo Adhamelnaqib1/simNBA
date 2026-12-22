@@ -23,6 +23,11 @@ interface FaceProps {
   tag: string;
   /** Which side the name hangs from on a court. */
   align?: TagSide;
+  /**
+   * True while this magnet is in the air. The disc stays an empty ring and the name is hidden, but
+   * both stay mounted: a touch that started on them must keep its target, or the drag dies.
+   */
+  lifted?: boolean;
 }
 
 /**
@@ -30,19 +35,24 @@ interface FaceProps {
  * the words "no rating" under his name. The place and the drag layer both draw it, so a magnet in
  * the air looks like the magnet it came from.
  */
-export function MagnetFace({ player, tag, align = "centre" }: FaceProps) {
+export function MagnetFace({ player, tag, align = "centre", lifted = false }: FaceProps) {
   const position = positionText(player.pos);
   return (
     <>
       <span
-        className={cx(styles.disc, position.two && styles.two, !player.rated && styles.unrated)}
+        className={cx(styles.disc, position.two && styles.two, (!player.rated || lifted) && styles.unrated)}
         data-disc
         aria-hidden="true"
       >
-        {position.text}
+        {lifted ? null : position.text}
       </span>
       <span
-        className={cx(styles.label, align === "start" && styles.alignStart, align === "end" && styles.alignEnd)}
+        className={cx(
+          styles.label,
+          align === "start" && styles.alignStart,
+          align === "end" && styles.alignEnd,
+          lifted && styles.away,
+        )}
         aria-hidden="true"
       >
         <span className={styles.tag} data-tag="">

@@ -57,11 +57,12 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
       {/* The name a screen reader says. The visible letters and tag are hidden from it: the visible
           text is not a substring of the full name, so an aria-label would not match what is seen. */}
       <span className={styles.srOnly}>{label}</span>
-      {lifted ? (
-        <span className={cx(styles.disc, styles.unrated)} data-disc aria-hidden="true" />
-      ) : (
-        <MagnetFace player={player} tag={tagText(player, ctx.tags, look)} align={tray ? "centre" : align} />
-      )}
+      <MagnetFace
+        player={player}
+        tag={tagText(player, ctx.tags, look)}
+        align={tray ? "centre" : align}
+        lifted={lifted}
+      />
     </button>
   );
 }

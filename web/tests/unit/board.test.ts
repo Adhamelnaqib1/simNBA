@@ -508,6 +508,10 @@ describe("magnet stylesheet", () => {
     expect(css).toMatch(/\.magnet \{[^}]*-webkit-touch-callout: none;/);
   });
 
+  it("a magnet's parts take no pointer, so the button under a touch is the one the drag follows", () => {
+    expect(css).toMatch(/\.magnet > \* \{[^}]*pointer-events: none;/);
+  });
+
   it("uses no !important, so each rule can be overridden in order", () => {
     expect(css).not.toContain("!important");
   });

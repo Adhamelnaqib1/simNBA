@@ -177,6 +177,17 @@
   transition: transform var(--fast) var(--ease);
 }
 
+/* A magnet's parts take no pointer: the button is the target, so a touch that starts on a disc or a
+   name still lands on the button that the drag is following. */
+.magnet > * {
+  pointer-events: none;
+}
+
+/* The name of a magnet in the air: kept in place, not shown, so the place still has its size. */
+.away {
+  visibility: hidden;
+}
+
 /* A court magnet is its disc. Its name hangs below and takes no room, so the disc is the place. */
 .courtMagnet {
   padding: 0;

@@ -315,8 +315,7 @@ test.describe("touch", () => {
     await page.goto(PAGE);
     const board = group(page, EMPTY);
     await board.scrollIntoViewIfNeeded();
-    // From the bench, a finger's vertical move cannot scroll the page (the tray pans sideways only).
-    const from = centre(await magnet(board, "Ben Harlow").boundingBox());
+    const from = await discOf(board, "Ben Harlow");
     const to = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
     const session = await page.context().newCDPSession(page);
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
@@ -327,6 +326,53 @@ test.describe("touch", () => {
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await session.detach();
     await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the right corner/);
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+  });
+
+  test("a finger that holds on a court magnet and goes straight down lifts it and drops it on the bench", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    await team.scrollIntoViewIfNeeded();
+    const disc = await discOf(team, "Dario Velasquez");
+    const bench = centre(await team.getByRole("list", { name: "Bench" }).boundingBox());
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [disc] });
+    await expect.poll(() => page.locator("[data-drag-layer]").count()).toBe(1);
+    // Straight down: the finger never leaves the disc's column, so the page must not scroll.
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    for (const point of along(disc, { x: disc.x, y: bench.y }, 16)) {
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+    }
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await session.detach();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+    await expect(magnet(team, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+  });
+
+  test("a finger that holds on a bench magnet and moves sideways lifts it, and the bench does not slide", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const bench = team.getByRole("list", { name: "Bench" });
+    await team.scrollIntoViewIfNeeded();
+    const start = await discOf(team, "Sami Kowal");
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+    await expect.poll(() => page.locator("[data-drag-layer]").count()).toBe(1);
+    for (const point of along(start, { x: start.x - 120, y: start.y }, 12)) {
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+    }
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+    expect(await bench.evaluate((el) => el.scrollLeft)).toBe(0);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await session.detach();
+    await expect(magnet(team, "Sami Kowal")).toHaveAccessibleName(/on the bench/);
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
   });
 
