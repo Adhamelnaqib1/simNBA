@@ -337,6 +337,10 @@ describe("tag names", () => {
 
 describe("tray moves land where the drop says, also when moving forward", () => {
   const bench = { id: "bench", kind: "tray" as const, label: "Bench" };
+  const placed = (result: ReturnType<typeof applyMove>): Placement => {
+    if (!result.ok) throw new Error(result.reason);
+    return result.placement;
+  };
 
   it("lands before the player the drop named when the move goes forward in the same tray", () => {
     const result = applyMove([bench], { bench: [1, 2, 3, 4] }, {
@@ -344,8 +348,7 @@ describe("tray moves land where the drop says, also when moving forward", () => 
       from: { zone: "bench", index: 0 },
       to: { zone: "bench", index: 2 },
     });
-    expect(result.ok).toBe(true);
-    expect(result.placement.bench).toEqual([2, 1, 3, 4]);
+    expect(placed(result).bench).toEqual([2, 1, 3, 4]);
   });
 
   it("lands before the player the drop named when the move goes back in the same tray", () => {
@@ -354,7 +357,7 @@ describe("tray moves land where the drop says, also when moving forward", () => 
       from: { zone: "bench", index: 3 },
       to: { zone: "bench", index: 1 },
     });
-    expect(result.placement.bench).toEqual([1, 4, 2, 3]);
+    expect(placed(result).bench).toEqual([1, 4, 2, 3]);
   });
 
   it("moves to the end of the tray when the drop is on the end slot", () => {
@@ -363,6 +366,6 @@ describe("tray moves land where the drop says, also when moving forward", () => 
       from: { zone: "bench", index: 0 },
       to: { zone: "bench", index: 4 },
     });
-    expect(result.placement.bench).toEqual([2, 3, 4, 1]);
+    expect(placed(result).bench).toEqual([2, 3, 4, 1]);
   });
 });
