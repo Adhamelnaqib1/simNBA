@@ -6,6 +6,7 @@ All data is synthetic with planted effects: no real Phase 2 outputs and no netwo
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import math
 from typing import Any
 
@@ -14,8 +15,8 @@ import pandas as pd
 import pytest
 from scipy import stats as scipy_stats
 
+from simnba import config, glm
 from simnba import factor_validation as fv
-from simnba import glm
 from simnba import system_factors as sf
 
 N_ROLES = 4
@@ -273,6 +274,12 @@ def test_heldout_movers_parameterised_seasons() -> None:
 
 
 # ---------------------------------------------------------------- coach system source
+
+
+def test_heldout_movers_defaults_are_the_config_seasons() -> None:
+    params = inspect.signature(fv.heldout_movers).parameters
+    assert params["train_last"].default is config.TRAIN_LAST
+    assert params["targets"].default is config.HELDOUT_SEASONS
 
 
 def test_system_axes_use_latest_training_segment_else_team_fallback() -> None:

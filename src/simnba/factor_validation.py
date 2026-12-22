@@ -37,7 +37,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from simnba import glm
-from simnba.config import season_start_year
+from simnba.config import HELDOUT_SEASONS, TRAIN_LAST, season_start_year
 from simnba.exposure import COUNT_STATS
 from simnba.stats_util import clustered_se
 from simnba.system_factors import (
@@ -111,8 +111,8 @@ def heldout_movers(
     exposure: pd.DataFrame,
     systems_assign: pd.DataFrame,
     *,
-    train_last: str = "2023-24",
-    targets: Sequence[str] = ("2024-25", "2025-26"),
+    train_last: str = TRAIN_LAST,
+    targets: Sequence[str] = HELDOUT_SEASONS,
 ) -> pd.DataFrame:
     """Return the target units of movers (see module docstring), one row per unit.
 
