@@ -529,7 +529,8 @@ test.describe("a drag, and where the magnet is drawn", () => {
     const disc = page.locator("[data-drag-layer] [data-disc]");
     const box = await disc.boundingBox();
     if (box === null) throw new Error("the disc in the air has no box");
-    const probe = { x: box.x + box.width / 2, y: box.y + box.height * 0.15 };
+    // Low in the disc, under the letter and over the maple, so a layer hidden under the court shows the wood.
+    const probe = { x: box.x + box.width / 2, y: box.y + box.height * 0.85 };
     const expected = await disc.evaluate((el) => getComputedStyle(el).backgroundColor);
     const png = await page.screenshot({ clip: { x: probe.x, y: probe.y, width: 1, height: 1 } });
     const pixel = await page.evaluate(async (base64) => {
@@ -753,6 +754,24 @@ test.describe("a drag, and where the magnet is drawn", () => {
     await page.mouse.up();
     await expect(magnet(team, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
     await expect(bench.getByRole("button").last()).toHaveAccessibleName(/^Dario Velasquez,/);
+  });
+
+  test("a page scroll during a drag moves the drop highlight with the places, with no pointer move", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 700 });
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = centre(await magnet(board, "Ben Harlow").boundingBox());
+    const empty = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 10, start.y, { steps: 2 });
+    await page.mouse.move(empty.x, empty.y, { steps: 8 });
+    await expect(board.locator("[data-over]")).toHaveCount(1);
+    // The disc stays under the pointer while the page moves the places away from it.
+    await page.evaluate(() => window.scrollBy(0, 200));
+    await expect(board.locator("[data-over]")).toHaveCount(0);
+    await page.mouse.up();
   });
 
   test("a drop counts by the disc's centre, not the pointer", async ({ page }) => {
