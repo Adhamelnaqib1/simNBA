@@ -563,17 +563,14 @@ def test_validate_predicted_margin_uses_signed_terms_and_counts_unseen_player() 
     assert v.set_index("predictor").loc["model", "n_unseen_players"] == 1
 
 
-def test_side_prediction_adds_known_terms_and_counts_unseen_per_row() -> None:
+def test_side_prediction_adds_known_terms_for_each_side() -> None:
     stints = _one_stint([99999, 2, 3, 4, 5], 11.0, 10.0)
-    pred, unseen = _side_prediction(_hand_fit(), stints, HOME_COLS, AWAY_COLS, 1.0)
+    pred = _side_prediction(_hand_fit(), stints, HOME_COLS, AWAY_COLS, 1.0)
     # 100 + 2 (home term) + 4 known home offence (1.0 each) - 5 away defence (1.0 each) = 101
     assert pred.tolist() == pytest.approx([101.0])
-    assert unseen.tolist() == [1]
-    pred, unseen = _side_prediction(_hand_fit(), stints, AWAY_COLS, HOME_COLS, 0.0)
-    # 100 + 0 + 0 away offence - 4 known home defenders (0.5 each) = 98; the unseen home
-    # player is a defender on this side, so it is counted here too
+    pred = _side_prediction(_hand_fit(), stints, AWAY_COLS, HOME_COLS, 0.0)
+    # 100 + 0 + 0 away offence - 4 known home defenders (0.5 each) = 98; an unseen player adds 0
     assert pred.tolist() == pytest.approx([98.0])
-    assert unseen.tolist() == [1]
 
 
 def test_season_terms_uses_own_season_and_latest_training_season_for_unknown() -> None:
