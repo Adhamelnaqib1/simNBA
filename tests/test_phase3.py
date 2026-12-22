@@ -2000,3 +2000,81 @@ def test_load_phase2_rejects_nan_possession_coef(tmp_path: Path) -> None:
 def test_load_phase2_missing_summary_raises_file_not_found(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="run Phase 2 first"):
         phase3._load_phase2(tmp_path)
+
+
+# ---------------------------------------------------------------- run_rapm golden outputs
+
+
+def test_run_rapm_files_match_direct_fits_and_pin_names_keys_and_seeds(
+    run: Any, tmp_path: Path
+) -> None:
+    """Golden: each written RAPM table equals fit_rapm and bootstrap_rapm run directly (seed 42)."""
+    world, _ = run
+    con = duckdb.connect(str(world.db))
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    try:
+        summary = phase3.run_rapm(
+            con, coef=0.44, processed_dir=world.processed, seed=42, B=3,
+            outputs_dir=out, models_dir=models, commit="golden",
+        )  # fmt: skip
+        train = ["2022-23", "2023-24"]
+        stints = {s: phase3.load_season_stints(con, world.processed, s).stints for s in train}
+    finally:
+        con.close()
+    assert set(p.name for p in out.iterdir()) == {
+        "stint_checks.parquet", "stint_skipped.parquet", "stint_unavailable.parquet",
+        "rapm_2022-23.parquet", "rapm_2023-24.parquet", "rapm_pooled.parquet",
+        "rapm_validation.parquet",
+    }  # fmt: skip
+    assert set(p.name for p in models.iterdir()) == {
+        "rapm_2022-23.json", "rapm_2023-24.json", "rapm_pooled.json",
+    }  # fmt: skip
+    pooled_stints = pd.concat([stints[s] for s in train], ignore_index=True)
+    expected = {s: (stints[s], f"rapm_{s}") for s in train}
+    expected["pooled"] = (pooled_stints, "rapm_pooled")
+    assert list(summary["draw_failures"]) == [*train, "pooled"]
+    assert summary["pooled"] == {"seasons": train}
+    for label, (frame, stem) in expected.items():
+        fit = phase3.fit_rapm(frame, seed=42)
+        bounds = phase3.bootstrap_rapm(frame, fit, B=3, seed=42)
+        merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(out / f"{stem}.parquet"), merged, check_exact=True
+        )
+        assert summary["draw_failures"][label] == phase3.draw_failures(merged, 3)
+        meta = json.loads((models / f"{stem}.json").read_text())
+        assert meta["seed"] == 42 and meta["B"] == 3
+        assert meta["train_seasons"] == list(fit.seasons)
+        assert meta["tiers"] == ["pbp", "rotation"]
+        assert meta["git_commit"] == "golden"
+        assert meta["lam"] == fit.lam and meta["n_players"] == len(fit.table)
+        assert meta["n_rows"] == fit.n_rows
+        assert set(meta) >= {"seed", "B", "train_seasons", "tiers", "git_commit", "wall_seconds"}
+
+
+def test_run_rapm_with_no_training_season_writes_no_pooled_fit(run: Any, tmp_path: Path) -> None:
+    """Only the held-out season has stints: no per-season or pooled fit is written."""
+    world, _ = run
+    src = phase3._stint_cache_path(world.processed, "2024-25")
+    dst = phase3._stint_cache_path(tmp_path / "proc", "2024-25")
+    dst.parent.mkdir(parents=True)
+    shutil.copy(src, dst)
+    con = duckdb.connect(str(world.db))
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    try:
+        summary = phase3.run_rapm(
+            con, coef=0.44, processed_dir=tmp_path / "proc", seed=42, B=3,
+            outputs_dir=out, models_dir=models, commit="none",
+        )  # fmt: skip
+    finally:
+        con.close()
+    assert summary["fitted_seasons"] == [] and summary["pooled"] is None
+    assert summary["draw_failures"] == {}
+    assert not any(
+        p.name.startswith("rapm_") and p.name != "rapm_validation.parquet" for p in out.iterdir()
+    )
+    assert list(models.iterdir()) == []
