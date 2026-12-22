@@ -55,3 +55,10 @@ Note for T9: compare with the golden at 20,000 games, and add an own test for ov
 Notice: feat/simnba-fixes-2 is finished, not in main yet (message from that session, 2026-12-22); it reports that Phase 6 merges with it without conflicts but mypy then needs five import changes: app_model.py:33-34 and app_lineups.py:30-31: git_commit from simnba.report_util, HELDOUT_SEASONS and TRAIN_LAST from simnba.config. Do this when Phase 6 takes in main after the user has merged that branch; not verified here
 Note for T5 and T6: avoid importing those three names where possible; season_start_year already lives in config
 Task T4: fix round 1 in (f58bb35..0c3fa68; 102 web unit tests, 13 golden tests, full suite 1577 passed, 24 skipped); scoped re-review next
+User (2026-12-22): "i need a fix for the range as well i cant have such a claim on the page, just say it is an estimate or fix it"
+Decision: do both. New task T17 (plan M7) learns the missing spread from a rolling back-test on training seasons; tool pages say "This is an estimate."; the testing page keeps the coverage numbers, before and after — the old range left out the model's own miss — cost if wrong: ranges a little wide or narrow, point values never change
+Finding (prototype, scratch range/): net miss sd 2.89; forward coverage 96% of 570 team seasons; held-out 53 of 60 (was 37 with the shipped ends), Wilson 78% to 94%, so still a little under 95%; held-out changes 24 of 30 (15 without). Recipe fixed before the held-out check and not changed after it
+Decision: a player's own range uses the same per-share miss, so a player's range and a swap's range agree — cost if wrong: player ranges wider than needed
+Decision: contract gains League.missSd, League.changeMissSd, Meta.coverage.netBefore and .change; CONTRACT_VERSION stays 1
+Task T4: review round 2: changes needed, 1 Important (13 older guard rules plus 5 more without a test; code right), 6 Minor. Second failed review, so a fresh implementer takes over (ladder)
+Wave 2: T17 added next to T4 (disjoint files and resources; plan_waves.py exit 0); dispatched T17 (implementer) and T4 fix round 2 (fresh implementer)

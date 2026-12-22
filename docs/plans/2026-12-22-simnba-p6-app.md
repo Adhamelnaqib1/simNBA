@@ -33,9 +33,9 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 
 **M1. App ratings (needs approval, see open question 1).** Same pooled ridge RAPM as Phase 3, lambda fixed at the saved 2154.4346900318824 (not re-tuned), B = 100 game bootstraps, seed 42, trained on 2007-08 to 2025-26 instead of to 2023-24. Tiers: pbp + rotation. Saved apart, in `models/app/` and `outputs/app/`; the validated Phase 3-4 files stay untouched and remain the only source of accuracy claims. Usage inputs use each player's latest season to 2025-26; the usage curve itself is not refitted. Check: with training cut at 2023-24 the same code must reproduce `rapm_pooled.parquet` to 1e-8.
 
-**M2. Team projection.** Phase 4 G. With s_i = minutes_i / 48 and sum of minutes = 240: `ortg = level + home/2 + sum s_i o_i - Dbar`, `drtg = level + home/2 + Obar - sum s_i d_i`, `net = ortg - drtg`. Obar and Dbar are the possession-weighted 2025-26 league means, one per draw. Range: 2.5 and 97.5 percentiles of the equal mixture over draws b of N(rating_b, noise_sd^2), solved by bisection. This is the limit of the Phase 4 method (which adds one random noise value per draw), so it needs no random numbers. A player without a rating counts as 0 and is flagged.
+**M2. Team projection.** Phase 4 G. With s_i = minutes_i / 48 and sum of minutes = 240: `ortg = level + home/2 + sum s_i o_i - Dbar`, `drtg = level + home/2 + Obar - sum s_i d_i`, `net = ortg - drtg`. Obar and Dbar are the possession-weighted 2025-26 league means, one per draw. Range: 2.5 and 97.5 percentiles of the equal mixture over draws b of N(rating_b, noise_sd^2 + miss_sd^2) (miss_sd from M7), solved by bisection. This is the limit of the Phase 4 method (which adds one random noise value per draw), so it needs no random numbers. A player without a rating counts as 0 and is flagged.
 
-**M3. Swap and trade change.** Change per draw = after minus before, using the same draw for both, league means held fixed. Range = 2.5 and 97.5 percentiles over draws. No game noise, because it is a change in expected rating.
+**M3. Swap and trade change.** Change per draw = after minus before, using the same draw for both, league means held fixed. Range: 2.5 and 97.5 percentiles of the equal mixture over draws b of N(change_b, change_miss_sd^2 * C), with C = sum over players of (change in share)^2 (M7). C = 0 gives a change of exactly 0. No game noise, because it is a change in expected rating. A player's own range is the same formula against an average player, C = 1.
 
 **M4. Simulator.** Phase 4 H, ported: tilted points distribution, home term, usage rescale U(L), overtime, 2,000 games, seed 42. Built teams have no real five-man units, so each possession's five is drawn by systematic sampling over a freshly shuffled roster with inclusion probability s_i, which hits every player's minutes exactly. **Baseline check before use (T3):** on the 2,454 held-out games, Brier of sampled fives against actual fives, paired, SE clustered by home team. If sampled fives are worse with z >= 1.96, real unedited teams use their actual units and the app says which one it used. Pace is the base team's; an all-new team uses the league mean.
 
@@ -43,11 +43,20 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 
 **M6. System fit.** `w = exp(sum_r p_r sum_j beta_rj axis_j)` per stat from the box factor fits, with the 200 bootstrap betas for the range; if the saved models hold only point betas, T2 regenerates the draws with the Phase 3 code and seed and must match the saved `w_lo`/`w_hi`. No other tool uses it.
 
+**M7. Learned miss (added 2026-12-22 at the user's request: fix the range or call it an estimate; both are done).** The Phase 4 range counted rating uncertainty and game luck, not how far the model itself misses. Learned on training seasons only:
+- Back-test: for every origin season Y from 2010-11 to 2022-23, fit `fit_app_rapm` (saved lambda, B = 100, seed 42) on 2007-08 to Y, project every team of Y+1 and Y+2 (as the Phase 4 test does) up to 2023-24. 750 team seasons.
+- Error e = actual - projected; for ortg and drtg e is centred on its origin-season mean, because the app knows the season's scoring level. `miss_sd_r^2 = max(0, mean(e^2 - draw_var - noise_sd^2))`, all rows equal weight.
+- Change: for each origin and team, de = e(Y+2) - e(Y+1); least squares of de^2 - (noise variances) on [1, C]; `change_miss_sd_r^2 = max(0, slope)`. The intercept is what changes with time at a team whose players stay; the tools change players, not time, so it is reported and not used.
+- Honest checks: (a) forward: miss_sd learned only from targets no later than the origin, coverage on later targets; (b) held-out 2024-25 and 2025-26, once, with values from training only. The recipe was fixed before (b) and is not changed after it.
+- Disclosure for the testing page: the miss was added after the first held-out test had shown the range too narrow (37 of 60).
+- Prototype (orchestrator, scratch): miss_sd net 2.89, ortg 2.06, drtg 1.85; change 1.88, 1.43, 1.04; forward coverage 96%, 95%, 97% of 570; held-out 53, 56, 53 of 60; held-out changes 24, 29, 26 of 30.
+- The simulator does not use it: its margin ranges already hold 97%.
+
 **What each screen must say (from the reports; T5 exports the numbers, nobody types them):**
 
 | Screen | Statement |
 |---|---|
-| Team, swap, trade | The team range held the true result for 37 of 60 held-out teams, not 57. One rating per player covers all his seasons since 2007-08, so age is not modelled |
+| Team, swap, trade | "This is an estimate." plus one sentence on what the range is made of, the data tiers and the link to the testing page (user, 2026-12-22: no claim about a too narrow range on tool pages). The testing page gives the coverage before and after M7, for teams and for changes, and says that age is not modelled: one rating per player covers all his seasons since 2007-08 |
 | Team, swap, trade, simulator | If M1 is approved: the test used ratings trained to 2023-24; the app adds two seasons |
 | Trade | System fit is left out because it did not improve predictions |
 | System fit | The style terms lost to the same model without them (0.107 worse, 2.7 SE). First line of the page |
@@ -123,6 +132,17 @@ Each line has a test in the named task.
 - **Tests:** `uv run pytest -q tests/test_app_lineups.py`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** python-pro, data:validate-data
 
+### T17 — Learned miss for the ranges
+- **Files:** `src/simnba/app_range.py`, `tests/test_app_range.py`
+- **Shared resources:** `outputs/app_range`, `models/app/range.json`
+- **Depends on:** T2
+- **Acceptance criteria:**
+  - [ ] M7 exactly; pure functions for the miss, the change miss and coverage, a runner that never reads a held-out season while learning
+  - [ ] Synthetic recovery: a planted team miss and a planted per-share miss come back within a stated tolerance; no planted miss gives about 0
+  - [ ] Real run reproduces the prototype numbers; writes seed, seasons, tiers, commit
+- **Tests:** `uv run pytest -q tests/test_app_range.py`
+- **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** python-pro, data:statistical-analysis
+
 ### T4 — Data contract, loader, URL state, golden cases
 - **Files:** `web/lib/data/types.ts`, `web/lib/data/load.ts`, `web/lib/state/url.ts`, `web/tests/unit/data.test.ts`, `web/tests/unit/url.test.ts`, `web/tests/fixtures`, `web/tests/golden`, `src/simnba/app_golden.py`, `tests/test_app_golden.py`
 - **Shared resources:** `web data contract`
@@ -138,7 +158,7 @@ Each line has a test in the named task.
 ### T5 — Export: teams, ratings, statements
 - **Files:** `src/simnba/app_export.py`, `tests/test_app_export.py`
 - **Shared resources:** `web/public/data teams`
-- **Depends on:** T2, T3, T4
+- **Depends on:** T2, T3, T4, T17
 - **Acceptance criteria:**
   - [ ] Writes the T4 team files for the 30 teams of 2025-26: roster, position, minutes scaled to 240, pace; plus every player rated since 2007-08
   - [ ] A traded player appears once per team with that team's minutes; a player with no roster position gets `null`
@@ -270,7 +290,7 @@ Each line has a test in the named task.
 | Wave | Tasks (run simultaneously) | Waits for |
 |---|---|---|
 | 1 | T1 Web project, tokens, shell, T2 App ratings, T3 Sampled fives check | — |
-| 2 | T4 Data contract, loader, URL state, golden cases | W1 |
+| 2 | T17 Learned miss for the ranges, T4 Data contract, loader, URL state, golden cases | W1 |
 | 3 | T5 Export: teams, ratings, statements, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage, T8 Model: era translation, 3-point, system fit | W2 |
 | 4 | T9 Model: simulator and worker, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W3 |
 | 5 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested, T15 Full export run and output check | W4 |
@@ -278,7 +298,7 @@ Each line has a test in the named task.
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.
-2. **Team ranges are too narrow (62% coverage).** Shown on every team screen. A wider, learned range would be a new model with its own test, so it is not in this phase.
+2. **Team ranges were too narrow (62% coverage).** Fixed with a learned miss (M7, T17) at the user's request. On the held-out teams it holds about 88%, still a little under 95%; the testing page says so.
 3. **Haiku on visual work.** The mockup fixes the look, and T16 has an Opus audit.
 4. **Merge with `feat/simnba-fixes-2`.** New files only; imports are the one contact point.
 5. **Public data.** The site would publish figures derived from stats.nba.com. The user should be comfortable with that before deploying.

@@ -18,10 +18,15 @@ for n in nets:
     b = round(n / BIN)
     k = stack.get(b, 0)
     stack[b] = k + 1
-    inside = 2.9 <= n <= 11.0
+    inside = 0.0 <= n <= 13.9
     dots.append(
         f'<circle class="{"in" if inside else "out"}" cx="{x(b * BIN)}" cy="{H - 8 - k * 7.8:.1f}" r="{R}"/>'
     )
+
+def widen(lo: float, hi: float) -> tuple[float, float]:
+    mid, half = (lo + hi) / 2, 1.96 * (((hi - lo) / 3.92) ** 2 + 1.88**2) ** 0.5
+    return round(mid - half, 1), round(mid + half, 1)
+
 
 PLAYERS = [
     ("G", "Gilgeous-Alexander", 27.5, 3.9, 2.2, 5.7),
@@ -37,11 +42,16 @@ PLAYERS = [
     ("G-F", "J. Williams", 11.2, 2.3, -0.3, 5.3),
     ("G-F", "K. Williams", 10.2, 5.1, 2.9, 7.3),
 ]
+# widen each player's range by the learned miss for one full share (plan M7)
+PLAYERS = [
+    (p, n, m, v, *((None, None) if v is None else widen(lo, hi)))
+    for p, n, m, v, lo, hi in PLAYERS
+]
 SPOTS = [(250, 318), (392, 262), (292, 108), (88, 176), (438, 92)]
 
 
 def px(v: float) -> float:
-    return round((v + 4) / 14 * 120, 1)
+    return round((v + 6) / 18 * 120, 1)
 
 
 def signed(v: float) -> str:
