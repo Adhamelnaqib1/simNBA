@@ -48,3 +48,10 @@ Task T7b: complete (branch feat/simnba-fixes-2-t7b, commits 91dc9e6..94bd4e6, re
 Merge: T7b efac383 into feat/simnba-fixes-2 (no conflicts)
 Wave 3: merged into feat/simnba-fixes-2 (efac383), integration gate green (1626 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktree and task branch t7b removed (-d)
 Wave 4: dispatched T8 (implementer, worktree simNBA-worktrees/fx2-t8)
+Task T8: implementer report accepted (branch feat/simnba-fixes-2-t8, commits df4b27c, 3ed1c57, a8e644a; behaviour change red then green in its own commit; 54-row grid against the old copies, only the allowed difference; suite 1660 passed, 3 skipped with DB; gate OK); review dispatched (reviewer)
+Task T8: review approved first pass (reviewer): 996 inputs per old copy and every renderer side by side, only the allowed difference (zero difference without a usable SE now ties); 14 of 15 breaks caught. Two Minors (no test for phase5._counts; local names that shadow the new imports) sent back before the merge.
+Parked (follow-up, outside this work): private imports between modules that are no statistics helper and no phase module: era_segments uses systems._parallel_analysis, benchmarks uses system_factors._axis_table
+Task T8: complete (branch feat/simnba-fixes-2-t8, commits df4b27c..bc317bc, review approved; the two Minors closed by 443b009 and bc317bc, read by the orchestrator)
+Merge: T8 f3543c7 into feat/simnba-fixes-2 (no conflicts)
+Wave 4: merged into feat/simnba-fixes-2 (f3543c7), integration gate green (1663 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktree and task branch t8 removed (-d)
+Wave 5: dispatched T10, T14 (implementer, worktrees simNBA-worktrees/fx2-t<ID>)
