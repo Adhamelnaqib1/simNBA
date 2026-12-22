@@ -11,3 +11,7 @@ Decision: Hallmark theme Sport (dealt 2/3) with court green in place of volt —
 Decision: new Python files only, no edits to rapm.py or usage_curve.py — feat/simnba-fixes-2 is refactoring them (message from that session, 2026-12-22) — cost if wrong: a small import fix at merge
 Mockup: docs/plans/p6-design/mockup.html (real numbers; sloplint app scope clean; checked at 1360px light and dark, 390px light)
 Phase 6 plan: approved by user on 2026-12-22
+Decision: worktrees made by hand at simNBA-worktrees/p6-t<ID> from feat/simnba-p6 — the native isolation branches from the main folder, which is on feat/simnba-fixes-2 — cost if wrong: none
+Decision: the pasted CLAUDE.md rules live in one shared file that every brief tells the agent to read first — 16 tasks need the same text — cost if wrong: re-send a brief
+Decision: e2e tests use the installed Google Chrome, no browser download — cost if wrong: one config line
+Wave 1: dispatched T1, T2, T3 (implementer, Haiku, worktrees simNBA-worktrees/p6-t1..t3, branches from 2a0605d)
