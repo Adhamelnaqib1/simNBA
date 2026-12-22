@@ -375,7 +375,6 @@ def _apply_pair(roster: list[tuple[int, float]], spec: str) -> list[tuple[int, f
     if kind == "swap":
         old, new = int(args[0]), int(args[1])
         out = [(new if pid == old else pid, m) for pid, m in out]
-        _check_unique(out, spec)
     elif kind == "shift":
         src, dst, amount = int(args[0]), int(args[1]), float(args[2])
         out = [
@@ -383,6 +382,7 @@ def _apply_pair(roster: list[tuple[int, float]], spec: str) -> list[tuple[int, f
         ]
     else:
         raise ValueError(f"unknown pair change {spec!r}")
+    _check_unique(out, spec)
     return out
 
 
@@ -458,10 +458,11 @@ def _check_unique(roster: list[tuple[int, float]], label: str) -> None:
 
 
 def _share_vector(roster: list[tuple[int, float]]) -> FloatArray:
+    _check_unique(roster, "share vector")
     vec = np.zeros(len(RATED_IDS))
     for pid, m in roster:
         if pid in RATED_INDEX:  # an unrated player contributes 0, as project_teams does
-            vec[RATED_INDEX[pid]] = m / PROJ_FULL_GAME
+            vec[RATED_INDEX[pid]] += m / PROJ_FULL_GAME
     return vec
 
 

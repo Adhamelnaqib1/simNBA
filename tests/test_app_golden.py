@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from simnba import app_golden as golden
 from simnba.projection import project_teams
@@ -271,3 +272,11 @@ def test_committed_fixture_data_equals_a_fresh_run_of_make_fixtures(tmp_path: Pa
     assert fresh_files == committed_files
     for rel in fresh_files:
         assert (fresh / rel).read_bytes() == (committed / rel).read_bytes(), str(rel)
+
+
+def test_roster_builders_refuse_a_repeated_player() -> None:
+    # A player listed twice would have his share assigned, not added, so both builders refuse.
+    with pytest.raises(ValueError):
+        golden._share_vector([(205, 10.0), (203, 20.0), (205, 5.0)])
+    with pytest.raises(ValueError):
+        golden._apply_pair([(203, 48.0), (207, 10.0)], "swap:203:207")
