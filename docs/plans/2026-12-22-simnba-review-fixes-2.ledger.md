@@ -64,3 +64,7 @@ Task T14: complete (branch feat/simnba-fixes-2-t14, commits 2ad4e34..54ecac8, re
 Merge: T10 f26d534, T14 57f54c8 into feat/simnba-fixes-2 (no conflicts)
 Wave 5: merged into feat/simnba-fixes-2 (57f54c8), integration gate green (1668 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktrees and task branches t10, t14 removed (-d)
 Step 4: final whole-branch review dispatched (reviewer), range main..57f54c8
+Step 4: final whole-branch review approved (reviewer, main..57f54c8): all 19 findings of changes.md fixed, no Critical or Important, 7 Minors. Minor 1 (stats_util docstring) and Minor 7 (README: generated reports are not in git) fixed by the orchestrator.
+Correction: changes.md estimated about 350 fewer lines in src; the real change is +1347 / -1314, so 33 more. The copies are gone, but docstrings, checks and error texts were added.
+Parked (follow-up): phase2.verdict has no tie band, so phase2.md says "beats" at 1.8 SE where the Phase 3-5 rule says "ties"; fixed season text at phase5.py:1744 and phase4.py:1416; era_data._ratio is a third copy of games.ratio; three_point.IntArray is unused (all older than this work).
+Check: a scratch merge with feat/simnba-p6 and feat/simnba-p6-t4 has no conflict but 5 mypy errors (names now only re-imported by phase2 and phase3); the Phase 6 session was told the new import places.

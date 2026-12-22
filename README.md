@@ -5,9 +5,9 @@ system from stats.nba.com data, learns how each system changes each role's stats
 players, lineups and teams across systems and eras with intervals.
 
 Status: Phases 0 to 5 are done. Their reports are in `reports/generated/` (`phase1_2023-24.md`,
-`phase2.md`, `phase3.md`, `phase4.md`, `phase5.md`, and the style gate `phase4_gate.md`). Phase 6
-(the Streamlit app) is next. Phase plans and ledgers are in `docs/plans/`; `CLAUDE.md` says how the
-project is built.
+`phase2.md`, `phase3.md`, `phase4.md`, `phase5.md`, and the style gate `phase4_gate.md`); that folder
+is not in git, so a fresh clone has to run the steps below first. Phase 6 (the app) is next. Phase
+plans and ledgers are in `docs/plans/`; `CLAUDE.md` says how the project is built.
 
 ## Install
 

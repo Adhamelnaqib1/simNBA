@@ -1,7 +1,8 @@
 """Shared statistics helpers: the one copy of the beats / ties / loses rule and its SE helpers.
 
-Every verdict sentence in the phase reports goes through ``verdict``, so one change to the tie
-rule cannot give two verdicts in the same report.
+Every verdict sentence in the Phase 3 to 5 reports goes through ``verdict``, so one change to the
+tie rule cannot give two verdicts in the same report. ``phase2.verdict`` is a different function
+(nats per unit, no tie band).
 """
 
 from __future__ import annotations
