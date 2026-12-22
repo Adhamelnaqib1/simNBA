@@ -289,8 +289,10 @@ def test_seasons_and_sides_draw_differently_from_the_same_shares() -> None:
     )
 
     def block(season: str, side: str) -> np.ndarray:
+        # Only the five players and the weight: the season and side labels always differ.
         rows = table[(table["season"] == season) & (table["side"] == side)]
-        return np.asarray(rows.sort_values(["p1", "p2", "p3", "p4", "p5"]).to_numpy())
+        cols = ["p1", "p2", "p3", "p4", "p5", "weight"]
+        return np.asarray(rows.sort_values(cols[:5])[cols].to_numpy())
 
     assert not np.array_equal(block(SEASON, "o"), block("2024-25", "o"))
     assert not np.array_equal(block(SEASON, "o"), block(SEASON, "d"))
