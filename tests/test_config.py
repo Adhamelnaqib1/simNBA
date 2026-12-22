@@ -54,3 +54,33 @@ def test_tier_available(tier: config.Tier, season: str, expected: bool) -> None:
 def test_season_start_year_rejects_trailing_newline() -> None:
     with pytest.raises(ValueError):
         config.season_start_year("2023-24\n")
+
+
+def test_season_range_spans_the_1999_00_boundary() -> None:
+    assert config.season_range("1998-99", "2000-01") == ["1998-99", "1999-00", "2000-01"]
+
+
+def test_season_range_includes_both_ends_and_is_empty_when_reversed() -> None:
+    assert config.season_range("2023-24", "2023-24") == ["2023-24"]
+    assert config.season_range("2000-01", "1998-99") == []
+
+
+def test_season_range_rejects_a_malformed_end() -> None:
+    with pytest.raises(ValueError):
+        config.season_range("2023", "2024-25")
+
+
+def test_training_range_is_the_plan_45_seasons() -> None:
+    seasons = config.season_range("1979-80", config.TRAIN_LAST)
+    assert len(seasons) == 45
+    assert seasons[0] == "1979-80"
+    assert seasons[-1] == "2023-24"
+
+
+def test_held_out_seasons_follow_training_in_the_plan() -> None:
+    assert config.TRAIN_LAST == "2023-24"
+    assert config.HELDOUT_SEASONS == ("2024-25", "2025-26")
+    assert config.season_start_year(config.TRAIN_LAST) + 1 == config.season_start_year(
+        config.HELDOUT_SEASONS[0]
+    )
+    assert config.TIE_Z == 1.96
