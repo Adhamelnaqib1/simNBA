@@ -53,11 +53,19 @@ export default defineConfig({
   projects: [
     {
       name: "desktop",
-      use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 1360, height: 850 } },
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chrome",
+        viewport: { width: 1360, height: 850 },
+      },
     },
     {
       name: "phone",
-      use: { ...devices["Desktop Chrome"], channel: "chrome", viewport: { width: 390, height: 844 } },
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chrome",
+        viewport: { width: 390, height: 844 },
+      },
     },
   ],
 });
