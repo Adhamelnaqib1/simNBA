@@ -8,3 +8,24 @@ Decision: the main folder stays on feat/simnba-fixes-2, not on main. Why: main d
 Merge: feat/simnba-fixes (part 1) into feat/simnba-fixes-2 (d8b2b02), no conflicts; gate green: 1561 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical to the reference (Phase 5 added to the gate; its reference equals reports/generated/phase5.md).
 Decision: T7 split into T7a (formatting) and T7b (files, timing, provenance), as its note in changes.md allows above 300 lines. Cost if wrong: one more review.
 Decision: small leftovers of part 1 go to the task that already edits the file: phase3's own season pattern to T6, the wrong comment in run_rapm and its docstring to T14. Cost if wrong: two small commits to revert.
+Notice: a Phase 6 session opened worktree simNBA-worktrees/p6 (branch feat/simnba-p6 at cc2a752, only docs/plans/p6-design so far). It was told by message which names move or go; no shared source file is being edited there yet. Check p6 again before each wave.
+Wave 1: dispatched T6, T11, T16 (implementer, worktrees simNBA-worktrees/fx2-t<ID>, branches from 901c170)
+Task T16: implementer report accepted (branch feat/simnba-fixes-2-t16, commit 76e2fd2; 60 flags checked against --help; suite 1559 passed, 3 skipped with DB, the 2 extra skips need data files a worktree lacks; gate OK); review pending. The 274 KB DuckDB file is as designed (views only).
+Task T16: review 1 (reviewer-routine) changes required: the run order used one season although Phases 2-5 need 1979-80 to 2025-26 (Important), six Minor wording and table gaps, one of them from the planner's own note (SIMNBA_DUCKDB). Fix round 1 sent to the same implementer.
+Task T6: implementer report accepted (branch feat/simnba-fixes-2-t6, commits 6fb0c5d, c772b26, dbac2e1; red then green; suite 1579 passed, 3 skipped with DB; gate OK); review dispatched (reviewer)
+Decision: T6 also edits tests/test_phase2.py (one assertion on TRAIN_SEASONS), which the plan's file list missed; no wave-mate owns that file. Cost if wrong: none.
+Task T11: implementer report accepted (branch feat/simnba-fixes-2-t11, commits 01db67c golden on unchanged code, 67551cc refactor; identical output on 5 random 300-player cases and 3 error cases; suite 1567 passed, 3 skipped with DB; gate OK); the module is 14 lines longer, not shorter; review dispatched (reviewer)
+Task T16: fix round 1 report accepted (commit 2115e3f, all seven findings); scoped re-review dispatched (same reviewer)
+Task T16: complete (branch feat/simnba-fixes-2-t16, commits 76e2fd2..d01f51b, re-review approved; its one Minor fixed by the orchestrator with the reviewer's wording)
+Task T11: review 1 (reviewer) changes required: production code identical to the old function on the 5,781 real pairs at 4,000 draws and equal to the saved three_units.parquet; Important: the golden test does not catch removal of the equal-intercept rule; Minor: second sort is a no-op, _raise_first_bad_pair is mostly needless. Fix round 1 sent to the same implementer.
+Task T6: review approved first pass (reviewer); guards probed for 1979-80 to 2034-35, identical to before, and all three follow a moved config.HELDOUT_SEASONS. Five Minors; four cheap ones (guard test, TARGETS, import test forms, stale docstrings) plus era_data.ERA_LAST (same hazard as finding 8) sent back before the merge.
+Decision: factor_validation.py's literal defaults "2023-24" and ("2024-25", "2025-26") go to T10, which owns that file. Cost if wrong: one small commit to revert.
+Parked (Minor): T6 m5 phase5.py:624 prints "1.96 SE" as text beside bounds computed from TIE_Z.
+Task T11: fix round 1 report accepted (commits d4610b8, 60fda7c; module 822 lines, was 827; guard mutation now caught; suite 1567 passed, 3 skipped; gate OK); scoped re-review dispatched (same reviewer)
+Task T11: complete (branch feat/simnba-fixes-2-t11, commits 01db67c..60fda7c, re-review approved; identical on the 5,781 real pairs at 4,000 draws; 9 of 9 mutations caught)
+Parked (Minor): T11 a stale comment in test_backtest_units_reports_first_bad_player_in_order; duplicate labels in the league series now raise even when unused (not reachable with real data)
+Task T6: fix round report accepted (commits 33ac200, abb3c36; three bite proofs; suite 1583 passed, 3 skipped; gate OK); scoped re-review dispatched
+Task T6: complete (branch feat/simnba-fixes-2-t6, commits 6fb0c5d..abb3c36, scoped re-review approved, no findings left)
+Merge: T6 e3974f8, T11 bd6ffa0, T16 80f3330 into feat/simnba-fixes-2 (no conflicts)
+Wave 1: merged into feat/simnba-fixes-2 (80f3330), integration gate green (1593 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; a full Phase 5 fit into a scratch folder equals the saved 26 output and model files); worktrees and task branches t6, t11, t16 removed (-d)
+Wave 2: dispatched T7a, T12 (implementer, worktrees simNBA-worktrees/fx2-t<ID>)
