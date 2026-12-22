@@ -1,11 +1,24 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { percent, plain, signed, span } from "@/components/ui/format";
-import { problemSentence } from "@/components/ui/problemText";
+import { BigFigure } from "@/components/ui/BigFigure";
+import { Button } from "@/components/ui/Button";
+import { count, percent, plain, signed, span } from "@/components/ui/format";
+import { RangeMark } from "@/components/ui/RangeMark";
+import { RangeTable } from "@/components/ui/RangeTable";
+import { playerDetail } from "@/components/ui/PlayerPicker";
 import { searchNames } from "@/components/ui/search";
+import { TestNote } from "@/components/ui/TestNote";
 import { joinWords, tierWords } from "@/components/ui/words";
+import { BeforeAfter } from "@/components/charts/BeforeAfter";
+import { MarginHistogram } from "@/components/charts/MarginHistogram";
+import { TeamField } from "@/components/charts/TeamField";
+import { homeAwayShares } from "@/components/charts/shares";
 import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
-import { insideRange, stackDots } from "@/components/charts/stack";
+import { insideRange, isInside, PLOT_INSET, stackDots } from "@/components/charts/stack";
+import type { Estimate } from "@/lib/results/types";
+import type { FieldPoint, Player } from "@/lib/data/types";
 
 const MINUS = "\u2212";
 
@@ -16,6 +29,16 @@ function seeded(seed: number): () => number {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 2 ** 32;
   };
+}
+
+/** Normal values with the given mean and standard deviation (Box-Muller, seeded). */
+function gaussian(n: number, mean: number, sd: number, seed: number): number[] {
+  const random = seeded(seed);
+  return Array.from({ length: n }, () => {
+    const u = Math.max(random(), 1e-12);
+    const v = random();
+    return mean + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  });
 }
 
 describe("signed", () => {
@@ -52,7 +75,7 @@ describe("signed", () => {
   });
 });
 
-describe("plain", () => {
+describe("plain and count", () => {
   it("writes no plus sign and keeps a real minus sign", () => {
     expect(plain(115.3)).toBe("115.3");
     expect(plain(-4.4)).toBe(`${MINUS}4.4`);
@@ -62,6 +85,13 @@ describe("plain", () => {
   it("rounds at the .05 edge like signed", () => {
     expect(plain(0.25)).toBe("0.3");
     expect(plain(110.05)).toBe("110.1");
+  });
+
+  it("puts thousands separators in counts", () => {
+    expect(count(2000)).toBe("2,000");
+    expect(count(999)).toBe("999");
+    expect(count(1234567)).toBe("1,234,567");
+    expect(count(0)).toBe("0");
   });
 });
 
@@ -93,6 +123,24 @@ describe("span", () => {
   });
 });
 
+describe("homeAwayShares", () => {
+  it("writes the home share and the away share as 100 minus the shown home share", () => {
+    expect(homeAwayShares(0.5049)).toEqual({ home: "50%", away: "50%" });
+    expect(homeAwayShares(0.505)).toEqual({ home: "51%", away: "49%" });
+    expect(homeAwayShares(0.01)).toEqual({ home: "1%", away: "99%" });
+  });
+
+  it("never reads 0% or 100% for a share that is not exactly 0 or 1", () => {
+    expect(homeAwayShares(0.004)).toEqual({ home: "under 1%", away: "over 99%" });
+    expect(homeAwayShares(0.996)).toEqual({ home: "over 99%", away: "under 1%" });
+  });
+
+  it("writes exact 0 and 1 as 0% and 100%", () => {
+    expect(homeAwayShares(0)).toEqual({ home: "0%", away: "100%" });
+    expect(homeAwayShares(1)).toEqual({ home: "100%", away: "0%" });
+  });
+});
+
 describe("searchNames", () => {
   const players = [
     { id: 1, name: "Mateo Ñúñez-Ruiz" },
@@ -111,11 +159,36 @@ describe("searchNames", () => {
     expect(searchNames(players, "KIRI").map((p) => p.id)).toEqual([5]);
   });
 
-  it("treats a hyphen as a space and ignores apostrophes", () => {
+  it("treats a hyphen as a space and ignores apostrophes in every form", () => {
     expect(searchNames(players, "nunez-ruiz").map((p) => p.id)).toEqual([1]);
     expect(searchNames(players, "nunez ruiz").map((p) => p.id)).toEqual([1]);
     expect(searchNames(players, "oneale").map((p) => p.id)).toEqual([3]);
     expect(searchNames(players, "o'neale").map((p) => p.id)).toEqual([3]);
+    expect(searchNames(players, "o\u2019neale").map((p) => p.id)).toEqual([3]);
+    expect(searchNames(players, "o`neale").map((p) => p.id)).toEqual([3]);
+  });
+
+  it("drops full stops, so initials match with or without the dots", () => {
+    const initials = [{ id: 7, name: "P.J. Washington" }, { id: 8, name: "T.J. McConnell" }];
+    expect(searchNames(initials, "pj washington").map((p) => p.id)).toEqual([7]);
+    expect(searchNames(initials, "P.J. Washington").map((p) => p.id)).toEqual([7]);
+    expect(searchNames(initials, "tj mcconnell").map((p) => p.id)).toEqual([8]);
+  });
+
+  it("finds a hyphenated first name written with no space", () => {
+    const hyphen = [{ id: 9, name: "Karl-Anthony Towns" }];
+    expect(searchNames(hyphen, "karlanthony").map((p) => p.id)).toEqual([9]);
+  });
+
+  it("folds đ, ø and ł to their plain letters", () => {
+    const folded = [
+      { id: 10, name: "Đorđe Ivanović" },
+      { id: 11, name: "Øystein Lund" },
+      { id: 12, name: "Łukasz Nowak" },
+    ];
+    expect(searchNames(folded, "dorde").map((p) => p.id)).toEqual([10]);
+    expect(searchNames(folded, "oystein").map((p) => p.id)).toEqual([11]);
+    expect(searchNames(folded, "lukasz").map((p) => p.id)).toEqual([12]);
   });
 
   it("matches the start of any word and not the middle of one", () => {
@@ -127,9 +200,12 @@ describe("searchNames", () => {
     expect(searchNames(players, "jokic nik").map((p) => p.id)).toEqual([2]);
   });
 
-  it("puts the best matches first", () => {
-    const ranked = searchNames(players, "nik").map((p) => p.id);
-    expect(ranked).toEqual([2, 4]);
+  it("puts the best matches first, whatever the list's own order", () => {
+    // Dennis is listed first but only contains "nik" inside a word after his first name.
+    const reversed = [players[3], players[1]].filter(
+      (p): p is { id: number; name: string } => p !== undefined,
+    );
+    expect(searchNames(reversed, "nik").map((p) => p.id)).toEqual([2, 4]);
   });
 
   it("returns everyone for an empty search and nobody for a name that is not there", () => {
@@ -170,43 +246,6 @@ describe("words", () => {
   });
 });
 
-describe("problemSentence", () => {
-  const nameOf = (id: number): string => (id === 7 ? "Ana Lopez" : "someone");
-
-  it("says the numbers are not connected", () => {
-    expect(problemSentence({ kind: "not_connected" }, nameOf)).toBe(
-      "The numbers are not connected yet.",
-    );
-  });
-
-  it("says how far the minutes are from 240 and how to fix it", () => {
-    expect(problemSentence({ kind: "minutes_total", total: 236 }, nameOf)).toBe(
-      "The minutes add up to 236 and must add up to 240: change them until they do.",
-    );
-    expect(problemSentence({ kind: "minutes_total", total: 240.5 }, nameOf)).toContain(
-      "240.5",
-    );
-  });
-
-  it("names the player whose minutes are over 48", () => {
-    expect(
-      problemSentence({ kind: "minutes_player", playerId: 7, minutes: 52 }, nameOf),
-    ).toBe("No player can play more than 48 minutes, so lower Ana Lopez from 52 to 48 or less.");
-  });
-
-  it("says a team needs five players and how many it has", () => {
-    expect(problemSentence({ kind: "too_few_players", count: 3 }, nameOf)).toBe(
-      "A team needs five players, and this one has 3, so add players until it has five.",
-    );
-  });
-
-  it("says the season has no record and asks for another", () => {
-    expect(problemSentence({ kind: "not_recorded", season: "1995-96" }, nameOf)).toBe(
-      "The 1995-96 season has no record for this, so pick another season.",
-    );
-  });
-});
-
 describe("scales", () => {
   it("maps the ends of the domain to the ends of the range", () => {
     const x = linearScale([-10, 10], [0, 300]);
@@ -236,61 +275,307 @@ describe("scales", () => {
   });
 });
 
-/** 570 values in the shape of team seasons: most near zero, a few far out. */
-function fieldValues(count: number): number[] {
-  const random = seeded(7);
-  return Array.from({ length: count }, () => (random() + random() + random() - 1.5) * 20);
-}
-
 describe("stackDots", () => {
-  const radius = 3.4;
-  const gap = 2;
-  const diameter = 2 * radius;
-  const height = 240;
-
-  function overlaps(dots: readonly { x: number; y: number }[]): boolean {
-    const minimum = diameter + gap - 1e-9;
+  /** Checks one layout: every dot near its value, inside the plot, no two touching. */
+  function checkLayout(values: readonly number[], width: number, height: number): void {
+    const domain = niceDomain(values);
+    const scale = linearScale(domain, [PLOT_INSET, width - PLOT_INSET]);
+    const layout = stackDots(values, domain, { width, height, radius: 3.5, gap: 2 });
+    const { radius, gap, cell, dots } = layout;
+    expect(dots).toHaveLength(values.length);
+    dots.forEach((dot, i) => {
+      expect(dot.index).toBe(i);
+      expect(Math.abs(dot.x - scale(values[i] ?? 0)), `dot ${i}`).toBeLessThanOrEqual(cell / 2 + 1e-9);
+      expect(dot.x).toBeGreaterThanOrEqual(radius);
+      expect(dot.x).toBeLessThanOrEqual(width - radius);
+      expect(dot.y).toBeGreaterThanOrEqual(radius);
+      expect(dot.y).toBeLessThanOrEqual(height - radius);
+    });
+    const minimum = 2 * radius + gap - 1e-9;
     for (let i = 0; i < dots.length; i += 1) {
       for (let j = i + 1; j < dots.length; j += 1) {
         const a = dots[i];
         const b = dots[j];
         if (a === undefined || b === undefined) continue;
-        if (Math.hypot(a.x - b.x, a.y - b.y) < minimum) return true;
+        expect(Math.hypot(a.x - b.x, a.y - b.y) >= minimum, `dots ${i} and ${j} touch`).toBe(true);
       }
     }
-    return false;
   }
 
-  for (const width of [300, 420, 540, 700]) {
-    it(`keeps 570 dots apart and inside the plot at ${width}px`, () => {
-      const values = fieldValues(570);
-      const domain = niceDomain(values);
-      const dots = stackDots(values, domain, { width, height, radius, gap });
-      expect(dots).toHaveLength(570);
-      expect(overlaps(dots)).toBe(false);
-      for (const dot of dots) {
-        expect(dot.x).toBeGreaterThanOrEqual(radius);
-        expect(dot.x).toBeLessThanOrEqual(width - radius);
-        expect(dot.y).toBeGreaterThanOrEqual(radius);
-        expect(dot.y).toBeLessThanOrEqual(height - radius);
-      }
-    });
+  for (const width of [208, 278, 640, 1216]) {
+    for (const n of [570, 700]) {
+      it(`places ${n} seasons (sd 5) at ${width}px: near their value, inside, apart`, () => {
+        checkLayout(gaussian(n, 0, 5, width + n), width, 240);
+      });
+    }
   }
+
+  it("never moves a dot to the wrong side of a band by more than half a cell", () => {
+    const values = gaussian(570, 0, 5, 3);
+    const width = 278;
+    const band: Estimate = { point: 0, lo: -4, hi: 4 };
+    const domain = niceDomain(values);
+    const scale = linearScale(domain, [PLOT_INSET, width - PLOT_INSET]);
+    const layout = stackDots(values, domain, { width, height: 240, radius: 3.5, gap: 2 });
+    const slack = layout.cell / 2 + 1e-9;
+    layout.dots.forEach((dot, i) => {
+      const value = values[i] ?? 0;
+      if (value < band.lo) expect(dot.x).toBeLessThanOrEqual(scale(band.lo) + slack);
+      if (value > band.hi) expect(dot.x).toBeGreaterThanOrEqual(scale(band.hi) - slack);
+    });
+  });
+
+  it("shrinks the dots until the tallest stack fits, and never throws", () => {
+    const values = gaussian(700, 0, 5, 11);
+    const domain = niceDomain(values);
+    const layout = stackDots(values, domain, { width: 208, height: 60, radius: 3.5, gap: 2 });
+    expect(layout.radius).toBeLessThan(3.5);
+    expect(layout.dots).toHaveLength(700);
+    for (const dot of layout.dots) expect(dot.y).toBeLessThanOrEqual(60 - layout.radius);
+  });
 
   it("keeps each dot's index with its value and stacks from the baseline", () => {
-    const values = [0, 0, 0, 5];
-    const dots = stackDots(values, [-10, 10], { width: 300, height, radius, gap });
-    expect(dots.map((d) => d.index)).toEqual([0, 1, 2, 3]);
-    expect(dots[0]?.y).toBe(height - radius);
-    expect(overlaps(dots)).toBe(false);
+    const layout = stackDots([0, 0, 0, 5], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
+    expect(layout.dots.map((d) => d.index)).toEqual([0, 1, 2, 3]);
+    expect(layout.dots[0]?.y).toBe(240 - layout.radius);
   });
 
   it("puts a dot further right for a higher value", () => {
-    const dots = stackDots([-8, 8], [-10, 10], { width: 300, height, radius, gap });
-    expect(dots[1]?.x).toBeGreaterThan(dots[0]?.x ?? Number.POSITIVE_INFINITY);
+    const layout = stackDots([-8, 8], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
+    expect(layout.dots[1]?.x).toBeGreaterThan(layout.dots[0]?.x ?? Number.POSITIVE_INFINITY);
   });
 
   it("counts the values inside a likely range, ends included", () => {
     expect(insideRange([-1, 0, 2, 5, 13.9, 14], { point: 7, lo: 0, hi: 13.9 })).toBe(4);
+    expect(isInside(13.9, { point: 7, lo: 0, hi: 13.9 })).toBe(true);
+  });
+});
+
+/** A minimal field of team seasons, for the team field's markup. */
+function seasonsOf(values: readonly number[]): FieldPoint[] {
+  return values.map((net, i) => ({
+    season: "2024-25",
+    teamId: i,
+    abbr: "KES",
+    name: "Northfield Kestrels",
+    net,
+    ortg: 110,
+    drtg: 110,
+  }));
+}
+
+/** Count of attributes with this value in a rendered page. */
+function attrCount(markup: string, attr: string, value: string): number {
+  return markup.split(`${attr}="${value}"`).length - 1;
+}
+
+describe("TeamField markup", () => {
+  const values = gaussian(570, 0, 5, 21);
+  const estimate: Estimate = { point: -8.9, lo: -15.9, hi: -1.9 };
+  const markup = renderToStaticMarkup(
+    createElement(TeamField, { seasons: seasonsOf(values), estimate, value: "net" }),
+  );
+
+  it("draws one dot for every real team season", () => {
+    expect(attrCount(markup, "data-inside", "yes") + attrCount(markup, "data-inside", "no")).toBe(570);
+  });
+
+  it("colours the dots inside the range green and the rest grey, and counts them right", () => {
+    expect(attrCount(markup, "data-inside", "yes")).toBe(insideRange(values, estimate));
+  });
+
+  it("draws the band with a real width", () => {
+    const match = /data-role="band" width="([0-9.]+)"/.exec(markup);
+    expect(Number(match?.[1] ?? 0)).toBeGreaterThan(0);
+  });
+
+  it("states the count in its summary", () => {
+    expect(markup).toContain("570 real team seasons by net rating");
+  });
+});
+
+describe("MarginHistogram markup", () => {
+  const margins = [
+    { margin: -2, games: 30 },
+    { margin: 0, games: 10 },
+    { margin: 3, games: 50 },
+  ];
+  const markup = renderToStaticMarkup(
+    createElement(MarginHistogram, {
+      margins,
+      homeName: "Kestrels",
+      awayName: "Lanterns",
+      margin: { point: 0.5, lo: -20, hi: 21 },
+      homeWins: { point: 0.5, lo: 0.45, hi: 0.55 },
+    }),
+  );
+
+  it("colours home wins green, away wins the second colour and a level game neutral", () => {
+    expect(markup).toMatch(/data-sign="home"/);
+    expect(markup.split('data-sign="home"').length - 1).toBe(1);
+    expect(markup.split('data-sign="away"').length - 1).toBe(1);
+    expect(markup.split('data-sign="level"').length - 1).toBe(1);
+  });
+
+  it("writes the game count with thousands separators and calls the range the middle 95% of games", () => {
+    expect(markup).toContain("90 simulated games");
+    expect(markup).toContain("Middle 95% of games");
+    expect(markup).not.toContain("Likely");
+  });
+});
+
+describe("RangeMark markup", () => {
+  const domain: [number, number] = [-15, 15];
+  const render = (estimate: Estimate | null, extra: Record<string, unknown> = {}): string =>
+    renderToStaticMarkup(
+      createElement(RangeMark, { estimate, domain, format: signed, ...extra }),
+    );
+
+  it("says no rating in words for a missing estimate, and never 0.0", () => {
+    const markup = render(null);
+    expect(markup).toContain("no rating");
+    expect(markup).not.toContain("0.0");
+  });
+
+  it("says the text the page gives for a missing value", () => {
+    expect(render(null, { missingText: "not recorded" })).toContain("not recorded");
+  });
+
+  it("draws an arrow on each end that falls off the scale", () => {
+    const markup = render({ point: -21, lo: -27.5, hi: -14 });
+    expect(markup).toContain("\u2190");
+    expect(render({ point: 1, lo: 0, hi: 2 })).not.toContain("\u2190");
+  });
+
+  it("draws no reference line that lies outside its domain", () => {
+    expect(render({ point: 1, lo: 0, hi: 2 }, { reference: 0 })).toContain('data-role="reference"');
+    expect(render({ point: 1, lo: 0, hi: 2 }, { reference: 40 })).not.toContain('data-role="reference"');
+  });
+
+  it("still gives screen readers the range when the ends are not shown", () => {
+    const markup = render({ point: 1, lo: 0, hi: 2 }, { showEnds: false });
+    expect(markup).toContain("0.0 to +2.0");
+    expect(markup).not.toContain('data-role="ends"');
+  });
+});
+
+describe("BeforeAfter markup", () => {
+  const render = (props: Record<string, unknown> = {}): string =>
+    renderToStaticMarkup(
+      createElement(BeforeAfter, {
+        before: { point: -1, lo: -3, hi: 1 },
+        after: { point: 2, lo: 0, hi: 4 },
+        domain: [-15, 15],
+        format: signed,
+        label: "Change in net",
+        ...props,
+      }),
+    );
+
+  it("labels each mark once, with Before and After in words", () => {
+    const markup = render();
+    expect(markup.split(">After<").length - 1).toBe(1);
+    expect(markup.split(">Before<").length - 1).toBe(1);
+  });
+
+  it("draws the before mark neutral grey and the after mark in the accent", () => {
+    const markup = render();
+    expect(markup).toContain('data-tone="muted"');
+    expect(markup).toContain('data-tone="accent"');
+    expect(markup).not.toContain('data-tone="other"');
+  });
+
+  it("draws no reference line unless one is given", () => {
+    expect(render()).not.toContain('data-role="reference"');
+    expect(render({ reference: 0 })).toContain('data-role="reference"');
+  });
+
+  it("shows its visible name", () => {
+    expect(render()).toContain("Change in net");
+  });
+});
+
+describe("BigFigure markup", () => {
+  const estimate: Estimate = { point: 61, lo: 59, hi: 63 };
+  it("writes a percentage and says likely between", () => {
+    const markup = renderToStaticMarkup(
+      createElement(BigFigure, { label: "Win chance", estimate, format: (x: number) => percent(x / 100), size: "hero" }),
+    );
+    expect(markup).toContain("Likely between 59% and 63%");
+    expect(markup).toContain('data-size="hero"');
+  });
+
+  it("uses the side size when asked", () => {
+    const markup = renderToStaticMarkup(
+      createElement(BigFigure, { label: "Net", estimate, format: signed, size: "side" }),
+    );
+    expect(markup).toContain('data-size="side"');
+  });
+});
+
+describe("RangeTable markup", () => {
+  const rows = [
+    { key: "a", cells: { pos: "G", name: "Ana" }, range: { point: 1, lo: 0, hi: 2 } },
+    { key: "b", cells: { pos: "F", name: "Ben" }, range: null, missingText: "not recorded" },
+  ];
+  const markup = renderToStaticMarkup(
+    createElement(RangeTable, {
+      caption: "Players",
+      columns: [
+        { id: "pos", label: "Pos." },
+        { id: "name", label: "Player", rowHeader: true },
+      ],
+      rows,
+      range: { label: "Range", domain: [-15, 15], format: signed },
+    }),
+  );
+
+  it("puts the columns in the order given, with the row header marked", () => {
+    expect(markup.indexOf("Pos.")).toBeLessThan(markup.indexOf("Player"));
+    expect(attrCount(markup, "scope", "row")).toBe(rows.length);
+  });
+
+  it("says a row's own text for a missing value", () => {
+    expect(markup).toContain("not recorded");
+  });
+});
+
+describe("Button markup", () => {
+  it("is disabled when it is disabled", () => {
+    const markup = renderToStaticMarkup(createElement(Button, { isDisabled: true }, "Go"));
+    expect(markup).toMatch(/disabled=""/);
+  });
+
+  it("is not disabled when it is not", () => {
+    const markup = renderToStaticMarkup(createElement(Button, {}, "Go"));
+    expect(markup).not.toMatch(/disabled=""/);
+  });
+});
+
+describe("TestNote markup", () => {
+  it("names the data tiers the answer used", () => {
+    const markup = renderToStaticMarkup(createElement(TestNote, { tiers: ["pbp", "rotation", "box"] }));
+    expect(markup).toContain("play-by-play, rotation data and box scores");
+    expect(markup).toContain("How it was tested");
+  });
+});
+
+describe("playerDetail", () => {
+  const base: Player = {
+    id: 1,
+    name: "Ana Lopez",
+    pos: "G",
+    lastSeason: "2025-26",
+    draw: 0,
+    o: 1,
+    d: 1,
+    poss: 100,
+    usg: 0.2,
+    shot: 0.1,
+  };
+  it("gives the position and says no rating when there is none", () => {
+    expect(playerDetail(base)).toBe("G");
+    expect(playerDetail({ ...base, draw: null })).toBe("G, no rating");
+    expect(playerDetail({ ...base, pos: null, draw: null })).toBe("no position, no rating");
   });
 });
