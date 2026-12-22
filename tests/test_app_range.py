@@ -147,6 +147,54 @@ def _hand_world() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, np.ndarray]]:
     return rows, shares, draws
 
 
+# --- projection: the draws reproduce project_teams --------------------------------------
+
+
+def test_team_draws_match_project_teams_point_and_zero_noise() -> None:
+    stints, fit = _fitted()
+    season = "2011-12"
+    shares = oncourt_shares(stints[stints["season"] == season])
+    players = [int(p) for p in fit.table["player_id"]]
+    args = (shares, fit.table, fit.level[season], fit.home[season])
+    proj = project_teams(
+        *args, fit.draws_o, fit.draws_d, players, dict.fromkeys(RATINGS, 0.0), seed=42
+    )
+    mine = team_draws(*args, fit.draws_o, fit.draws_d, players)
+    assert list(mine.keys["team_id"]) == list(proj["team_id"])
+    for r in RATINGS:
+        np.testing.assert_allclose(mine.hat[r], proj[f"{r}_hat"], rtol=0, atol=1e-10)
+        np.testing.assert_allclose(
+            np.percentile(mine.draws[r], 2.5, axis=1), proj[f"{r}_lo"], rtol=0, atol=1e-10
+        )
+        np.testing.assert_allclose(
+            np.percentile(mine.draws[r], 97.5, axis=1), proj[f"{r}_hi"], rtol=0, atol=1e-10
+        )
+
+
+def test_nan_draw_uses_the_point_estimate_as_project_teams_does() -> None:
+    stints, fit = _fitted()
+    season = "2011-12"
+    shares = oncourt_shares(stints[stints["season"] == season])
+    players = [int(p) for p in fit.table["player_id"]]
+    args = (shares, fit.table, fit.level[season], fit.home[season])
+    holed = fit.draws_o.copy()
+    holed[0, 0] = np.nan
+    filled = fit.draws_o.copy()
+    filled[0, 0] = fit.table["o_rapm"].iloc[0]
+    a = team_draws(*args, holed, fit.draws_d, players)
+    b = team_draws(*args, filled, fit.draws_d, players)
+    proj = project_teams(*args, holed, fit.draws_d, players, dict.fromkeys(RATINGS, 0.0), seed=42)
+    for r in RATINGS:
+        assert np.isfinite(a.draws[r]).all()
+        np.testing.assert_allclose(a.draws[r], b.draws[r], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(
+            np.percentile(a.draws[r], 2.5, axis=1), proj[f"{r}_lo"], rtol=0, atol=1e-10
+        )
+        np.testing.assert_allclose(
+            np.percentile(a.draws[r], 97.5, axis=1), proj[f"{r}_hi"], rtol=0, atol=1e-10
+        )
+
+
 # --- shrink (M8) ----------------------------------------------------------------------------
 
 
