@@ -14,17 +14,20 @@ export interface Box {
   bottom: number;
 }
 
-/** One tray on this table: its box, and the discs in it in order. The end slot is not a disc. */
+/** One tray on this table: its box, its players' discs in order, and its end slot if it is shown. */
 export interface TrayArea {
   zone: string;
   rect: Box;
   discs: readonly Slot[];
+  end: Slot | null;
 }
 
 /**
- * The place a dragged disc lands on, judged by the disc's centre. A spot takes the nearest
- * spot within one disc diameter. A tray disc takes the place before that player. Anywhere else
- * in a tray is the end of that tray. Nothing else is a place, so a drop elsewhere returns null.
+ * The place a dragged disc lands on, judged by the disc's centre. A spot takes the nearest spot
+ * within one disc diameter. Otherwise the tray that holds the centre decides, and only its own
+ * discs and end slot count: a disc of another tray, even one scrolled out of sight nearby, is no
+ * target. In that tray the nearest disc or the end slot wins; a disc means the place before it.
+ * Nothing else is a place, so a drop elsewhere returns null.
  */
 export function dropPlace(
   centre: Point,
@@ -34,12 +37,12 @@ export function dropPlace(
 ): Place | null {
   const spot = nearest(centre, spots, diameter);
   if (spot !== null) return spot.place;
-  for (const tray of trays) {
-    const disc = nearest(centre, tray.discs, diameter);
-    if (disc !== null) return disc.place;
-    if (inside(centre, tray.rect)) return { zone: tray.zone, index: tray.discs.length };
-  }
-  return null;
+  const tray = trays.find((area) => inside(centre, area.rect));
+  if (tray === undefined) return null;
+  // The end slot is a candidate like any disc: left out, the last player would take drops meant for it.
+  const candidates = tray.end === null ? tray.discs : [...tray.discs, tray.end];
+  const slot = nearest(centre, candidates, diameter);
+  return slot !== null ? slot.place : { zone: tray.zone, index: tray.discs.length };
 }
 
 function nearest(centre: Point, slots: readonly Slot[], reach: number): Slot | null {
@@ -70,6 +73,7 @@ function centreOf(rect: DOMRect): Point {
 export function readTargets(root: HTMLElement): { spots: Slot[]; trays: TrayArea[] } {
   const spots: Slot[] = [];
   const discs = new Map<string, Slot[]>();
+  const ends = new Map<string, Slot>();
   for (const el of root.querySelectorAll<HTMLElement>("[data-zone][data-index]")) {
     const disc = el.querySelector<HTMLElement>("[data-disc]");
     if (disc === null || el.dataset.zone === undefined) continue;
@@ -78,12 +82,13 @@ export function readTargets(root: HTMLElement): { spots: Slot[]; trays: TrayArea
       centre: centreOf(disc.getBoundingClientRect()),
     };
     if (el.dataset.kind === "spot") spots.push(slot);
-    else if (el.dataset.end === undefined) discs.set(slot.place.zone, [...(discs.get(slot.place.zone) ?? []), slot]);
+    else if (el.dataset.end !== undefined) ends.set(slot.place.zone, slot);
+    else discs.set(slot.place.zone, [...(discs.get(slot.place.zone) ?? []), slot]);
   }
   const trays: TrayArea[] = [];
   for (const el of root.querySelectorAll<HTMLElement>("[data-tray]")) {
     const zone = el.dataset.tray ?? "";
-    trays.push({ zone, rect: el.getBoundingClientRect(), discs: discs.get(zone) ?? [] });
+    trays.push({ zone, rect: el.getBoundingClientRect(), discs: discs.get(zone) ?? [], end: ends.get(zone) ?? null });
   }
   return { spots, trays };
 }

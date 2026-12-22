@@ -633,6 +633,27 @@ test.describe("a drag, and where the magnet is drawn", () => {
     await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the right corner/);
   });
 
+  test("a big court disc dropped on the bench's end slot goes to the end, not in front of the last player", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1360, height: 1000 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    await team.scrollIntoViewIfNeeded();
+    const bench = team.getByRole("list", { name: "Bench" });
+    const start = centre(await magnet(team, "Dario Velasquez").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 10, start.y, { steps: 2 });
+    // The end slot is drawn only while a drag is under way, so it is found after the drag starts.
+    // The pointer is nearer the end slot than the last player, but the last player is within reach too.
+    const end = centre(await bench.getByRole("button").last().boundingBox());
+    await page.mouse.move(end.x - 28, end.y, { steps: 10 });
+    await page.mouse.up();
+    await expect(magnet(team, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
+    await expect(bench.getByRole("button").last()).toHaveAccessibleName(/^Dario Velasquez,/);
+  });
+
   test("a drop counts by the disc's centre, not the pointer", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 1000 });
     await page.goto(PAGE);

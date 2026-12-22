@@ -388,6 +388,7 @@ describe("drop places", () => {
       { place: { zone: "bench", index: 0 }, centre: { x: 40, y: 240 } },
       { place: { zone: "bench", index: 1 }, centre: { x: 100, y: 240 } },
     ],
+    end: { place: { zone: "bench", index: 2 }, centre: { x: 160, y: 240 } },
   };
 
   it("takes the nearest spot within one disc diameter", () => {
@@ -410,6 +411,22 @@ describe("drop places", () => {
 
   it("outside every place and tray there is no drop", () => {
     expect(dropPlace({ x: 4, y: 4 }, diameter, spots, [bench])).toBeNull();
+  });
+
+  it("the tray the disc's centre is in decides: a disc of another tray scrolled out of sight is no target", () => {
+    // The other tray's disc sits just outside its own box, near the bench's right edge.
+    const lane = {
+      zone: "lane",
+      rect: { left: 400, top: 200, right: 800, bottom: 280 },
+      discs: [{ place: { zone: "lane", index: 0 }, centre: { x: 385, y: 240 } }],
+      end: null,
+    };
+    expect(dropPlace({ x: 370, y: 240 }, diameter, [], [lane, bench])).toEqual({ zone: "bench", index: 2 });
+  });
+
+  it("the end slot is a place of its own: a drop on it is the end, not the player before it", () => {
+    // Sixty-eight px discs reach the last player too, so the end slot must be in the nearest search.
+    expect(dropPlace({ x: 152, y: 240 }, 68, [], [bench])).toEqual({ zone: "bench", index: 2 });
   });
 });
 
