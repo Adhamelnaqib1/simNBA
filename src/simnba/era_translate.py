@@ -745,6 +745,19 @@ def _empty_backtest() -> pd.DataFrame:
     )
 
 
+def _reversed_pairs(pairs: pd.DataFrame) -> pd.DataFrame:
+    """Read each pair backwards: the later season becomes the source, with its own minutes."""
+    swapped = {
+        "season_s": "season_t",
+        "season_t": "season_s",
+        "rate_s": "rate_t",
+        "rate_t": "rate_s",
+        "min_s": "min_t",
+        "min_t": "min_s",
+    }
+    return pairs.rename(columns=swapped)[_PAIR_COLS]
+
+
 def backtest_units(
     r: pd.DataFrame,
     refs: Mapping[str, Reference],
@@ -754,11 +767,19 @@ def backtest_units(
     pace: pd.Series,
     model: IntervalModel,
     stat: str,
+    *,
+    reverse: bool = False,
 ) -> pd.DataFrame:
-    """Build held-out cross-era back-test units for one stat against B1 and B2 (M4)."""
+    """Build held-out cross-era back-test units for one stat against B1 and B2 (M4).
+
+    With ``reverse=True`` each unit translates the later season to the earlier one, with its own
+    minutes; the gap stays the same non-negative number. The reverse units are for coverage only.
+    """
     pairs = player_pairs(r, heldout, eras=eras)
     if pairs.empty:
         return _empty_backtest()
+    if reverse:
+        pairs = _reversed_pairs(pairs)
 
     n = len(pairs)
     season_s = pairs["season_s"].astype(str).to_numpy()

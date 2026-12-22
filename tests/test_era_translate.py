@@ -845,7 +845,8 @@ def test_reverse_units_translate_the_later_season_to_the_earlier_one() -> None:
     assert (rev["min_s"], rev["min_t"]) == (1000.0, 500.0)
     assert rev["weight"] == pytest.approx(1000.0 * 500.0 / 1500.0, abs=1e-12)
     assert rev["gap"] == fwd["gap"] == 5
-    assert rev["y"] == pytest.approx(36.0 * 18.0 / 1000.0, abs=1e-12)
+    # The target is now 1979-80 (rate 36 * 15 / 500); the source is 1985-86 (rate 36 * 18 / 1000).
+    assert rev["y"] == pytest.approx(36.0 * 15.0 / 500.0, abs=1e-12)
     assert rev["pred_b1"] == pytest.approx(36.0 * 18.0 / 1000.0, abs=1e-12)
     assert rev["pred_b2"] == pytest.approx(36.0 * 18.0 / 1000.0 * 100.0 / 110.0, abs=1e-12)
     assert rev["sigma"] == pytest.approx(np.sqrt(0.04), abs=1e-12)
