@@ -103,3 +103,10 @@ Decision: the minutes-bin sentence does not repeat the "Wilson is too narrow" ca
 Task T8: complete (branch feat/simnba-p5-t8, commits 0ea5c8a..69e812f, review approved after 2 fix rounds (reviewer); 5/5 new mutations and both R2 mutants caught; skills loading was not confirmed in the fix-round reports)
 Parked (Minor): T8 test_disclosure_eleven_names_the_second_look_… keeps an old name although it asserts "repeat look"
 Finding: with player-clustered SEs the under-coverage at 7+ seasons and the over-coverage below 250 minutes hold; the 250–1000 bin (0.939, SE 0.0056) is borderline and the > 1000 bin (0.945, SE 0.0045) is consistent with 0.95.
+Wave 5: merged into feat/simnba-p5 (0b7f29c), integration gate green (1461 passed, 3 skipped with DB, 1464 collected; ruff, format, mypy clean); worktree t8 removed, task branch deleted (-d)
+Wave 6: T9 run (feat/simnba-p5 @ 0b7f29c) — exit 0, 27.6 s; --report-only byte-identical; all parquets equal the reviewed T8 smoke run; T6 outputs kept in p5-scratch/t6_outputs/. Points, RMSEs, gains, SEs and every verdict equal T6; no S6 mismatch.
+Finding: T9 held-out coverage (a repeat look): box 0.936 (dreb) to 0.954 (ast, pf) per stat, was 0.926 to 0.944; Wilson upper bound below 0.95 for 5 of 11 stats, was 11 of 11. By distance tertile 0.943 / 0.944 / 0.951 with mean sigma 0.806 / 0.872 / 0.952. Seasons 7+ apart: 0.939, still below nominal.
+Finding: the distance coefficient is now above 0 for all 11 stats, so hypothetical intervals widen with era distance for every stat; 3P intervals widen through the drift c₃ = 0.00676.
+Finding: 3P predictive coverage is 0.971 pooled and 0.964 at ≥ 100 target attempts (was 0.957 and 0.939): now wider than needed. Not tuned.
+Finding: hypothetical intervals are wide, e.g. 1995-96 Jordan pts in 2023-24: 34.9 [16.8, 37.0]; Rodman 8.1 [4.2, 19.1]. The distance term also carries ageing, which this data cannot separate from era.
+Phase 5 Step 4: scoped re-review and T9 output validation dispatched together (final reviewer, opus)
