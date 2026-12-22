@@ -56,4 +56,10 @@
     padding-inline: var(--space-1);
     overflow-wrap: anywhere;
   }
+
+  /* A figure stays whole; only names and words may break. */
+  .table .num {
+    overflow-wrap: normal;
+    white-space: nowrap;
+  }
 }

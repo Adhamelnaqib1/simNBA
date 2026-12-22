@@ -355,6 +355,9 @@ for (const picker of CURRENT_PICKERS) {
     const other = page.getByRole("option", { name: picker.other });
     await expect(current).toContainText("Current");
     await expect(other).not.toContainText("Current");
+    // Focus moves off the current row with the keys, so the pointer cannot change its colour.
+    await page.keyboard.press("ArrowDown");
+    await expect(other).toBeFocused();
     const backgrounds = await Promise.all([
       current.evaluate((el) => getComputedStyle(el).backgroundColor),
       other.evaluate((el) => getComputedStyle(el).backgroundColor),
