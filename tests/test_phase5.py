@@ -6,6 +6,7 @@ rule-change candidates are shrunk by monkeypatching, and ``main`` gets every pat
 """
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,12 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.special import ndtr, ndtri
 
 from simnba import era_data, era_segments, era_translate, phase5, three_point
 from simnba.benchmarks import _wilson
 from simnba.exposure import COUNT_STATS
+from simnba.phase2 import _fmt
 
 N_PLAYERS = 120
 HEAVY_PLAYERS = 40  # players 1..40 also play ten high-volume games a season (>= 100 3PA)
@@ -121,6 +124,39 @@ def _interval_models(distance: dict[str, float]) -> pd.DataFrame:
     return pd.DataFrame({"stat": list(distance), "distance": list(distance.values())})
 
 
+def _centre_models(rows: list[tuple[str, float, float]]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "stat": [r[0] for r in rows],
+            "intercept": [r[1] for r in rows],
+            "slope": [r[2] for r in rows],
+        }
+    )
+
+
+def test_centre_sentence_gives_the_fixed_point_range_over_the_stats_with_a_slope_below_one() -> (
+    None
+):
+    # Fixed points Phi(a/(1-b)): pts Phi(0.1/0.3), fga Phi(-0.1/0.2).
+    models = _centre_models([("pts", 0.1, 0.7), ("fga", -0.1, 0.8)])
+    sentence = phase5.centre_sentence(models)
+    assert "run from 0.700 to 0.800" in sentence
+    pts, fga = ndtr(0.1 / 0.3), ndtr(-0.1 / 0.2)
+    assert f"source rank {fga:.3f} (fga) to {pts:.3f} (pts)" in sentence
+    assert "above its fixed point is pulled down" in sentence
+    assert "no fixed point" not in sentence
+
+
+def test_centre_sentence_stays_true_when_a_slope_is_one_or_more() -> None:
+    models = _centre_models([("pts", 0.1, 0.7), ("ast", 0.2, 1.05)])
+    sentence = phase5.centre_sentence(models)
+    assert "run from 0.700 to 1.050" in sentence
+    assert "Stats with b ≥ 1 have no such pull: ast." in sentence
+    assert f"source rank {ndtr(0.1 / 0.3):.3f} (pts) to {ndtr(0.1 / 0.3):.3f} (pts)" in sentence
+    none = phase5.centre_sentence(_centre_models([("ast", 0.2, 1.05)]))
+    assert "No stat has b < 1" in none and "fixed point" in none
+
+
 def test_widening_sentence_names_the_stats_with_a_zero_distance_coefficient() -> None:
     text = phase5.widening_sentence(_interval_models({"fga": 0.0, "ast": 0.1, "pts": 0.0}))
     assert text.startswith("The fitted distance coefficient is exactly 0 for fga, pts: ")
@@ -143,13 +179,22 @@ def test_widening_sentence_handles_none_and_all() -> None:
 
 
 def _rise_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """One stat, one pair per distance tertile; sigma² = const + distance·D + inv·h (M3b)."""
-    models = pd.DataFrame({"stat": ["a"], "const": [0.5], "distance": [0.2], "inv_minutes": [0.01]})
+    """One stat, one pair per distance tertile; sigma² = const + D·distance + h·inv + z²·rank."""
+    models = pd.DataFrame(
+        {
+            "stat": ["a"],
+            "const": [0.5],
+            "distance": [0.2],
+            "inv_minutes": [0.01],
+            "rank_sq": [0.1],
+        }
+    )
     distance = np.array([0.0, 1.0, 2.0])
+    z_s = np.array([0.0, 0.0, 1.0])
     min_s = np.array([1000.0, 1000.0, 1000.0])
     min_t = np.array([1000.0, 1000.0, 500.0])
     h = 1000.0 / min_s + 1000.0 / min_t
-    sigma = np.sqrt(0.5 + 0.2 * distance + 0.01 * h)
+    sigma = np.sqrt(0.5 + 0.2 * distance + 0.01 * h + 0.1 * z_s**2)
     units = pd.DataFrame(
         {
             "stat": "a",
@@ -157,6 +202,7 @@ def _rise_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
             "distance": distance,
             "min_s": min_s,
             "min_t": min_t,
+            "z_s": z_s,
             "sigma": sigma,
         }
     )
@@ -166,24 +212,26 @@ def _rise_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
 def test_variance_rise_splits_the_rise_into_terms_that_sum_to_the_total() -> None:
     units, models = _rise_inputs()
     rise = phase5.variance_rise(units, models)
-    # High tertile is the last pair, low is the first: distance 2·0.2, minutes (3 - 2)·0.01.
+    # High tertile is the last pair, low is the first: distance 2·0.2, minutes (3 - 2)·0.01,
+    # rank 0.1·(1² - 0²).
     assert rise["distance"] == pytest.approx(0.4)
     assert rise["minutes"] == pytest.approx(0.01)
     assert rise["stat mix"] == pytest.approx(0.0)
-    assert rise["total"] == pytest.approx(0.41)
-    assert set(rise) == {"distance", "minutes", "stat mix", "total"}
-    parts = rise["distance"] + rise["minutes"] + rise["stat mix"]
+    assert rise["rank"] == pytest.approx(0.1)
+    assert rise["total"] == pytest.approx(0.51)
+    assert set(rise) == {"distance", "minutes", "stat mix", "rank", "total"}
+    parts = rise["distance"] + rise["minutes"] + rise["stat mix"] + rise["rank"]
     assert parts == pytest.approx(rise["total"], abs=1e-12)
 
 
 def test_rise_sentence_names_the_largest_positive_term() -> None:
-    rise = {"distance": 0.3, "minutes": 0.2, "stat mix": 0.0, "total": 0.5}
+    rise = {"distance": 0.3, "minutes": 0.2, "stat mix": 0.0, "rank": 0.0, "total": 0.5}
     assert phase5.rise_sentence(rise) == (
         "Mean sigma² changes by +0.500 from the low to the high era-distance tertile: distance "
-        "+0.300, minutes +0.200, stat mix +0.000. The largest positive term in the sigma² rise "
-        "is distance (+0.300)."
+        "+0.300, minutes +0.200, stat mix +0.000, rank +0.000. The largest positive term in the "
+        "sigma² rise is distance (+0.300)."
     )
-    none = {"distance": 0.0, "minutes": -0.2, "stat mix": 0.0, "total": -0.2}
+    none = {"distance": 0.0, "minutes": -0.2, "stat mix": 0.0, "rank": -0.1, "total": -0.3}
     assert phase5.largest_term_sentence(none) == "No term in the sigma² rise is positive."
 
 
@@ -446,13 +494,27 @@ OUTPUT_COLUMNS = {
         "const",
         "distance",
         "inv_minutes",
-        "q95",
+        "rank_sq",
+        "intercept",
+        "slope",
+        "q_lo",
+        "q_hi",
         "n_pairs",
         "n_cross",
         "mean_e",
         "rho",
     ],
-    "translation_units": ["stat", "player_id", "season_s", "season_t", "y", "pred_model", "lo"],
+    "translation_units": [
+        "stat",
+        "player_id",
+        "season_s",
+        "season_t",
+        "z_s",
+        "y",
+        "pred_model",
+        "lo",
+    ],
+    "translation_coverage_rank": ["bin", "n", "n_players", "coverage", "se", "below", "above"],
     "translation_summary": [
         "stat",
         "n_pairs",
@@ -587,11 +649,14 @@ def _interval_model(run: Path, stat: str) -> era_translate.IntervalModel:
     return era_translate.IntervalModel(
         stat=stat,
         coef={term: float(row[term]) for term in era_translate.VAR_TERMS},
+        intercept=float(row["intercept"]),
+        slope=float(row["slope"]),
+        q_lo=float(row["q_lo"]),
+        q_hi=float(row["q_hi"]),
         n_pairs=int(row["n_pairs"]),
         n_cross=int(row["n_cross"]),
         mean_e=float(row["mean_e"]),
         rho=float(row["rho"]),
-        q95=float(row["q95"]),
     )
 
 
@@ -608,7 +673,10 @@ def test_held_out_players_stay_out_of_every_fit(run: Path, truth: _Truth) -> Non
     assert saved.n_pairs == fitted.n_pairs
     assert saved.n_cross == fitted.n_cross
     assert saved.coef == pytest.approx(fitted.coef, rel=1e-9, abs=1e-12)
-    assert saved.q95 == pytest.approx(fitted.q95, rel=1e-9)
+    assert saved.intercept == pytest.approx(fitted.intercept, rel=1e-9, abs=1e-12)
+    assert saved.slope == pytest.approx(fitted.slope, rel=1e-9, abs=1e-12)
+    assert saved.q_lo == pytest.approx(fitted.q_lo, rel=1e-9)
+    assert saved.q_hi == pytest.approx(fitted.q_hi, rel=1e-9)
     units = _read(run, "translation_units")
     units = units[units["stat"] == "pts"]
     source = r.set_index(["season", "player_id"])
@@ -957,7 +1025,7 @@ def test_translation_section_splits_the_sigma_rise_into_terms_that_sum_to_the_to
     run: Path,
 ) -> None:
     rise = phase5.variance_rise(_used_translation_units(run), _read(run, "interval_models"))
-    parts = rise["distance"] + rise["minutes"] + rise["stat mix"]
+    parts = rise["distance"] + rise["minutes"] + rise["stat mix"] + rise["rank"]
     assert parts == pytest.approx(rise["total"], abs=1e-9)
     assert phase5.rise_sentence(rise) in _sections(run)["Translation back-test"]
 
@@ -1221,9 +1289,18 @@ def test_disclosure_four_says_pooled_era_targets_are_not_back_tested(run: Path) 
 def test_disclosure_eleven_names_the_second_look_the_ageing_and_the_ends_method(run: Path) -> None:
     disclosures = _sections(run)["Disclosures"]
     bullet = [line for line in disclosures.splitlines() if line.startswith("- ")][10]
-    assert "repeat look" in bullet
+    assert "changed twice" in bullet
+    assert "Amendment 2026-12-22b" in bullet
+    assert "repeat look, not a fresh test" in bullet
     assert "more than one version of the method" in bullet
+    assert "in place of one learned multiplier" in bullet
+    assert "prompted by the first held-out result for top-ranked players" in bullet
     assert "second look" not in bullet
+    assert "a + b·z_s replaces the source rank" in bullet
+    assert "two learned quantiles" in bullet
+    assert "fit on both time directions" in bullet
+    assert "Ageing is no longer in the centre" in bullet
+    assert "misses lean" in bullet
     assert "ageing between seasons" in bullet
     assert "M3c" in bullet
     assert "rescaling every reference season to the noise of the player's own minutes" in bullet
@@ -1235,7 +1312,506 @@ def test_translation_annotation_points_to_the_ends_method(run: Path) -> None:
 
 
 def test_largest_term_sentence_ignores_a_negative_term_however_large() -> None:
-    rise = {"distance": 0.2, "minutes": -0.5, "stat mix": 0.1, "total": -0.2}
+    rise = {"distance": 0.2, "minutes": -0.5, "stat mix": 0.1, "rank": -0.1, "total": -0.3}
     assert phase5.largest_term_sentence(rise) == (
         "The largest positive term in the sigma² rise is distance (+0.200)."
+    )
+
+
+# ------------------------------------------------------------------ M3d: source-rank coverage
+
+
+def _rank_units() -> pd.DataFrame:
+    """Hand-built pace-defined pairs: source ranks in the low, middle and top bins, plus one NaN."""
+    z_s = np.array([-2.0, -0.5, 0.0, 2.0, 2.0, 2.0, 2.0])
+    return pd.DataFrame(
+        {
+            "player_id": [1, 2, 3, 4, 4, 5, 6],
+            "z_s": z_s,
+            "y": [1.0, 5.0, 9.0, 0.0, 8.0, 12.0, 20.0],
+            "lo": [0.5, 4.0, 6.0, 1.0, 1.0, 1.0, 1.0],
+            "hi": [2.0, 8.0, 8.0, 9.0, 9.0, 9.0, 9.0],
+            "min_s": [900.0, 900.0, 900.0, 1500.0, 1500.0, 1500.0, 500.0],
+            "min_t": [900.0, 900.0, 900.0, 1500.0, 1200.0, 1500.0, 1500.0],
+            "pred_model": [1.5, 6.0, 7.0, 5.0, 5.0, 5.0, 5.0],
+            "pred_b2": [1.0, 1.0, np.nan, 1.0, 1.0, 1.0, 1.0],
+        }
+    )
+
+
+def test_rank_coverage_bins_by_source_rank_and_drops_pairs_without_pace() -> None:
+    table = phase5.rank_coverage(_rank_units()).set_index("bin")
+    assert table.index.tolist() == [
+        "< 5%",
+        "5–25%",
+        "25–75%",
+        "75–90%",
+        "90–95%",
+        "≥ 95%",
+        phase5.TOP_LARGE_LABEL,
+    ]
+    # Player 3 has no pace-only baseline and is dropped; the first row is the low tail.
+    assert table.loc["< 5%", "n"] == 1
+    assert table.loc["< 5%", "coverage"] == 1.0
+    assert table.loc["25–75%", "n"] == 1
+    assert table.loc["25–75%", "coverage"] == 1.0  # y 5 inside [4, 8]
+    assert table.loc["≥ 95%", "n"] == 4
+    assert table.loc["≥ 95%", "n_players"] == 3
+    # Top bin, four pairs: y 0 is below [1, 9], y 8 is inside, y 12 and y 20 are above.
+    assert table.loc["≥ 95%", "below"] == pytest.approx(1 / 4)
+    assert table.loc["≥ 95%", "above"] == pytest.approx(2 / 4)
+    assert table.loc["≥ 95%", "coverage"] == pytest.approx(1 / 4)
+    # Both seasons over 1000 minutes: the top pairs except player 6, whose min_s is 500.
+    assert table.loc[phase5.TOP_LARGE_LABEL, "n"] == 3
+    assert table["n"].iloc[:6].sum() == 6
+
+
+def test_rank_coverage_is_clustered_by_player() -> None:
+    units = _rank_units()
+    table = phase5.rank_coverage(units).set_index("bin")
+    top = units[(units["pred_b2"].notna()) & (units["z_s"] >= 1.645)]
+    covered = ((top["y"] >= top["lo"]) & (top["y"] <= top["hi"])).to_numpy(dtype=float)
+    expected = era_translate._clustered_se(covered, top["player_id"].to_numpy())
+    assert table.loc["≥ 95%", "se"] == pytest.approx(expected, abs=1e-12)
+
+
+def test_point_end_count_counts_pairs_with_an_end_at_the_point() -> None:
+    units = _rank_units()
+    units.loc[0, "lo"] = 1.5  # pred_model 1.5: the lower end sits at the point
+    units.loc[1, "hi"] = 6.0  # pred_model 6.0: the upper end sits at the point
+    counted, total = phase5.point_end_count(units)
+    assert (counted, total) == (2, 6)
+
+
+def test_rank_reading_reads_in_either_direction() -> None:
+    below = {"bin": "≥ 95%", "coverage": 0.928, "se": 0.007}
+    above = {"bin": "≥ 95%", "coverage": 0.972, "se": 0.007}
+    level = {"bin": "≥ 95%", "coverage": 0.95, "se": 0.01}
+    assert phase5.rank_reading(below).endswith("which is below the nominal 0.95.")
+    assert phase5.rank_reading(above).endswith("which is above the nominal 0.95.")
+    assert phase5.rank_reading(level).endswith("which is consistent with the nominal 0.95.")
+    assert "0.928 (player-clustered SE 0.007" in phase5.rank_reading(below)
+
+
+def _all_inside(units: pd.DataFrame) -> pd.DataFrame:
+    out = units.copy()
+    out["y"] = (out["lo"] + out["hi"]) / 2.0
+    return out
+
+
+def test_direction_coverage_hand_checked_on_the_rank_units() -> None:
+    forward = _rank_units()
+    backward = _all_inside(forward)
+    table = phase5.direction_coverage(forward, backward)
+    assert list(table.columns) == [
+        "direction",
+        "bin",
+        "n",
+        "n_players",
+        "coverage",
+        "se",
+        "below",
+        "above",
+    ]
+    fwd = table[table["direction"] == "forward"].set_index("bin")
+    # Top bin: four pace-defined pairs from players 4, 4, 5 and 6; only one has y inside [lo, hi].
+    assert fwd.loc["≥ 95%", "n"] == 4
+    assert fwd.loc["≥ 95%", "n_players"] == 3
+    assert fwd.loc["≥ 95%", "coverage"] == pytest.approx(0.25)
+    # Full-time: both seasons > 1000 min; player 6 (500 min in the source) is out.
+    assert fwd.loc[phase5.TOP_LARGE_LABEL, "n"] == 3
+    assert fwd.loc[phase5.TOP_LARGE_LABEL, "coverage"] == pytest.approx(1.0 / 3.0)
+    assert fwd.loc["all", "n"] == 6
+    bwd = table[table["direction"] == "backward"].set_index("bin")
+    assert bwd.loc["≥ 95%", "coverage"] == pytest.approx(1.0)
+
+
+def test_direction_rows_keep_forward_and_backward_apart() -> None:
+    forward = _rank_units()
+    backward = _all_inside(forward)
+    table = phase5.direction_coverage(forward, backward).set_index(["direction", "bin"])
+    assert (
+        table.loc[("forward", "≥ 95%"), "coverage"] != table.loc[("backward", "≥ 95%"), "coverage"]
+    )
+
+
+def test_full_time_bin_reads_the_target_minutes_too() -> None:
+    units = _rank_units()
+    units.loc[4, "min_s"] = 1500.0
+    units.loc[4, "min_t"] = 800.0  # source is large, target is not: out of the full-time bin
+    table = phase5.direction_coverage(units, units).set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_LARGE_LABEL), "n"] == 2
+
+
+def test_bin_edge_at_95_percent_sits_between_adjacent_pairs() -> None:
+    edge = float(ndtri(0.95))
+    units = _rank_units().iloc[:2].copy()
+    units["stat"] = "pts"
+    units["z_s"] = [edge + 1e-6, edge - 1e-6]
+    units["pred_b2"] = 1.0
+    units["lo"], units["hi"] = 0.0, 100.0
+    units["y"] = 50.0
+    table = phase5.star_stat_coverage(units, units).set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "n"] == 1
+    units["z_s"] = [float(ndtri(0.945)), float(ndtri(0.955))]
+    table = phase5.star_stat_coverage(units, units).set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "n"] == 1
+
+
+def test_star_stat_coverage_is_per_stat_and_top_bin_only() -> None:
+    forward = _rank_units()
+    forward["stat"] = np.where(forward["player_id"] == 6, "ast", "pts")
+    backward = _all_inside(forward)
+    table = phase5.star_stat_coverage(forward, backward)
+    assert set(table.columns) >= {"direction", "stat", "bin", "coverage", "se", "below", "above"}
+    assert set(table["bin"]) == {phase5.TOP_RANK_LABEL}
+    fwd = table[(table["direction"] == "forward") & (table["stat"] == "ast")].iloc[0]
+    assert fwd["n"] == 1 and fwd["coverage"] == pytest.approx(0.0)  # y = 20 is above hi = 9
+    assert len(table) == 4
+
+
+def test_worst_top_cell_names_the_lowest_coverage_with_its_se_and_n() -> None:
+    star = pd.DataFrame(
+        {
+            "direction": ["forward", "backward", "forward"],
+            "stat": ["pts", "fga", "fga"],
+            "bin": [phase5.TOP_RANK_LABEL] * 3,
+            "n": [40, 30, 20],
+            "n_players": [9, 8, 7],
+            "coverage": [0.9, 0.86, 0.80],
+            "se": [0.02, 0.03, 0.04],
+            "below": [0.05, 0.1, 0.1],
+            "above": [0.05, 0.04, 0.1],
+        }
+    )
+    sentence = phase5.worst_top_cell_sentence(star)
+    assert "fga forward at 0.800" in sentence
+    assert "SE 0.040" in sentence and "20 pairs" in sentence and "7 players" in sentence
+
+
+def test_rank_verdict_says_the_se_is_undefined_when_it_is_nan() -> None:
+    row = {"bin": "≥ 95%", "coverage": 0.9, "se": float("nan")}
+    assert "undefined" in phase5.rank_verdict(row)
+    assert "nominal" not in phase5.rank_verdict(row)
+
+
+def test_miss_lean_reads_the_side_the_table_shows() -> None:
+    assert phase5.miss_lean({"below": 0.04, "above": 0.01}) == "below"
+    assert phase5.miss_lean({"below": 0.01, "above": 0.04}) == "above"
+    assert phase5.miss_lean({"below": 0.02, "above": 0.02}) == "on neither side"
+
+
+def test_direction_sentences_say_which_side_each_direction_misses_on() -> None:
+    rows = []
+    for direction, below, above in (("forward", 0.03, 0.02), ("backward", 0.01, 0.05)):
+        for label in ("all", phase5.RANK_BINS[0][0], phase5.TOP_RANK_LABEL, phase5.TOP_LARGE_LABEL):
+            rows.append(
+                {
+                    "direction": direction,
+                    "bin": label,
+                    "n": 100,
+                    "n_players": 50,
+                    "coverage": 0.93,
+                    "se": 0.01,
+                    "below": below,
+                    "above": above,
+                }
+            )
+    table = pd.DataFrame(rows)
+    star = pd.DataFrame(
+        [
+            {
+                "direction": "forward",
+                "stat": "pts",
+                "bin": phase5.TOP_RANK_LABEL,
+                "n": 100,
+                "n_players": 50,
+                "coverage": 0.9,
+                "se": 0.01,
+                "below": 0.05,
+                "above": 0.05,
+            }
+        ]
+    )
+    text = phase5.direction_sentences(table, star)
+    assert "Over all pace-defined forward pairs, misses lean below" in text
+    assert "Over all pace-defined backward pairs, misses lean above" in text
+    assert "The weakest top-5% cell is pts forward at 0.900" in text
+
+
+def test_report_says_the_point_keeps_the_rank_and_names_no_q95(run: Path) -> None:
+    text = (run / "phase5.md").read_text()
+    assert "q95" not in text
+    back_test = _sections(run)["Translation back-test"]
+    assert "keeps the player's rank" in back_test
+    assert "moves each source rank toward its fixed point" in back_test
+
+
+def test_report_back_test_has_the_rank_table_and_the_top_bin_sentence(run: Path) -> None:
+    back_test = _sections(run)["Translation back-test"]
+    table = _read(run, "translation_coverage_rank")
+    top = table.loc[table["bin"] == "≥ 95%"].iloc[0].to_dict()
+    assert phase5.rank_reading(top) in back_test
+    assert phase5.rank_clause(top) in _sections(run)["Summary"]
+    counted, total = phase5.point_end_count(_read(run, "translation_units"))
+    assert f"Held-out stat-pairs with an end equal to the point: {counted} of {total} " in back_test
+
+
+def _rendered_rows(text: str, header_start: str) -> list[list[str]]:
+    """Cells of the markdown table whose header line starts with ``header_start``, as strings."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(header_start))
+    rows: list[list[str]] = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return rows
+
+
+def test_rendered_coefficient_table_prints_each_term_in_its_own_column(run: Path) -> None:
+    rows = {
+        r[0]: r for r in _rendered_rows(_sections(run)["Translation back-test"], "| stat | const")
+    }
+    models = _read(run, "interval_models").set_index("stat")
+    assert set(rows) == set(models.index)
+    for stat, m in models.iterrows():
+        expected = [
+            _fmt(m["const"], ".4f"),
+            _fmt(m["distance"], ".4f"),
+            _fmt(m["inv_minutes"], ".4f"),
+            _fmt(m["rank_sq"], ".4f"),
+            _fmt(m["intercept"], ".4f"),
+            _fmt(m["slope"], ".4f"),
+            _fmt(m["q_lo"], ".3f"),
+            _fmt(m["q_hi"], ".3f"),
+            str(int(m["n_pairs"])),
+            str(int(m["n_cross"])),
+            _fmt(m["mean_e"]),
+            _fmt(m["rho"]),
+        ]
+        assert rows[stat][1:] == expected, stat
+
+
+def test_translation_model_json_quantiles_and_line_match_the_saved_table(run: Path) -> None:
+    stats = _json(run / "models" / "translation_model.json")["stats"]
+    assert isinstance(stats, dict)
+    for stat, m in _read(run, "interval_models").set_index("stat").iterrows():
+        assert stats[stat]["q_lo"] == pytest.approx(float(m["q_lo"]))
+        assert stats[stat]["q_hi"] == pytest.approx(float(m["q_hi"]))
+        assert stats[stat]["intercept"] == pytest.approx(float(m["intercept"]))
+        assert stats[stat]["slope"] == pytest.approx(float(m["slope"]))
+
+
+def _printed_coverage(text: str, header_start: str, table: pd.DataFrame, keys: list[str]) -> None:
+    """Every printed row matches the saved row with the same keys, value by value."""
+    rows = _rendered_rows(text, header_start)
+    assert len(rows) == len(table)
+    for printed, (_, saved) in zip(rows, table.iterrows(), strict=True):
+        assert [str(saved[k]) for k in keys] == printed[: len(keys)]
+        expected = [
+            str(int(saved["n"])),
+            str(int(saved["n_players"])),
+            _fmt(saved["coverage"]),
+            _fmt(saved["se"]),
+            _fmt(saved["below"]),
+            _fmt(saved["above"]),
+        ]
+        assert printed[len(keys) :] == expected
+
+
+def test_printed_rank_table_matches_the_saved_coverage_below_and_above(run: Path) -> None:
+    table = _read(run, "translation_coverage_rank")
+    _printed_coverage(
+        _sections(run)["Translation back-test"],
+        "| source rank |",
+        table,
+        ["bin"],
+    )
+
+
+def test_printed_direction_and_star_tables_match_the_saved_tables(run: Path) -> None:
+    text = _sections(run)["Translation back-test"]
+    direction = _read(run, "translation_coverage_direction")
+    rows = _rendered_rows(text, "| direction | bin |")
+    assert [r[:2] for r in rows] == [
+        [d, b] for d, b in zip(direction["direction"], direction["bin"], strict=True)
+    ]
+    _printed_coverage(text, "| direction | bin |", direction, ["direction", "bin"])
+    star = _read(run, "translation_coverage_star_stat")
+    _printed_coverage(text, "| direction | stat |", star, ["direction", "stat"])
+
+
+def test_printed_centre_sentence_gives_the_slope_range_in_order(run: Path) -> None:
+    slopes = _read(run, "interval_models")["slope"]
+    text = _sections(run)["Translation back-test"]
+    assert (
+        f"run from {_fmt(float(slopes.min()), '.3f')} to {_fmt(float(slopes.max()), '.3f')}" in text
+    )
+
+
+def test_forward_top_bin_in_the_direction_table_is_the_forward_units_coverage(run: Path) -> None:
+    units = _used_translation_units(run)
+    rank = ndtr(units["z_s"].to_numpy(dtype=np.float64))
+    top = rank >= 0.95
+    inside = (units["y"] >= units["lo"]) & (units["y"] <= units["hi"])
+    table = _read(run, "translation_coverage_direction").set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "n"] == int(top.sum())
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "coverage"] == pytest.approx(
+        float(inside[top].mean())
+    )
+    large = top & (units["min_s"] > 1000.0).to_numpy() & (units["min_t"] > 1000.0).to_numpy()
+    assert table.loc[("forward", phase5.TOP_LARGE_LABEL), "n"] == int(large.sum())
+
+
+def test_summary_names_top_coverage_in_both_directions_and_the_weakest_stat(run: Path) -> None:
+    table = _read(run, "translation_coverage_direction").set_index(["direction", "bin"])
+    star = _read(run, "translation_coverage_star_stat")
+    worst = star.loc[star["coverage"].idxmin()]
+    summary = _sections(run)["Summary"]
+    fwd = _fmt(table.loc[("forward", phase5.TOP_RANK_LABEL), "coverage"])
+    bwd = _fmt(table.loc[("backward", phase5.TOP_RANK_LABEL), "coverage"])
+    assert f"Top-5% coverage is {fwd} forward and {bwd} backward" in summary
+    assert f"the weakest top-5% stat is {worst['stat']} ({worst['direction']}, " in summary
+
+
+def test_translation_model_json_carries_the_m3d_terms(run: Path) -> None:
+    model = _json(run / "models" / "translation_model.json")
+    stats = model["stats"]
+    assert isinstance(stats, dict)
+    first = stats["pts"]
+    assert set(first) == {
+        "coef",
+        "intercept",
+        "slope",
+        "q_lo",
+        "q_hi",
+        "n_pairs",
+        "n_cross",
+        "mean_e",
+        "rho",
+    }
+    assert set(first["coef"]) == set(era_translate.VAR_TERMS)
+    assert "q95" not in first
+
+
+# ------------------------------------------------------------------ direction and rendered text
+
+
+def test_saved_direction_tables_come_from_units_in_the_named_time_direction(
+    run: Path, truth: _Truth
+) -> None:
+    # Rebuilt from the saved models: swapping the two directions, or using one twice, fails here.
+    saved = _read(run, "translation_units")
+    assert (saved["season_s"] < saved["season_t"]).all()
+    pace = _read(run, "league_pace").set_index("season")["pace"]
+    parts: dict[bool, list[pd.DataFrame]] = {False: [], True: []}
+    for stat in COUNT_STATS:
+        r = era_translate.rates(truth.box, stat)
+        refs = era_translate.build_refs(r, truth.train)
+        model = _interval_model(run, stat)
+        for reverse, bucket in parts.items():
+            bucket.append(
+                era_translate.backtest_units(
+                    r, refs, truth.held, truth.eras, truth.z, pace, model, stat, reverse=reverse
+                )
+            )
+    forward, backward = (pd.concat(parts[k], ignore_index=True) for k in (False, True))
+    assert (backward["season_s"] > backward["season_t"]).all()
+    for name, table in (
+        ("translation_coverage_direction", phase5.direction_coverage(forward, backward)),
+        ("translation_coverage_star_stat", phase5.star_stat_coverage(forward, backward)),
+    ):
+        pd.testing.assert_frame_equal(_read(run, name), table, check_dtype=False)
+
+
+def test_star_stat_coverage_keeps_the_two_directions_apart() -> None:
+    forward = _rank_units().assign(stat="pts")
+    table = phase5.star_stat_coverage(forward, _all_inside(forward)).set_index("direction")
+    assert table.loc["forward", "coverage"] == pytest.approx(0.25)
+    assert table.loc["backward", "coverage"] == pytest.approx(1.0)
+    # A top-ranked pair without a pace-only baseline is dropped, as in every other table.
+    forward.loc[3, "pred_b2"] = np.nan
+    assert phase5.star_stat_coverage(forward, forward)["n"].tolist() == [3, 3]
+
+
+def test_rank_bins_leave_no_gap_and_full_time_reads_both_minutes() -> None:
+    ranks = [0.049, 0.051, 0.249, 0.251, 0.749, 0.751, 0.899, 0.901, 0.949, 0.951]
+    units = pd.DataFrame(
+        {
+            "player_id": range(len(ranks)),
+            "z_s": ndtri(np.array(ranks)),
+            "y": 1.0,
+            "lo": 0.0,
+            "hi": 2.0,
+            "min_s": 1500.0,
+            "min_t": 800.0,
+            "pred_b2": 1.0,
+        }
+    )
+    n = phase5.rank_coverage(units).set_index("bin")["n"]
+    assert n.tolist() == [1, 2, 2, 2, 2, 1, 0]
+    direction = phase5.direction_coverage(units, units).set_index(["direction", "bin"])["n"]
+    assert direction.loc[("forward", "< 5%")] == 1
+
+
+def _distinct_direction_table() -> pd.DataFrame:
+    """Eight cells with a different value everywhere, so that a wrong cell shows."""
+    labels = ("all", "< 5%", phase5.TOP_RANK_LABEL, phase5.TOP_LARGE_LABEL)
+    rows = [
+        {
+            "direction": direction,
+            "bin": label,
+            "n": 100 + 10 * i + j,
+            "n_players": 50,
+            "coverage": 0.80 + 0.04 * i + 0.01 * j,
+            "se": 0.011 + 0.004 * i + 0.001 * j,
+            "below": (0.03 if i == 0 else 0.01) + 0.001 * j,
+            "above": (0.01 if i == 0 else 0.03) + 0.002 * j,
+        }
+        for i, direction in enumerate(("forward", "backward"))
+        for j, label in enumerate(labels)
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_direction_sentences_read_the_cell_they_name() -> None:
+    table = _distinct_direction_table()
+    star = table[table["bin"] == phase5.TOP_RANK_LABEL].assign(stat="pts")
+    text = phase5.direction_sentences(table, star)
+    cells = table.set_index(["direction", "bin"])
+    for direction in ("forward", "backward"):
+        for label, name in (
+            ("< 5%", "Bottom-5% source ranks"),
+            (phase5.TOP_LARGE_LABEL, "Full-time top-5% stars (both seasons > 1000 min)"),
+        ):
+            c = cells.loc[(direction, label)]
+            assert (
+                f"{name} ({direction}) cover {_fmt(c['coverage'])} (player-clustered SE "
+                f"{_fmt(c['se'])}, n {int(c['n'])} pairs)"
+            ) in text
+            assert f"under lo and over hi are {_fmt(c['below'])} and {_fmt(c['above'])}." in text
+
+
+def test_disclosure_eleven_reads_each_direction_from_its_own_row(run: Path, tmp_path: Path) -> None:
+    out = tmp_path / "outputs"
+    shutil.copytree(run / "outputs", out)
+    _distinct_direction_table().to_parquet(out / "translation_coverage_direction.parquet")
+    text = phase5.render_report(out, run / "models")
+    assert "Over all pace-defined forward pairs, misses lean below." in text
+    assert "Over all pace-defined backward pairs, misses lean above." in text
+
+
+def test_translation_model_json_coefficients_match_the_saved_table(run: Path) -> None:
+    stats = _json(run / "models" / "translation_model.json")["stats"]
+    assert isinstance(stats, dict)
+    for stat, m in _read(run, "interval_models").set_index("stat").iterrows():
+        for term in era_translate.VAR_TERMS:
+            assert stats[stat]["coef"][term] == pytest.approx(float(m[term]), abs=1e-12)
+
+
+def test_rank_reading_is_a_sentence_when_the_se_is_undefined() -> None:
+    row = {"bin": "≥ 95%", "coverage": 0.2, "se": float("nan")}
+    assert phase5.rank_reading(row) == (
+        "Top-5% source ranks (≥ 95%) cover 0.200; the SE is undefined, so there is no verdict."
     )
