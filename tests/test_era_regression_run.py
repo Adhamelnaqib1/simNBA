@@ -1338,3 +1338,34 @@ def test_log_line_is_written_before_the_tables(
     assert json.loads(lines[0])["fit_sha256"] == _sha(
         json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
     )
+
+
+def _model_copy(world: World, tmp_path: Path, edit: Any) -> Path:
+    """A models folder with the world's model file after ``edit`` changed its payload."""
+    payload = json.loads((world.models / "era_regression.json").read_text(encoding="utf-8"))
+    edit(payload)
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "era_regression.json").write_text(json.dumps(payload), encoding="utf-8")
+    return models
+
+
+def test_limits_count_only_the_seasons_that_carry_pace(planted: World, tmp_path: Path) -> None:
+    def drop_first_pace(payload: dict[str, Any]) -> None:
+        payload["league_env"][SEASONS[0]]["pace"] = None
+
+    models = _model_copy(planted, tmp_path, drop_first_pace)
+    text = run.render_report(planted.out, models)
+    n = len(SEASONS)
+    assert f"Only {n - 1} of {n} seasons carry the extra league averages" in text
+
+
+def test_disclosure_lists_the_phase5_stats_when_rank_lost_to_pace(
+    planted: World, tmp_path: Path
+) -> None:
+    def rank_lost_twice(payload: dict[str, Any]) -> None:
+        payload["phase5_rank_lost_to_pace"] = ["fga", "dreb"]
+
+    models = _model_copy(planted, tmp_path, rank_lost_twice)
+    text = run.render_report(planted.out, models)
+    assert "rank lost to pace-only on some stats there (FGA and DREB)" in text
