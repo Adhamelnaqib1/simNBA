@@ -13,6 +13,7 @@ import math
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import duckdb
@@ -23,7 +24,7 @@ from test_rapm import make_stints, make_truth
 from test_stints import _store_with_fixture
 from test_usage_curve import make_pbp
 
-from simnba import phase3
+from simnba import phase3, report_util
 from simnba import system_factors as sf
 from simnba.stints import write_stints
 
@@ -2045,13 +2046,22 @@ def test_run_rapm_files_match_direct_fits_and_pin_names_keys_and_seeds(
         )
         assert summary["draw_failures"][label] == phase3.draw_failures(merged, 3)
         meta = json.loads((models / f"{stem}.json").read_text())
+        assert set(meta) == {
+            "seed", "B", "train_seasons", "tiers", "git_commit", "wall_seconds", "lam",
+            "lam_at_edge", "lam_edge", "level", "home", "n_rows", "n_players",
+            "n_dropped_zero_poss", "pts_dropped_zero_poss", "train_mean_margin",
+        }  # fmt: skip
         assert meta["seed"] == 42 and meta["B"] == 3
         assert meta["train_seasons"] == list(fit.seasons)
         assert meta["tiers"] == ["pbp", "rotation"]
         assert meta["git_commit"] == "golden"
-        assert meta["lam"] == fit.lam and meta["n_players"] == len(fit.table)
-        assert meta["n_rows"] == fit.n_rows
-        assert set(meta) >= {"seed", "B", "train_seasons", "tiers", "git_commit", "wall_seconds"}
+        assert meta["lam"] == fit.lam and meta["lam_at_edge"] == fit.lam_at_edge
+        assert meta["lam_edge"] == phase3._lam_edge(fit.lam, fit.cv_table, fit.lam_at_edge)
+        assert meta["level"] == fit.level and meta["home"] == fit.home
+        assert meta["train_mean_margin"] == fit.train_mean_margin
+        assert meta["n_players"] == len(fit.table) and meta["n_rows"] == fit.n_rows
+        assert meta["n_dropped_zero_poss"] == fit.n_dropped_zero_poss
+        assert meta["pts_dropped_zero_poss"] == fit.pts_dropped_zero_poss
 
 
 def test_run_rapm_with_no_training_season_writes_no_pooled_fit(run: Any, tmp_path: Path) -> None:
@@ -2078,3 +2088,37 @@ def test_run_rapm_with_no_training_season_writes_no_pooled_fit(run: Any, tmp_pat
         p.name.startswith("rapm_") and p.name != "rapm_validation.parquet" for p in out.iterdir()
     )
     assert list(models.iterdir()) == []
+
+
+def test_wall_seconds_cover_the_fit_and_the_bootstrap(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each model's wall_seconds is the fit plus the bootstrap, read from a fake clock."""
+    world, _ = run
+    clock = {"now": 0.0}
+    monkeypatch.setattr(report_util, "time", SimpleNamespace(perf_counter=lambda: clock["now"]))
+    real_fit, real_boot = phase3.fit_rapm, phase3.bootstrap_rapm
+
+    def fit(stints: pd.DataFrame, **kwargs: Any) -> Any:
+        clock["now"] += 1.0  # the fit takes one unit of fake time
+        return real_fit(stints, **kwargs)
+
+    def boot(stints: pd.DataFrame, fitted: Any, **kwargs: Any) -> Any:
+        clock["now"] += 2.0  # the bootstrap takes two more
+        return real_boot(stints, fitted, **kwargs)
+
+    monkeypatch.setattr(phase3, "fit_rapm", fit)
+    monkeypatch.setattr(phase3, "bootstrap_rapm", boot)
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    con = duckdb.connect(str(world.db))
+    try:
+        phase3.run_rapm(
+            con, coef=0.44, processed_dir=world.processed, seed=42, B=3,
+            outputs_dir=out, models_dir=models, commit="wall",
+        )  # fmt: skip
+    finally:
+        con.close()
+    for stem in ("rapm_2022-23", "rapm_2023-24", "rapm_pooled"):
+        assert json.loads((models / f"{stem}.json").read_text())["wall_seconds"] == 3.0, stem
