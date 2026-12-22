@@ -1,0 +1,217 @@
+{
+  "season": "2025-26",
+  "teams": [
+    {
+      "id": 1,
+      "abbr": "NFK",
+      "city": "Northfield",
+      "name": "Kestrels",
+      "pace": 99.81,
+      "roster": [
+        {
+          "playerId": 101,
+          "minutes": 33.23
+        },
+        {
+          "playerId": 102,
+          "minutes": 31.38
+        },
+        {
+          "playerId": 103,
+          "minutes": 29.54
+        },
+        {
+          "playerId": 104,
+          "minutes": 27.69
+        },
+        {
+          "playerId": 105,
+          "minutes": 25.85
+        },
+        {
+          "playerId": 106,
+          "minutes": 24.0
+        },
+        {
+          "playerId": 107,
+          "minutes": 20.31
+        },
+        {
+          "playerId": 108,
+          "minutes": 18.46
+        },
+        {
+          "playerId": 109,
+          "minutes": 12.92
+        },
+        {
+          "playerId": 110,
+          "minutes": 9.23
+        },
+        {
+          "playerId": 111,
+          "minutes": 7.39
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "abbr": "BAY",
+      "city": "Bayport",
+      "name": "Lanterns",
+      "pace": 100.27,
+      "roster": [
+        {
+          "playerId": 112,
+          "minutes": 33.23
+        },
+        {
+          "playerId": 113,
+          "minutes": 31.38
+        },
+        {
+          "playerId": 114,
+          "minutes": 29.54
+        },
+        {
+          "playerId": 115,
+          "minutes": 27.69
+        },
+        {
+          "playerId": 116,
+          "minutes": 25.85
+        },
+        {
+          "playerId": 117,
+          "minutes": 24.0
+        },
+        {
+          "playerId": 118,
+          "minutes": 20.31
+        },
+        {
+          "playerId": 119,
+          "minutes": 18.46
+        },
+        {
+          "playerId": 120,
+          "minutes": 12.92
+        },
+        {
+          "playerId": 121,
+          "minutes": 9.23
+        },
+        {
+          "playerId": 122,
+          "minutes": 7.39
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "abbr": "CRF",
+      "city": "Cold River",
+      "name": "Foxes",
+      "pace": 98.14,
+      "roster": [
+        {
+          "playerId": 107,
+          "minutes": 33.23
+        },
+        {
+          "playerId": 123,
+          "minutes": 31.38
+        },
+        {
+          "playerId": 124,
+          "minutes": 29.54
+        },
+        {
+          "playerId": 125,
+          "minutes": 27.69
+        },
+        {
+          "playerId": 126,
+          "minutes": 25.85
+        },
+        {
+          "playerId": 127,
+          "minutes": 24.0
+        },
+        {
+          "playerId": 128,
+          "minutes": 20.31
+        },
+        {
+          "playerId": 129,
+          "minutes": 18.46
+        },
+        {
+          "playerId": 130,
+          "minutes": 12.92
+        },
+        {
+          "playerId": 131,
+          "minutes": 9.23
+        },
+        {
+          "playerId": 132,
+          "minutes": 7.39
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "abbr": "HAL",
+      "city": "Halvard",
+      "name": "Tides",
+      "pace": 100.49,
+      "roster": [
+        {
+          "playerId": 133,
+          "minutes": 41.45
+        },
+        {
+          "playerId": 134,
+          "minutes": 36.85
+        },
+        {
+          "playerId": 135,
+          "minutes": 33.25
+        },
+        {
+          "playerId": 136,
+          "minutes": 28.65
+        },
+        {
+          "playerId": 137,
+          "minutes": 24.15
+        },
+        {
+          "playerId": 138,
+          "minutes": 19.85
+        },
+        {
+          "playerId": 139,
+          "minutes": 18.25
+        },
+        {
+          "playerId": 140,
+          "minutes": 15.65
+        },
+        {
+          "playerId": 141,
+          "minutes": 11.05
+        },
+        {
+          "playerId": 142,
+          "minutes": 7.55
+        },
+        {
+          "playerId": 143,
+          "minutes": 3.3
+        }
+      ]
+    }
+  ]
+}

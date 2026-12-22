@@ -11,7 +11,6 @@ export default defineConfig({
   // 4 of 11 runs; two workers ran 0 of 9 with that stall. Do not add retries to hide a stall.
   workers: 2,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
   use: {
     baseURL: BASE_URL,
