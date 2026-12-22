@@ -60,12 +60,18 @@ RULE = (
     "worse); SE clustered by home team; verdict sampled_worse if z = difference / SE >= 1.96, "
     "else sampled_ok"
 )
-_SUM_TOL = 1e-6  # shares are on-court possessions over team possessions; float noise only
+_SUM_TOL = 1e-9  # shares are on-court possessions over team possessions; float noise only
+_LENGTH_TOL = 1e-12  # float slack when checking that one interval fits one point spacing
 _U_MAX = 1.0 - 2.0**-40  # keeps u + 4 below 5 in floating point, so every point lands in the roster
 _TOTAL = 5.0
 _PLAYER_COLS = ("p1", "p2", "p3", "p4", "p5")
 _MARGIN_SD_Z = 3.92  # a 95% interval spans 2 * 1.96 SDs
 _SOURCES = ("actual", "sampled")
+SIMULATION_NOISE_NOTE = (
+    "Shuffling the row order of the real lineup table, which changes nothing real, moves "
+    "the Brier score by -0.00002 to +0.00021 (three shuffles, review of T3). The gap of "
+    "sampled lineups is of the same size."
+)
 
 
 # ---------------------------------------------------------------- sampler
@@ -102,14 +108,22 @@ def sample_fives(shares: FloatArray, n: int, rng: np.random.Generator) -> IntArr
     m = len(s)
     order = np.argsort(rng.random((n, m)), axis=1)  # a fresh shuffle of the roster in every row
     ps = s[order]
-    cum = np.cumsum(ps, axis=1)
+    # Float noise leaves the total a hair off 5. The gap goes to the smallest positive share, from
+    # that player's position onward, so the intervals still cover [0, 5) exactly and that player's
+    # interval stays no longer than one point spacing (checked below).
+    gap = _TOTAL - float(s.sum())
+    star = int(np.where(s > 0, s, np.inf).argmin())
+    if s[star] + gap > 1.0 + _LENGTH_TOL:
+        raise ValueError("the rounding gap cannot be absorbed: every positive share is near 1")
+    pos_star = np.argmax(order == star, axis=1)
+    cum = np.cumsum(ps, axis=1) + gap * (np.arange(m)[None, :] >= pos_star[:, None])
+    cum = np.maximum.accumulate(cum, axis=1)  # guards monotone bounds against float ties
     last_positive = m - 1 - np.argmax((ps > 0)[:, ::-1], axis=1)
-    # Float noise can leave the total a hair under 5. The last player with a positive share
-    # absorbs that gap, so no point can fall past the roster and zero-share players stay out.
-    bounds = np.where(np.arange(m) >= last_positive[:, None], np.maximum(cum, _TOTAL), cum)
     u = np.minimum(rng.random(n), _U_MAX)
     points = u[:, None] + np.arange(5, dtype=np.float64)[None, :]
-    slot = (bounds[:, None, :] <= points[:, :, None]).sum(axis=2)
+    # A point past the final bound (float rounding at the top of [0, 5)) goes to the last player
+    # with a positive share, never to a zero-share player.
+    slot = np.minimum((cum[:, None, :] <= points[:, :, None]).sum(axis=2), last_positive[:, None])
     fives = np.sort(np.take_along_axis(order, slot, axis=1), axis=1)
     if (np.diff(fives, axis=1) == 0).any():
         # Two points can share a player only when float noise in the shares is near the
@@ -300,30 +314,75 @@ def _simulate(
     )
 
 
-def _margin_stats(sims: pd.DataFrame) -> dict[str, float]:
+def _margin_stats(mean: pd.Series, lo: pd.Series, hi: pd.Series) -> dict[str, float]:
     """Mean simulated margin, and the margin SD implied by each game's 95% interval."""
     return {
-        "margin_mean": float(sims["margin_mean"].mean()),
-        "margin_sd_implied": float(((sims["margin_hi"] - sims["margin_lo"]) / _MARGIN_SD_Z).mean()),
+        "margin_mean": float(mean.mean()),
+        "margin_sd_implied": float(((hi - lo) / _MARGIN_SD_Z).mean()),
     }
 
 
-def _season_stats(frame: pd.DataFrame, sims: dict[str, pd.DataFrame]) -> dict[str, Any]:
-    """Per season: |sampled - actual| probability gap and margin stats under each source."""
-    out: dict[str, Any] = {}
+def _row(scores: pd.DataFrame, season: str, predictor: str) -> pd.Series:
+    return scores[(scores["season"] == season) & (scores["predictor"] == predictor)].iloc[0]
+
+
+def score_comparison(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Score sampled against actual on the held-out games (M4), as a pure function.
+
+    ``frame`` has one row per game: season, game_id, home_team_id, home_win (0/1), margin (the
+    realised home margin), the two probabilities ``actual`` and ``sampled``, and each source's
+    simulated margin in its own columns (``<source>_margin_mean``, ``_margin_lo``, ``_margin_hi``).
+    Returns the score table (per season and pooled) and the summary statistics. The difference is
+    sampled minus actual, so positive means sampled is worse; z uses the home-team-clustered SE.
+    """
+    scores = score_probs(frame, list(_SOURCES), reference="actual")
+    pooled = _row(scores, "both", "sampled")
+    pooled_actual = _row(scores, "both", "actual")
+    z_clustered = float(pooled["brier_diff"] / pooled["se_team"])
+    per_season: dict[str, Any] = {}
     for season, rows in frame.groupby("season", sort=True):
-        idx = rows.index.to_numpy()
         gap = np.abs(rows["sampled"].to_numpy() - rows["actual"].to_numpy())
-        out[str(season)] = {
+        per_season[str(season)] = {
             "n_games": len(rows),
             "mean_abs_prob_diff": float(gap.mean()),
             "p97_5_abs_prob_diff": float(np.percentile(gap, 97.5)),
             "realised_margin_mean": float(rows["margin"].mean()),
             "realised_margin_sd": float(rows["margin"].std(ddof=1)),
-            "actual": _margin_stats(sims["actual"].iloc[idx]),
-            "sampled": _margin_stats(sims["sampled"].iloc[idx]),
+            **{
+                source: _margin_stats(
+                    rows[f"{source}_margin_mean"],
+                    rows[f"{source}_margin_lo"],
+                    rows[f"{source}_margin_hi"],
+                )
+                for source in _SOURCES
+            },
         }
-    return out
+    stats: dict[str, Any] = {
+        "difference": float(pooled["brier_diff"]),
+        "se_clustered": float(pooled["se_team"]),
+        "se_iid": float(pooled["se_game"]),
+        "z_clustered": z_clustered,
+        "z_iid": float(pooled["z"]),
+        "verdict": verdict(z_clustered),
+        "brier_actual": float(pooled_actual["brier"]),
+        "brier_sampled": float(pooled["brier"]),
+        "per_season": per_season,
+    }
+    return scores, stats
+
+
+def missing_usage_share(lineups: pd.DataFrame, usage: pd.DataFrame) -> float:
+    """Possession-weighted share of offence lineups with a player missing from ``usage``.
+
+    Weighted by possessions, not counted in rows: a sampled table has far more distinct rows
+    than the real one, so row counts are not comparable between the two.
+    """
+    offence = lineups[lineups["side"] == "o"]
+    total = float(offence["weight"].sum())
+    if total <= 0:
+        raise ValueError("offence lineups carry no weight")
+    known = offence[list(_PLAYER_COLS)].isin(set(usage["player_id"])).all(axis=1)
+    return float(offence.loc[~known, "weight"].sum()) / total
 
 
 def run_comparison(
@@ -354,24 +413,15 @@ def run_comparison(
     ].reset_index(drop=True)
     frame["actual"] = sim_actual["p_home"].to_numpy()
     frame["sampled"] = sim_sampled["p_home"].to_numpy()
-    scores = score_probs(frame, list(_SOURCES), reference="actual")
-    pooled = scores[(scores["season"] == "both") & (scores["predictor"] == "sampled")].iloc[0]
-    pooled_actual = scores[(scores["season"] == "both") & (scores["predictor"] == "actual")].iloc[0]
-    z_clustered = float(pooled["brier_diff"] / pooled["se_team"])
-    sims = {
-        "actual": sim_actual.assign(season=frame["season"].to_numpy()),
-        "sampled": sim_sampled.assign(season=frame["season"].to_numpy()),
-    }
+    for source, sims in (("actual", sim_actual), ("sampled", sim_sampled)):
+        frame[f"{source}_margin_mean"] = sims["margin_mean"].to_numpy()
+        frame[f"{source}_margin_lo"] = sims["margin_lo"].to_numpy()
+        frame[f"{source}_margin_hi"] = sims["margin_hi"].to_numpy()
+    scores, stats = score_comparison(frame)
+
     summary: dict[str, Any] = {
-        "difference": float(pooled["brier_diff"]),
-        "se_clustered": float(pooled["se_team"]),
-        "se_iid": float(pooled["se_game"]),
-        "z_clustered": z_clustered,
-        "z_iid": float(pooled["z"]),
-        "verdict": verdict(z_clustered),
+        **stats,
         "rule": RULE,
-        "brier_actual": float(pooled_actual["brier"]),
-        "brier_sampled": float(pooled["brier"]),
         "n_games": len(frame),
         "seed": args.seed,
         "n_lineups": args.n_lineups,
@@ -381,8 +431,12 @@ def run_comparison(
         "train_seasons": inp.train_seasons,
         "heldout_seasons": inp.heldout,
         "lineups_missing_usage": {"actual": n_missing_actual, "sampled": n_missing_sampled},
+        "missing_usage_possession_share": {
+            "actual": missing_usage_share(actual, usage),
+            "sampled": missing_usage_share(sampled, usage),
+        },
         "proof_difference": proof,
-        "per_season": _season_stats(frame, sims),
+        "simulation_noise_note": SIMULATION_NOISE_NOTE,
         "git_commit": git_commit(),
         "wall_seconds": (datetime.now(UTC) - start).total_seconds(),
     }
@@ -405,7 +459,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--phase3-outputs-dir", type=Path, default=ROOT / "outputs/phase3")
     p.add_argument("--phase4-models-dir", type=Path, default=ROOT / "models/phase4")
     p.add_argument("--phase4-outputs-dir", type=Path, default=ROOT / "outputs/phase4")
-    p.add_argument("--outputs-dir", type=Path, default=Path("outputs/app_lineups"))
+    p.add_argument("--outputs-dir", type=Path, default=ROOT / "outputs/app_lineups")
     p.add_argument("--n-lineups", type=int, default=N_LINEUPS)
     p.add_argument("--n-sims", type=int, default=N_SIMS)
     p.add_argument("--B", type=int, default=B_DRAWS)

@@ -3,14 +3,26 @@
 Synthetic data only: no files, no network. The real comparison is run by the runner, not here.
 """
 
+import argparse
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from simnba import app_lineups
 from simnba.app_lineups import (
+    SIMULATION_NOISE_NOTE,
+    _check_settings,
+    _with_usage,
     check_against_saved_sim,
+    missing_usage_share,
+    run_comparison,
     sample_fives,
     sampled_lineup_table,
+    score_comparison,
     verdict,
 )
 from simnba.simulator import lineup_table, simulate_games, usage_adjustment
@@ -207,3 +219,281 @@ def test_proof_raises_when_a_probability_changed() -> None:
 def test_proof_raises_on_length_mismatch() -> None:
     with pytest.raises(ValueError):
         check_against_saved_sim(np.array([0.1, 0.2]), np.array([0.1]))
+
+
+# ---------------------------------------------------------------- sampler: more cases
+
+
+class _TopRng:
+    """Generator whose per-row uniform draws sit just below 1: the worst case for the edge."""
+
+    def __init__(self, seed: int) -> None:
+        self._rng = np.random.default_rng(seed)
+
+    def random(self, size: Any = None) -> Any:
+        if isinstance(size, tuple):
+            return self._rng.random(size)
+        return np.full(size, 1.0 - 2.0**-53)
+
+
+def test_share_above_one_raises_on_its_own() -> None:
+    with pytest.raises(ValueError, match="0, 1"):
+        sample_fives(np.array([1.0, 1.0, 1.0, 0.8, 1.2]), 10, np.random.default_rng(0))
+
+
+def test_sum_off_by_more_than_a_nanoshare_raises() -> None:
+    with pytest.raises(ValueError, match="sum to 5"):
+        sample_fives(np.array([1.0, 1.0, 1.0, 1.0, 0.9999999]), 10, np.random.default_rng(0))
+
+
+def test_ten_half_shares_reach_all_252_fives() -> None:
+    picked = sample_fives(np.full(10, 0.5), 5000, np.random.default_rng(4))
+    seen = {tuple(row) for row in picked.tolist()}
+    assert len(seen) == 252  # C(10, 5); a missing per-row shuffle reaches far fewer
+
+
+def test_total_a_hair_under_five_neither_repeats_nor_drops_a_player() -> None:
+    # Total 5 - 1e-10 (inside the tolerance) with the point u + 4 past it. Without the edge
+    # guard the last point overflows the roster or lands on an already-chosen player.
+    shares = np.array([1.0, 1.0, 1.0, 1.0, 1.0 - 1e-10])
+    picked = sample_fives(shares, 2000, _TopRng(0))
+    assert (picked == np.arange(5)).all()
+
+
+def test_each_side_takes_its_own_share_column() -> None:
+    ids = list(range(10, 20))
+    rows = [
+        (SEASON, 1, pid, 1.0 if i < 5 else 0.0, 1.0 if i >= 5 else 0.0) for i, pid in enumerate(ids)
+    ]
+    shares = pd.DataFrame(rows, columns=["season", "team_id", "player_id", "share_o", "share_d"])
+    table = sampled_lineup_table(shares, n=200, seed=3)
+    cols = ["p1", "p2", "p3", "p4", "p5"]
+    offence = table[table["side"] == "o"][cols].to_numpy()
+    defence = table[table["side"] == "d"][cols].to_numpy()
+    assert (offence == [10, 11, 12, 13, 14]).all()
+    assert (defence == [15, 16, 17, 18, 19]).all()
+
+
+def test_team_two_drawn_alone_equals_team_two_drawn_with_team_one() -> None:
+    both = _shares_table({1: list(range(10, 20)), 2: list(range(30, 40))})
+    alone = sampled_lineup_table(both[both["team_id"] == 2], n=300, seed=42)
+    together = sampled_lineup_table(both, n=300, seed=42)
+    together = together[together["team_id"] == 2].reset_index(drop=True)
+    pd.testing.assert_frame_equal(alone.reset_index(drop=True), together)
+
+
+def test_seasons_and_sides_draw_differently_from_the_same_shares() -> None:
+    base = _shares_table({1: list(range(10, 20))})
+    table = sampled_lineup_table(
+        pd.concat([base, base.assign(season="2024-25")], ignore_index=True), n=300, seed=42
+    )
+
+    def block(season: str, side: str) -> np.ndarray:
+        rows = table[(table["season"] == season) & (table["side"] == side)]
+        return np.asarray(rows.sort_values(["p1", "p2", "p3", "p4", "p5"]).to_numpy())
+
+    assert not np.array_equal(block(SEASON, "o"), block("2024-25", "o"))
+    assert not np.array_equal(block(SEASON, "o"), block(SEASON, "d"))
+
+
+# ---------------------------------------------------------------- usage fill and settings
+
+
+def test_usage_adjustment_is_filled_on_offence_rows_only() -> None:
+    usage = pd.DataFrame({"player_id": range(10, 20), "usg": 0.24, "a": 0.9})
+    lineups = pd.DataFrame(
+        [
+            ("2024-25", 1, "o", 10, 11, 12, 13, 14, 3),
+            ("2024-25", 1, "d", 15, 16, 17, 18, 19, 2),
+        ],
+        columns=["season", "team_id", "side", "p1", "p2", "p3", "p4", "p5", "weight"],
+    )
+    out, n_missing = _with_usage(lineups, usage, _curve())
+    # five players at 0.24: U = -7.2 (see test_usage_adjustment_matches_hand_value...)
+    assert out.loc[out["side"] == "o", "u_adj"].tolist() == pytest.approx([-7.2])
+    assert out.loc[out["side"] == "d", "u_adj"].tolist() == [0.0]
+    assert n_missing == 0
+
+
+def test_settings_check_raises_on_each_mismatch() -> None:
+    args = argparse.Namespace(B=100, seed=42, n_sims=2000)
+    meta: dict[str, Any] = {"B": 100, "seed": 42, "n_sims": 2000}
+    _check_settings(args, meta)
+    for key in ("B", "seed", "n_sims"):
+        with pytest.raises(ValueError, match=key):
+            _check_settings(args, {**meta, key: meta[key] + 1})
+
+
+def test_missing_usage_share_is_possession_weighted_and_offence_only() -> None:
+    usage = pd.DataFrame({"player_id": range(1, 10), "usg": 0.2, "a": 0.9})
+    lineups = pd.DataFrame(
+        [
+            ("2024-25", 1, "o", 1, 2, 3, 4, 5, 3),
+            ("2024-25", 1, "o", 6, 7, 8, 9, 99, 1),  # player 99 has no usage row
+            ("2024-25", 1, "d", 1, 2, 3, 4, 99, 50),  # defence rows do not count
+        ],
+        columns=["season", "team_id", "side", "p1", "p2", "p3", "p4", "p5", "weight"],
+    )
+    assert missing_usage_share(lineups, usage) == pytest.approx(0.25)
+
+
+def test_simulation_noise_note_is_the_reviewed_text() -> None:
+    assert SIMULATION_NOISE_NOTE == (
+        "Shuffling the row order of the real lineup table, which changes nothing real, moves "
+        "the Brier score by -0.00002 to +0.00021 (three shuffles, review of T3). The gap of "
+        "sampled lineups is of the same size."
+    )
+
+
+# ---------------------------------------------------------------- scoring (pure)
+
+
+def _cr1_se(d: np.ndarray, teams: np.ndarray) -> float:
+    """CR1 SE of the mean of d clustered by home team, written out from the formula."""
+    g = len(np.unique(teams))
+    per_team = pd.Series(d - d.mean()).groupby(teams).sum().to_numpy()
+    return float(np.sqrt(g / (g - 1) * np.sum(per_team**2)) / len(d))
+
+
+def _comparison_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "game_id": [str(i) for i in range(6)],
+            "season": ["2024-25"] * 3 + ["2025-26"] * 3,
+            "home_team_id": [1, 1, 2, 2, 3, 3],
+            "home_win": [1.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+            "margin": [4.0, -2.0, 6.0, -1.0, 3.0, 8.0],
+            "actual": [0.6, 0.4, 0.7, 0.3, 0.55, 0.5],
+            "sampled": [0.5, 0.5, 0.9, 0.2, 0.6, 0.45],
+            "actual_margin_mean": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            "actual_margin_lo": [-10.0] * 6,
+            "actual_margin_hi": [10.0] * 6,
+            "sampled_margin_mean": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+            "sampled_margin_lo": [-20.0] * 6,
+            "sampled_margin_hi": [20.0] * 6,
+        }
+    )
+
+
+def test_score_comparison_difference_is_sampled_minus_actual() -> None:
+    frame = _comparison_frame()
+    _, stats = score_comparison(frame)
+    y = frame["home_win"].to_numpy()
+    d = (frame["sampled"].to_numpy() - y) ** 2 - (frame["actual"].to_numpy() - y) ** 2
+    assert stats["difference"] == pytest.approx(d.mean())
+    assert stats["difference"] > 0  # sampled is the worse source on this frame
+
+
+def test_score_comparison_z_uses_the_clustered_se_not_the_iid_one() -> None:
+    frame = _comparison_frame()
+    _, stats = score_comparison(frame)
+    y = frame["home_win"].to_numpy()
+    d = (frame["sampled"].to_numpy() - y) ** 2 - (frame["actual"].to_numpy() - y) ** 2
+    se_cluster = _cr1_se(d, frame["home_team_id"].to_numpy())
+    se_iid = d.std(ddof=1) / np.sqrt(len(d))
+    assert se_cluster != pytest.approx(se_iid)  # the frame must tell the two apart
+    assert stats["se_clustered"] == pytest.approx(se_cluster)
+    assert stats["se_iid"] == pytest.approx(se_iid)
+    assert stats["z_clustered"] == pytest.approx(stats["difference"] / se_cluster)
+    assert stats["z_iid"] == pytest.approx(stats["difference"] / se_iid)
+
+
+def test_score_comparison_verdict_follows_the_clustered_z() -> None:
+    _, stats = score_comparison(_comparison_frame())
+    assert stats["verdict"] == verdict(stats["z_clustered"])
+
+
+def test_score_comparison_margins_come_from_each_sources_own_columns() -> None:
+    _, stats = score_comparison(_comparison_frame())
+    s2024 = stats["per_season"]["2024-25"]
+    s2025 = stats["per_season"]["2025-26"]
+    assert s2024["actual"]["margin_mean"] == pytest.approx(2.0)  # mean of 1, 2, 3
+    assert s2024["sampled"]["margin_mean"] == pytest.approx(20.0)  # mean of 10, 20, 30
+    assert s2025["actual"]["margin_mean"] == pytest.approx(5.0)
+    assert s2025["sampled"]["margin_mean"] == pytest.approx(50.0)
+    assert s2024["sampled"]["margin_sd_implied"] == pytest.approx(40.0 / 3.92)
+    assert s2024["actual"]["margin_sd_implied"] == pytest.approx(20.0 / 3.92)
+    assert s2024["realised_margin_mean"] == pytest.approx((4.0 - 2.0 + 6.0) / 3)
+
+
+# ---------------------------------------------------------------- run_comparison wiring
+
+
+def _held_stints() -> pd.DataFrame:
+    """Two games, team 1 vs team 2 and back; every player is on court for all possessions."""
+    rows = []
+    # Game 1 is a home win and game 2 a home loss, so the clustered SE is not degenerate.
+    games = [
+        ("1", 1, 2, range(1, 6), range(6, 11), 2, 1),
+        ("2", 2, 1, range(6, 11), range(1, 6), 1, 2),
+    ]
+    for game_id, home, away, home_ids, away_ids, home_pts, away_pts in games:
+        row: dict[str, object] = {
+            "game_id": game_id, "stint": 0, "home_team_id": home, "away_team_id": away,
+            "home_pts": home_pts, "away_pts": away_pts, "home_poss": 3, "away_poss": 3,
+            "season": "2024-25",
+        }  # fmt: skip
+        row.update({f"home_p{i}": pid for i, pid in enumerate(home_ids, 1)})
+        row.update({f"away_p{i}": pid for i, pid in enumerate(away_ids, 1)})
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_run_comparison_scores_the_sampled_table_it_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stints = _held_stints()
+    inp = SimpleNamespace(held=stints, heldout=["2024-25"], train_seasons=["2007-08"])
+    usage = pd.DataFrame({"player_id": range(1, 11), "usg": 0.24, "a": 0.9})
+    monkeypatch.setattr(app_lineups, "_usage", lambda con, curve: usage)
+    monkeypatch.setattr(app_lineups.UsageCurve, "load", lambda path: _curve())
+    monkeypatch.setattr(app_lineups, "git_commit", lambda: "test-commit")
+
+    def prob(lineups: pd.DataFrame) -> float:
+        return float(1.0 / (1.0 + np.exp(-0.001 * lineups["weight"].sum())))
+
+    calls: list[pd.DataFrame] = []
+
+    def fake_simulate(
+        _inp: object, lineups: pd.DataFrame, games: pd.DataFrame, _args: object
+    ) -> pd.DataFrame:
+        calls.append(lineups)
+        p = prob(lineups)
+        return pd.DataFrame(
+            {
+                "game_id": games["game_id"].to_numpy(),
+                "p_home": p,
+                "margin_mean": 1.0,
+                "margin_lo": -10.0,
+                "margin_hi": 10.0,
+            }
+        )
+
+    monkeypatch.setattr(app_lineups, "_simulate", fake_simulate)
+    saved_dir = tmp_path / "phase4"
+    saved_dir.mkdir()
+    saved = pd.DataFrame(
+        {"game_id": ["1", "2"], "sim": prob(lineup_table(stints))}
+    )  # the Phase 4 run used the actual lineups
+    saved.to_parquet(saved_dir / "sim_games.parquet", index=False)
+    args = argparse.Namespace(
+        phase3_models_dir=tmp_path, phase4_outputs_dir=saved_dir, outputs_dir=tmp_path / "out",
+        n_lineups=50, n_sims=10, B=5, seed=42,
+    )  # fmt: skip
+
+    summary = run_comparison(inp, None, args)  # type: ignore[arg-type]
+
+    actual_table, sampled_table = calls
+    assert actual_table["weight"].sum() == lineup_table(stints)["weight"].sum()
+    per_side = sampled_table.groupby(["team_id", "side"])["weight"].sum()
+    assert (per_side == 50).all()  # every team-side got its n draws
+    assert summary["difference"] != 0.0
+    assert summary["proof_difference"] == 0.0
+    assert (tmp_path / "out" / "summary.json").exists()
+
+
+def test_gap_that_cannot_be_absorbed_raises() -> None:
+    # Five shares just under 1 leave a gap of 5e-10 that no interval could take without
+    # holding two points, so the sampler refuses rather than repeat a player.
+    with pytest.raises(ValueError, match="rounding gap"):
+        sample_fives(np.full(5, 1.0 - 1e-10), 10, np.random.default_rng(0))
