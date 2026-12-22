@@ -1816,12 +1816,12 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     listed = read_table(out, "stint_unavailable.parquet")
     val = read_table(out, "rapm_validation.parquet") if r["validation"] != _PENDING else None
     pending, partial = r["pending_seasons"], r["partial_seasons"]
-    usable = [c for c in r["seasons"] if c not in pending and c not in partial]
+    stinted = [c for c in r["seasons"] if c not in pending and c not in partial]
     partial_text = ", ".join(f"{k} ({n}/{N} games)" for k, (n, N) in partial.items()) or "none"
     parts = [
         head,
         rapm_verdict(val, r["validation_note"]),
-        f"Tiers: {', '.join(r['tiers'])}. Seasons with stints: {', '.join(usable) or 'none'}. "
+        f"Tiers: {', '.join(r['tiers'])}. Seasons with stints: {', '.join(stinted) or 'none'}. "
         f"**Pending data** (no rotation rows yet): {', '.join(pending) or 'none'}. "
         f"**Partial** (stint coverage below 100% of the game log, so not cached, fitted or "
         f"validated; a stale cache file is ignored until rebuilt with --rebuild-stints): "

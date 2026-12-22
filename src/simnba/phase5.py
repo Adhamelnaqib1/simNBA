@@ -396,13 +396,13 @@ def coverage_reading(subject: str, coverage: float, lo: float, hi: float) -> str
     The verdict uses the Wilson bounds, as ``gap_sentence`` does: a point estimate on one side
     of nominal is not a miss while its Wilson interval still contains nominal.
     """
-    verdict = _against_nominal(lo, hi)
-    if verdict == "above":
+    nominal = _against_nominal(lo, hi)
+    if nominal == "above":
         side = (
             f"above nominal {NOMINAL_COVERAGE} because its Wilson lower bound {fmt(lo)} is over "
             f"{NOMINAL_COVERAGE}, so the interval is wider than it needs to be"
         )
-    elif verdict == "below":
+    elif nominal == "below":
         side = (
             f"below nominal {NOMINAL_COVERAGE} because its Wilson upper bound {fmt(hi)} is under "
             f"{NOMINAL_COVERAGE}, so the interval is too narrow"
@@ -448,23 +448,27 @@ def gap_sentence(by_gap: pd.DataFrame) -> str:
     row = by_gap.loc[by_gap["bin"] == _GAP_BINS[-1]].iloc[0]
     hi = float(row["coverage_hi"])
     if hi < NOMINAL_COVERAGE:
-        verdict = f"which is below nominal because its Wilson upper bound {fmt(hi)} is under "
-        verdict += f"{NOMINAL_COVERAGE}"
+        nominal_clause = (
+            f"which is below nominal because its Wilson upper bound {fmt(hi)} is under "
+        )
+        nominal_clause += f"{NOMINAL_COVERAGE}"
     else:
-        verdict = f"which is not below nominal because its Wilson upper bound {fmt(hi)} is at "
-        verdict += f"least {NOMINAL_COVERAGE}"
+        nominal_clause = (
+            f"which is not below nominal because its Wilson upper bound {fmt(hi)} is at "
+        )
+        nominal_clause += f"least {NOMINAL_COVERAGE}"
     covers = f"covers {fmt(row['coverage'])} {interval(row['coverage_lo'], hi, '.3f')}"
-    return f"The longest gap bin ({row['bin']} seasons apart) {covers}, {verdict}."
+    return f"The longest gap bin ({row['bin']} seasons apart) {covers}, {nominal_clause}."
 
 
 def gap_clause(by_gap: pd.DataFrame) -> str:
     """The Summary's short form of ``gap_sentence``: coverage and the nominal verdict."""
     row = by_gap.loc[by_gap["bin"] == _GAP_BINS[-1]].iloc[0]
     hi = float(row["coverage_hi"])
-    verdict = "below nominal" if hi < NOMINAL_COVERAGE else "not below nominal"
+    nominal_word = "below nominal" if hi < NOMINAL_COVERAGE else "not below nominal"
     return (
         f"the longest gap bin ({row['bin']} seasons apart) covers {fmt(row['coverage'])}, "
-        f"{verdict} (Wilson upper bound {fmt(hi)})"
+        f"{nominal_word} (Wilson upper bound {fmt(hi)})"
     )
 
 
@@ -1269,7 +1273,9 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
         verdict_clause(three[f"gain_{base}"], three[f"se_{base}"], name, "(3P%)²")
         for base, name in THREE_BASELINES
     )
-    wilson = _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True)
+    wilson_text = _wilson_note(
+        _span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True
+    )
     gap = gap_clause(_read(out, "translation_coverage_gap"))
     widening = widening_sentence(_read(out, "interval_models"))
     return "## Summary\n\n" + bullets(
@@ -1280,7 +1286,7 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
             f"{translation_headline(summary)} Stat counts, {_translation_counts(summary)}. 95% "
             f"intervals cover {fmt(summary['coverage'].min())} to "
             f"{fmt(summary['coverage'].max())} of held-out pairs across stats, "
-            f"{coverage_clause(summary)}; {gap}. {wilson} "
+            f"{coverage_clause(summary)}; {gap}. {wilson_text} "
             f"Mean interval sigma {rises} from the low to "
             f"the high era-distance tertile ({fmt(sigma[0])} to {fmt(sigma[-1])}). "
             f"{largest_term_sentence(_rise(out))} {widening} In the back-test, "

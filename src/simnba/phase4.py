@@ -417,14 +417,14 @@ def coverage_lines(cov: pd.DataFrame) -> list[str]:
         n, coverage = int(r["n"]), float(r["coverage"])
         lo, hi = wilson(coverage * n, n)
         if hi < NOMINAL_COVERAGE:
-            verdict = "the intervals are too narrow"
+            reading = "the intervals are too narrow"
         elif lo > NOMINAL_COVERAGE:
-            verdict = "the intervals are wider than needed"
+            reading = "the intervals are wider than needed"
         else:
-            verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+            reading = f"consistent with {NOMINAL_COVERAGE:.2f}"
         out.append(
             f"{r['rating']}: coverage {coverage:.2f} against nominal {NOMINAL_COVERAGE:.2f} "
-            f"(Wilson 95% {interval(lo, hi, '.2f')}, n {n}): {verdict}."
+            f"(Wilson 95% {interval(lo, hi, '.2f')}, n {n}): {reading}."
         )
     out.append(
         "The intervals carry only RAPM parameter uncertainty (bootstrap draws) and season "
@@ -664,11 +664,11 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     n, k = len(games), int(inside.sum())
     lo, hi = wilson(k, n)
     if hi < NOMINAL_COVERAGE:
-        verdict = "the margin intervals are too narrow"
+        reading = "the margin intervals are too narrow"
     elif lo > NOMINAL_COVERAGE:
-        verdict = "the margin intervals are too wide"
+        reading = "the margin intervals are too wide"
     else:
-        verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+        reading = f"consistent with {NOMINAL_COVERAGE:.2f}"
     reason = (
         " Possessions are simulated as independent draws from pi, which does not match the "
         "observed spread (plan risk 3)."
@@ -677,7 +677,7 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     )
     return (
         "Margin interval check (actual margin inside the simulator's 95% interval): "
-        f"coverage {k / n:.3f} (Wilson 95% {interval(lo, hi, '.3f')}, n {n}): {verdict}.{reason}"
+        f"coverage {k / n:.3f} (Wilson 95% {interval(lo, hi, '.3f')}, n {n}): {reading}.{reason}"
     )
 
 
@@ -701,12 +701,12 @@ def calibration_stat_lines(games: pd.DataFrame) -> list[str]:
         if not np.isfinite(z):
             out.append(f"{col}: z not estimable.")
             continue
-        verdict = (
+        reading = (
             f"no evidence of miscalibration at n = {len(games)}"
             if abs(z) < TIE_Z
             else "miscalibrated"
         )
-        out.append(f"{col}: z {z:+.2f} ({verdict}).")
+        out.append(f"{col}: z {z:+.2f} ({reading}).")
     return out
 
 
@@ -1088,9 +1088,9 @@ def _r1_r2(
     seasons = _r1_r2_seasons()
     train_games = games_from_stints(inp.train[inp.train["season"].isin(seasons)])
     diff = prev_net_diff(train_games, inp.ratings)
-    usable = diff.notna()
+    usable_rows = diff.notna()
     a, b = fit_rating_logistic(
-        diff[usable].to_numpy(), train_games.loc[usable, "home_win"].to_numpy()
+        diff[usable_rows].to_numpy(), train_games.loc[usable_rows, "home_win"].to_numpy()
     )
     held_diff = prev_net_diff(held_games, inp.ratings)
     if held_diff.isna().any():
@@ -1120,8 +1120,8 @@ def _r1_r2(
     params = {
         "r1_a": a,
         "r1_b": b,
-        "r1_n_train": int(usable.sum()),
-        "r1_n_dropped_no_prior": int((~usable).sum()),
+        "r1_n_train": int(usable_rows.sum()),
+        "r1_n_dropped_no_prior": int((~usable_rows).sum()),
         "r2_hca": hca,
         "r2_sigma": sigma,
         "r2_n_train": len(train_games),
