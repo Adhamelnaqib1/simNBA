@@ -1,10 +1,11 @@
 /**
  * The state of each tool, written into the query string so a result can be shared.
  *
- * Encoding is plain text: `key=value` pairs joined by `&`, ids as numbers, minutes with one
- * decimal, slots as `id:minutes` joined by `,`. Decoding never throws. Anything unknown,
- * malformed, duplicated or out of range is left out, and each left-out part adds one plain
- * sentence to `dropped`, so the page can say what it did not use.
+ * Encoding is plain text: `key=value` pairs joined by `&`, ids as numbers, minutes as whole
+ * tenths of a minute, slots as `id:tenths` joined by `,`. Decoding never throws. Anything unknown,
+ * malformed, duplicated or out of range is left out. Each left-out part adds one plain sentence
+ * and the player it names (if any) to `dropped`; equal sentences are merged and at most five
+ * are reported, so a hostile link cannot flood the page.
  */
 import { MAX_MINUTES } from "@/lib/data/load";
 import type { Slot } from "@/lib/data/types";
@@ -14,18 +15,29 @@ const MAX_FLOOR = 5;
 const MAX_SEED = 2 ** 31 - 1;
 const ID_TEXT = /^\d{1,9}$/;
 const SEED_TEXT = /^\d{1,10}$/;
-const MINUTES_TEXT = /^-?\d{1,3}(\.\d+)?$/;
+/** Whole tenths of a minute: 345 is 34.5. */
+const MINUTES_TEXT = /^-?\d{1,4}$/;
+const MAX_DROPPED = 5;
 
 /** The ids and seasons the data actually has. Anything else in a link is dropped. */
 export interface KnownIds {
+  /** Players on the team and player pages (players.json). */
   readonly players: ReadonlySet<number>;
+  /** Players the era machine knows (eras/players.json), which include players from before 2007-08. */
+  readonly eraPlayers: ReadonlySet<number>;
   readonly teams: ReadonlySet<number>;
   readonly seasons: ReadonlySet<string>;
 }
 
+/** One left-out part: a plain sentence, and the player it is about when that player is known. */
+export interface Dropped {
+  text: string;
+  playerId: number | null;
+}
+
 export interface Decoded<S> {
   state: S;
-  dropped: string[];
+  dropped: Dropped[];
 }
 
 export interface TeamState {
@@ -85,8 +97,29 @@ function idText(id: number | null): string | null {
   return id === null ? null : String(id);
 }
 
+/**
+ * Minutes as whole tenths. Each one is floored; the tenths still missing go to the largest
+ * remainders (the earlier slot first on a tie), so the tenths add to the rounded total.
+ */
+function wholeTenths(minutes: readonly number[]): number[] {
+  const exact = minutes.map((m) => m * 10);
+  const target = Math.round(exact.reduce((sum, x) => sum + x, 0));
+  const whole = exact.map((x) => Math.floor(x));
+  let missing = target - whole.reduce((sum, x) => sum + x, 0);
+  const byRemainder = exact
+    .map((x, i) => ({ i, rest: x - Math.floor(x) }))
+    .sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (const { i } of byRemainder) {
+    if (missing <= 0) break;
+    whole[i] = (whole[i] ?? 0) + 1;
+    missing -= 1;
+  }
+  return whole;
+}
+
 function slotText(slots: readonly Slot[]): string {
-  return slots.map((s) => `${s.playerId}:${s.minutes.toFixed(1)}`).join(",");
+  const tenths = wholeTenths(slots.map((s) => s.minutes));
+  return slots.map((s, i) => `${s.playerId}:${tenths[i] ?? 0}`).join(",");
 }
 
 function listText(ids: readonly number[]): string {
@@ -147,10 +180,30 @@ export function encodeTrade(state: TradeState): string {
 
 // ---------------------------------------------------------------- decoding
 
+/**
+ * Merges equal sentences (a merged part names a player only if all of them named the same one)
+ * and keeps at most MAX_DROPPED. When more remain, the last one says how many were left out.
+ */
+function summarise(parts: readonly Dropped[]): Dropped[] {
+  const merged: Dropped[] = [];
+  for (const part of parts) {
+    const same = merged.find((m) => m.text === part.text);
+    if (same === undefined) {
+      merged.push({ ...part });
+    } else if (same.playerId !== part.playerId) {
+      same.playerId = null;
+    }
+  }
+  if (merged.length <= MAX_DROPPED) return merged;
+  const shown = merged.slice(0, MAX_DROPPED - 1);
+  const more = merged.length - shown.length;
+  return [...shown, { text: `and ${more} more parts of the link were left out.`, playerId: null }];
+}
+
 /** Collects the parts of one query and the sentences for the ones left out. */
 class Parts {
   readonly params: URLSearchParams;
-  readonly dropped: string[] = [];
+  private readonly dropped: Dropped[] = [];
 
   constructor(text: string) {
     // URLSearchParams never throws: a broken percent escape stays as typed and fails the check.
@@ -161,8 +214,12 @@ class Parts {
     return this.params.get(key);
   }
 
-  drop(message: string): void {
-    this.dropped.push(message);
+  drop(text: string, playerId: number | null = null): void {
+    this.dropped.push({ text, playerId });
+  }
+
+  report(): Dropped[] {
+    return summarise(this.dropped);
   }
 }
 
@@ -180,7 +237,7 @@ function readId(
   }
   const id = Number(text);
   if (!known.has(id)) {
-    parts.drop(`The ${label} ${id} is not in the data, so it was left out.`);
+    parts.drop(`The ${label} is not in the data, so it was left out.`);
     return null;
   }
   return id;
@@ -189,12 +246,12 @@ function readId(
 function readSeason(
   text: string | null,
   known: ReadonlySet<string>,
-  label: string,
+  message: string,
   parts: Parts,
 ): string | null {
   if (text === null || text === "") return null;
   if (!known.has(text)) {
-    parts.drop(`The ${label} season is not in the data, so it was left out.`);
+    parts.drop(message);
     return null;
   }
   return text;
@@ -218,16 +275,17 @@ function readSlot(
   }
   const playerId = Number(idPart);
   if (!known.has(playerId)) {
-    parts.drop(`Player ${playerId} is not in the data, so that place was left out.`);
+    parts.drop("A player is not in the data, so that place was left out.");
     return null;
   }
   if (taken.has(playerId)) {
-    parts.drop(`Player ${playerId} is already placed, so this place was left out.`);
+    parts.drop("A player is already placed, so this place was left out.", playerId);
     return null;
   }
-  const minutes = Math.round(Number(minutesPart) * 10) / 10;
-  if (minutes < 0 || minutes > MAX_MINUTES) {
-    parts.drop(`Player ${playerId} has minutes outside 0 to ${MAX_MINUTES}, so it was left out.`);
+  const tenths = Number(minutesPart);
+  const minutes = tenths / 10;
+  if (tenths < 0 || minutes > MAX_MINUTES) {
+    parts.drop(`A player has minutes outside 0 to ${MAX_MINUTES}, so it was left out.`, playerId);
     return null;
   }
   taken.add(playerId);
@@ -261,7 +319,7 @@ function readPlayerList(
     const id = readId(item, known, "player", parts);
     if (id === null) continue;
     if (taken.has(id)) {
-      parts.drop(`Player ${id} is already placed, so this place was left out.`);
+      parts.drop("A player is already placed, so this place was left out.", id);
       continue;
     }
     taken.add(id);
@@ -294,7 +352,17 @@ export function decodeTeam(text: string, known: KnownIds): Decoded<TeamState> {
   const team = readId(parts.get("t"), known.teams, "team", parts);
   const slots = readSlots(parts.get("s"), known.players, taken, parts);
   const floor = readFloor(parts.get("f"), known.players, parts);
-  return { state: { team, slots, floor }, dropped: parts.dropped };
+  // With minutes given, the floor can only hold players who have minutes.
+  const onTeam = new Set(slots.map((s) => s.playerId));
+  const checked =
+    slots.length === 0
+      ? floor
+      : floor.filter((id) => {
+          if (onTeam.has(id)) return true;
+          parts.drop("A player on the floor is not in the team's minutes, so he was left out.", id);
+          return false;
+        });
+  return { state: { team, slots, floor: checked }, dropped: parts.report() };
 }
 
 export function decodeSwap(text: string, known: KnownIds): Decoded<SwapState> {
@@ -302,23 +370,43 @@ export function decodeSwap(text: string, known: KnownIds): Decoded<SwapState> {
   const team = readId(parts.get("t"), known.teams, "team", parts);
   const slots = readSlots(parts.get("s"), known.players, new Set(), parts);
   const out = readId(parts.get("o"), known.players, "player", parts);
-  const incoming = readId(parts.get("i"), known.players, "player", parts);
-  return { state: { team, slots, out, in: incoming }, dropped: parts.dropped };
+  let incoming = readId(parts.get("i"), known.players, "player", parts);
+  if (incoming !== null && incoming === out) {
+    parts.drop(
+      "A player cannot be swapped for himself, so the incoming player was left out.",
+      incoming,
+    );
+    incoming = null;
+  } else if (incoming !== null && slots.some((s) => s.playerId === incoming)) {
+    parts.drop("The incoming player is already on the team, so he was left out.", incoming);
+    incoming = null;
+  }
+  return { state: { team, slots, out, in: incoming }, dropped: parts.report() };
 }
 
 export function decodeFit(text: string, known: KnownIds): Decoded<FitState> {
   const parts = new Parts(text);
   const player = readId(parts.get("p"), known.players, "player", parts);
   const team = readId(parts.get("t"), known.teams, "team", parts);
-  return { state: { player, team }, dropped: parts.dropped };
+  return { state: { player, team }, dropped: parts.report() };
 }
 
 export function decodeEra(text: string, known: KnownIds): Decoded<EraState> {
   const parts = new Parts(text);
-  const player = readId(parts.get("p"), known.players, "player", parts);
-  const from = readSeason(parts.get("from"), known.seasons, "first", parts);
-  const to = readSeason(parts.get("to"), known.seasons, "last", parts);
-  return { state: { player, from, to }, dropped: parts.dropped };
+  const player = readId(parts.get("p"), known.eraPlayers, "player", parts);
+  const from = readSeason(
+    parts.get("from"),
+    known.seasons,
+    "The season he played in is not in the data, so it was left out.",
+    parts,
+  );
+  const to = readSeason(
+    parts.get("to"),
+    known.seasons,
+    "The season to move him to is not in the data, so it was left out.",
+    parts,
+  );
+  return { state: { player, from, to }, dropped: parts.report() };
 }
 
 export function decodeSim(text: string, known: KnownIds): Decoded<SimState> {
@@ -335,7 +423,7 @@ export function decodeSim(text: string, known: KnownIds): Decoded<SimState> {
       away: { team: awayTeam, slots: awaySlots },
       seed,
     },
-    dropped: parts.dropped,
+    dropped: parts.report(),
   };
 }
 
@@ -351,5 +439,5 @@ export function decodeTrade(text: string, known: KnownIds): Decoded<TradeState> 
   const aOut = readPlayerList(parts.get("ao"), known.players, traded, parts);
   const bOut = readPlayerList(parts.get("bo"), known.players, traded, parts);
   const minutes = readSlots(parts.get("m"), known.players, new Set(), parts);
-  return { state: { a, b, aOut, bOut, minutes }, dropped: parts.dropped };
+  return { state: { a, b, aOut, bOut, minutes }, dropped: parts.report() };
 }
