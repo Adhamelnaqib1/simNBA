@@ -12,15 +12,26 @@ export interface BoardPlayer {
 /** Zone id to its places. A "spots" zone has fixed places (null is empty); a "tray" is a list without nulls. */
 export type Placement = Readonly<Record<string, readonly (number | null)[]>>;
 
-export interface Zone {
+interface ZoneBase {
   id: string;
-  kind: "spots" | "tray";
   label: string;
   /** The zone inside a sentence, with its article if it has one: "the bench", "Boston". */
   phrase: string;
-  /** Number of places, for a "spots" zone. */
-  places?: number;
 }
+
+/** A court: fixed places, and a court always says how many it has. */
+export interface SpotsZone extends ZoneBase {
+  kind: "spots";
+  places: number;
+}
+
+/** A list of magnets with no fixed places. */
+export interface TrayZone extends ZoneBase {
+  kind: "tray";
+  places?: undefined;
+}
+
+export type Zone = SpotsZone | TrayZone;
 
 export interface Place {
   zone: string;
@@ -38,5 +49,6 @@ export type MoveResult = { ok: true; placement: Placement } | { ok: false; reaso
 /**
  * A page's own refusal: returns the reason to show, or null to let the move through. `occupant` is
  * the player the move would change places with, or null when the place is empty or in a tray.
+ * The guard must not change the board: it only says whether a move is refused.
  */
 export type MoveGuard = (move: Move, occupant: number | null) => string | null;

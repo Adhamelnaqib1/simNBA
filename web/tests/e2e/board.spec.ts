@@ -188,6 +188,17 @@ test.describe("moving by tap and by keyboard", () => {
     await expect.poll(() => focusedLabel(page)).toMatch(/^Ben Harlow,/);
   });
 
+  test("Escape ends a pick wherever the focus is", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    const dario = magnet(board, "Dario Velasquez");
+    await dario.click();
+    await expect(dario).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : null));
+    await page.keyboard.press("Escape");
+    await expect(dario).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("Tab to a magnet, Enter picks it up, Tab to a place, Enter drops it, focus follows", async ({ page }) => {
     await page.goto(PAGE);
     const board = group(page, EMPTY);
@@ -222,13 +233,13 @@ test.describe("moving by tap and by keyboard", () => {
     await undo.click();
     await expect(magnet(team, "Ty Harlow")).toHaveAccessibleName(/on the right corner/);
     await expect(magnet(team, "Pell Ostrander")).toHaveAccessibleName(/on the top/);
-    await expect(team.getByRole("status")).toHaveText("Undid: Ty Harlow and Pell Ostrander changed places.");
+    await expect(team.getByRole("status")).toHaveText("Undone. Ty Harlow and Pell Ostrander changed places back.");
     await expect(undo).toBeFocused();
 
     await undo.click();
     await expect(magnet(team, "Dario Velasquez")).toHaveAccessibleName(/on the top/);
     await expect(magnet(team, "Pell Ostrander")).toHaveAccessibleName(/on the right wing/);
-    await expect(team.getByRole("status")).toHaveText("Undid: Dario Velasquez and Pell Ostrander changed places.");
+    await expect(team.getByRole("status")).toHaveText("Undone. Dario Velasquez and Pell Ostrander changed places back.");
     await expect(undo).toHaveAttribute("aria-disabled", "true");
   });
 

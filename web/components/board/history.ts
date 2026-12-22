@@ -86,12 +86,12 @@ function describeMove(zones: readonly Zone[], names: Names, move: Move, before: 
 function undoMove(zones: readonly Zone[], names: Names, move: Move, before: Placement): string {
   const who = nameOf(names, move.playerId);
   const from = zoneNamed(zones, move.from.zone);
-  if (!from) return `${who} back`;
+  if (!from) return `${who} is back`;
   const occupant = occupantOf(zones, before, move.to);
   if (occupant !== null) {
-    return `${who} and ${nameOf(names, occupant)} changed places`;
+    return `${who} and ${nameOf(names, occupant)} changed places back`;
   }
-  return `${who} back on ${placePhrase(from, move.from.index, isMultiCourt(zones))}`;
+  return `${who} is back on ${placePhrase(from, move.from.index, isMultiCourt(zones))}`;
 }
 
 /** One move, with the page's guard first. A refused move leaves the board and its undo steps alone. */
@@ -135,7 +135,7 @@ export function stepAdd(
   return {
     state: {
       placement: result.placement,
-      past: [...state.past, { placement: state.placement, undo: `${nameOf(names, playerId)} off the board` }],
+      past: [...state.past, { placement: state.placement, undo: `${nameOf(names, playerId)} is off the board` }],
       message: `${nameOf(names, playerId)} added to ${where}.`,
       serial: state.serial + 1,
     },
@@ -150,7 +150,7 @@ export function stepUndo(state: BoardState): BoardState {
   return {
     placement: previous.placement,
     past: state.past.slice(0, -1),
-    message: `Undid: ${previous.undo}.`,
+    message: `Undone. ${previous.undo}.`,
     serial: state.serial + 1,
   };
 }
@@ -166,8 +166,8 @@ function problemWith(zones: readonly Zone[], names: Names, placement: Placement)
   const seen = new Set<number>();
   for (const zone of zones) {
     const list = placement[zone.id] ?? [];
-    if (zone.kind === "spots" && list.length > (zone.places ?? 0)) {
-      return `${zone.label} has ${zone.places ?? 0} places, not ${list.length}.`;
+    if (zone.kind === "spots" && list.length > zone.places) {
+      return `${zone.label} has ${zone.places} places, not ${list.length}.`;
     }
     for (const id of list) {
       if (id === null) continue;
@@ -184,7 +184,7 @@ function padded(zones: readonly Zone[], placement: Placement): Record<string, (n
   for (const zone of zones) {
     const list = [...(placement[zone.id] ?? [])];
     if (zone.kind === "spots") {
-      while (list.length < (zone.places ?? 0)) list.push(null);
+      while (list.length < zone.places) list.push(null);
     }
     out[zone.id] = list;
   }
@@ -221,7 +221,7 @@ export function stepReplace(
   return {
     state: {
       placement: next,
-      past: [...state.past, { placement: state.placement, undo: "the last change" }],
+      past: [...state.past, { placement: state.placement, undo: "The board is as it was before" }],
       message,
       serial: state.serial + 1,
     },

@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from "react";
+import type { CSSProperties, PointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -292,11 +292,22 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     return () => window.removeEventListener("scroll", scrolled, { capture: true });
   }, [dragging]);
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== "Escape" || picked === null) return;
-    focusNext.current = picked;
+  // Escape puts a picked magnet back wherever the focus is. Focus comes back to the magnet only when
+  // it was already on this board.
+  const endPick = useEffectEvent(() => {
+    if (picked === null) return;
+    if (root.current?.contains(document.activeElement) ?? false) focusNext.current = picked;
     setPicked(null);
-  }
+  });
+  const hasPick = picked !== null;
+  useEffect(() => {
+    if (!hasPick) return;
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === "Escape") endPick();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [hasPick]);
 
   const context: BoardContextValue = {
     zones,
@@ -322,7 +333,6 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
         aria-label={label}
         className={cx(styles.table, dragging && styles.selectNone)}
         ref={root}
-        onKeyDown={onKeyDown}
         onContextMenu={(event) => {
           // A long press on a phone, or a right click mid-press, must not open the menu over a drag.
           if (machine.current.kind !== "idle") event.preventDefault();

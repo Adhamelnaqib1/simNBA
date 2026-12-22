@@ -442,18 +442,18 @@ describe("undo, announcements and guards", () => {
 
   it("says what it undid, in plain words", () => {
     const moved = stepMove(zones, names, start, mv(1, ["floor", 0], ["floor", 3])).state;
-    expect(stepUndo(moved).message).toBe("Undid: Dario Velasquez back on the top.");
+    expect(stepUndo(moved).message).toBe("Undone. Dario Velasquez is back on the top.");
     const toBench = stepMove(zones, names, start, mv(1, ["floor", 0], ["bench", 1])).state;
-    expect(stepUndo(toBench).message).toBe("Undid: Dario Velasquez back on the top.");
+    expect(stepUndo(toBench).message).toBe("Undone. Dario Velasquez is back on the top.");
     const swapped = stepMove(zones, names, start, mv(6, ["bench", 0], ["floor", 1])).state;
-    expect(stepUndo(swapped).message).toBe("Undid: Ben Harlow and Pell Ostrander changed places.");
+    expect(stepUndo(swapped).message).toBe("Undone. Ben Harlow and Pell Ostrander changed places back.");
   });
 
   it("says what an undone add and an undone replacement were", () => {
     const added = stepAdd(zones, names, start, 9, { zone: "bench", index: 0 }).state;
-    expect(stepUndo(added).message).toBe("Undid: Sami Kowal off the board.");
+    expect(stepUndo(added).message).toBe("Undone. Sami Kowal is off the board.");
     const replaced = stepReplace(zones, start, { floor: [9, null, null, null, null], bench: [], lane: [] }).state;
-    expect(stepUndo(replaced).message).toBe("Undid: the last change.");
+    expect(stepUndo(replaced).message).toBe("Undone. The board is as it was before.");
   });
 
   it("counts every announcement, so the same message said twice is two announcements", () => {
