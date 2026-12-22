@@ -637,6 +637,12 @@ def _interval(
     return sigma, lo, hi
 
 
+def _require_bracket(stat: str, q_lo: float, q_hi: float) -> None:
+    """Raise ``ValueError`` unless the learned quantiles bracket zero strictly (M3d)."""
+    if not q_lo < 0.0 < q_hi:
+        raise ValueError(f"learned quantiles for {stat!r} do not bracket zero")
+
+
 def fit_interval_model(
     errors: pd.DataFrame,
     stat: str,
@@ -644,48 +650,57 @@ def fit_interval_model(
 ) -> IntervalModel:
     """Fit the M3d interval (centre, variance and learned quantiles) on training pairs.
 
-    All training pairs enter the centre and variance fit with equal weight. ``q_lo`` and ``q_hi``
-    are the 2.5% and 97.5% points of the standardised residuals over the cross-era pairs only, so
-    they are learned rather than assumed normal. Raises ``ValueError`` on an empty frame, when no
-    pair crosses eras, or unless the learned quantiles bracket zero.
+    Every training pair enters the centre, variance and quantile fit twice with equal weight: once
+    as (z_s, z_t) and once as (z_t, z_s), so the fit does not depend on which season is called the
+    source. ``q_lo`` and ``q_hi`` are the 2.5% and 97.5% points of the standardised residuals over
+    the cross-era pairs only, so they are learned rather than assumed normal. The diagnostics
+    ``mean_e`` and ``rho`` stay forward-only. Raises ``ValueError`` on an empty frame, when no pair
+    crosses eras, or unless the learned quantiles bracket zero.
     """
     if errors.empty:
         raise ValueError(f"errors frame for {stat!r} is empty")
 
-    cross = np.array(
+    cross_fwd = np.array(
         [
             eras[str(a)] != eras[str(b)]
             for a, b in zip(errors["season_s"], errors["season_t"], strict=True)
         ],
         dtype=bool,
     )
-    n_cross = int(cross.sum())
+    n_cross = int(cross_fwd.sum())
     if n_cross == 0:
         raise ValueError(f"no cross-era pairs for {stat!r}; the quantiles cannot be learned")
 
-    d = errors["distance"].to_numpy(dtype=np.float64)
-    min_s = errors["min_s"].to_numpy(dtype=np.float64)
-    min_t = errors["min_t"].to_numpy(dtype=np.float64)
-    z_s = errors["z_s"].to_numpy(dtype=np.float64)
-    z_t = errors["z_t"].to_numpy(dtype=np.float64)
+    fwd_d = errors["distance"].to_numpy(dtype=np.float64)
+    fwd_min_s = errors["min_s"].to_numpy(dtype=np.float64)
+    fwd_min_t = errors["min_t"].to_numpy(dtype=np.float64)
+    fwd_z_s = errors["z_s"].to_numpy(dtype=np.float64)
+    fwd_z_t = errors["z_t"].to_numpy(dtype=np.float64)
     e = errors["e"].to_numpy(dtype=np.float64)
+
+    # Both directions: the swapped copy of a pair reads the later season as the source (M3d).
+    d = np.concatenate([fwd_d, fwd_d])
+    z_s = np.concatenate([fwd_z_s, fwd_z_t])
+    z_t = np.concatenate([fwd_z_t, fwd_z_s])
+    min_s = np.concatenate([fwd_min_s, fwd_min_t])
+    min_t = np.concatenate([fwd_min_t, fwd_min_s])
+    cross = np.concatenate([cross_fwd, cross_fwd])
 
     h = MINUTES_UNIT / min_s + MINUTES_UNIT / min_t
     intercept, slope, coef = _fit_centre_and_variance(z_s, z_t, d, h)
-    design = np.column_stack([np.ones(len(e), dtype=np.float64), d, h, z_s**2])
+    design = np.column_stack([np.ones(len(d), dtype=np.float64), d, h, z_s**2])
     sigma = np.sqrt(design @ coef)
     standardised = (z_t - intercept - slope * z_s)[cross] / sigma[cross]
     q_lo, q_hi = (float(q) for q in np.quantile(standardised, _Q_LEVELS))
-    if not q_lo < 0.0 < q_hi:
-        raise ValueError(f"learned quantiles for {stat!r} do not bracket zero")
+    _require_bracket(stat, q_lo, q_hi)
 
     # Diagnostics only (never used in the fit): omega-weighted mean error and slope rho.
-    omega = min_s * min_t / (min_s + min_t)
+    omega = fwd_min_s * fwd_min_t / (fwd_min_s + fwd_min_t)
     w_sum = float(omega.sum())
     ws = omega / w_sum
     mean_e = float(np.sum(ws * e))
-    dzs = z_s - float(np.sum(ws * z_s))
-    dzt = z_t - float(np.sum(ws * z_t))
+    dzs = fwd_z_s - float(np.sum(ws * fwd_z_s))
+    dzt = fwd_z_t - float(np.sum(ws * fwd_z_t))
     var_zs = float(np.sum(ws * dzs * dzs))
     rho = float(np.sum(ws * dzs * dzt) / var_zs) if var_zs > 0.0 else float("nan")
 
