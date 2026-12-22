@@ -37,6 +37,22 @@ export default function TopNav() {
     current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [pathname]);
 
+  // Chrome does not scroll to a keyboard-focused link that is already partly visible, so a
+  // link can sit half off the edge. Only keyboard focus (:focus-visible) scrolls, so a mouse
+  // press does not make the nav jump.
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const bringIntoView = (event: FocusEvent): void => {
+      const target = event.target;
+      if (target instanceof HTMLAnchorElement && target.matches(":focus-visible")) {
+        target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+    nav.addEventListener("focusin", bringIntoView);
+    return () => nav.removeEventListener("focusin", bringIntoView);
+  }, []);
+
   const renderLink = (item: NavItem) => {
     const current = samePage(pathname, item.href);
     return (

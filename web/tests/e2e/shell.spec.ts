@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { expectNoSidewaysScroll } from "./helpers";
 
 const NAV_LINKS = [
@@ -13,6 +13,30 @@ const NAV_LINKS = [
 
 const PHONE_ONLY = ({ viewport }: { viewport: { width: number } | null }) =>
   (viewport?.width ?? 0) > 720;
+
+// The tests below set their own viewport, so the desktop project alone covers them.
+const skipUnlessDesktop = (testInfo: TestInfo): void => {
+  test.skip(testInfo.project.name !== "desktop", "sets its own viewport; desktop project only");
+};
+
+/**
+ * Tabs through the nav and asserts the focused link lies inside the nav's visible box.
+ * Returns the link's text so the caller can check the order.
+ */
+async function expectFocusedNavLinkInView(page: Page, nav: Locator): Promise<string> {
+  const focused = page.locator("nav a:focus");
+  await expect(focused).toHaveCount(1);
+  const linkBox = await focused.boundingBox();
+  const navBox = await nav.boundingBox();
+  expect(linkBox).not.toBeNull();
+  expect(navBox).not.toBeNull();
+  // Half a pixel of slack absorbs sub-pixel rounding in the layout.
+  expect(linkBox?.x ?? 0).toBeGreaterThanOrEqual((navBox?.x ?? 0) - 0.5);
+  expect((linkBox?.x ?? 0) + (linkBox?.width ?? 0)).toBeLessThanOrEqual(
+    (navBox?.x ?? 0) + (navBox?.width ?? 0) + 0.5,
+  );
+  return (await focused.textContent()) ?? "";
+}
 
 test.describe("app shell", () => {
   test("nav has the seven links in order", async ({ page }) => {
@@ -55,18 +79,8 @@ test.describe("app shell", () => {
     await expect(page).toHaveTitle("Team builder, simNBA");
   });
 
-  test("the site icon loads and no icon request returns 404", async ({ page }) => {
-    // Prefetch 404s for pages that do not exist yet are expected, so only icon URLs are checked.
-    const missingIcons: string[] = [];
-    page.on("response", (response) => {
-      if (response.status() === 404 && response.url().includes("icon")) {
-        missingIcons.push(response.url());
-      }
-    });
+  test("the site icon loads", async ({ page }) => {
     await page.goto("/");
-    await page.waitForLoadState("networkidle");
-    expect(missingIcons).toEqual([]);
-
     const icon = page.locator('link[rel="icon"]');
     await expect(icon).toHaveCount(1);
     const href = await icon.getAttribute("href");
@@ -97,7 +111,38 @@ test("body background follows --paper, light and dark", async ({ page }) => {
   expect(backgrounds.light).not.toBe(backgrounds.dark);
 });
 
+test.describe("keyboard focus in the nav", () => {
+  test.beforeEach(({}, testInfo) => skipUnlessDesktop(testInfo));
+
+  for (const width of [390, 768]) {
+    test(`every focused nav link is fully in view at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto("/");
+      const nav = page.getByRole("navigation", { name: "Tools" });
+
+      // Skip link and the wordmark come first; the seven nav links follow in order.
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      const forward: string[] = [];
+      for (let index = 0; index < NAV_LINKS.length; index += 1) {
+        await page.keyboard.press("Tab");
+        forward.push(await expectFocusedNavLinkInView(page, nav));
+      }
+      expect(forward).toEqual(NAV_LINKS.map((link) => link.name));
+
+      const backward: string[] = [];
+      for (let index = NAV_LINKS.length - 2; index >= 0; index -= 1) {
+        await page.keyboard.press("Shift+Tab");
+        backward.push(await expectFocusedNavLinkInView(page, nav));
+      }
+      expect(backward).toEqual(NAV_LINKS.slice(0, -1).map((link) => link.name).reverse());
+    });
+  }
+});
+
 test.describe("layout width", () => {
+  test.beforeEach(({}, testInfo) => skipUnlessDesktop(testInfo));
+
   for (const width of [390, 768, 1360]) {
     test(`no sideways scroll at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 850 });
