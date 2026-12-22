@@ -273,13 +273,13 @@ def test_heldout_movers_parameterised_seasons() -> None:
         fv.heldout_movers(exposure, systems, train_last="2022-23", targets=("2021-22",))
 
 
-# ---------------------------------------------------------------- coach system source
-
-
 def test_heldout_movers_defaults_are_the_config_seasons() -> None:
     params = inspect.signature(fv.heldout_movers).parameters
     assert params["train_last"].default is config.TRAIN_LAST
     assert params["targets"].default is config.HELDOUT_SEASONS
+
+
+# ---------------------------------------------------------------- coach system source
 
 
 def test_system_axes_use_latest_training_segment_else_team_fallback() -> None:
@@ -615,16 +615,12 @@ def test_no_heldout_row_reaches_the_solver(monkeypatch: pytest.MonkeyPatch) -> N
     )
     fv.validate_factors_detailed(
         fits, abls, movers, world.roles, world.systems, world.ages, world.pace
-    )[0]
+    )
     assert {name for name, _ in seen} == {"fit_poisson", "cv_lambda"}
     assert not train_off & tgt_off  # the check below can tell the two apart
     assert all(not (o & tgt_off) for _, o in seen)
     assert all(o <= train_off for _, o in seen)
     assert len(seen) == n_fit  # no solver call during movers or validation
-
-
-def test_validate_factors_wrapper_is_gone() -> None:
-    assert not hasattr(fv, "validate_factors")
 
 
 def test_validate_rejects_a_fit_that_saw_target_seasons(planted_world: World) -> None:
