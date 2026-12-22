@@ -348,6 +348,51 @@ Cost, stated plainly: the chosen interval scores 1.3% worse than the T6 method w
 
 c₃ = 0.00676 on 55,754 pairs; log-likelihood gain over no drift 190.3.
 
+### Amendment 2026-12-22b: intervals that follow regression to the mean (amends M3b and M3c)
+
+**Why.** The final review (N1) found that the 95% intervals cover only 0.820 of held-out pairs whose source season ranks in the top 5% (on training players the same bin has 0.855, with 0.110 of pairs below the lower end and 0.035 above the upper). The interval is centred on the player's own rank, but ranks regress. The user said on 2026-12-22: "Fix star range", after being told that the interval would lean toward the average, be chosen on training players only, and leave the point alone. D5 stands: the point still keeps the rank.
+
+**How the form was chosen.** 5-fold cross-validation by player on training players only (`p5-scratch/proto/star_cv.py`, `star2_cv.py`, `star3_cv.py`), cross-era pairs, 298,705 per variant. The choice was made with the table in view: the best interval score among forms whose interval is nested in era distance (centre does not depend on D), taking the simpler form when the gain is under 1%.
+
+| Form of z_t given z_s | coverage | top 5% (below / above) | top 5%, both seasons > 1000 min | bottom 5% | score | score, top 5% |
+|---|---|---|---|---|---|---|
+| M3b/M3c: centre z_s | 0.944 | 0.855 (0.110 / 0.035) | 0.845 | 0.876 | 3.441 | 5.487 |
+| learned line, one multiplier | 0.946 | 0.913 (0.045 / 0.042) | 0.894 | 0.909 | 3.239 | 4.707 |
+| learned line, two learned quantiles | 0.946 | 0.915 (0.039 / 0.045) | 0.893 | 0.896 | 3.202 | 4.707 |
+| + spread grows with z_s², one multiplier | 0.946 | 0.926 (0.034 / 0.040) | 0.909 | 0.925 | 3.215 | 4.622 |
+| **+ spread grows with z_s², two learned quantiles (chosen)** | **0.946** | **0.928 (0.030 / 0.042)** | **0.908** | **0.912** | **3.179** | **4.648** |
+| + slope shrinks with source minutes | 0.946 | 0.929 (0.030 / 0.041) | 0.904 | 0.919 | 3.164 | 4.602 |
+| + z_s² term grows with distance | 0.946 | 0.929 (0.029 / 0.042) | 0.909 | 0.915 | 3.179 | 4.656 |
+| bivariate normal, slope decays with distance (not nested) | 0.945 | 0.922 (0.031 / 0.047) | 0.896 | 0.908 | 3.178 | 4.598 |
+
+Player-clustered SE: 0.007 for the top-5% coverage, 0.012 for the > 1000-minute one. The chosen form beats M3b/M3c by 0.262 (SE 0.016) and is 0.5% behind the best row, which needs one more nonlinear parameter. **Known weakness, stated plainly:** coverage of full-time stars stays below 0.95 (0.908), now mostly on the upper side (0.067 above, 0.025 below). Mean width falls from 2.895 to 2.662 target SDs.
+
+**M3d. Box interval.**
+- z_t | z_s ~ N(a + b·z_s, σ²), σ² = c₀ + c_D·D + c_h·h + c_z·z_s², every c ≥ 0; a and b free. h as in M3b.
+- **Fit:** maximum likelihood on all training pairs, equal weights, by block coordinate ascent. Start: (a, b) by OLS of z_t on [1, z_s]. Repeat: c by the M3b solver (`_fit_gaussian_variance`) on (z_t − a − b·z_s)² with design [1, D, h, z_s²]; then (a, b) by least squares weighted by 1/σ² (floor 1e-6). Stop when the largest change over all six parameters is < 1e-8; more than 200 rounds: `RuntimeError`. It equals the best L-BFGS-B start on all 11 stats (difference < 1e-15 per pair) in 7 to 10 rounds.
+- **Learned quantiles** (replace q95): q_lo, q_hi = `np.quantile((z_t − a − b·z_s)/σ, [0.025, 0.975])` over the cross-era training pairs. ValueError if there are none, or unless q_lo < 0 < q_hi.
+- **Interval:** lo = min(point, Q̃(Φ(a + b·z_s + q_lo·σ))), hi = max(point, Q̃(Φ(a + b·z_s + q_hi·σ))), Q̃ as in M3c. The point is unchanged. The centre does not depend on D and σ rises with it, so for a fixed target reference the interval at a larger distance contains the one at a smaller distance.
+- An extreme rank can have an end equal to the point (e.g. a top scorer translated to a near season): the model then sees no room beyond keeping the rank. The report counts these pairs (this also settles N2).
+- mean_e and rho stay as diagnostics.
+
+**Reference values (all training players).** Third-decimal differences are fine.
+
+| stat | a | b | c₀ | c_D | c_h | c_z | q_lo | q_hi |
+|---|---|---|---|---|---|---|---|---|
+| fga | -0.1655 | 0.7800 | 0.1196 | 0.4938 | 0.0369 | 0.0136 | -2.124 | 1.883 |
+| fg3a | 0.0005 | 0.8718 | 0.0932 | 0.2913 | 0.0323 | 0.0156 | -1.850 | 2.280 |
+| fta | -0.2257 | 0.7332 | 0.1388 | 0.4524 | 0.0823 | 0.0079 | -2.139 | 1.821 |
+| ast | -0.0101 | 0.8285 | 0.0298 | 0.2242 | 0.0568 | 0.0312 | -2.166 | 1.902 |
+| oreb | -0.1406 | 0.9000 | 0.0000 | 0.1613 | 0.0879 | 0.0530 | -2.227 | 1.786 |
+| dreb | -0.0264 | 0.8972 | 0.0441 | 0.1699 | 0.0550 | 0.0549 | -2.060 | 1.965 |
+| tov | -0.1399 | 0.6566 | 0.1499 | 0.3240 | 0.1227 | 0.0230 | -2.055 | 1.878 |
+| stl | -0.1175 | 0.7272 | 0.1077 | 0.1381 | 0.1648 | 0.0102 | -2.044 | 1.843 |
+| blk | -0.1011 | 0.8433 | 0.0232 | 0.1086 | 0.1057 | 0.0161 | -2.204 | 1.798 |
+| pf | 0.0094 | 0.7781 | 0.0388 | 0.4183 | 0.1051 | 0.0032 | -1.988 | 1.986 |
+| pts | -0.2114 | 0.7676 | 0.1192 | 0.5410 | 0.0588 | 0.0000 | -2.151 | 1.782 |
+
+1995-96 to 2023-24, pts: Jordan 34.9 [13.4, 37.0], Pippen 24.0 [9.2, 33.7], Rodman 8.1 [4.2, 17.1]; Jordan fga 22.8 [11.1, 27.3].
+
 ---
 
 ## Shared interfaces (exact frame schemas; wave-1 tasks code against these)
@@ -661,12 +706,41 @@ c₃ = 0.00676 on 55,754 pairs; log-likelihood gain over no drift 190.3.
 - **Model:** orchestrator
 - **Reviewer:** `reviewer`
 
+### T10 — Intervals that follow regression to the mean (M3d)
+- **Files:** `src/simnba/era_translate.py`, `src/simnba/phase5.py`, `tests/test_era_translate.py`, `tests/test_phase5.py`
+- **Shared resources:** `models/phase5/`, `outputs/phase5/`, `reports/generated/phase5.md`
+- **Depends on:** T9
+- **Acceptance criteria:**
+  - [ ] `era_translate`: M3d exactly. `VAR_TERMS = ("const", "distance", "inv_minutes", "rank_sq")`; `IntervalModel` has `coef`, `intercept`, `slope`, `q_lo`, `q_hi`, `n_pairs`, `n_cross`, `mean_e`, `rho` and no `q95`; `sigma(distance, min_s, min_t, z_s)`; one shared path for the interval in `backtest_units` and `translate_hypothetical`. `backtest_units` adds a `z_s` column after `min_t`.
+  - [ ] `phase5`: `interval_models.parquet` = stat, const, distance, inv_minutes, rank_sq, intercept, slope, q_lo, q_hi, n_pairs, n_cross, mean_e, rho; `translation_model.json` likewise; `variance_rise` gains a `rank` term and its parts still sum to the total; new `translation_coverage_rank.parquet` over the pace-defined pairs, by source rank Φ(z_s): < 5%, 5–25%, 25–75%, 75–90%, 90–95%, ≥ 95%, and "≥ 95%, both seasons > 1000 min" (bin, n, n_players, coverage, se = player-clustered, below, above). Reporting bins only; they never enter a fit.
+  - [ ] Report: the rank table in the back-test section with one computed sentence on the top-5% bin that reads correctly in either direction (verdict from coverage ± 1.96 SE); the same number in the Summary bullet; the number of held-out pairs with an end equal to the point; the formula paragraph, coefficient table, worked-example notes, disclosure on D5 and disclosure 11 follow M3d. The report says that the point keeps the rank while the interval leans toward the average, so the point can sit near one end. No sentence still names q95 or one multiplier for the box interval.
+  - [ ] Recovery test: planted a, b, c₀, c_D, c_h, c_z recovered within stated tolerances; q_lo, q_hi ≈ ∓1.96 for normal errors and asymmetric for skewed ones. Planted regression to the mean: top-rank coverage near 0.95 under M3d.
+  - [ ] Property tests: lo ≤ point ≤ hi; for a fixed target reference the interval at larger D contains the one at smaller D, for low, middle and top ranks; the hypothetical equals the back-test for equal inputs on the mixed-minutes league; held-out players never enter the fit; no cross-era pairs and q_lo ≥ 0 raise.
+  - [ ] Points, RMSEs, gains, SEs, and every 3P output are identical to T9 on the real data (smoke run); coefficients and quantiles match the reference table.
+- **Tests:** `uv run pytest -q tests/test_era_translate.py tests/test_phase5.py`
+- **Model:** haiku (`implementer`)
+- **Reviewer:** `reviewer`
+- **Skills for the brief:** superpowers:test-driven-development, data:statistical-analysis, superpowers:verification-before-completion
+
+### T11 — Rerun Phase 5 with the M3d intervals and validate
+- **Files:** none
+- **Shared resources:** `models/phase5/`, `outputs/phase5/`, `reports/generated/phase5.md`
+- **Depends on:** T10
+- **Acceptance criteria:**
+  - [ ] Runbook T6 command exits 0; the T9 outputs are kept as a copy in `p5-scratch/t9_outputs/`.
+  - [ ] Every point prediction, gain and 3P number equals T9's; coverage by rank, stat, distance, gap and minutes recorded in the ledger, shortfalls first. No tuning on the result.
+  - [ ] `--report-only` byte-identical; output validation (`reviewer`).
+- **Tests:** the command, then the full gate with and without the DB
+- **Model:** orchestrator
+- **Reviewer:** `reviewer`
+
 ## Dependency analysis
 - T1 ∥ T2 ∥ T3 ∥ T4 (independent): disjoint files; none imports another; they exchange frames whose schemas are fixed above (interface-first, so they can run in parallel).
 - T5 → T1, T2, T3, T4 (sequential): the runner imports all four modules.
 - T6 → T5 (sequential): the run needs the runner. T5 and T6 share the output directories, which the dependency already orders.
 - T7 → T6 (sequential): the close-out text answers the T6 validation and the final review.
 - T8 → T7 and T9 → T8 (sequential): the interval fix rewrites the sentences T7 added; the rerun needs the fix.
+- T10 → T9 and T11 → T10 (sequential): T10 amends T8's interval code and compares against T9's outputs; the rerun needs T10.
 
 ## Execution waves
 <!-- Output of: python3 .claude/tools/plan_waves.py docs/plans/2026-12-21-simnba-p5-era-translation.md --max-parallel 4 -->
@@ -678,6 +752,8 @@ c₃ = 0.00676 on 55,754 pairs; log-likelihood gain over no drift 190.3.
 | 4 | T7 Close-out: state the interval limits plainly in the report | W3 |
 | 5 | T8 Intervals that widen with era distance (M3b, M5b) | W4 |
 | 6 | T9 Rerun Phase 5 with the new intervals and validate | W5 |
+| 7 | T10 Intervals that follow regression to the mean (M3d) | W6 |
+| 8 | T11 Rerun Phase 5 with the M3d intervals and validate | W7 |
 
 ---
 
