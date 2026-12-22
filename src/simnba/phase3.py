@@ -824,6 +824,35 @@ def _stint_check_row(
     }
 
 
+def _fit_and_save_rapm(
+    frame: pd.DataFrame,
+    label: str,
+    *,
+    seed: int,
+    B: int,
+    commit: str,
+    outputs_dir: Path,
+    models_dir: Path,
+) -> tuple[RapmFit, dict[str, int]]:
+    """Fit RAPM on ``frame``, add game-bootstrap intervals, and write its table and model JSON.
+
+    ``label`` is a season or ``"pooled"``; the files are ``rapm_<label>.parquet`` and
+    ``rapm_<label>.json``. Returns the fit (kept by the caller only when it is needed) and its
+    bootstrap draw-failure counts.
+    """
+    timings: dict[str, float] = {}
+    with timed(timings, "fit"):
+        fit = fit_rapm(frame, seed=seed)
+        bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
+    merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
+    write_parquet(merged, outputs_dir / f"rapm_{label}.parquet")
+    write_json(
+        models_dir / f"rapm_{label}.json",
+        _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+    )
+    return fit, draw_failures(merged, B)
+
+
 def run_rapm(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -954,31 +983,25 @@ def run_rapm(
         )
     draw_failed: dict[str, dict[str, int]] = {}
     for season, frame in sorted(training.items()):
-        timings: dict[str, float] = {}
-        with timed(timings, "fit"):
-            fit = fit_rapm(frame, seed=seed)
-            bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
-        merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
-        draw_failed[season] = draw_failures(merged, B)
-        write_parquet(merged, outputs_dir / f"rapm_{season}.parquet")
-        write_json(
-            models_dir / f"rapm_{season}.json",
-            _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+        _, draw_failed[season] = _fit_and_save_rapm(
+            frame,
+            season,
+            seed=seed,
+            B=B,
+            commit=commit,
+            outputs_dir=outputs_dir,
+            models_dir=models_dir,
         )
     if training:
         pooled_stints = pd.concat([training[s] for s in sorted(training)], ignore_index=True)
-        timings = {}
-        with timed(timings, "fit"):
-            pooled = fit_rapm(pooled_stints, seed=seed)
-            bounds = bootstrap_rapm(pooled_stints, pooled, B=B, seed=seed)
-        merged_pooled = pooled.table.merge(
-            bounds, on="player_id", how="left", validate="one_to_one"
-        )
-        draw_failed["pooled"] = draw_failures(merged_pooled, B)
-        write_parquet(merged_pooled, outputs_dir / "rapm_pooled.parquet")
-        write_json(
-            models_dir / "rapm_pooled.json",
-            _rapm_model_json(pooled, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+        pooled, draw_failed["pooled"] = _fit_and_save_rapm(
+            pooled_stints,
+            "pooled",
+            seed=seed,
+            B=B,
+            commit=commit,
+            outputs_dir=outputs_dir,
+            models_dir=models_dir,
         )
         summary["pooled"] = {"seasons": list(pooled.seasons)}
         held = TARGETS[0]
