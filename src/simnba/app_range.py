@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -1023,9 +1024,22 @@ def _saved_lam(path: Path) -> float:
     return float(saved["lam"])
 
 
+def _json_safe(value: Any) -> Any:
+    """Copy of ``value`` with every NaN and infinity replaced by None (JSON null)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, Mapping):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(v) for v in value]
+    return value
+
+
 def _write_range(models_dir: Path, doc: Mapping[str, Any]) -> None:
+    """Write range.json as strict JSON: a NaN (e.g. a z with no spread) becomes null."""
     models_dir.mkdir(parents=True, exist_ok=True)
-    (models_dir / "range.json").write_text(json.dumps(doc, indent=2, sort_keys=True))
+    text = json.dumps(_json_safe(doc), indent=2, sort_keys=True, allow_nan=False)
+    (models_dir / "range.json").write_text(text)
 
 
 def _disclosure(published_net_hits: int, published_net_n: int) -> str:

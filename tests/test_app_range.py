@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +16,7 @@ from scipy.optimize import brentq
 from scipy.stats import norm
 from test_rapm import make_stints, make_truth
 
+from simnba import app_range
 from simnba.app_model import fit_app_rapm
 from simnba.app_range import (
     BacktestJob,
@@ -38,6 +41,7 @@ from simnba.app_range import (
     project_target,
     range_ends,
     require_learning_seasons,
+    run,
     run_backtest,
     scale_ratings,
     team_draws,
@@ -971,6 +975,59 @@ def test_criterion_with_no_spread_in_the_gain_has_no_z_and_is_not_met() -> None:
     out = _gate(np.full(20, 0.5))
     assert math.isnan(out["z"])
     assert out["met"] is False
+
+
+def _no_json_constants(token: str) -> None:
+    raise ValueError(f"not strict JSON: {token}")
+
+
+def test_range_json_is_strict_json_with_non_finite_values_written_as_null(tmp_path: Path) -> None:
+    app_range._write_range(tmp_path, {"z": math.nan, "inner": {"a": [1.0, math.inf]}, "ok": 2.5})
+    doc = json.loads((tmp_path / "range.json").read_text(), parse_constant=_no_json_constants)
+    assert doc == {"z": None, "inner": {"a": [1.0, None]}, "ok": 2.5}
+
+
+def test_run_stops_before_the_held_out_stage_when_the_criterion_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fits = _forward_fits(tmp_path / "world")
+    fitted: list[tuple[str, ...]] = []
+    real_fit_origin = app_range.fit_origin
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        fitted.append(tuple(args[3]))
+        return real_fit_origin(*args, **kwargs)
+
+    monkeypatch.setattr(app_range, "run_backtest", lambda *a, **k: fits)
+    monkeypatch.setattr(
+        app_range,
+        "forward_stage",
+        lambda *a, **k: {"criterion": _gate(np.full(20, 0.5))},
+    )
+    monkeypatch.setattr(app_range, "fit_origin", spy)
+    phase3 = tmp_path / "phase3"
+    phase3.mkdir()
+    (phase3 / "rapm_pooled.json").write_text(json.dumps({"lam": LAM}))
+    args = argparse.Namespace(
+        processed_dir=tmp_path / "world",
+        phase3_models=phase3,
+        phase4_outputs=tmp_path / "phase4",
+        models_dir=tmp_path / "models",
+        outputs_dir=tmp_path / "outputs",
+        B=2,
+        seed=42,
+        workers=1,
+    )
+    with pytest.raises(RuntimeError, match="criterion not met"):
+        run(args)
+    assert fitted == []  # the only fits were the back-test ones, made before the gate
+    doc = json.loads(
+        (tmp_path / "models" / "range.json").read_text(), parse_constant=_no_json_constants
+    )
+    assert doc["criterion_met"] is False
+    assert "shrink" not in doc and "miss_sd" not in doc
+    assert doc["criterion"]["z"] is None
+    assert not (tmp_path / "outputs").exists()
 
 
 def test_centre_errors_centres_ortg_and_drtg_only() -> None:
