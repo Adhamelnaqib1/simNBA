@@ -58,7 +58,8 @@ PROJ_FULL_GAME = 48.0
 PROJ_SEASON = "2025-26"
 PROJ_LEVEL = 113.5
 PROJ_HOME = 2.6
-PROJ_NOISE: dict[str, float] = {"ortg": 1.9, "drtg": 1.8, "net": 2.6}
+# net is not the hypotenuse of ortg and drtg (2.62): it has its own learned value in the app
+PROJ_NOISE: dict[str, float] = {"ortg": 1.9, "drtg": 1.8, "net": 3.4}
 PROJ_DRAWS = 100
 PROJ_TILED_ROWS = 200_000
 RATED_IDS: tuple[int, ...] = tuple(range(201, 215))
@@ -142,7 +143,7 @@ PROJ_POSS_D: dict[int, int] = {1: 6120, 2: 6180, 3: 6170, 4: 6070, 5: 6280, 6: 6
 PROJ_PAIR_SPECS: tuple[tuple[str, int, str], ...] = (
     ("swap 212 for unrated 215", 2, "swap:212:215"),
     ("move 10 minutes from 202 to 209", 3, "shift:202:209:10"),
-    ("swap 203 (48 min) for 207", 6, "swap:203:207"),
+    ("swap 203 (48 min) for 205", 6, "swap:203:205"),
 )
 
 SIM_SEASON = "2025-26"
@@ -152,6 +153,7 @@ SIM_PI: tuple[float, ...] = (0.25, 0.45, 0.25, 0.04, 0.01)
 SIM_TEAMS = 10
 SIM_POOL = 16
 SIM_DRAWS = 20
+SIM_PLAYER_SD = 3.0  # spread of player mean ratings (points per 100 possessions)
 SIM_GAMES = 50
 SIMULATE_SIMS = 20_000
 
@@ -160,18 +162,20 @@ ERA_STATS: tuple[str, ...] = ("pts", "dreb")
 ERA_PLAYERS = 40
 ERA_TRAIN_IDS: tuple[int, ...] = tuple(range(1, 31))
 ERA_MODEL_TERMS: dict[str, dict[str, float]] = {
-    "pts": {"const": 0.25, "distance": 0.5, "inv_minutes": 0.01, "rank_sq": 0.05},
-    "dreb": {"const": 0.36, "distance": 0.4, "inv_minutes": 0.02, "rank_sq": 0.04},
+    "pts": {"const": 0.25, "distance": 0.5, "inv_minutes": 0.01, "rank_sq": 0.05,
+            "intercept": 1.5},  # fmt: skip
+    "dreb": {"const": 0.36, "distance": 0.4, "inv_minutes": 0.02, "rank_sq": 0.04,
+             "intercept": -0.8},  # fmt: skip
 }
 # (label, stat-independent case, source, target, player id, minutes, member)
 ERA_CASES: tuple[tuple[str, str, str, int, float, bool], ...] = (
-    ("member, tiny source minutes", "1995-96", "2015-16", 1, 30.0, True),
-    ("member, large source minutes", "2005-06", "2023-24", 2, 2500.0, True),
-    ("member, tie with a twin", "2015-16", "2005-06", 3, 900.0, True),
-    ("member, the twin", "2015-16", "2005-06", 4, 900.0, True),
-    ("member, top of season", "2005-06", "1995-96", 5, 1200.0, True),
-    ("member, bottom of season", "2015-16", "2023-24", 6, 1500.0, True),
-    ("member, middle", "2023-24", "2015-16", 12, 1500.0, True),
+    ("member, tiny source minutes", "1995-96", "2015-16", 1, 0.0, True),
+    ("member, large source minutes", "2005-06", "2023-24", 2, 0.0, True),
+    ("member, tie with a twin", "2015-16", "2005-06", 3, 0.0, True),
+    ("member, the twin", "2015-16", "2005-06", 4, 0.0, True),
+    ("member, top of season", "2005-06", "1995-96", 5, 0.0, True),
+    ("member, bottom of season", "2015-16", "2023-24", 6, 0.0, True),
+    ("member, middle", "2023-24", "2015-16", 12, 0.0, True),
     ("outsider, tiny minutes", "1995-96", "2023-24", 35, 30.0, False),
     ("outsider, large minutes", "2023-24", "1995-96", 36, 2500.0, False),
     ("outsider, tie with a member", "2015-16", "2023-24", 37, 1000.0, False),
@@ -359,6 +363,7 @@ def _split_minutes(weights: FloatArray, total: float = 240.0) -> FloatArray:
 
 def _roster(team: int) -> list[tuple[int, float]]:
     spec = PROJ_ROSTERS[team]
+    _check_unique([(pid, 0.0) for pid, _ in spec], f"team {team}")
     weights = np.array([w for _, w in spec], dtype=np.float64)
     minutes = _split_minutes(weights)
     return [(pid, float(m)) for (pid, _), m in zip(spec, minutes, strict=True)]
@@ -370,6 +375,7 @@ def _apply_pair(roster: list[tuple[int, float]], spec: str) -> list[tuple[int, f
     if kind == "swap":
         old, new = int(args[0]), int(args[1])
         out = [(new if pid == old else pid, m) for pid, m in out]
+        _check_unique(out, spec)
     elif kind == "shift":
         src, dst, amount = int(args[0]), int(args[1]), float(args[2])
         out = [
@@ -442,6 +448,13 @@ def projection_shares() -> pd.DataFrame:
                 }
             )
     return pd.DataFrame(rows)
+
+
+def _check_unique(roster: list[tuple[int, float]], label: str) -> None:
+    """A player listed twice would have his share assigned, not added: refuse it."""
+    ids = [pid for pid, _ in roster]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"roster has a repeated player ({label})")
 
 
 def _share_vector(roster: list[tuple[int, float]]) -> FloatArray:
@@ -648,8 +661,11 @@ def _simulate_inputs() -> dict[str, Any]:
             "a": rng.uniform(0.03, 0.22, SIM_POOL),
         }
     )
-    o_draws = rng.normal(0.0, 1.2, (SIM_DRAWS, SIM_POOL))
-    d_draws = rng.normal(0.0, 1.2, (SIM_DRAWS, SIM_POOL))
+    # Each player has his own mean rating, so the teams differ in strength; draws add noise.
+    o_mean = rng.normal(0.0, SIM_PLAYER_SD, SIM_POOL)
+    d_mean = rng.normal(0.0, SIM_PLAYER_SD, SIM_POOL)
+    o_draws = o_mean + rng.normal(0.0, 0.8, (SIM_DRAWS, SIM_POOL))
+    d_draws = d_mean + rng.normal(0.0, 0.8, (SIM_DRAWS, SIM_POOL))
     teams = list(range(1, SIM_TEAMS + 1))
     rows: list[dict[str, Any]] = []
     for team in teams:
@@ -812,8 +828,8 @@ def _interval_model(stat: str) -> IntervalModel:
     terms = ERA_MODEL_TERMS[stat]
     return IntervalModel(
         stat=stat,
-        coef=dict(terms),
-        intercept=0.0,
+        coef={k: v for k, v in terms.items() if k != "intercept"},
+        intercept=terms["intercept"],
         slope=0.85,
         q_lo=-1.7,
         q_hi=1.9,
@@ -844,6 +860,7 @@ def build_era() -> dict[str, Any]:
         for season in ERA_SEASONS:
             rows = members[members["season"] == season]
             references[stat][season] = {
+                "ids": rows["player_id"].astype(int).tolist(),
                 "values": rows["rate"].tolist(),
                 "weights": rows["weight"].tolist(),
             }
@@ -854,8 +871,11 @@ def build_era() -> dict[str, Any]:
     cases = []
     for stat in ERA_STATS:
         r = rate_frames[stat]
-        for label, source, target, pid, minutes, member in ERA_CASES:
-            rate = float(r[(r["season"] == source) & (r["player_id"] == pid)]["rate"].iloc[0])
+        for label, source, target, pid, template, member in ERA_CASES:
+            own = r[(r["season"] == source) & (r["player_id"] == pid)]
+            rate = float(own["rate"].iloc[0])
+            # A member is translated at his own row's minutes; the template minutes are for outsiders.
+            minutes = float(own["weight"].iloc[0]) if member else template
             ref = refs[stat][source]
             if member:
                 midrank = float(ref.member_midrank(np.array([rate]))[0])
@@ -878,6 +898,7 @@ def build_era() -> dict[str, Any]:
                     "stat": stat,
                     "source": source,
                     "target": target,
+                    "playerId": pid,
                     "rate": rate,
                     "minutes": minutes,
                     "member": member,
@@ -912,7 +933,7 @@ def _interval_model_record(stat: str) -> dict[str, float]:
         "distance": terms["distance"],
         "invMinutes": terms["inv_minutes"],
         "rankSq": terms["rank_sq"],
-        "intercept": 0.0,
+        "intercept": terms["intercept"],
         "slope": 0.85,
         "qLo": -1.7,
         "qHi": 1.9,

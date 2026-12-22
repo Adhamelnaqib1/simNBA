@@ -6,6 +6,7 @@ project_teams within 0.05, and the fixture data must be internally consistent.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 from typing import Any
@@ -156,3 +157,117 @@ def test_fixture_data_is_internally_consistent() -> None:
         assert len(era["ids"]) == len(era["names"]) == len(era["train"]) == 40
         for stat, column in era["total"].items():
             assert len(column) == 40, (season, stat)
+
+
+def test_pair_rosters_are_valid_and_changes_match_a_slot_by_slot_recount() -> None:
+    proj = _committed("projection.json")
+    values = {p["id"]: (p["o"], p["d"]) for p in proj["players"] if p["draw"] is not None}
+    draw_cols = proj["drawPlayers"]
+    draws_o = np.array(proj["draws"]["o"])
+    draws_d = np.array(proj["draws"]["d"])
+    draws = {
+        pid: (draws_o[:, k].tolist(), draws_d[:, k].tolist()) for k, pid in enumerate(draw_cols)
+    }
+    teams = {t["id"]: t["roster"] for t in proj["teams"]}
+    for pair in proj["pairs"]:
+        for roster in (pair["before"], pair["after"]):
+            ids = [s["playerId"] for s in roster]
+            assert len(set(ids)) == len(ids), pair["name"]
+            assert abs(sum(s["minutes"] for s in roster) - 240.0) < 1e-9, pair["name"]
+            assert all(0 < s["minutes"] <= 48 for s in roster), pair["name"]
+        assert pair["before"] == teams[pair["teamId"]], pair["name"]
+        # point change, slot by slot: ortg moves with O_team, drtg with D_team
+        o_b, d_b = _recount(pair["before"], values, None, 0)
+        o_a, d_a = _recount(pair["after"], values, None, 0)
+        point = pair["change"]
+        assert abs(point["ortg"]["point"] - (o_a - o_b)) < 1e-9, pair["name"]
+        assert abs(point["drtg"]["point"] - (-(d_a - d_b))) < 1e-9, pair["name"]
+        assert abs(point["net"]["point"] - ((o_a - o_b) + (d_a - d_b))) < 1e-9, pair["name"]
+        # per draw, then numpy percentiles
+        n = len(proj["draws"]["o"])
+        ch = {"ortg": [], "drtg": [], "net": []}
+        for b in range(n):
+            ob, db = _recount(pair["before"], values, draws, b)
+            oa, da = _recount(pair["after"], values, draws, b)
+            ch["ortg"].append(oa - ob)
+            ch["drtg"].append(-(da - db))
+            ch["net"].append((oa - ob) + (da - db))
+        for rating in ("ortg", "drtg", "net"):
+            lo, hi = np.percentile(np.array(ch[rating]), [2.5, 97.5])
+            assert abs(pair["change"][rating]["lo"] - lo) < 1e-9, (pair["name"], rating)
+            assert abs(pair["change"][rating]["hi"] - hi) < 1e-9, (pair["name"], rating)
+
+
+def _recount(
+    roster: list[dict[str, Any]],
+    values: dict[int, tuple[float, float]],
+    draws: dict[int, tuple[list[float], list[float]]] | None,
+    b: int,
+) -> tuple[float, float]:
+    """Team offence and defence sums, one slot at a time (unrated players add 0)."""
+    o_sum = d_sum = 0.0
+    for slot in roster:
+        pid = slot["playerId"]
+        if pid not in values:
+            continue
+        share = slot["minutes"] / golden.PROJ_FULL_GAME
+        if draws is None:
+            o_val, d_val = values[pid]
+        else:
+            o_val, d_val = draws[pid][0][b], draws[pid][1][b]
+        o_sum += share * o_val
+        d_sum += share * d_val
+    return o_sum, d_sum
+
+
+def test_member_cases_use_the_players_own_row_minutes() -> None:
+    era = _committed("era.json")
+    for case in era["cases"]:
+        if not case["member"]:
+            continue
+        ref = era["references"][case["stat"]][case["source"]]
+        row = ref["ids"].index(case["playerId"])
+        assert ref["weights"][row] == case["minutes"], case["label"]
+        assert ref["values"][row] == case["rate"], case["label"]
+
+
+def test_interval_models_have_distinct_non_zero_intercepts() -> None:
+    era = _committed("era.json")
+    intercepts = [model["intercept"] for model in era["models"].values()]
+    assert all(value != 0.0 for value in intercepts)
+    assert len(set(intercepts)) == len(intercepts)
+
+
+def test_simulator_win_chances_cover_a_real_range() -> None:
+    sim = _committed("simulate.json")
+    chances = [m["expected"]["pHome"] for m in sim["matchups"]]
+    assert min(chances) <= 0.20
+    assert max(chances) >= 0.80
+
+
+def test_net_noise_is_not_the_hypotenuse_of_ortg_and_drtg() -> None:
+    proj = _committed("projection.json")
+    noise = proj["noiseSd"]
+    assert abs(noise["net"] - (noise["ortg"] ** 2 + noise["drtg"] ** 2) ** 0.5) > 0.25
+
+
+def _load_fixture_writer() -> Any:
+    """Import web/tests/fixtures/make_fixtures.py by path (it is not a package)."""
+    path = Path(__file__).resolve().parents[1] / "web" / "tests" / "fixtures" / "make_fixtures.py"
+    spec = importlib.util.spec_from_file_location("make_fixtures", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_committed_fixture_data_equals_a_fresh_run_of_make_fixtures(tmp_path: Path) -> None:
+    writer = _load_fixture_writer()
+    fresh = tmp_path / "data"
+    writer.write_fixtures(fresh)
+    committed = Path(__file__).resolve().parents[1] / "web" / "tests" / "fixtures" / "data"
+    fresh_files = sorted(p.relative_to(fresh) for p in fresh.rglob("*") if p.is_file())
+    committed_files = sorted(p.relative_to(committed) for p in committed.rglob("*") if p.is_file())
+    assert fresh_files == committed_files
+    for rel in fresh_files:
+        assert (fresh / rel).read_bytes() == (committed / rel).read_bytes(), str(rel)
