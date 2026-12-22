@@ -71,7 +71,8 @@ export default function TopNav() {
     const nav = navRef.current;
     if (!nav) return;
     const list = nav.querySelector("ul");
-    // Keep the previous state when no edge moved, so a scroll that changes nothing does not re-render.
+    // Keep the previous state when no edge moved, so a scroll that changes nothing does not
+    // re-render.
     const update = (): void => {
       const next = readEdges(nav);
       setEdges((previous) =>
@@ -129,7 +130,8 @@ export default function TopNav() {
               </li>
             </ul>
           </nav>
-          {/* Decoration only: out of the tab order and the accessibility tree, and it takes no clicks. */}
+          {/* Decoration only: out of the tab order and the accessibility tree, and it takes
+              no clicks. */}
           {edges.start && <ScrollHint edge="start" />}
           {edges.end && <ScrollHint edge="end" />}
         </div>
