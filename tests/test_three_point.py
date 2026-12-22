@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -651,6 +653,291 @@ def test_backtest_units_rejects_fractional_attempts() -> None:
             _distances([s1, s2], 0.0),
             n_draws=10,
         )
+
+
+_GOLDEN_SEASONS = ("2000-01", "2010-11", "2011-12", "2018-19")
+_GOLDEN_EXPECTED: dict[str, list[object]] = {
+    "player_id": [
+        5,
+        5,
+        8,
+        8,
+        8,
+        8,
+        8,
+    ],
+    "season_s": [
+        "2000-01",
+        "2010-11",
+        "2000-01",
+        "2000-01",
+        "2000-01",
+        "2010-11",
+        "2011-12",
+    ],
+    "season_t": [
+        "2018-19",
+        "2018-19",
+        "2010-11",
+        "2011-12",
+        "2018-19",
+        "2018-19",
+        "2018-19",
+    ],
+    "era_s": [
+        1,
+        2,
+        1,
+        1,
+        1,
+        2,
+        2,
+    ],
+    "era_t": [
+        3,
+        3,
+        2,
+        2,
+        3,
+        3,
+        3,
+    ],
+    "distance": [
+        3.0,
+        1.25,
+        1.0,
+        2.0,
+        3.0,
+        1.25,
+        1.75,
+    ],
+    "fg3a_s": [
+        0.0,
+        0.5,
+        60.0,
+        60.0,
+        60.0,
+        110.0,
+        130.0,
+    ],
+    "fg3m_s": [
+        0.0,
+        0.0,
+        15.0,
+        15.0,
+        15.0,
+        40.0,
+        50.0,
+    ],
+    "fg3a_t": [
+        120.0,
+        120.0,
+        110.0,
+        130.0,
+        90.0,
+        90.0,
+        90.0,
+    ],
+    "fg3m_t": [
+        40.0,
+        40.0,
+        40.0,
+        50.0,
+        30.0,
+        30.0,
+        30.0,
+    ],
+    "y": [
+        0.3333333333333333,
+        0.3333333333333333,
+        0.36363636363636365,
+        0.38461538461538464,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+    ],
+    "pred_model": [
+        0.30874057677984096,
+        0.2978846393568177,
+        0.3226760778704185,
+        0.332294497192667,
+        0.2749284789766746,
+        0.29967573047021134,
+        0.30588213583886664,
+    ],
+    "pred_ablation": [
+        0.30100153024685,
+        0.299989602126456,
+        0.3325319673808097,
+        0.34229570414225546,
+        0.2839373288490148,
+        0.3067468426261243,
+        0.3124129947052536,
+    ],
+    "pred_b1": [
+        0.3,
+        0.0,
+        0.25,
+        0.25,
+        0.25,
+        0.36363636363636365,
+        0.38461538461538464,
+    ],
+    "b1_fallback": [
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+    ],
+    "lo": [
+        0.16666666666666666,
+        0.17895833333333333,
+        0.22727272727272727,
+        0.2076923076923077,
+        0.14444444444444443,
+        0.17777777777777778,
+        0.17777777777777778,
+    ],
+    "hi": [
+        0.47979166666666606,
+        0.44166666666666665,
+        0.4636363636363636,
+        0.4732692307692306,
+        0.4391666666666664,
+        0.4222222222222222,
+        0.4444444444444444,
+    ],
+}
+
+
+def _golden_case() -> dict[str, Any]:
+    """Small synthetic back-test input that covers every pair rule.
+
+    Covers unsorted input rows, a zero-attempt source (B1 fallback), a target below one attempt
+    (dropped), an equal-era pair (dropped), an equal-intercept pair (translation is the identity),
+    a held-out player with one season only (no pairs) and a player outside the held-out set.
+    The distance table is asymmetric so that a swapped row/column lookup changes the output.
+    """
+    s1, s2, s3, s4 = _GOLDEN_SEASONS
+    seasons = list(_GOLDEN_SEASONS)
+    x_mean = {s: float(logit(0.75)) for s in seasons}
+    a = {
+        s1: float(logit(0.30)),
+        s2: float(logit(0.35)),
+        s3: float(logit(0.36)),
+        s4: float(logit(0.30)),
+    }
+    model = _simple_model(seasons=seasons, a=a, b=0.3, kappa=120.0, x_mean=x_mean)
+    ablation_a = {s: v + 0.01 for s, v in a.items()}
+    ablation = _simple_model(
+        seasons=seasons, a=ablation_a, b=0.0, kappa=120.0, x_mean=x_mean, use_ft=False
+    )
+    box = pd.DataFrame(
+        [
+            _make_box_row(s4, 5, 40.0, 120.0, 1200.0, 60.0, 80.0),
+            _make_box_row(s1, 5, 0.0, 0.0, 500.0, 40.0, 50.0),
+            _make_box_row(s2, 5, 0.0, 0.5, 600.0, 30.0, 40.0),
+            _make_box_row(s3, 8, 50.0, 130.0, 900.0, 70.0, 100.0),
+            _make_box_row(s1, 8, 15.0, 60.0, 800.0, 70.0, 100.0),
+            _make_box_row(s4, 8, 30.0, 90.0, 900.0, 80.0, 100.0),
+            _make_box_row(s2, 8, 40.0, 110.0, 900.0, 70.0, 100.0),
+            _make_box_row(s1, 9, 20.0, 70.0, 900.0, 70.0, 100.0),
+            _make_box_row(s3, 12, 10.0, 30.0, 700.0, 70.0, 100.0),
+        ]
+    )
+    distances = pd.DataFrame(
+        [
+            [0.0, 1.0, 2.0, 3.0],
+            [1.5, 0.0, 0.5, 1.25],
+            [2.5, 0.75, 0.0, 1.75],
+            [3.5, 2.25, 1.0, 0.0],
+        ],
+        index=seasons,
+        columns=seasons,
+    )
+    return {
+        "box": box,
+        "ft_prior": {s: (0.75, 40.0) for s in seasons},
+        "model": model,
+        "ablation": ablation,
+        "heldout": frozenset({5, 8, 12}),
+        "eras": {s1: 1, s2: 2, s3: 2, s4: 3},
+        "league_fg3_pct": pd.Series({s1: 0.30, s2: 0.35, s3: 0.36, s4: 0.37}),
+        "drift": SkillDrift(c=0.02, nll=0.0, nll_zero=0.0, n_pairs=1),
+        "distances": distances,
+        "seed": 42,
+        "n_draws": 300,
+    }
+
+
+def test_backtest_units_golden_output_is_unchanged() -> None:
+    out = backtest_units(**_golden_case())
+    expected = pd.DataFrame(_GOLDEN_EXPECTED)
+    pd.testing.assert_frame_equal(out, expected, check_exact=True)
+
+
+def test_backtest_units_missing_league_fallback_season_raises() -> None:
+    case = _golden_case()
+    case["league_fg3_pct"] = case["league_fg3_pct"].drop(_GOLDEN_SEASONS[0])
+    with pytest.raises(ValueError, match="missing league fg3_pct"):
+        backtest_units(**case)
+
+
+def test_backtest_units_non_finite_league_fallback_raises() -> None:
+    case = _golden_case()
+    league = case["league_fg3_pct"].copy()
+    league[_GOLDEN_SEASONS[0]] = np.nan
+    case["league_fg3_pct"] = league
+    with pytest.raises(ValueError, match="non-finite league fg3_pct"):
+        backtest_units(**case)
+
+
+def test_backtest_units_missing_distance_row_raises() -> None:
+    case = _golden_case()
+    case["distances"] = case["distances"].drop(index=_GOLDEN_SEASONS[2])
+    with pytest.raises(KeyError):
+        backtest_units(**case)
+
+
+def test_backtest_units_missing_distance_column_raises() -> None:
+    case = _golden_case()
+    case["distances"] = case["distances"].drop(columns=_GOLDEN_SEASONS[3])
+    with pytest.raises(KeyError):
+        backtest_units(**case)
+
+
+def test_backtest_units_nan_target_attempts_raises() -> None:
+    # A NaN target is not dropped by the "< 1 attempt" rule on purpose: it must reach the
+    # whole-number check and be rejected there.
+    case = _golden_case()
+    box = case["box"].copy()
+    box.loc[(box["player_id"] == 8) & (box["season"] == _GOLDEN_SEASONS[3]), "fg3a_p"] = np.nan
+    case["box"] = box
+    with pytest.raises(ValueError, match="NaN"):
+        backtest_units(**case)
+
+
+def test_backtest_units_league_error_precedes_distance_error_in_same_pair() -> None:
+    # Player 5's (2000-01, 2018-19) pair lacks both a league value and a distance row. The
+    # league check comes first in pair order, so its error is the one reported.
+    case = _golden_case()
+    case["league_fg3_pct"] = case["league_fg3_pct"].drop(_GOLDEN_SEASONS[0])
+    case["distances"] = case["distances"].drop(index=_GOLDEN_SEASONS[0])
+    with pytest.raises(ValueError, match="missing league fg3_pct"):
+        backtest_units(**case)
+
+
+def test_backtest_units_reports_first_bad_player_in_order() -> None:
+    # Player 5 is processed before player 8, so the league error for player 5 is reported
+    # even though player 8's pairs fail on the distance row for 2011-12.
+    case = _golden_case()
+    case["league_fg3_pct"] = case["league_fg3_pct"].drop(_GOLDEN_SEASONS[0])
+    case["distances"] = case["distances"].drop(index=_GOLDEN_SEASONS[2])
+    with pytest.raises(ValueError, match="missing league fg3_pct"):
+        backtest_units(**case)
 
 
 def _season_list(n: int) -> list[str]:
