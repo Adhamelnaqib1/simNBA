@@ -13,7 +13,6 @@ training team-seasons defined in both, so older seasons can be read in modern cl
 from __future__ import annotations
 
 import json
-import subprocess
 import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -39,6 +38,7 @@ from simnba.clustering import (
     split_half_ari,
 )
 from simnba.config import FIRST_SEASON, season_start_year
+from simnba.report_util import git_commit
 from simnba.team_features import (
     SYSTEM_FEATURES,
     SYSTEM_TIER_FIRST_SEASON,
@@ -723,21 +723,6 @@ def fit_systems(
 # ------------------------------------------------------------------ outputs
 
 
-def _git_commit() -> str:
-    try:
-        done = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=Path(__file__).resolve().parent,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return done.stdout.strip() or "unknown"
-
-
 def _jsonable(value: Any) -> Any:
     """Make numpy scalars and non-finite floats JSON-safe (non-finite becomes null)."""
     if isinstance(value, dict):
@@ -808,7 +793,7 @@ def write_outputs(result: SystemResult, models_dir: Path, outputs_dir: Path) -> 
     """
     models_dir.mkdir(parents=True, exist_ok=True)
     outputs_dir.mkdir(parents=True, exist_ok=True)
-    commit, created = _git_commit(), datetime.now(UTC).isoformat()
+    commit, created = git_commit(), datetime.now(UTC).isoformat()
     for (tier, side), fitted in result.models.items():
         meta = {
             "seed": result.config.seed,
