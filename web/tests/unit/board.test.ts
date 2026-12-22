@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { dropPlace } from "@/components/board/dropTarget";
 import { addPlayer, applyMove } from "@/components/board/moves";
 import { startBoardChecked, stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
 import type { BoardState } from "@/components/board/history";
@@ -367,5 +368,43 @@ describe("tray moves land where the drop says, also when moving forward", () => 
       to: { zone: "bench", index: 4 },
     });
     expect(placed(result).bench).toEqual([2, 3, 4, 1]);
+  });
+});
+
+describe("drop places", () => {
+  const diameter = 52;
+  const spots = [
+    { place: { zone: "floor", index: 0 }, centre: { x: 100, y: 100 } },
+    { place: { zone: "floor", index: 1 }, centre: { x: 300, y: 100 } },
+  ];
+  const bench = {
+    zone: "bench",
+    rect: { left: 0, top: 200, right: 400, bottom: 280 },
+    discs: [
+      { place: { zone: "bench", index: 0 }, centre: { x: 40, y: 240 } },
+      { place: { zone: "bench", index: 1 }, centre: { x: 100, y: 240 } },
+    ],
+  };
+
+  it("takes the nearest spot within one disc diameter", () => {
+    expect(dropPlace({ x: 130, y: 110 }, diameter, spots, [])).toEqual({ zone: "floor", index: 0 });
+    expect(dropPlace({ x: 280, y: 100 }, diameter, spots, [])).toEqual({ zone: "floor", index: 1 });
+  });
+
+  it("finds no spot further than one disc diameter from the disc's centre", () => {
+    expect(dropPlace({ x: 100 + 52, y: 100 }, diameter, spots, [])).toEqual({ zone: "floor", index: 0 });
+    expect(dropPlace({ x: 100 + 53, y: 100 }, diameter, spots, [])).toBeNull();
+  });
+
+  it("a disc in a tray means before that player", () => {
+    expect(dropPlace({ x: 96, y: 236 }, diameter, [], [bench])).toEqual({ zone: "bench", index: 1 });
+  });
+
+  it("the rest of the tray area means the end of the bench", () => {
+    expect(dropPlace({ x: 350, y: 250 }, diameter, [], [bench])).toEqual({ zone: "bench", index: 2 });
+  });
+
+  it("outside every place and tray there is no drop", () => {
+    expect(dropPlace({ x: 4, y: 4 }, diameter, spots, [bench])).toBeNull();
   });
 });
