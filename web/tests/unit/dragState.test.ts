@@ -144,6 +144,11 @@ describe("releases and cancels", () => {
     expect(run(pressedMouse(), [{ type: "cancel", pointerId: 1 }])).toEqual({ state: IDLE, outcome: { kind: "none" } });
   });
 
+  it("a move from another pointer does not move the magnet being dragged", () => {
+    const dragging = run(pressedMouse(), [{ type: "move", pointerId: 1, point: { x: 150, y: 260 }, buttons: 1 }]).state;
+    expect(run(dragging, [{ type: "move", pointerId: 9, point: { x: 400, y: 400 }, buttons: 1 }]).state).toEqual(dragging);
+  });
+
   it("events from another pointer change nothing", () => {
     const state = pressedMouse();
     expect(run(state, [{ type: "up", pointerId: 9, point: { x: 0, y: 0 } }]).state).toEqual(state);
