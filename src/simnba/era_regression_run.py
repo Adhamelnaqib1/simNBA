@@ -27,6 +27,7 @@ from typing import Any
 
 import duckdb
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from simnba import era_data
@@ -45,7 +46,7 @@ from simnba.report_util import (
     write_json,
     write_parquet,
 )
-from simnba.stats_util import usable, verdict, wilson
+from simnba.stats_util import clustered_se, usable, verdict, wilson
 
 DEFAULT_PHASE5_DIR = ROOT / "outputs/phase5"
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/era_regression"
@@ -55,6 +56,7 @@ MODEL_FILE = "era_regression.json"
 HELDOUT_LOG = "heldout_runs.jsonl"
 TRAIN_TABLES = ("cv", "suggested", "example", "whatif", "totals")
 TIERS = ["box"]
+FloatArray = npt.NDArray[np.float64]
 # Keys hashed into fit_sha256: the per-stat models and every league input they were fitted on.
 HASH_KEYS = ("models", "league_means", "league_env", "eras", "heldout_players")
 
@@ -103,6 +105,25 @@ SMALL_RATE_STATS = ("stl", "blk")
 PRECISION = 1e-9
 # A widening below half a percent prints as 0% at whole-number precision in the coefficients table.
 PRINTS_ZERO = 0.5
+# Sensitivity checks (R6): files, the three checks, and the Holm family.
+SENSITIVITY_TABLE = "sensitivity.parquet"
+SENSITIVITY_JSON = "sensitivity.json"
+CHECKS = ("own_player_out", "training_averages", "two_way_se")
+CHECK_SHORT = {"own_player_out": "Own player out", "training_averages": "Training averages",
+               "two_way_se": "Two-way SE"}  # fmt: skip
+CHECK_TEXT = {
+    "own_player_out": "Own player out: the scored player is taken out of both seasons' league "
+    "averages (own stat, 3P% and 3PA share), with the shipped model.",
+    "training_averages": "Training averages: the averages come from training players only, and the "
+    "models are refitted on them; the baselines stay as they were.",
+    "two_way_se": "Two-way SE: standard errors clustered by player and by target season, not by "
+    "player alone; the predictions are the shipped ones.",
+}  # fmt: skip
+# Environment features rebuilt from player-game sums: (numerator, denominator) columns.
+PLAYER_FEATURE_SUMS = {"fg3_pct": ("fg3m", "fg3a_pct"), "fg3a_share": ("fg3a", "fga")}
+BASELINE_COL = {"rank": "pred_rank", "pace": "pred_pace", "raw": "pred_raw"}
+# Holm's family-wise level: the two-sided level of the tie band (TIE_Z), so no new number enters.
+HOLM_ALPHA = math.erfc(TIE_Z / math.sqrt(2.0))
 
 
 # ------------------------------------------------------------------ fit hash and model file
@@ -608,6 +629,256 @@ def _append_log(outputs_dir: Path, record: Mapping[str, Any]) -> None:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
 
 
+# ------------------------------------------------------------------ sensitivity checks (R6)
+
+
+def _safe_ratio(num: pd.Series, den: pd.Series) -> pd.Series:
+    """num / den as float64, NaN where the denominator is zero."""
+    return num.astype("float64") / den.astype("float64").where(den != 0.0)
+
+
+def _player_sums(con: duckdb.DuckDBPyConnection, seasons: list[str]) -> pd.DataFrame:
+    """Per season and player, the sums behind the 3P% and 3PA share, with league_features' filters.
+
+    ``fg3a_pct`` and ``fg3m`` use the 3P% rows; ``fg3a`` and ``fga`` use the 3PA-share rows.
+    """
+    sql = """
+        SELECT season, player_id,
+               coalesce(sum(fg3m) FILTER (WHERE fg3m IS NOT NULL AND fg3a IS NOT NULL), 0)
+                   AS fg3m,
+               coalesce(sum(fg3a) FILTER (WHERE fg3m IS NOT NULL AND fg3a IS NOT NULL), 0)
+                   AS fg3a_pct,
+               coalesce(sum(fg3a) FILTER (WHERE fg3a IS NOT NULL AND fga IS NOT NULL), 0)
+                   AS fg3a,
+               coalesce(sum(fga) FILTER (WHERE fg3a IS NOT NULL AND fga IS NOT NULL), 0) AS fga
+        FROM raw_leaguegamelog__p
+        WHERE season = any(?) AND "min" > 0
+        GROUP BY season, player_id
+    """
+    return con.execute(sql, [seasons]).df()
+
+
+def _feature_table(sums: pd.DataFrame) -> pd.DataFrame:
+    """3P% and 3PA share per season from the per-player sums (the league_features definitions)."""
+    tot = sums.groupby("season")[["fg3m", "fg3a_pct", "fg3a", "fga"]].sum()
+    out = pd.DataFrame(index=tot.index)
+    out["fg3_pct"] = _safe_ratio(tot["fg3m"], tot["fg3a_pct"])
+    out["fg3a_share"] = _safe_ratio(tot["fg3a"], tot["fga"])
+    return out
+
+
+def _own_feature(
+    sums: pd.DataFrame, seasons: np.ndarray, players: np.ndarray, feature: str
+) -> FloatArray:
+    """The environment feature of each pair's season with that pair's player taken out."""
+    num_col, den_col = PLAYER_FEATURE_SUMS[feature]
+    tot = sums.groupby("season")[[num_col, den_col]].sum()
+    keyed = sums.set_index(["season", "player_id"])[[num_col, den_col]]
+    mine = keyed.reindex(pd.MultiIndex.from_arrays([seasons, players])).fillna(0.0)
+    num = tot[num_col].reindex(seasons).to_numpy(np.float64) - mine[num_col].to_numpy(np.float64)
+    den = tot[den_col].reindex(seasons).to_numpy(np.float64) - mine[den_col].to_numpy(np.float64)
+    return np.where(den != 0.0, num / np.where(den != 0.0, den, 1.0), math.nan)
+
+
+def _own_mean(box: pd.DataFrame, stat: str, seasons: np.ndarray, players: np.ndarray) -> FloatArray:
+    """The league average of ``stat`` per 36 with each pair's player taken out (league_means)."""
+    minutes = box[f"min_{stat}"]
+    counted = minutes > 0.0
+    frame = pd.DataFrame(
+        {
+            "season": box["season"],
+            "player_id": box["player_id"],
+            "a": box[stat].where(counted, 0.0),
+            "b": minutes.where(counted, 0.0),
+        }
+    )
+    tot = frame.groupby("season")[["a", "b"]].sum()
+    mine = frame.set_index(["season", "player_id"])[["a", "b"]].reindex(
+        pd.MultiIndex.from_arrays([seasons, players])
+    )
+    mine = mine.fillna(0.0)
+    a = tot["a"].reindex(seasons).to_numpy(np.float64) - mine["a"].to_numpy(np.float64)
+    b = tot["b"].reindex(seasons).to_numpy(np.float64) - mine["b"].to_numpy(np.float64)
+    per36: FloatArray = 36.0 * a / b
+    return per36
+
+
+def _env_matrix(
+    env: pd.DataFrame, seasons: np.ndarray, override: Mapping[str, FloatArray]
+) -> FloatArray:
+    """Environment rows in :data:`er.ENV` order; ``override`` replaces features per pair."""
+    cols = [
+        override[key] if key in override else env[key].reindex(seasons).to_numpy(np.float64)
+        for key in er.ENV
+    ]
+    return np.column_stack(cols)
+
+
+def _predict(
+    model: er.EraRegression,
+    rate: FloatArray,
+    min_s: FloatArray,
+    min_t: FloatArray,
+    m_s: FloatArray,
+    m_t: FloatArray,
+    env_s: FloatArray,
+    env_t: FloatArray,
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Regression point and interval for pairs, from the model's own functions (vectorised)."""
+    sd = er._sd_array(model.env_sd)
+    dz, distance = er._league_change(m_s, m_t, env_s, env_t, sd, model.mean_sd)
+    point = er._point(model, rate, m_s, m_t, dz)
+    lo, hi = er._interval(model, point, distance, min_s, min_t)
+    return point, lo, hi
+
+
+def _own_predictions(
+    model: er.EraRegression,
+    stat: str,
+    units: pd.DataFrame,
+    data: _Data,
+    sums: pd.DataFrame,
+) -> FloatArray:
+    """Check 1: the shipped model with each pair's player taken out of both seasons' averages."""
+    s = units["season_s"].to_numpy(dtype=object)
+    t = units["season_t"].to_numpy(dtype=object)
+    players = units["player_id"].to_numpy(dtype=np.int64)
+    m_s = _own_mean(data.box, stat, s, players)
+    m_t = _own_mean(data.box, stat, t, players)
+    own_s = {k: _own_feature(sums, s, players, k) for k in PLAYER_FEATURE_SUMS}
+    own_t = {k: _own_feature(sums, t, players, k) for k in PLAYER_FEATURE_SUMS}
+    point, _, _ = _predict(
+        model,
+        units["pred_raw"].to_numpy(dtype=np.float64),
+        units["min_s"].to_numpy(dtype=np.float64),
+        units["min_t"].to_numpy(dtype=np.float64),
+        m_s,
+        m_t,
+        _env_matrix(data.env, s, own_s),
+        _env_matrix(data.env, t, own_t),
+    )
+    return point
+
+
+def _training_units(
+    stat: str, data: _Data, split: _Split, eras: Mapping[str, int], sums: pd.DataFrame, seed: int
+) -> pd.DataFrame:
+    """Check 2: averages from training players only; the models refitted in memory on them."""
+    train = split.train
+    env = data.env.copy()
+    feat = _feature_table(sums.loc[sums["player_id"].isin(train)]).reindex(env.index)
+    env["fg3_pct"] = feat["fg3_pct"]
+    env["fg3a_share"] = feat["fg3a_share"]
+    means = er.league_means(data.box.loc[data.box["player_id"].isin(train)], stat)
+    means = means.reindex(data.means[stat].index)
+    model, _, _ = er.fit_regression(data.box, stat, train, env, means, eras, seed=seed)
+    return er.backtest_units(data.box, stat, model, train, split.heldout, env, means, eras)
+
+
+def _two_way_se(values: FloatArray, players: np.ndarray, seasons: np.ndarray) -> float:
+    """SE of the mean of ``values`` clustered by player and by season (player + season - both).
+
+    Each term keeps its own CR1 factor. A non-positive variance gives NaN, which is reported.
+    """
+    both = pd.factorize(pd.Series(list(zip(players.tolist(), seasons.tolist(), strict=True))))[0]
+    var = (
+        clustered_se(values, players) ** 2
+        + clustered_se(values, seasons) ** 2
+        - clustered_se(values, both) ** 2
+    )
+    return math.sqrt(var) if var > 0.0 else math.nan
+
+
+def _comparison(
+    frame: pd.DataFrame, pred_reg: FloatArray, base: FloatArray, *, two_way: bool
+) -> tuple[float, float, float, float]:
+    """Return ``(rmse_regression, rmse_baseline, gain, se)``; positive gain favours regression."""
+    y = frame["y"].to_numpy(dtype=np.float64)
+    w = frame["weight"].to_numpy(dtype=np.float64)
+    players = frame["player_id"].to_numpy(dtype=np.int64)
+    seasons = frame["season_t"].to_numpy(dtype=object)
+    sq_r = (pred_reg - y) ** 2
+    sq_b = (base - y) ** 2
+    w_sum = float(w.sum())
+    mse_r = float(np.sum(w * sq_r) / w_sum)
+    mse_b = float(np.sum(w * sq_b) / w_sum)
+    values = len(y) * w * (sq_b - sq_r) / w_sum
+    se = _two_way_se(values, players, seasons) if two_way else clustered_se(values, players)
+    return math.sqrt(mse_r), math.sqrt(mse_b), mse_b - mse_r, se
+
+
+def _stat_rows(
+    stat: str,
+    model: er.EraRegression,
+    units: pd.DataFrame,
+    data: _Data,
+    split: _Split,
+    eras: Mapping[str, int],
+    sums: pd.DataFrame,
+    seed: int,
+    summary: pd.DataFrame,
+) -> list[dict[str, Any]]:
+    """Rows of the three checks for one stat, against each baseline, with the main verdict."""
+    train_units = _training_units(stat, data, split, eras, sums, seed)
+    keys = ["player_id", "season_s", "season_t"]
+    aligned = units.set_index(keys)
+    refit = train_units.set_index(keys)["pred_regression"].reindex(aligned.index)
+    if refit.isna().any():
+        raise ValueError(f"{stat}: the refitted check scores different pairs than the shipped run")
+    checks = {
+        "own_player_out": (
+            aligned.reset_index(),
+            _own_predictions(model, stat, units, data, sums),
+            False,
+        ),
+        "training_averages": (aligned.reset_index(), refit.to_numpy(dtype=np.float64), False),
+        "two_way_se": (
+            aligned.reset_index(),
+            units["pred_regression"].to_numpy(dtype=np.float64),
+            True,
+        ),
+    }
+    main = summary.set_index("stat").loc[stat]
+    rows: list[dict[str, Any]] = []
+    for check in CHECKS:
+        frame, pred, two_way = checks[check]
+        for key, _ in BASELINES:
+            rmse_r, rmse_b, gain, se = _comparison(
+                frame, pred, frame[BASELINE_COL[key]].to_numpy(dtype=np.float64), two_way=two_way
+            )
+            found = verdict(gain, se)
+            rows.append(
+                {
+                    "check": check,
+                    "stat": stat,
+                    "baseline": key,
+                    "n": len(frame),
+                    "rmse_regression": rmse_r,
+                    "rmse_baseline": rmse_b,
+                    "gain": gain,
+                    "se": se,
+                    "z": gain / se if usable(se) else math.nan,
+                    "verdict": found,
+                    "main_verdict": str(main[f"verdict_{key}"]),
+                    "changed": found != str(main[f"verdict_{key}"]),
+                }
+            )
+    return rows
+
+
+def _minute_share(box: pd.DataFrame, heldout: frozenset[int]) -> dict[str, Any]:
+    """Held-out players' share of each season's minutes."""
+    total = box.groupby("season")["minutes"].sum()
+    held = box.loc[box["player_id"].isin(heldout)].groupby("season")["minutes"].sum()
+    share = (held.reindex(total.index).fillna(0.0) / total).astype("float64")
+    return {
+        "share_min": float(share.min()),
+        "share_median": float(share.median()),
+        "share_max": float(share.max()),
+        "seasons": {str(k): float(v) for k, v in share.items()},
+    }
+
+
 # ------------------------------------------------------------------ stages
 
 
@@ -648,6 +919,22 @@ def run_train(args: argparse.Namespace) -> None:
     _write_report(args)
 
 
+def _verify_model(
+    payload: Mapping[str, Any],
+    data: _Data,
+    split: _Split,
+    eras: Mapping[str, int],
+    seasons: list[str],
+) -> None:
+    """Refuse a model whose inputs changed or whose file was edited (fit_sha256 must match)."""
+    current = {"models": payload["models"], **_inputs_json(data, split, eras, seasons)}
+    if fit_sha256(current) != payload["fit_sha256"]:
+        raise ValueError(
+            "model inputs changed or the model file was edited: fit_sha256 does not match; "
+            "rerun --stage train"
+        )
+
+
 def run_heldout(args: argparse.Namespace) -> None:
     """Score the held-out players once, after checking the model against the current inputs."""
     _require_train_tables(args.outputs_dir)
@@ -656,12 +943,7 @@ def run_heldout(args: argparse.Namespace) -> None:
     data = _read_data(args.db, args.phase2_dir, seasons)
     split = _split(data.box, args.seed)
     eras = _read_phase5(args.phase5_dir, split.heldout, seasons)
-    current = {"models": payload["models"], **_inputs_json(data, split, eras, seasons)}
-    if fit_sha256(current) != payload["fit_sha256"]:
-        raise ValueError(
-            "model inputs changed or the model file was edited: fit_sha256 does not match; "
-            "rerun --stage train"
-        )
+    _verify_model(payload, data, split, eras, seasons)
     models = {stat: er.EraRegression.from_dict(payload["models"][stat]) for stat in COUNT_STATS}
     units = pd.concat(
         [
@@ -695,6 +977,64 @@ def run_heldout(args: argparse.Namespace) -> None:
     write_parquet(units, out / "units.parquet")
     write_parquet(_summary_frame(units), out / "summary.parquet")
     write_parquet(coverage_by_rank(units), out / "coverage_rank.parquet")
+    _write_report(args)
+
+
+def run_sensitivity(args: argparse.Namespace) -> None:
+    """After-the-fact checks of the held-out result; writes its own files and changes no choice."""
+    started = time.perf_counter()
+    out = args.outputs_dir
+    _require_train_tables(out)
+    for name in ("units.parquet", "summary.parquet"):
+        if not (out / name).is_file():
+            raise FileNotFoundError(f"missing {out / name}: run --stage heldout first")
+    payload = _load_model(args.models_dir)
+    seasons = _seasons()
+    data = _read_data(args.db, args.phase2_dir, seasons)
+    split = _split(data.box, args.seed)
+    eras = _read_phase5(args.phase5_dir, split.heldout, seasons)
+    _verify_model(payload, data, split, eras, seasons)
+    records = _read_log(out)
+    if not records or records[-1]["fit_sha256"] != payload["fit_sha256"]:
+        raise ValueError("no held-out run for this model: run --stage heldout first")
+    units = pd.read_parquet(out / "units.parquet")
+    summary = pd.read_parquet(out / "summary.parquet")
+    con = duckdb.connect(str(args.db), read_only=True)
+    try:
+        sums = _player_sums(con, seasons)
+    finally:
+        con.close()
+    rows: list[dict[str, Any]] = []
+    for stat in COUNT_STATS:
+        model = er.EraRegression.from_dict(payload["models"][stat])
+        rows.extend(
+            _stat_rows(
+                stat,
+                model,
+                units.loc[units["stat"] == stat].reset_index(drop=True),
+                data,
+                split,
+                eras,
+                sums,
+                args.seed,
+                summary,
+            )
+        )
+    share = _minute_share(data.box, split.heldout)
+    nonpositive = sorted(
+        {r["stat"] for r in rows if r["check"] == "two_way_se" and not usable(r["se"])}
+    )
+    write_parquet(pd.DataFrame(rows), out / SENSITIVITY_TABLE)
+    write_json(
+        out / SENSITIVITY_JSON,
+        {
+            **share,
+            "two_way_nonpositive": [STAT_LABELS[s] for s in nonpositive],
+            "git_commit": git_commit(),
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "wall_seconds": round(time.perf_counter() - started, 2),
+        },
+    )
     _write_report(args)
 
 
@@ -784,10 +1124,178 @@ def _widening_percent(payload: Mapping[str, Any], stat: str, totals: Mapping[Any
     return 100.0 * (math.sqrt(wide / base) - 1.0)
 
 
+def _two_sided_p(z: float) -> float:
+    """Two-sided normal p-value of ``z``; a missing z (no usable SE) counts as no evidence."""
+    return math.erfc(abs(z) / math.sqrt(2.0)) if math.isfinite(z) else 1.0
+
+
+def holm_reject(p: Sequence[float], alpha: float) -> list[bool]:
+    """Holm step-down: reject the smallest p while it is below alpha / (m - rank), then stop."""
+    m = len(p)
+    reject = [False] * m
+    for rank, i in enumerate(sorted(range(m), key=lambda j: p[j])):
+        if p[i] > alpha / (m - rank):
+            break
+        reject[i] = True
+    return reject
+
+
+@dataclass(frozen=True)
+class _Sens:
+    table: pd.DataFrame
+    share: Mapping[str, Any]
+
+
+def _sens_result(outputs_dir: Path, held: _HeldOut | None) -> _Sens | None:
+    """The sensitivity files, shown only for a model whose held-out run is logged."""
+    table_path = outputs_dir / SENSITIVITY_TABLE
+    json_path = outputs_dir / SENSITIVITY_JSON
+    if held is None or not (table_path.is_file() and json_path.is_file()):
+        return None
+    share: dict[str, Any] = json.loads(json_path.read_text(encoding="utf-8"))
+    return _Sens(table=pd.read_parquet(table_path), share=share)
+
+
+def _firm_rows(summary: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """Each comparison: main verdict, Holm survival of its p-value, and agreement of the checks."""
+    by_stat = summary.set_index("stat")
+    keys = [(key, stat) for key, _ in BASELINES for stat in COUNT_STATS]
+    p = [_two_sided_p(_f(by_stat.loc[stat, f"z_{key}"])) for key, stat in keys]
+    rejects = holm_reject(p, HOLM_ALPHA)
+    rows = []
+    for (key, stat), rej in zip(keys, rejects, strict=True):
+        verdict_main = str(by_stat.loc[stat, f"verdict_{key}"])
+        seen = table.loc[(table["baseline"] == key) & (table["stat"] == stat), "verdict"]
+        agree = len(seen) == len(CHECKS) and bool((seen == verdict_main).all())
+        firm = verdict_main != "ties" and rej and agree
+        rows.append(
+            {"baseline": key, "stat": stat, "verdict": verdict_main, "holm": rej,
+             "agree": agree, "firm": firm}
+        )  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def _firm_paragraphs(summary: pd.DataFrame, sens: _Sens | None) -> list[str]:
+    """Section 1: the firm results, the results near the line, changed verdicts and points."""
+    if sens is None:
+        return ["Sensitivity checks: not run yet, so no result is called firm."]
+    rows = _firm_rows(summary, sens.table)
+    firm_parts = []
+    for key, label in BASELINES:
+        mine = rows.loc[(rows["baseline"] == key) & rows["firm"], "stat"]
+        firm_parts.append(f"against {label}: {_join([STAT_LABELS[s] for s in mine]) or 'none'}")
+    comparisons = len(COUNT_STATS) * len(BASELINES)
+    firm = (
+        f"Firm results (they survive Holm over all {comparisons} comparisons and keep their "
+        "verdict in all three checks): " + "; ".join(firm_parts) + "."
+    )
+    near = rows.loc[(rows["verdict"] != "ties") & ~rows["firm"]]
+    near_items = [
+        f"{STAT_LABELS[r['stat']]} against {dict(BASELINES)[r['baseline']]} ({r['verdict']})"
+        for r in near.to_dict("records")
+    ]
+    undecided = (
+        "Not firm, near the line: read these as undecided: "
+        + ("; ".join(near_items) if near_items else "none")
+        + "."
+    )
+    sens_table = sens.table
+    changed_parts = []
+    for check in CHECKS:
+        counts = []
+        for key, label in BASELINES:
+            pick = sens_table.loc[(sens_table["check"] == check) & (sens_table["baseline"] == key)]
+            counts.append(f"{label} {int(pick['changed'].sum())}")
+        changed_parts.append(f"{CHECK_SHORT[check]}: " + ", ".join(counts))
+    changed = (
+        f"Verdicts that change in each check, out of {len(COUNT_STATS)} stats: "
+        + "; ".join(changed_parts)
+        + "."
+    )
+    points = str(summary.set_index("stat").loc["pts", "verdict_pace"])
+    return [
+        firm,
+        undecided,
+        changed,
+        f"On points, the main run's verdict against pace-only is {points}.",
+        "These held-out players were scored before for the Phase 5 method, so this is not a "
+        "fresh test.",
+    ]
+
+
+def _lowest_rmse_sentence(summary: pd.DataFrame) -> str:
+    """Per baseline, the stats where it has the lowest held-out RMSE of the four predictors."""
+    cols = ["rmse_regression", "rmse_rank", "rmse_pace", "rmse_raw"]
+    parts = []
+    for key, label in BASELINES:
+        won = [
+            STAT_LABELS[r["stat"]]
+            for r in _ordered(summary).to_dict("records")
+            if r[f"rmse_{key}"] == min(r[c] for c in cols)
+        ]
+        parts.append(f"{label}: {_join(won) or 'none'}")
+    return "Lowest held-out RMSE of the four predictors: " + "; ".join(parts) + "."
+
+
+def _sensitivity_section(sens: _Sens | None) -> str:
+    head = "## 4. Sensitivity checks (after the fact; they change no choice)"
+    if sens is None:
+        return f"{head}\n\nSensitivity checks: not run yet."
+    table = sens.table
+    tables = []
+    for key, label in BASELINES:
+        rows = []
+        for stat in COUNT_STATS:
+            mine = table.loc[(table["baseline"] == key) & (table["stat"] == stat)]
+            cells = [str(mine["main_verdict"].iloc[0])]
+            for check in CHECKS:
+                row = mine.loc[mine["check"] == check].iloc[0]
+                cells.append(
+                    f"{row['verdict']} (changed)" if row["changed"] else str(row["verdict"])
+                )
+            rows.append([STAT_LABELS[stat], *cells])
+        headers = ["Stat", "Main run", *(CHECK_SHORT[c] for c in CHECKS)]
+        tables.append(f"Against {label}:\n\n" + md_table(headers, rows))
+    share = sens.share
+    share_text = (
+        "Held-out players' share of each season's minutes: "
+        f"{share['share_min']:.0%} to {share['share_max']:.0%}, median {share['share_median']:.0%}."
+    )
+    nonpositive = list(share.get("two_way_nonpositive", []))
+    tail = (
+        "Two-way SE was not positive, so it is shown as n/a and the verdict is by sign alone, for: "
+        + ", ".join(nonpositive) + "."
+    ) if nonpositive else "Two-way SE was positive for every stat."  # fmt: skip
+    return "\n\n".join([head, bullets([CHECK_TEXT[c] for c in CHECKS]), share_text, *tables, tail])
+
+
+def _held_out_share_items(sens: _Sens | None) -> list[str]:
+    """Limits on the averages: the held-out share, rank's lack of it, season clustering."""
+    if sens is None:
+        share = (
+            "Held-out players are part of the league averages; their share of minutes is in "
+            "section 4 once the sensitivity checks have run."
+        )
+    else:
+        s = sens.share
+        share = (
+            "Held-out players are part of the league averages: they play "
+            f"{s['share_min']:.0%} to {s['share_max']:.0%} of each season's minutes (median "
+            f"{s['share_median']:.0%}), so the averages carry a little of the answer."
+        )
+    return [
+        share,
+        "Rank matching gets no such help: its references come from training players only. "
+        "The sensitivity checks show what changes when the held-out players leave the averages.",
+        "Standard errors clustered by player alone leave out error shared by a season; the "
+        "two-way check adds it back.",
+    ]
+
+
 # ------------------------------------------------------------------ report sections
 
 
-def _summary_section(held: _HeldOut | None) -> str:
+def _summary_section(held: _HeldOut | None, sens: _Sens | None) -> str:
     head = "## 1. Summary"
     if held is None:
         return (
@@ -802,7 +1310,10 @@ def _summary_section(held: _HeldOut | None) -> str:
         f"{_coverage_text(lo_row)} ({STAT_LABELS[lo_row['stat']]}) to "
         f"{_coverage_text(hi_row)} ({STAT_LABELS[hi_row['stat']]})."
     )
-    return "\n\n".join([head, loss_sentence(s), _counts_sentence(s), coverage])
+    coverage += " Pairs share players, so the Wilson ends are too narrow."
+    return "\n\n".join(
+        [head, loss_sentence(s), _counts_sentence(s), *_firm_paragraphs(s, sens), coverage]
+    )
 
 
 def _how_section() -> str:
@@ -880,9 +1391,11 @@ def _heldout_section(held: _HeldOut | None) -> str:
             "Gain is the regression's MSE advantage over the baseline, so positive favours the "
             f"regression. Verdicts use a {TIE_Z} SE band.",
             rmse,
+            _lowest_rmse_sentence(s),
             comparisons,
             'The point answers "same season, other league". The interval covers an actual later '
             "season, with ageing and regression to the mean included, so it is lopsided for stars.",
+            "Pairs share players, so the Wilson ends are too narrow.",
             coverage,
             "Coverage for the top decile of source rates and for the rest, split within each stat "
             "and pooled over stats. Pairs share players, so the Wilson ends are too narrow.",
@@ -895,7 +1408,7 @@ def _coefficients_section(payload: Mapping[str, Any], totals: pd.DataFrame) -> s
     models = payload["models"]
     totals_rows = {r["stat"]: r for r in totals.to_dict("records")}
     widen = {s: _widening_percent(payload, s, totals_rows[s]) for s in COUNT_STATS}
-    head = "## 4. Coefficients"
+    head = "## 5. Coefficients"
     main = md_table(
         [
             "Stat",
@@ -1085,7 +1598,7 @@ def _suggested_section(
         check = " ".join(checks)
     return "\n\n".join(
         [
-            "## 5. Training CV and suggested method",
+            "## 6. Training CV and suggested method",
             fixed,
             table,
             lowest,
@@ -1129,7 +1642,7 @@ def _example_section(example: pd.DataFrame) -> str:
         "interval covers an actual later season with ageing and regression to the mean included, "
         "so it is lopsided for stars."
     )
-    return "\n\n".join(["## 6. Worked example", text, table])
+    return "\n\n".join(["## 7. Worked example", text, table])
 
 
 def _same_reason(made: Mapping[Any, Any], ref: Mapping[Any, Any], model: Mapping[str, Any]) -> str:
@@ -1221,7 +1734,7 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
         "effect of the changed input where the model keeps the extra averages.",
     ]
     same_lines = _same_point_lines(cells, scenarios, payload)
-    parts = ["## 7. What-if", bullets(sentences), table]
+    parts = ["## 8. What-if", bullets(sentences), table]
     if same_lines:
         parts.append(
             f"Cells marked (= {TARGET_SEASON}) have the same point. Their interval differs because "
@@ -1236,7 +1749,9 @@ def _whatif_section(payload: Mapping[str, Any], whatif: pd.DataFrame) -> str:
     return "\n\n".join(parts)
 
 
-def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -> str:
+def _limits_section(
+    payload: Mapping[str, Any], records: list[dict[str, Any]], sens: _Sens | None
+) -> str:
     env = payload["league_env"]
     thin = [
         f"{s} has {env[s]['n_used']} team-games with pace inputs" for s in THIN_SEASONS if s in env
@@ -1261,7 +1776,7 @@ def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -
         f"{payload['models']['fg3a']['stretch']:.2f}, well below 1. That is why the stretch is "
         "fitted and not set to 1.",
         "A made-up league far from any real season is extrapolation; the interval widening for "
-        "each stat is in section 4, and the stats that print 0% there widen by less than "
+        "each stat is in section 5, and the stats that print 0% there widen by less than "
         f"{PRINTS_ZERO}%.",
         *(f"Thin season: {t}." for t in thin),
         f"Seasons without pace, excluded (no pair uses them): {', '.join(no_pace) or 'none'}.",
@@ -1269,12 +1784,13 @@ def _limits_section(payload: Mapping[str, Any], records: list[dict[str, Any]]) -
         "FTA or 3P%.",
         "Rates are per 36 minutes, not per game.",
         "The interval is for a season's observed rate, not for a player's true talent.",
+        *_held_out_share_items(sens),
         f"{comparisons} comparisons ({len(COUNT_STATS)} stats x {len(BASELINES)} baselines) are "
         "reported with no correction for multiplicity.",
         f"Held-out runs recorded in {HELDOUT_LOG}: {len(records)}.",
         "Data tier: box (game logs) only.",
     ]
-    return "\n\n".join(["## 8. Limits", bullets(items)])
+    return "\n\n".join(["## 9. Limits", bullets(items)])
 
 
 def _provenance_section(
@@ -1308,7 +1824,7 @@ def _provenance_section(
         f"Held-out runs recorded: {len(records)}. Numbers come from the Parquet files and the "
         "model JSON; rounding is for display only."
     )
-    return "\n\n".join(["## 9. Provenance", bullets(items)])
+    return "\n\n".join(["## 10. Provenance", bullets(items)])
 
 
 def render_report(outputs_dir: Path, models_dir: Path) -> str:
@@ -1316,12 +1832,14 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
     payload = _load_model(models_dir)
     records = _read_log(outputs_dir)
     held = _heldout_result(outputs_dir, payload, records)
+    sens = _sens_result(outputs_dir, held)
     out = outputs_dir
     parts = [
         "# Era regression: translate a player by the league's averages",
-        _summary_section(held),
+        _summary_section(held, sens),
         _how_section(),
         _heldout_section(held),
+        _sensitivity_section(sens),
         _coefficients_section(payload, pd.read_parquet(out / "totals.parquet")),
         _suggested_section(
             payload,
@@ -1331,7 +1849,7 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
         ),
         _example_section(pd.read_parquet(out / "example.parquet")),
         _whatif_section(payload, pd.read_parquet(out / "whatif.parquet")),
-        _limits_section(payload, records),
+        _limits_section(payload, records, sens),
         _provenance_section(payload, records, held),
     ]
     return "\n\n".join(parts) + "\n"
@@ -1346,7 +1864,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m simnba.era_regression_run", description=__doc__
     )
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--stage", choices=("train", "heldout"))
+    mode.add_argument("--stage", choices=("train", "heldout", "sensitivity"))
     mode.add_argument("--report-only", action="store_true")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--db", type=Path, default=DUCKDB_PATH)
@@ -1360,6 +1878,8 @@ def main(argv: list[str] | None = None) -> int:
         _write_report(args)
     elif args.stage == "train":
         run_train(args)
+    elif args.stage == "sensitivity":
+        run_sensitivity(args)
     else:
         run_heldout(args)
     return 0
