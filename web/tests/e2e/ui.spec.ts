@@ -138,6 +138,9 @@ test("the margin histogram reads out a bar by the arrow keys and by the pointer"
   await plot.focus();
   await page.keyboard.press("ArrowRight");
   await expect(readout).toContainText(/win by|Level/);
+  const first = await readout.textContent();
+  await page.keyboard.press("ArrowRight");
+  await expect(readout).not.toHaveText(first ?? "");
   const box = await plot.boundingBox();
   if (box === null) throw new Error("the plot has no box");
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height - 6);
@@ -153,7 +156,7 @@ test("the margin histogram table lists the margins", async ({ page }) => {
     .click();
   const table = page.getByRole("table", { name: "Games by final margin" });
   await expect(table).toBeVisible();
-  await expect(table.getByRole("row")).not.toHaveCount(1);
+  await expect(table.getByRole("row").nth(1)).toContainText(/win by|Level/);
 });
 
 test("the minutes slider moves in tenths from the keys and shows the value", async ({ page }) => {

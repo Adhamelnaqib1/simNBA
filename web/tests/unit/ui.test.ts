@@ -13,6 +13,8 @@ import { TestNote } from "@/components/ui/TestNote";
 import { joinWords, tierWords } from "@/components/ui/words";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
+import histogramStyles from "@/components/charts/MarginHistogram.module.css";
+import teamFieldStyles from "@/components/charts/TeamField.module.css";
 import { TeamField } from "@/components/charts/TeamField";
 import { homeAwayShares } from "@/components/charts/shares";
 import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
@@ -61,6 +63,11 @@ describe("signed", () => {
     expect(signed(2.25)).toBe("+2.3");
     expect(signed(-2.25)).toBe(`${MINUS}2.3`);
     expect(signed(1.449)).toBe("+1.4");
+  });
+
+  it("rounds a decimal edge up even where binary floats fall just below it", () => {
+    expect(signed(0.285, 2)).toBe("+0.29");
+    expect(plain(1.005, 2)).toBe("1.01");
   });
 
   it("takes the number of digits", () => {
@@ -382,6 +389,8 @@ describe("TeamField markup", () => {
 
   it("colours the dots inside the range green and the rest grey, and counts them right", () => {
     expect(attrCount(markup, "data-inside", "yes")).toBe(insideRange(values, estimate));
+    expect(markup).toContain(`data-inside="yes" class="${teamFieldStyles.dotIn}"`);
+    expect(markup).toContain(`data-inside="no" class="${teamFieldStyles.dotOut}"`);
   });
 
   it("draws the band with a real width", () => {
@@ -411,6 +420,9 @@ describe("MarginHistogram markup", () => {
   );
 
   it("colours home wins green, away wins the second colour and a level game neutral", () => {
+    expect(markup).toContain(`data-sign="home" class="${histogramStyles.home} "`);
+    expect(markup).toContain(`data-sign="away" class="${histogramStyles.away} "`);
+    expect(markup).toContain(`data-sign="level" class="${histogramStyles.level} "`);
     expect(markup).toMatch(/data-sign="home"/);
     expect(markup.split('data-sign="home"').length - 1).toBe(1);
     expect(markup.split('data-sign="away"').length - 1).toBe(1);
