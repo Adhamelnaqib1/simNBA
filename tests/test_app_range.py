@@ -725,6 +725,27 @@ def test_origin_fit_rows_use_the_noise_of_the_training_seasons(tmp_path: Path) -
         np.testing.assert_allclose(proj.rows[f"noise_var_{r}"], train_noise[r] ** 2)
 
 
+def test_project_target_applies_the_shrink_once(tmp_path: Path) -> None:
+    fit = _forward_fits(tmp_path)[0]
+    target = fit.targets[0]
+    k = 0.7
+    raw = project_target(fit, target, 1.0)
+    shrunk = project_target(fit, target, k)
+    # Both league means are the same M, so net' = k * net exactly, at the point and in each draw.
+    # A factor applied twice would give k^2 * net and fail here.
+    np.testing.assert_allclose(shrunk.rows["proj_net"], k * raw.rows["proj_net"], rtol=0, atol=1e-9)
+    np.testing.assert_allclose(shrunk.draws["net"], k * raw.draws["net"], rtol=0, atol=1e-9)
+    unscaled = scale_ratings(fit.app, fit.origin, target.shares, 1.0)
+    mean = unscaled.level + unscaled.home / 2.0 + unscaled.obar - unscaled.dbar
+    for r in ("ortg", "drtg"):
+        np.testing.assert_allclose(
+            shrunk.rows[f"proj_{r}"], mean + k * (raw.rows[f"proj_{r}"] - mean), rtol=0, atol=1e-9
+        )
+        np.testing.assert_allclose(
+            shrunk.draws[r], mean + k * (raw.draws[r] - mean), rtol=0, atol=1e-9
+        )
+
+
 def _forward_fits(tmp_path: Path) -> list[OriginFit]:
     seasons = ("2007-08", "2008-09", "2009-10", "2010-11", "2011-12", "2012-13", "2013-14")
     processed = _world(tmp_path, seasons)
