@@ -1,0 +1,114 @@
+/*
+ * Design tokens. Colour values are the approved magnet-board mockup
+ * (docs/plans/p6-design/mockup.html). This is the only file that may hold
+ * a colour literal or a font family name.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces and ink */
+  --paper: #f6f8fa;
+  --card: #ffffff;
+  --well: #eceff3;
+  --ink: #0d1526;
+  --ink-2: #48526a;
+  --muted: #5f687c;
+  --rule: #d5dae2;
+  --rule-2: #2c3854;
+
+  /* Accent and the second team */
+  --accent: #12805f;
+  --accent-press: #0d684d;
+  --on-accent: #ffffff;
+  --other: #c9480f;
+  --band: #d9ebe4;
+  --dot: #a9b2c1;
+
+  /* Magnet board */
+  --wood: #e2c08d;
+  --plank: #d3ad76;
+  --line: #ffffff;
+  --rim: #c9480f;
+  --disc: #fbfcfd;
+  --disc-edge: #c3cad5;
+  --disc-ink: #0d1526;
+  --tag: #0d1526;
+  --tag-ink: #ffffff;
+
+  --lift: 0 1px 1px rgb(13 21 38 / 0.18), 0 4px 8px rgb(13 21 38 / 0.22);
+
+  /* Type families. next/font sets the --font-* variables in layout.tsx. */
+  --body: var(--font-albert-sans), "Albert Sans", ui-sans-serif, system-ui, sans-serif;
+  --figure: var(--font-saira-condensed), "Saira Condensed", "Arial Narrow", sans-serif;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 140ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f131b;
+    --card: #161b25;
+    --well: #1e2531;
+    --ink: #e9edf4;
+    --ink-2: #adb6c6;
+    --muted: #929cae;
+    --rule: #2a3240;
+    --rule-2: #93a0b8;
+
+    --accent: #2fa383;
+    --accent-press: #47b797;
+    --on-accent: #07130f;
+    --other: #e8743b;
+    --band: #17382f;
+    --dot: #566176;
+
+    --wood: #8a6b41;
+    --plank: #7b5e38;
+    --line: #f3ead9;
+    --disc: #e9edf4;
+    --disc-edge: #a5afc0;
+    --tag: #0b0f16;
+    --tag-ink: #f2f5f9;
+  }
+}
+
+:root {
+  /* Spacing on a 4px grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Type sizes, in px */
+  --size-hero: 88px;
+  --size-figure: 28px;
+  --size-title: 22px;
+  --size-section: 18px;
+  --size-lead: 17px;
+  --size-body: 15px;
+  --size-small: 13px;
+  --size-min: 12px;
+  --size-logo: 24px;
+
+  /* Radii */
+  --radius-panel: 12px;
+  --radius-control: 8px;
+
+  /* Controls: 40px with a mouse; 44px on a touch screen or a narrow one */
+  --control-h: 40px;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  :root {
+    --control-h: 44px;
+  }
+}
