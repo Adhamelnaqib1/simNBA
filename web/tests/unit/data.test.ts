@@ -1046,6 +1046,86 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadEraPlayers(),
   },
   {
+    name: "a shrink factor of zero",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.shrink).factor = 0;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a shrink factor below its interval",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.shrink).factor = 0.5;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a shrink factor above its interval",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.shrink).factor = 1.0;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a shrink count of zero",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.shrink).n = 0;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a shrink count that is not whole",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.shrink).n = 480.5;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a held-out count of zero",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.shrink).heldout).n = 0;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a held-out error of zero before shrinking",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.shrink).heldout).before = 0;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a held-out error below zero after shrinking",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.shrink).heldout).after = -1;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a with-season change coverage above one",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.coverage).changeWithSeason).coverage = 1.2;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "no coverage for the change with a season's drift",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      delete obj(r.coverage).changeWithSeason;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
     name: "an accuracy test on a stat that does not exist",
     file: "meta.json",
     override: edited("meta.json", (r) => {

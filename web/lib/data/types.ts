@@ -63,16 +63,30 @@ export interface Meta {
     testedThrough: string;
   };
   drawsFile: { file: string; players: number; draws: number; scale: number };
-  /** `netBefore`: the same teams without the learned miss. `change`: season-to-season net changes. */
+  /**
+   * `netBefore`: the same teams without the learned miss. `change`: season-to-season net changes
+   * against the range the tools show; `changeWithSeason`: the same with a year's drift added.
+   */
   coverage: {
     net: Coverage;
     ortg: Coverage;
     drtg: Coverage;
     netBefore: Coverage;
     change: Coverage;
+    changeWithSeason: Coverage;
     margin: Coverage;
   };
   tests: TestResult[];
+  /** Learned pull of every rating toward the league average. All exported ratings include it. */
+  shrink: {
+    factor: number;
+    lo: number;
+    hi: number;
+    /** Team seasons it was learned on. */
+    n: number;
+    /** Held-out net rating error (root mean square) without and with it. */
+    heldout: { before: number; after: number; n: number };
+  };
   /** Share of held-out possessions whose five got no usage adjustment in the simulator's test. */
   simulatorUsageMissing: number;
   /** Style terms against the same model without them, for the System fit page. */

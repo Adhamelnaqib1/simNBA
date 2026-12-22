@@ -520,6 +520,27 @@ function readTest(r: Reader, value: unknown, path: string): TestResult {
   };
 }
 
+/** The learned shrink: its interval must hold the factor, and both held-out errors are positive. */
+function readShrink(r: Reader, value: unknown, path: string): Meta["shrink"] {
+  const o = r.obj(value, path);
+  const factor = r.positive(r.field(o, "factor", path), `${path}.factor`);
+  const lo = r.num(r.field(o, "lo", path), `${path}.lo`);
+  const hi = r.num(r.field(o, "hi", path), `${path}.hi`);
+  if (!(lo <= factor && factor <= hi)) r.fail(`${path}.factor`, "between lo and hi");
+  const heldout = r.obj(r.field(o, "heldout", path), `${path}.heldout`);
+  return {
+    factor,
+    lo,
+    hi,
+    n: r.positiveInt(r.field(o, "n", path), `${path}.n`),
+    heldout: {
+      before: r.positive(r.field(heldout, "before", `${path}.heldout`), `${path}.heldout.before`),
+      after: r.positive(r.field(heldout, "after", `${path}.heldout`), `${path}.heldout.after`),
+      n: r.positiveInt(r.field(heldout, "n", `${path}.heldout`), `${path}.heldout.n`),
+    },
+  };
+}
+
 export function parseMeta(raw: unknown): Meta {
   const r = new Reader("meta.json");
   const o = r.obj(raw, "meta");
@@ -585,9 +606,15 @@ export function parseMeta(raw: unknown): Meta {
         "meta.coverage.netBefore",
       ),
       change: readCoverage(r, r.field(covRaw, "change", "meta.coverage"), "meta.coverage.change"),
+      changeWithSeason: readCoverage(
+        r,
+        r.field(covRaw, "changeWithSeason", "meta.coverage"),
+        "meta.coverage.changeWithSeason",
+      ),
       margin: readCoverage(r, r.field(covRaw, "margin", "meta.coverage"), "meta.coverage.margin"),
     },
     tests,
+    shrink: readShrink(r, r.field(o, "shrink", "meta"), "meta.shrink"),
     simulatorUsageMissing: r.share(
       r.field(o, "simulatorUsageMissing", "meta"),
       "meta.simulatorUsageMissing",

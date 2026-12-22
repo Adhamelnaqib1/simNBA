@@ -59,6 +59,13 @@
       "coverage": 0.92,
       "nominal": 0.95
     },
+    "changeWithSeason": {
+      "what": "Change in net with a season's drift",
+      "held": 53,
+      "n": 60,
+      "coverage": 0.88,
+      "nominal": 0.95
+    },
     "margin": {
       "what": "Margin",
       "held": 37,
@@ -122,6 +129,17 @@
       "heldout": "1995-96 to 2023-24"
     }
   ],
+  "shrink": {
+    "factor": 0.8,
+    "lo": 0.6,
+    "hi": 0.95,
+    "n": 480,
+    "heldout": {
+      "before": 4.1,
+      "after": 3.9,
+      "n": 60
+    }
+  },
   "simulatorUsageMissing": 0.03,
   "styleTest": {
     "difference": 0.107,

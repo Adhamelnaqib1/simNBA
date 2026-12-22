@@ -6,6 +6,9 @@ Deterministic: the same code always writes the same bytes. Run from the reposito
 
 The output is committed. tests/test_app_golden.py runs this module into a temporary folder and
 checks that every file equals the committed one, so the fixture cannot drift from its writer.
+
+The shrink factor is already inside every exported rating: the site reads it for display only and
+never multiplies a rating by it again.
 """
 
 from __future__ import annotations
@@ -376,9 +379,13 @@ def _meta() -> Obj:
             "drtg": {**cov, "what": "Defence"},
             "netBefore": {**cov, "what": "Net before the change", "held": 52, "coverage": 0.87},
             "change": {**cov, "what": "Change in net", "held": 55, "coverage": 0.92},
+            "changeWithSeason": {**cov, "what": "Change in net with a season's drift", "held": 53,
+                                 "coverage": 0.88},
             "margin": {**cov, "what": "Margin"},
         },
         "tests": tests,
+        "shrink": {"factor": 0.8, "lo": 0.6, "hi": 0.95, "n": 480,
+                   "heldout": {"before": 4.1, "after": 3.9, "n": 60}},
         "simulatorUsageMissing": 0.03,
         "styleTest": {"difference": 0.107, "z": 2.7, "used": False},
         "provenance": {"projection": prov, "simulator": prov, "era": prov, "fit": prov},
