@@ -38,3 +38,5 @@ Finding: the gap of sampled lineups (+0.000215 Brier) is the size of simulation 
 Decision: the pre-set rule still stands (unedited teams use real units) — changing it after seeing the noise result would be choosing the outcome, and real units are the tested setup anyway — cost if wrong: one extra data file
 Finding: 51% of held-out possessions got no usage adjustment in Phase 4, because usage inputs stop at 2023-24 and a five with one unknown player gets none; the app's inputs run to 2025-26 (M1), so its coverage will be higher than in the test. To be stated on the testing page
 Task T2: complete (branch feat/simnba-p6-t2, commits 2a0605d..35e3a76, approved in review round 2 | 3 parked, all Minor: check.covers text with --train-last 2023-24, no test of the factor branch of main, warnings from synthetic data)
+Merge: T1 (ae9f8ca) and T2 (c27699d) into feat/simnba-p6, no conflicts; ratings outputs copied to the p6 worktree (gitignored); integration gate runs after T3
+Task T3: fix round 1 in (c1a3774..d816aad), headline unchanged after the rerun, scoped re-review running
