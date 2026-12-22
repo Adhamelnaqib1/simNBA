@@ -62,3 +62,4 @@ Decision: a player's own range uses the same per-share miss, so a player's range
 Decision: contract gains League.missSd, League.changeMissSd, Meta.coverage.netBefore and .change; CONTRACT_VERSION stays 1
 Task T4: review round 2: changes needed, 1 Important (13 older guard rules plus 5 more without a test; code right), 6 Minor. Second failed review, so a fresh implementer takes over (ladder)
 Wave 2: T17 added next to T4 (disjoint files and resources; plan_waves.py exit 0); dispatched T17 (implementer) and T4 fix round 2 (fresh implementer)
+Agents: T17 and T4 fix round 2 running in simNBA-worktrees/p6-t17 and p6-t4
