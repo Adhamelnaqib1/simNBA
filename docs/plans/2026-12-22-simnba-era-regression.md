@@ -68,6 +68,9 @@ Rows: every ordered pair of a training player's seasons, both directions. Weight
 - **Suggested method per stat** is fixed from the training CV of R2 (regression at the chosen lambda against rank with fold references, both directions), before the held-out run. "either" when |z| < 1.96. Held-out scores never change it.
 - Disclosure: these held-out players were already scored for the Phase 5 method, and the idea for this model came after seeing that rank lost to pace-only there. This is not a fresh test.
 
+### R5. Made-up leagues
+A made-up league starts from 2023-24, sets one input to its 1995-96 value and moves every average that follows from it by definition: pace scales every per-36 average, ORtg scales points, the 3PA share scales 3PA, and 3P% moves nothing else because ORtg is held. "All four" applies them together. Holding a stat's own average fixed while pace changes was the first version; it is wrong because the own average carries most of the effect.
+
 ### Planning prototype (training players, cross-era pairs both directions, approximate)
 Weighted RMSE per 36. "Hidden era" = R2 scores.
 
