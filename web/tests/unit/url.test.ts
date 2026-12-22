@@ -219,14 +219,14 @@ describe("each dropped part is a plain sentence with the player it names", () =>
     ]);
   });
 
-  it("keeps at most five parts and ends with how many more were left out", () => {
+  it("keeps at most five parts and ends with one sentence saying more were left out", () => {
     // Seven different kinds of fault: a team, two minute values, a cut slot, a malformed slot,
     // an unknown player, a repeated player and unknown floor players.
     const link = "t=99&s=101:600,102:-10,103:1:2,104:x,999:10,101:100,101:50&f=1,2,3,4,5,6,7";
     const { dropped } = decodeTeam(link, KNOWN);
     expect(dropped).toHaveLength(5);
     expect(dropped[4]).toEqual({
-      text: "and 3 more parts of the link were left out.",
+      text: "More parts of the link were left out.",
       playerId: null,
     });
     for (const part of dropped.slice(0, 4)) {

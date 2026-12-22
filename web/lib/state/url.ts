@@ -18,6 +18,7 @@ const SEED_TEXT = /^\d{1,10}$/;
 /** Whole tenths of a minute: 345 is 34.5. */
 const MINUTES_TEXT = /^-?\d{1,4}$/;
 const MAX_DROPPED = 5;
+const OVERFLOW_TEXT = "More parts of the link were left out.";
 
 /** The ids and seasons the data actually has. Anything else in a link is dropped. */
 export interface KnownIds {
@@ -182,7 +183,8 @@ export function encodeTrade(state: TradeState): string {
 
 /**
  * Merges equal sentences (a merged part names a player only if all of them named the same one)
- * and keeps at most MAX_DROPPED. When more remain, the last one says how many were left out.
+ * and keeps at most MAX_DROPPED. When more remain, the last one says so, without a count: the
+ * count would be of merged sentences, not of parts the link got wrong.
  */
 function summarise(parts: readonly Dropped[]): Dropped[] {
   const merged: Dropped[] = [];
@@ -196,8 +198,7 @@ function summarise(parts: readonly Dropped[]): Dropped[] {
   }
   if (merged.length <= MAX_DROPPED) return merged;
   const shown = merged.slice(0, MAX_DROPPED - 1);
-  const more = merged.length - shown.length;
-  return [...shown, { text: `and ${more} more parts of the link were left out.`, playerId: null }];
+  return [...shown, { text: OVERFLOW_TEXT, playerId: null }];
 }
 
 /** Collects the parts of one query and the sentences for the ones left out. */
