@@ -41,6 +41,16 @@ function sameplace(a: Place, b: Place): boolean {
   return a.zone === b.zone && a.index === b.index;
 }
 
+/**
+ * Whether a player is still where he was. On a bench his index shifts when somebody before him
+ * leaves, which is not his move, so on a bench only the zone counts. On a court the place counts.
+ */
+function stayedPut(zones: readonly Zone[], now: Place, before: Place): boolean {
+  if (now.zone !== before.zone) return false;
+  const zone = zones.find((z) => z.id === now.zone);
+  return zone?.kind === "tray" || now.index === before.index;
+}
+
 /** Touch, pen and anything that is not a mouse are finger input: they scroll unless held. */
 function pointerKind(type: string): PointerKind {
   if (type === "mouse") return "mouse";
@@ -100,10 +110,13 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     return null;
   }
 
-  /** Moves the player to `to`. Whatever the outcome, the pick ends and focus goes back to him. */
+  /**
+   * Moves the player to `to`. Whatever the outcome, focus goes back to him. The pick ends only when
+   * the picked player is the one moved: somebody else's move leaves the pick as it is.
+   */
   function submit(playerId: number, to: Place): boolean {
     const from = locate(playerId);
-    setPicked(null);
+    if (playerId === picked) setPicked(null);
     focusNext.current = playerId;
     if (from === null) return false;
     return board.move({ playerId, from, to }, canMove);
@@ -216,7 +229,11 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
   const endIfMoved = useEffectEvent(() => {
     if (picked !== null && pickedFrom.current !== null) {
       const now = locate(picked);
-      if (now === null || !sameplace(now, pickedFrom.current)) setPicked(null);
+      if (now === null || !stayedPut(zones, now, pickedFrom.current)) {
+        setPicked(null);
+      } else {
+        pickedFrom.current = now;
+      }
     }
     const state = machine.current;
     if (state.kind !== "idle") {

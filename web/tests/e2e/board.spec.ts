@@ -757,6 +757,18 @@ test.describe("the page's own rules and messages", () => {
     await expect(magnet(group(page, TRADE), "Ty Harlow")).toHaveAccessibleName(/on the trade lane/);
   });
 
+  test("a picked bench player stays picked when somebody before him leaves the bench", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await magnet(board, "Ty Harlow").click();
+    await expect(magnet(board, "Ty Harlow")).toHaveAttribute("aria-pressed", "true");
+    // Ben is before Ty on the bench; dragging him to the court is somebody else's move. While Ty is
+    // picked, Ben's name is the drop label, so he is found by the name he contains.
+    await dragWithMouse(page, board, board.getByRole("button", { name: /Ben Harlow/ }), board.getByRole("button", { name: /right corner/ }));
+    await expect(board.getByRole("status")).toHaveText("Ben Harlow moved to the right corner.");
+    await expect(magnet(board, "Ty Harlow")).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("replace ends a pick of a player it moves", async ({ page }) => {
     await page.goto(PAGE);
     const board = group(page, EMPTY);
