@@ -1070,13 +1070,27 @@ def test_disclosure_names_both_hypothetical_settings(run: Path) -> None:
 
 def test_coverage_reading_says_which_way_the_interval_misses_in_either_direction() -> None:
     nominal = phase5.NOMINAL_COVERAGE
-    above = phase5.coverage_reading("Pooled", 0.97)
+    above = phase5.coverage_reading("Pooled", 0.97, 0.955, 0.98)
     assert f"above nominal {nominal}" in above
+    assert "because its Wilson lower bound 0.955 is over 0.95" in above
     assert "wider than it needs to be" in above
-    below = phase5.coverage_reading("Pooled", 0.91)
+    below = phase5.coverage_reading("Pooled", 0.91, 0.89, 0.935)
     assert f"below nominal {nominal}" in below
+    assert "because its Wilson upper bound 0.935 is under 0.95" in below
     assert "too narrow" in below
     assert "wider" not in below
+
+
+def test_coverage_reading_decides_from_the_wilson_bounds_not_the_point() -> None:
+    # A point above nominal whose lower bound reaches nominal, and a point below nominal whose
+    # upper bound does, are both consistent with nominal: the wording must not call them misses.
+    above_point = phase5.coverage_reading("Pooled", 0.97, 0.94, 0.985)
+    below_point = phase5.coverage_reading("Pooled", 0.91, 0.87, 0.96)
+    for text in (above_point, below_point):
+        assert "consistent with nominal 0.95" in text
+        assert "above nominal" not in text
+        assert "below nominal" not in text
+    assert "(Wilson 95% [0.940, 0.985])" in above_point
 
 
 def test_gap_sentence_calls_the_longest_gap_bin_below_nominal_only_when_its_upper_bound_is() -> (
@@ -1112,10 +1126,15 @@ def test_three_point_section_reads_pooled_and_large_volume_coverage_by_direction
     three = _read(run, "three_summary").to_dict("records")[0]
     units = _read(run, "three_units")
     large = units[units["fg3a_t"] >= phase5.MIN_TARGET_ATTEMPTS]
-    _, large_cov, _, _ = phase5._covered(large)
+    _, large_cov, large_lo, large_hi = phase5._covered(large)
     subject = f"Pairs with at least {phase5.MIN_TARGET_ATTEMPTS} target 3PA (n = {len(large)})"
-    assert phase5.coverage_reading("Pooled", three["coverage"]) in section
-    assert phase5.coverage_reading(subject, large_cov) in section
+    assert (
+        phase5.coverage_reading(
+            "Pooled", three["coverage"], three["coverage_lo"], three["coverage_hi"]
+        )
+        in section
+    )
+    assert phase5.coverage_reading(subject, large_cov, large_lo, large_hi) in section
 
 
 def test_count_clause_appears_only_with_the_box_text(run: Path) -> None:

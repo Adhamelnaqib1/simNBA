@@ -360,14 +360,24 @@ def _wilson_note(pairs: str, players: str, *, count_clause: bool) -> str:
     return note + "."
 
 
-def coverage_reading(subject: str, coverage: float) -> str:
-    """Whether a coverage sits above, below or at nominal, and what that says about the width."""
-    if coverage > NOMINAL_COVERAGE:
-        side = f"above nominal {NOMINAL_COVERAGE}, so the interval is wider than it needs to be"
-    elif coverage < NOMINAL_COVERAGE:
-        side = f"below nominal {NOMINAL_COVERAGE}, so the interval is too narrow"
+def coverage_reading(subject: str, coverage: float, lo: float, hi: float) -> str:
+    """Whether a coverage is above, below or consistent with nominal, and what that means for width.
+
+    The verdict uses the Wilson bounds, as ``gap_sentence`` does: a point estimate on one side
+    of nominal is not a miss while its Wilson interval still contains nominal.
+    """
+    if lo > NOMINAL_COVERAGE:
+        side = (
+            f"above nominal {NOMINAL_COVERAGE} because its Wilson lower bound {_fmt(lo)} is over "
+            f"{NOMINAL_COVERAGE}, so the interval is wider than it needs to be"
+        )
+    elif hi < NOMINAL_COVERAGE:
+        side = (
+            f"below nominal {NOMINAL_COVERAGE} because its Wilson upper bound {_fmt(hi)} is under "
+            f"{NOMINAL_COVERAGE}, so the interval is too narrow"
+        )
     else:
-        side = f"at nominal {NOMINAL_COVERAGE}"
+        side = f"consistent with nominal {NOMINAL_COVERAGE} (Wilson 95% {_interval(lo, hi)})"
     return f"{subject} coverage {_fmt(coverage)} is {side}."
 
 
@@ -1091,7 +1101,7 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
     drift = model["drift"]
     large = large_volume_clause(_read(out, "three_units"))
     units = _read(out, "three_units")
-    large_n, large_cov, _, _ = _covered(units[units["fg3a_t"] >= MIN_TARGET_ATTEMPTS])
+    large_n, large_cov, large_lo, large_hi = _covered(units[units["fg3a_t"] >= MIN_TARGET_ATTEMPTS])
     eras = _read(out, "eras")
     mu = [p["mu"] for p in model["ft_prior"].values()]
     kappa = [p["kappa"] for p in model["ft_prior"].values()]
@@ -1161,10 +1171,17 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
                     f"n_b1_fallback = {three['n_b1_fallback']} pairs with no source attempts, "
                     "where B1 is the source season's league 3P%.",
                     "Pace-only (B2) equals B1 for a percentage.",
-                    coverage_reading("Pooled", float(three["coverage"])),
+                    coverage_reading(
+                        "Pooled",
+                        float(three["coverage"]),
+                        float(three["coverage_lo"]),
+                        float(three["coverage_hi"]),
+                    ),
                     coverage_reading(
                         f"Pairs with at least {MIN_TARGET_ATTEMPTS} target 3PA (n = {large_n})",
                         large_cov,
+                        large_lo,
+                        large_hi,
                     ),
                 ]
             ),
