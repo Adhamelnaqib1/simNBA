@@ -159,7 +159,7 @@ def _validate(
     abls: dict[str, fv.AblationFit],
     movers: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    return fv.validate_factors(
+    return fv.validate_factors_detailed(
         fits,
         abls,
         _movers(world) if movers is None else movers,
@@ -167,7 +167,7 @@ def _validate(
         world.systems,
         world.ages,
         world.pace,
-    )
+    )[0]
 
 
 def _row(table: pd.DataFrame, stat: str, season: str, predictor: str) -> pd.Series:
@@ -613,12 +613,18 @@ def test_no_heldout_row_reaches_the_solver(monkeypatch: pytest.MonkeyPatch) -> N
     movers = fv.heldout_movers(
         world.exposure, world.systems, train_last=TRAIN_LAST, targets=TARGETS
     )
-    fv.validate_factors(fits, abls, movers, world.roles, world.systems, world.ages, world.pace)
+    fv.validate_factors_detailed(
+        fits, abls, movers, world.roles, world.systems, world.ages, world.pace
+    )[0]
     assert {name for name, _ in seen} == {"fit_poisson", "cv_lambda"}
     assert not train_off & tgt_off  # the check below can tell the two apart
     assert all(not (o & tgt_off) for _, o in seen)
     assert all(o <= train_off for _, o in seen)
     assert len(seen) == n_fit  # no solver call during movers or validation
+
+
+def test_validate_factors_wrapper_is_gone() -> None:
+    assert not hasattr(fv, "validate_factors")
 
 
 def test_validate_rejects_a_fit_that_saw_target_seasons(planted_world: World) -> None:

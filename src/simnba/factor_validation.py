@@ -22,8 +22,9 @@ dominated by glm's mu floor, about 709 per count, whenever the target count is p
 floor is invented), are excluded from every predictor
 for that stat and counted in `attrs["exclusions"]`.
 
-Nothing here fits on target seasons: `validate_factors` refuses fits whose design contains any
-target season, and the fits themselves come from `system_factors`, which refuses held-out ones.
+Nothing here fits on target seasons: `validate_factors_detailed` refuses fits whose design
+contains any target season, and the fits themselves come from `system_factors`, which refuses
+held-out ones.
 """
 
 from __future__ import annotations
@@ -351,21 +352,6 @@ def _stat_units(
     exclusions["no_pace"] = int(no_pace.sum())
     u = u[~(no_b1 | no_pace)].reset_index(drop=True)
     return u, exclusions, dict(model.attrs["source_counts"])
-
-
-def validate_factors(
-    fits: Mapping[str, FactorFit],
-    ablations: Mapping[str, AblationFit],
-    movers: pd.DataFrame,
-    roles_assign: pd.DataFrame,
-    systems_assign: pd.DataFrame,
-    ages: pd.DataFrame,
-    team_pace: pd.Series,
-) -> pd.DataFrame:
-    """The summary table of `validate_factors_detailed` (see there for the columns)."""
-    return validate_factors_detailed(
-        fits, ablations, movers, roles_assign, systems_assign, ages, team_pace
-    )[0]
 
 
 def validate_factors_detailed(
