@@ -8,19 +8,25 @@ Stage 2 fits a pooled beta-binomial 3P% model across all seasons with season-spe
 stage-2 mean), and a shared concentration ``kappa``. The ablation sets ``use_ft=False`` (``b = 0``).
 
 Translations between seasons shift skill on the logit scale: ``expit(logit(p) + a_target - a_src)``.
+
+Skill drift (M5b) adds a normal term with variance ``c3 * D`` on that logit scale, where ``D`` is
+the era distance between the seasons. ``c3`` is fitted by maximum likelihood on training pairs
+only, and it widens the translated interval so that it grows with era distance.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from scipy.optimize import minimize
-from scipy.special import betaln, digamma, expit, logit
+from scipy.optimize import minimize, minimize_scalar
+from scipy.special import betaln, digamma, expit, gammaln, logit, polygamma
 from scipy.stats import beta as beta_dist
+from scipy.stats import norm
 
 from simnba.config import SEED, season_start_year
 
@@ -38,6 +44,11 @@ _LOG_KAPPA_BOUNDS: tuple[float, float] = (-10.0, 12.0)
 _START_P_CLIP = 1e-6
 
 _RATE_BIN_LABELS: tuple[str, ...] = ("0", "(0,1]", "(1,3]", "(3,6]", ">6")
+
+# Gauss-Hermite nodes for the drift integral, and the search edge above which c3 is not a fit.
+_DRIFT_NODES = 21
+_DRIFT_EDGE = 0.999
+_Z95: float = float(norm.ppf(0.975))
 
 _POSTERIOR_COLUMNS: tuple[str, ...] = (
     "season",
@@ -59,6 +70,7 @@ _BACKTEST_COLUMNS: tuple[str, ...] = (
     "season_t",
     "era_s",
     "era_t",
+    "distance",
     "fg3a_s",
     "fg3m_s",
     "fg3a_t",
@@ -71,6 +83,16 @@ _BACKTEST_COLUMNS: tuple[str, ...] = (
     "lo",
     "hi",
 )
+
+
+@dataclass(frozen=True)
+class SkillDrift:
+    """Fitted logit-scale skill drift ``c3`` per unit era distance, with its likelihood (M5b)."""
+
+    c: float
+    nll: float
+    nll_zero: float
+    n_pairs: int
 
 
 @dataclass(frozen=True)
@@ -417,6 +439,142 @@ def posterior(
     )
 
 
+def _drift_pairs(
+    post: pd.DataFrame,
+    model: ThreePointModel,
+    train_players: Collection[int],
+    distances: pd.DataFrame,
+) -> pd.DataFrame:
+    """Training pairs ``s < t`` with ``fg3a_t >= 1``, each with its source Beta and distance."""
+    train_set = frozenset(int(pid) for pid in train_players)
+    rows = post.loc[
+        post["player_id"].isin(train_set),
+        ["season", "player_id", "fg3a_p", "fg3m_p", "alpha", "beta"],
+    ].copy()
+    rows["season"] = rows["season"].astype(str)
+    src = rows.rename(columns={"season": "season_s", "alpha": "alpha_s", "beta": "beta_s"})
+    tgt = rows.loc[rows["fg3a_p"] >= 1.0].rename(
+        columns={"season": "season_t", "fg3a_p": "fg3a_t", "fg3m_p": "fg3m_t"}
+    )
+    pairs = src[["season_s", "player_id", "alpha_s", "beta_s"]].merge(
+        tgt[["season_t", "player_id", "fg3a_t", "fg3m_t"]], on="player_id"
+    )
+    years = {s: season_start_year(s) for s in rows["season"].unique()}
+    pairs = pairs.loc[pairs["season_s"].map(years) < pairs["season_t"].map(years)]
+    if pairs.empty:
+        raise ValueError("no pairs (s < t, fg3a_t >= 1) for the drift fit")
+
+    long = pd.DataFrame(
+        {
+            "season_s": np.repeat(distances.index.astype(str).to_numpy(), len(distances.columns)),
+            "season_t": np.tile(distances.columns.astype(str).to_numpy(), len(distances.index)),
+            "distance": distances.to_numpy(dtype=np.float64).ravel(),
+        }
+    )
+    pairs = pairs.merge(long, on=["season_s", "season_t"], how="left", validate="many_to_one")
+    if pairs["distance"].isna().any():
+        raise ValueError("distance table has no entry for a season pair in the drift fit")
+    unknown = set(pairs["season_s"]) | set(pairs["season_t"])
+    missing_a = sorted(unknown - set(model.a))
+    if missing_a:
+        raise ValueError(f"no intercept for season(s) in the drift fit: {missing_a}")
+    return pairs
+
+
+def _drift_nll(
+    c: float,
+    mu: FloatArray,
+    var: FloatArray,
+    shift: FloatArray,
+    distance: FloatArray,
+    k: FloatArray,
+    n: FloatArray,
+    nodes: FloatArray,
+    weights: FloatArray,
+    log_comb: FloatArray,
+) -> float:
+    """Negative log-likelihood of the pairs with logit(p_t) ~ N(mu + shift, var + c * D) (M5b).
+
+    The normal integral over the target logit is a Gauss-Hermite sum with normalised weights,
+    evaluated in log space on the pairs-by-nodes grid. ``log_comb`` restores the binomial
+    coefficients so the value is a true negative log-likelihood.
+    """
+    scale = np.sqrt(var + c * distance)
+    eta = (mu + shift)[:, None] + scale[:, None] * nodes[None, :]
+    log_kernel = k[:, None] * eta - n[:, None] * np.logaddexp(0.0, eta)
+    top = log_kernel.max(axis=1, keepdims=True)
+    log_mix = top[:, 0] + np.log(np.exp(log_kernel - top) @ weights)
+    return float(-(log_mix + log_comb).sum())
+
+
+def fit_drift(
+    post: pd.DataFrame,
+    model: ThreePointModel,
+    train_players: Collection[int],
+    distances: pd.DataFrame,
+) -> SkillDrift:
+    """Fit ``c3`` by maximum likelihood on training pairs ``s < t`` with ``fg3a_t >= 1`` (M5b).
+
+    The source logit is taken as normal with mean ``psi(alpha) - psi(beta)`` and variance
+    ``psi1(alpha) + psi1(beta)``. Held-out players never enter. If the likelihood at 0 is at least
+    as good as the best ``c3``, ``c3 = 0``. Raises ``RuntimeError`` if the search fails or ends at
+    the upper edge, and ``ValueError`` if there are no pairs or the distances are incomplete.
+    """
+    pairs = _drift_pairs(post, model, train_players, distances)
+    alpha = pairs["alpha_s"].to_numpy(dtype=np.float64)
+    beta_p = pairs["beta_s"].to_numpy(dtype=np.float64)
+    mu = np.asarray(digamma(alpha) - digamma(beta_p), dtype=np.float64)
+    var = np.asarray(polygamma(1, alpha) + polygamma(1, beta_p), dtype=np.float64)
+    shift = (pairs["season_t"].map(model.a) - pairs["season_s"].map(model.a)).to_numpy(np.float64)
+    distance = pairs["distance"].to_numpy(dtype=np.float64)
+    k = pairs["fg3m_t"].to_numpy(dtype=np.float64)
+    n = pairs["fg3a_t"].to_numpy(dtype=np.float64)
+    log_comb = np.asarray(gammaln(n + 1) - gammaln(k + 1) - gammaln(n - k + 1), dtype=np.float64)
+
+    nodes, weights = np.polynomial.hermite_e.hermegauss(_DRIFT_NODES)
+    weights = weights / weights.sum()
+
+    def nll(c: float) -> float:
+        return _drift_nll(c, mu, var, shift, distance, k, n, nodes, weights, log_comb)
+
+    nll_zero = nll(0.0)
+    res = minimize_scalar(nll, bounds=(0.0, 1.0), method="bounded", options={"xatol": 1e-6})
+    if not res.success:
+        raise RuntimeError(f"fit_drift failed to converge: {res.message}")
+    if float(res.x) > _DRIFT_EDGE:
+        raise RuntimeError(f"fit_drift c3 = {res.x:.6f} is at the search edge")
+    if float(res.fun) >= nll_zero:
+        return SkillDrift(c=0.0, nll=nll_zero, nll_zero=nll_zero, n_pairs=len(pairs))
+    return SkillDrift(c=float(res.x), nll=float(res.fun), nll_zero=nll_zero, n_pairs=len(pairs))
+
+
+def translate_interval(
+    median: float,
+    lo: float,
+    hi: float,
+    a_source: float,
+    a_target: float,
+    drift_var: float,
+) -> tuple[float, float, float]:
+    """Translate a posterior ``(median, lo, hi)`` with skill drift of variance ``drift_var`` (M5b).
+
+    On the logit scale the posterior half-widths are combined in quadrature with
+    ``Z95 * sqrt(drift_var)``. With ``drift_var = 0`` the interval is the translated posterior
+    interval, and the point is always ``translate_pct(median)``.
+    """
+    if drift_var < 0.0:
+        raise ValueError(f"drift_var must be non-negative, got {drift_var}")
+    shift = a_target - a_source
+    point = float(translate_pct(median, a_source, a_target))
+    m = float(logit(median)) + shift
+    low = float(logit(lo)) + shift
+    high = float(logit(hi)) + shift
+    s = _Z95 * float(np.sqrt(drift_var))
+    new_lo = float(expit(m - np.hypot(m - low, s)))
+    new_hi = float(expit(m + np.hypot(high - m, s)))
+    return point, new_lo, new_hi
+
+
 def translate_pct(p: npt.ArrayLike, a_source: float, a_target: float) -> FloatArray:
     """Translate 3P skill probabilities from source to target season on the logit scale."""
     p_arr = np.asarray(p, dtype=np.float64)
@@ -499,6 +657,7 @@ class _BacktestPair:
     season_t: str
     era_s: int
     era_t: int
+    distance: float
     fg3a_s: float
     fg3m_s: float
     fg3a_t: float
@@ -520,11 +679,17 @@ def backtest_units(
     heldout: Collection[int],
     eras: Mapping[str, int],
     league_fg3_pct: pd.Series,
+    drift: SkillDrift,
+    distances: pd.DataFrame,
     *,
     seed: int = SEED,
     n_draws: int = 4000,
 ) -> pd.DataFrame:
-    """Build held-out cross-era 3-point back-test pairs with predictive 95% intervals (M5)."""
+    """Build held-out cross-era 3-point back-test pairs with predictive 95% intervals (M5, M5b).
+
+    Each draw is Beta, then a standard normal scaled by ``sqrt(c3 * D)`` on the logit scale, then
+    a binomial. Draw order per unit: beta, standard normal, binomial.
+    """
     if n_draws < 1:
         raise ValueError(f"n_draws must be >= 1, got {n_draws}")
 
@@ -604,6 +769,7 @@ def backtest_units(
                         season_t=season_t,
                         era_s=era_s,
                         era_t=era_t,
+                        distance=float(cast(float, distances.at[season_s, season_t])),
                         fg3a_s=fg3a_s,
                         fg3m_s=fg3m_s,
                         fg3a_t=fg3a_t,
@@ -631,7 +797,9 @@ def backtest_units(
             raise ValueError(f"fg3a_t must be a whole number, got {pair.fg3a_t}")
         n_t = int(pair.fg3a_t)
         p_draws = rng.beta(pair.alpha_s, pair.beta_s, size=n_draws)
-        p_t = translate_pct(p_draws, model.a[pair.season_s], model.a[pair.season_t])
+        z_draws = rng.standard_normal(size=n_draws)
+        logit_t = logit(translate_pct(p_draws, model.a[pair.season_s], model.a[pair.season_t]))
+        p_t = expit(logit_t + np.sqrt(drift.c * pair.distance) * z_draws)
         k_draws = rng.binomial(n_t, p_t)
         q_lo, q_hi = np.quantile(k_draws / n_t, [0.025, 0.975])
         out_rows.append(
@@ -641,6 +809,7 @@ def backtest_units(
                 "season_t": pair.season_t,
                 "era_s": pair.era_s,
                 "era_t": pair.era_t,
+                "distance": pair.distance,
                 "fg3a_s": pair.fg3a_s,
                 "fg3m_s": pair.fg3m_s,
                 "fg3a_t": pair.fg3a_t,

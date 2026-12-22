@@ -5,11 +5,16 @@ A player-season's per-36-minute box rate is translated from source season ``s`` 
 ``r_hat = Q_T(u_s)``. Training players use the member mid-rank in ``R_s``; held-out players and
 hypothetical queries use the outsider mid-rank against ``R_s`` (training players only).
 
-Uncertainty is modelled on the normal-score scale ``e = Phi^-1(u_t) - Phi^-1(u_s)`` by weighted
-non-negative least squares of ``e^2`` on ``[1, gap, distance, 1000/min_s + 1000/min_t]``, and
-the 95% interval maps ``Phi(z_s +- Z95 * sigma)`` through ``Q_T``. Point estimates keep the
-player's rank with no regression to the mean (D5); hypothetical queries use ``gap = 0`` and
-``min_t = min_s`` (D6).
+Uncertainty is modelled on the normal-score scale ``e = Phi^-1(u_t) - Phi^-1(u_s)``: the
+variance ``sigma^2 = c0 + cD * D + ch * (1000/min_s + 1000/min_t)`` (all c >= 0) is fitted by
+Gaussian maximum likelihood, and the interval maps ``Phi(z_s +- q95 * sigma)`` through ``Q_T``.
+``q95`` is learned from the cross-era training pairs, not assumed normal (M3b). The season gap is
+reported but not modelled: it correlates with distance at 0.74 and a hypothetical has none.
+Interval ends are read after rescaling every reference season to the noise of the player's own
+minutes (M3c), so a few-minute season no longer enters at its raw rate, though its rescaled rate
+can still set an end. The point stays on the unmatched reference.
+Point estimates keep the player's rank with no regression to the mean (D5); hypothetical queries
+use ``min_t = min_s`` (D6), with the same formula as the back-test.
 """
 
 from __future__ import annotations
@@ -21,17 +26,20 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from scipy import optimize, special, stats
+from scipy import optimize, special
 
 from simnba.config import season_start_year
 from simnba.factor_validation import _clustered_se
 
 FloatArray = npt.NDArray[np.float64]
 
-Z95: float = float(stats.norm.ppf(0.975))
 # Numerical unit (thousands of minutes) for scaling 1/min_s + 1/min_t, not a weight.
 MINUTES_UNIT: float = 1000.0
-VAR_TERMS: tuple[str, ...] = ("const", "gap", "distance", "inv_minutes")
+VAR_TERMS: tuple[str, ...] = ("const", "distance", "inv_minutes")
+# Solver guard against division by a vanishing fitted variance, and the IRLS stopping rule.
+_VAR_FLOOR: float = 1e-6
+_IRLS_TOL: float = 1e-8
+_MAX_IRLS_ITER: int = 200
 
 _PAIR_COLS = [
     "player_id",
@@ -404,42 +412,164 @@ def training_errors(
 
 @dataclass(frozen=True)
 class IntervalModel:
-    """Weighted NNLS variance model for normal-score translation errors (M3)."""
+    """Gaussian-ML variance model for normal-score translation errors, with a learned q95 (M3b)."""
 
     stat: str
     coef: dict[str, float]
     n_pairs: int
+    n_cross: int
     mean_e: float
     rho: float
+    q95: float
 
     def sigma(
         self,
-        gap: npt.ArrayLike,
         distance: npt.ArrayLike,
         min_s: npt.ArrayLike,
         min_t: npt.ArrayLike,
     ) -> FloatArray:
-        """Predict normal-score standard deviation ``sqrt(c0 + cg*g + cD*D + ch*h)``."""
-        g = np.asarray(gap, dtype=np.float64)
+        """Predict normal-score standard deviation ``sqrt(c0 + cD*D + ch*h)``."""
         d = np.asarray(distance, dtype=np.float64)
         ms = np.asarray(min_s, dtype=np.float64)
         mt = np.asarray(min_t, dtype=np.float64)
         h = MINUTES_UNIT / ms + MINUTES_UNIT / mt
-        var = (
-            self.coef["const"]
-            + self.coef["gap"] * g
-            + self.coef["distance"] * d
-            + self.coef["inv_minutes"] * h
-        )
+        var = self.coef["const"] + self.coef["distance"] * d + self.coef["inv_minutes"] * h
         return np.asarray(np.sqrt(var), dtype=np.float64)
 
 
-def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
-    """Fit ``sigma^2 = c0 + cg*g + cD*D + ch*h`` by weighted NNLS on ``e^2`` (M3)."""
+def _fit_gaussian_variance(design: FloatArray, y: FloatArray) -> FloatArray:
+    """Gaussian ML for ``var = design @ c`` with ``c >= 0``, by iteratively reweighted NNLS.
+
+    Each step divides rows and ``y`` by the current variance, the fixed point of the Gaussian
+    likelihood's score. Raises ``RuntimeError`` if it does not settle within the iteration cap.
+    """
+    coef, _ = optimize.nnls(design, y)
+    for _ in range(_MAX_IRLS_ITER):
+        var = np.maximum(design @ coef, _VAR_FLOOR)
+        new, _ = optimize.nnls(design / var[:, None], y / var)
+        if float(np.max(np.abs(new - coef))) < _IRLS_TOL:
+            return np.asarray(new, dtype=np.float64)
+        coef = new
+    raise RuntimeError(f"variance fit did not converge in {_MAX_IRLS_ITER} iterations")
+
+
+@dataclass(frozen=True)
+class NoiseModel:
+    """Noise of one reference's rates: mean, and Var(rate | w) = tau2 + s2 * 1000 / w (M3c)."""
+
+    mean: float
+    tau2: float
+    s2: float
+
+
+# Mixing-weight grid for the noise profile: the two corners, then a logit-spaced interior.
+_PROFILE_GRID: FloatArray = np.concatenate(
+    ([0.0], special.expit(np.linspace(-12.0, 12.0, 97)), [1.0])
+)
+
+
+def _profile_variance(y: FloatArray, x: FloatArray) -> tuple[float, float]:
+    """Gaussian ML for ``Var = tau2 + s2 * x`` (x = 1000/w) by a one-dimensional profile (M3c).
+
+    Write ``Var = k * b(lam)`` with ``b = (1 - lam) + lam * x / mean(x)``, ``lam`` in [0, 1]. For
+    fixed ``lam`` the scale ``k = mean(y / b)`` is closed form, so only ``lam`` is searched: on the
+    grid ``_PROFILE_GRID``, then bounded refinement between the best point's neighbours, keeping the
+    better of the two. All ``y`` zero gives ``(0, 0)``. There is no iteration that can fail.
+    """
+    if not np.any(y > 0.0):
+        return 0.0, 0.0
+    x_mean = float(x.mean())
+    xs = x / x_mean
+    n = len(y)
+
+    def objective(lam: float) -> float:
+        b = (1.0 - lam) + lam * xs
+        k = float(np.mean(y / b))
+        return float(0.5 * (n * np.log(k) + float(np.sum(np.log(b))) + n))
+
+    values = np.array([objective(float(lam)) for lam in _PROFILE_GRID])
+    best = int(np.argmin(values))
+    lo = float(_PROFILE_GRID[max(best - 1, 0)])
+    hi = float(_PROFILE_GRID[min(best + 1, len(_PROFILE_GRID) - 1)])
+    refined = optimize.minimize_scalar(
+        objective,
+        bounds=(lo, hi),
+        method="bounded",
+        options={"xatol": 1e-10 * (hi - lo) + 1e-14},
+    )
+    lam = float(refined.x) if float(refined.fun) < values[best] else float(_PROFILE_GRID[best])
+    k = float(np.mean(y / ((1.0 - lam) + lam * xs)))
+    return k * (1.0 - lam), k * lam / x_mean
+
+
+def fit_noise_model(ref: Reference) -> NoiseModel:
+    """Fit the M3c noise model to a reference's own rows by Gaussian ML on ``(r - m)^2``.
+
+    ``m`` is the minutes-weighted mean rate. Every row counts once, so the fit sees the same rows
+    the translation reads. The solver is ``_profile_variance``, which cannot fail to converge.
+    """
+    values = ref.sorted_values
+    weights = ref.sorted_weights
+    mean = float(np.sum(values * weights) / weights.sum())
+    tau2, s2 = _profile_variance((values - mean) ** 2, MINUTES_UNIT / weights)
+    return NoiseModel(mean=mean, tau2=tau2, s2=s2)
+
+
+def matched_reference(ref: Reference, noise: NoiseModel, minutes: float) -> Reference:
+    """Reference whose rows carry the sampling noise of ``minutes`` instead of their own (M3c).
+
+    Each deviation from the mean scales by ``sqrt(Var(minutes) / Var(w))``, with the same
+    weights. A row already at ``minutes`` does not move. Where both variances vanish the factor
+    is 1, since nothing separates the two exposures.
+    """
+    if minutes <= 0 or not np.isfinite(minutes):
+        raise ValueError("minutes must be positive and finite")
+    weights = ref.sorted_weights
+    target_var = noise.tau2 + noise.s2 * MINUTES_UNIT / minutes
+    own_var = noise.tau2 + noise.s2 * MINUTES_UNIT / weights
+    factor = np.sqrt(np.divide(target_var, own_var, out=np.ones_like(own_var), where=own_var > 0.0))
+    values = np.maximum(0.0, noise.mean + (ref.sorted_values - noise.mean) * factor)
+    return build_reference(values, weights)
+
+
+def _matched_ends(
+    target_ref: Reference,
+    noise: NoiseModel,
+    z_s: FloatArray,
+    sigma: FloatArray,
+    q95: float,
+    minutes: FloatArray,
+    point: FloatArray,
+) -> tuple[FloatArray, FloatArray]:
+    """Interval ends read from the target reference matched to each row's target minutes (M3c).
+
+    The ends come from ``matched_reference`` at the row's own target minutes, once per unique
+    value, and are then clipped so that ``lo <= point <= hi``. The point itself is not matched.
+    """
+    lo = np.empty_like(point)
+    hi = np.empty_like(point)
+    for value in np.unique(minutes):
+        mask = minutes == value
+        matched = matched_reference(target_ref, noise, float(value))
+        lo[mask] = matched.quantile(special.ndtr(z_s[mask] - q95 * sigma[mask]))
+        hi[mask] = matched.quantile(special.ndtr(z_s[mask] + q95 * sigma[mask]))
+    return np.minimum(lo, point), np.maximum(hi, point)
+
+
+def fit_interval_model(
+    errors: pd.DataFrame,
+    stat: str,
+    eras: Mapping[str, int],
+) -> IntervalModel:
+    """Fit ``sigma^2 = c0 + cD*D + ch*h`` by Gaussian ML and learn ``q95`` (M3b).
+
+    All training pairs enter the variance fit with equal weight. ``q95`` is the 95th percentile
+    of ``|e| / sigma`` over the cross-era pairs only, so it is learned rather than assumed normal.
+    Raises ``ValueError`` on an empty frame or when no pair crosses eras.
+    """
     if errors.empty:
         raise ValueError(f"errors frame for {stat!r} is empty")
 
-    g = errors["gap"].to_numpy(dtype=np.float64)
     d = errors["distance"].to_numpy(dtype=np.float64)
     min_s = errors["min_s"].to_numpy(dtype=np.float64)
     min_t = errors["min_t"].to_numpy(dtype=np.float64)
@@ -448,12 +578,24 @@ def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
     e = errors["e"].to_numpy(dtype=np.float64)
 
     h = MINUTES_UNIT / min_s + MINUTES_UNIT / min_t
+    design = np.column_stack([np.ones(len(e), dtype=np.float64), d, h])
+    raw_coef = _fit_gaussian_variance(design, e**2)
+    sigma = np.sqrt(design @ raw_coef)
+
+    cross = np.array(
+        [
+            eras[str(a)] != eras[str(b)]
+            for a, b in zip(errors["season_s"], errors["season_t"], strict=True)
+        ],
+        dtype=bool,
+    )
+    n_cross = int(cross.sum())
+    if n_cross == 0:
+        raise ValueError(f"no cross-era pairs for {stat!r}; q95 cannot be learned")
+    q95 = float(np.quantile(np.abs(e[cross]) / sigma[cross], 0.95))
+
+    # Diagnostics only (never used in the fit): omega-weighted mean error and slope rho.
     omega = min_s * min_t / (min_s + min_t)
-    sqrt_w = np.sqrt(omega)
-
-    design = np.column_stack([np.ones(len(e), dtype=np.float64), g, d, h])
-    raw_coef, _ = optimize.nnls(design * sqrt_w[:, None], (e**2) * sqrt_w)
-
     w_sum = float(omega.sum())
     ws = omega / w_sum
     mean_e = float(np.sum(ws * e))
@@ -467,8 +609,10 @@ def fit_interval_model(errors: pd.DataFrame, stat: str) -> IntervalModel:
         stat=stat,
         coef=coef,
         n_pairs=len(errors),
+        n_cross=n_cross,
         mean_e=mean_e,
         rho=rho,
+        q95=q95,
     )
 
 
@@ -529,9 +673,7 @@ def backtest_units(
 
     z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
     distance = _pairwise_distances(season_s, season_t, z)
-    sigma = model.sigma(gap, distance, min_s, min_t)
-    u_lo = np.asarray(special.ndtr(z_s - Z95 * sigma), dtype=np.float64)
-    u_hi = np.asarray(special.ndtr(z_s + Z95 * sigma), dtype=np.float64)
+    sigma = model.sigma(distance, min_s, min_t)
 
     pred_model = np.empty(n, dtype=np.float64)
     lo = np.empty(n, dtype=np.float64)
@@ -540,8 +682,15 @@ def backtest_units(
         mask = season_t == season
         target_ref = refs[str(season)]
         pred_model[mask] = target_ref.quantile(u_s[mask])
-        lo[mask] = target_ref.quantile(u_lo[mask])
-        hi[mask] = target_ref.quantile(u_hi[mask])
+        lo[mask], hi[mask] = _matched_ends(
+            target_ref,
+            fit_noise_model(target_ref),
+            z_s[mask],
+            sigma[mask],
+            model.q95,
+            min_t[mask],
+            pred_model[mask],
+        )
 
     pace_s = pace.reindex(season_s).to_numpy(dtype=np.float64)
     pace_t = pace.reindex(season_t).to_numpy(dtype=np.float64)
@@ -587,7 +736,7 @@ def translate_hypothetical(
     *,
     member: bool,
 ) -> tuple[float, float, float]:
-    """Translate one hypothetical player-season with ``gap = 0`` and ``min_t = minutes`` (D6)."""
+    """Translate one hypothetical player-season with ``min_t = minutes`` (D6, same M3b formula)."""
     if minutes <= 0 or not np.isfinite(minutes):
         raise ValueError("minutes must be positive and finite")
     src_ref = refs[source]
@@ -597,13 +746,15 @@ def translate_hypothetical(
     else:
         u_s = src_ref.outsider_midrank(r_arr, np.array([minutes], dtype=np.float64))
 
-    z_s = float(special.ndtri(u_s[0]))
+    z_s = np.asarray(special.ndtri(u_s), dtype=np.float64)
     dist = era_distance(z, source, targets)
-    sigma = float(model.sigma(0.0, dist, minutes, minutes))
-    point = float(target_ref.quantile(u_s)[0])
-    lo = float(target_ref.quantile(np.array([special.ndtr(z_s - Z95 * sigma)]))[0])
-    hi = float(target_ref.quantile(np.array([special.ndtr(z_s + Z95 * sigma)]))[0])
-    return point, lo, hi
+    minutes_arr = np.array([minutes], dtype=np.float64)
+    sigma = model.sigma(np.full(1, dist), minutes_arr, minutes_arr)
+    point = target_ref.quantile(u_s)
+    lo, hi = _matched_ends(
+        target_ref, fit_noise_model(target_ref), z_s, sigma, model.q95, minutes_arr, point
+    )
+    return float(point[0]), float(lo[0]), float(hi[0])
 
 
 def weighted_comparison(
