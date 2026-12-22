@@ -557,7 +557,8 @@ def fit_usage_curve(
 
     The basis is chosen by GroupKFold CV, the band by a player-cluster bootstrap of ``n_boot``
     draws seeded with ``seed``. ``k`` defaults to ``frame.attrs["ft_trip_coef"]`` (set by
-    ``usage_frame``) and is stored in the curve. Seasons from 2024-25 on are held out and raise.
+    ``usage_frame``) and is stored in the curve. Seasons in ``config.HELDOUT_SEASONS`` (2024-25
+    onwards) are held out and raise.
     """
     if not train:
         raise ValueError("train must not be empty")

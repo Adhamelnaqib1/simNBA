@@ -30,9 +30,10 @@ Lambda is chosen by 5-fold GroupKFold by game (a game never straddles train and 
 held-out weighted MSE. The grid only brackets the choice: the fit reports whether the winner sits
 at either end of it.
 
-Seasons from 2024-25 on are held out of every fit; ``validate_rapm`` refuses stints from a
-training season of the fit. A season that is not in the fit (a held-out one) is predicted with the
-level and home terms of the most recent training season; those rows are counted.
+Seasons in ``config.HELDOUT_SEASONS`` (2024-25 onwards) are held out of every fit;
+``validate_rapm`` refuses stints from a training season of the fit. A season that is not in
+the fit (a held-out one) is predicted with the level and home terms of the most recent
+training season; those rows are counted.
 """
 
 from collections.abc import Sequence
@@ -269,7 +270,7 @@ def fit_rapm(
 
     Lambda comes from 5-fold GroupKFold by game over ``lams`` (default: 13 log-spaced values from
     1e1 to 1e5), scored by held-out weighted MSE; ``lam_at_edge`` says the winner is at an end of
-    the grid. Raises ValueError for a held-out season (2024-25 onwards).
+    the grid. Raises ValueError for a held-out season (``config.HELDOUT_SEASONS``, 2024-25 onwards).
     """
     _require(stints)
     seasons = _seasons(stints)

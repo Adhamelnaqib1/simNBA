@@ -15,12 +15,12 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from simnba.config import SEED, season_start_year
+from simnba.config import SEED, TRAIN_LAST, season_start_year
 from simnba.exposure import COUNT_STATS
 from simnba.games import PLAYED_PREDICATE
 
 ERA_FIRST = "1979-80"
-ERA_LAST = "2023-24"
+ERA_LAST = TRAIN_LAST
 HELDOUT_SHARE = 0.2  # user decision 2026-12-21, not a model weight
 
 RATE_STATS: tuple[str, ...] = COUNT_STATS
