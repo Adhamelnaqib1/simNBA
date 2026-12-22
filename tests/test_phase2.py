@@ -1461,3 +1461,10 @@ def test_real_data_smoke_box_tier(tmp_path: Path) -> None:
     assert "## Roles: full tier" in text
     assert "## Systems: O side, box tier" in text
     assert "System tier pbp: **pending data**" in text
+
+
+def test_phase2_write_json_keeps_the_key_order_it_was_given(tmp_path: Path) -> None:
+    # Phase 2 files are read in insertion order; only the shared Phase 3+ writer sorts keys.
+    path = tmp_path / "summary.json"
+    phase2._write_json(path, {"zeta": 1, "alpha": 2})
+    assert list(json.loads(path.read_text())) == ["zeta", "alpha"]
