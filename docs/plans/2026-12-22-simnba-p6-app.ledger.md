@@ -80,3 +80,6 @@ Not fixable here, stays reported: System fit loses to its baseline, the era tool
 Wave 2: dispatched T4 (contract fields and 4 Minors), T19, T20; T17 gets its fix round once its review is in
 Task T4: last small round in (9e47ba0..98c2616; 195 web unit tests, 18 golden tests, full suite 1582 passed; all 20 list lengths and 68 failure sites caught when removed); short re-review running
 Task T19: implementer report accepted (feat/simnba-p6-t19, d50a36a..01b6c90; 30 tests, also with -W error; suite 1570 passed; fitted numbers bit-identical); review running (reviewer-routine)
+Task T17: review round 1 (e7caeb2): changes needed, 0 Critical, 5 Important (change learning, back-test wiring, coverage blocks and centring hardly tested: 21 of 31 planted breaks pass; Phase 4 ortg and drtg coverage shown only centred), 6 Minor; every number reproduced by an independent refit, no leakage. Sent back together with M8
+Decision: the scaled number is a forecast ("from here"), so real unedited teams also show their actual 2025-26 net rating — the shrink makes it a worse description of the past season — cost if wrong: one more figure on the team screens
+Decision: one factor for both sides, one- and two-year rows together — two factors do not help, and the horizon effects nearly cancel — cost if wrong: about 5% in the pull
