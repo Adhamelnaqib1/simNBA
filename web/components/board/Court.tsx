@@ -53,7 +53,7 @@ function Drawing() {
 export function Court({ zone, size = "full" }: Props) {
   const ctx = useBoardContext();
   const list = ctx.placement[zone.id] ?? [];
-  const over = ctx.drag?.over ?? null;
+  const over = ctx.over;
   const mover = pickedName(ctx);
   const small = size === "small";
 
@@ -78,13 +78,15 @@ export function Court({ zone, size = "full" }: Props) {
               style={style}
               data-zone={zone.id}
               data-index={index}
+              data-kind="spot"
               data-over={isOver ? "" : undefined}
             >
               {player === null ? (
                 <button
                   type="button"
                   className={cx(styles.empty, small && styles.small)}
-                  aria-label={emptyPlaceLabel(zone.kind, zone.label, index, mover)}
+                  aria-label={emptyPlaceLabel(zone, index, ctx.multi, mover)}
+                  data-disc
                   onClick={() => ctx.activatePlace({ zone: zone.id, index })}
                 />
               ) : (

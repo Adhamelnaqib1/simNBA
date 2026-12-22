@@ -1,19 +1,30 @@
 "use client";
 
 import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
-import { BoardContext } from "./context";
-import type { BoardContextValue, DragState } from "./context";
 import styles from "./board.module.css";
+import { BoardContext, unknownPlayer } from "./context";
+import type { BoardContextValue } from "./context";
+import { dropPlace, readTargets } from "./dropTarget";
+import { HOLD_MS, IDLE, stepDrag } from "./dragState";
+import type { DragEvent, DragState, Point, PointerKind } from "./dragState";
+import { cx } from "./cx";
 import { tagLabels } from "./labels";
+import { MagnetFace, tagText } from "./MagnetFace";
+import type { Look } from "./MagnetFace";
+import { isMultiCourt } from "./spots";
 import type { Board } from "./useBoard";
 import type { BoardPlayer, MoveGuard, Place, Zone } from "./types";
 
-/** How far a press must travel before it counts as a drag. */
-const DRAG_START_PX = 6;
-/** How long a magnet takes to slide back when a drop does not land. */
-const SETTLE_MS = 140;
+/** The press that is under way: where the disc was, how big it is, and where it came from. */
+interface Press {
+  playerId: number;
+  look: Look;
+  diameter: number;
+  origin: Place | null;
+}
 
 interface Props {
   zones: readonly Zone[];
@@ -23,6 +34,8 @@ interface Props {
   label: string;
   /** The page's own rule: returns a reason to refuse a move, or null to allow it. */
   canMove?: MoveGuard;
+  /** Called when an empty place is pressed with nothing picked up. */
+  onEmptyPress?: (place: Place) => void;
   children: ReactNode;
 }
 
@@ -30,20 +43,25 @@ function sameplace(a: Place, b: Place): boolean {
   return a.zone === b.zone && a.index === b.index;
 }
 
-/** The place under a point. Magnets and places carry data-zone and data-index on their wrapper. */
-function placeAt(x: number, y: number): Place | null {
-  const element = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-zone]");
-  const zone = element?.dataset.zone;
-  const index = Number(element?.dataset.index);
-  if (zone === undefined || !Number.isInteger(index)) return null;
-  return { zone, index };
+/** Touch, pen and anything that is not a mouse are finger input: they scroll unless held. */
+function pointerKind(type: string): PointerKind {
+  if (type === "mouse") return "mouse";
+  return type === "pen" ? "pen" : "touch";
+}
+
+function centreOf(element: HTMLElement): Point | null {
+  const disc = element.querySelector<HTMLElement>("[data-disc]");
+  if (disc === null) return null;
+  const rect = disc.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
 }
 
 /**
  * Holds a set of zones that one board shares: the magnets, the picked magnet, the drag, focus and
- * the live region. The three ways to move (drag, tap, keyboard) all end in `submit`.
+ * the live region. The three ways to move (drag, tap, keyboard) all end in `submit`. A press and
+ * drag is one state machine (dragState.ts); this component feeds it events and acts on the outcome.
  */
-export function MagnetTable({ zones, players, board, label, canMove, children }: Props) {
+export function MagnetTable({ zones, players, board, label, canMove, onEmptyPress, children }: Props) {
   const playersById = useMemo(() => new Map(players.map((p) => [p.id, p] as const)), [players]);
   const tags = useMemo(() => {
     const onTable = Object.values(board.placement)
@@ -52,17 +70,21 @@ export function MagnetTable({ zones, players, board, label, canMove, children }:
       .map((id) => ({ id, name: playersById.get(id)?.name ?? `Player ${id}` }));
     return tagLabels(onTable);
   }, [board.placement, playersById]);
+  const multi = isMultiCourt(zones);
 
   const [picked, setPicked] = useState<number | null>(null);
-  const [drag, setDrag] = useState<DragState | null>(null);
+  const pickedFrom = useRef<Place | null>(null);
+  // The newest machine state, updated at once by every event, so two events in one task both count.
+  const machine = useRef<DragState>(IDLE);
+  const [drag, setDrag] = useState<DragState>(IDLE);
+  const [over, setOver] = useState<Place | null>(null);
+  // The look of the magnet being dragged, kept in state so the drag layer can be drawn from it.
+  const [lifting, setLifting] = useState<Look>({ tray: false, small: false });
+  const press = useRef<Press | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const press = useRef<{ id: number; x: number; y: number; pointerId: number; dragging: boolean } | null>(
-    null,
-  );
   // A drag ends with a click on the same magnet in some browsers; that click is not a tap.
   const justDragged = useRef(false);
   const focusNext = useRef<number | null>(null);
-  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Focus follows the moved magnet: after a move it is a new element, so it is found after render.
   useEffect(() => {
@@ -71,8 +93,6 @@ export function MagnetTable({ zones, players, board, label, canMove, children }:
     focusNext.current = null;
     root.current?.querySelector<HTMLElement>(`[data-player="${id}"]`)?.focus({ preventScroll: true });
   });
-
-  useEffect(() => () => clearTimeout(settleTimer.current ?? undefined), []);
 
   function locate(playerId: number): Place | null {
     for (const zone of zones) {
@@ -91,15 +111,90 @@ export function MagnetTable({ zones, players, board, label, canMove, children }:
     return board.move({ playerId, from, to }, canMove);
   }
 
-  function settle(): void {
-    setDrag((current) => (current === null ? null : { ...current, dx: 0, dy: 0, over: null, settling: true }));
-    clearTimeout(settleTimer.current ?? undefined);
-    settleTimer.current = setTimeout(() => setDrag(null), SETTLE_MS);
+  /** The place a disc centred at `centre` would land on, read from this table only. */
+  function targetAt(centre: Point): Place | null {
+    const current = press.current;
+    if (current === null || root.current === null) return null;
+    const { spots, trays } = readTargets(root.current);
+    const target = dropPlace(centre, current.diameter, spots, trays);
+    if (target === null || current.origin === null || sameplace(target, current.origin)) return null;
+    return target;
+  }
+
+  function refreshOver(): void {
+    const state = machine.current;
+    if (state.kind === "dragging") setOver(targetAt(state.centre));
+  }
+
+  function dispatch(event: DragEvent): void {
+    const step = stepDrag(machine.current, event);
+    machine.current = step.state;
+    setDrag(step.state);
+    if (step.state.kind === "dragging") refreshOver();
+    if (step.outcome.kind === "drop") {
+      // A drop judged by the disc's centre. A drop with no place, or on its own place, changes nothing.
+      const target = targetAt(step.outcome.centre);
+      justDragged.current = true;
+      setTimeout(() => {
+        justDragged.current = false;
+      }, 0);
+      if (target !== null) submit(step.outcome.playerId, target);
+    }
+    if (step.state.kind === "idle") {
+      press.current = null;
+      setOver(null);
+    }
+  }
+
+  function onPressStart(player: BoardPlayer, event: PointerEvent<HTMLButtonElement>, look: Look): void {
+    const centre = centreOf(event.currentTarget);
+    const disc = event.currentTarget.querySelector<HTMLElement>("[data-disc]");
+    if (centre === null || disc === null) return;
+    const before = machine.current;
+    dispatch({
+      type: "down",
+      pointerId: event.pointerId,
+      playerId: player.id,
+      pointerType: pointerKind(event.pointerType),
+      point: { x: event.clientX, y: event.clientY },
+      discCentre: centre,
+      button: event.button,
+      isPrimary: event.isPrimary,
+      time: event.timeStamp,
+    });
+    if (before.kind !== "idle" || machine.current.kind !== "pressed") return;
+    press.current = { playerId: player.id, look, diameter: disc.getBoundingClientRect().width, origin: locate(player.id) };
+    setLifting(look);
+    justDragged.current = false;
+    // The pointer stays with this magnet to the end of the press, even off the magnet or the window.
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function onPressMove(event: PointerEvent<HTMLButtonElement>): void {
+    if (machine.current.kind === "idle") return;
+    dispatch({
+      type: "move",
+      pointerId: event.pointerId,
+      point: { x: event.clientX, y: event.clientY },
+      buttons: event.buttons,
+    });
+  }
+
+  function onPressEnd(event: PointerEvent<HTMLButtonElement>): void {
+    dispatch({ type: "up", pointerId: event.pointerId, point: { x: event.clientX, y: event.clientY } });
+  }
+
+  function onPressCancel(event: PointerEvent<HTMLButtonElement>): void {
+    dispatch({ type: "cancel", pointerId: event.pointerId });
   }
 
   function activateMagnet(playerId: number, at: Place): void {
-    if (justDragged.current) return;
+    if (justDragged.current) {
+      justDragged.current = false;
+      return;
+    }
     if (picked === null) {
+      pickedFrom.current = at;
       setPicked(playerId);
     } else if (picked === playerId) {
       setPicked(null);
@@ -109,64 +204,75 @@ export function MagnetTable({ zones, players, board, label, canMove, children }:
   }
 
   function activatePlace(at: Place): void {
-    if (picked === null) return;
+    if (picked === null) {
+      onEmptyPress?.(at);
+      return;
+    }
     submit(picked, at);
   }
 
-  function onPressStart(playerId: number, event: PointerEvent<HTMLButtonElement>): void {
-    if (event.button !== 0) return;
-    justDragged.current = false;
-    press.current = { id: playerId, x: event.clientX, y: event.clientY, pointerId: event.pointerId, dragging: false };
-  }
-
-  function onPressMove(event: PointerEvent<HTMLButtonElement>): void {
-    const current = press.current;
-    if (current === null || current.pointerId !== event.pointerId) return;
-    const dx = event.clientX - current.x;
-    const dy = event.clientY - current.y;
-    if (!current.dragging) {
-      if (Math.hypot(dx, dy) < DRAG_START_PX) return;
-      current.dragging = true;
-      justDragged.current = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
+  // A press or drag ends, a player is moved or gone: replace() can move the player under a pick or a drag.
+  const endIfMoved = useEffectEvent(() => {
+    if (picked !== null && pickedFrom.current !== null) {
+      const now = locate(picked);
+      if (now === null || !sameplace(now, pickedFrom.current)) setPicked(null);
     }
-    const origin = locate(current.id);
-    const over = placeAt(event.clientX, event.clientY);
-    setDrag({
-      playerId: current.id,
-      dx,
-      dy,
-      over: over !== null && origin !== null && !sameplace(over, origin) ? over : null,
-      settling: false,
-    });
-  }
-
-  function onPressEnd(event: PointerEvent<HTMLButtonElement>): void {
-    const current = press.current;
-    press.current = null;
-    if (current === null || current.pointerId !== event.pointerId || !current.dragging) return;
-    // The click that may follow this release comes in the same task; clear the flag after it.
-    setTimeout(() => {
-      justDragged.current = false;
-    }, 0);
-    const origin = locate(current.id);
-    const over = placeAt(event.clientX, event.clientY);
-    if (over !== null && origin !== null && !sameplace(over, origin) && submit(current.id, over)) {
-      setDrag(null);
-      return;
+    const state = machine.current;
+    if (state.kind !== "idle") {
+      const origin = press.current?.origin ?? null;
+      const now = locate(state.playerId);
+      if (now === null || origin === null || !sameplace(now, origin)) {
+        dispatch({ type: "playerGone", playerId: state.playerId });
+      }
     }
-    settle();
-  }
+  });
+  useEffect(() => {
+    endIfMoved();
+  }, [board.placement]);
 
-  function onPressCancel(event: PointerEvent<HTMLButtonElement>): void {
-    const current = press.current;
-    press.current = null;
-    if (current === null || current.pointerId !== event.pointerId || !current.dragging) return;
-    setTimeout(() => {
-      justDragged.current = false;
-    }, 0);
-    settle();
-  }
+  // A finger that holds still for the hold time lifts its magnet.
+  const onHold = useEffectEvent((pointerId: number) => dispatch({ type: "holdElapsed", pointerId }));
+  const holding = drag.kind === "pressed" && drag.pointerType !== "mouse" ? drag.pointerId : null;
+  useEffect(() => {
+    if (holding === null) return;
+    const timer = setTimeout(() => onHold(holding), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [holding]);
+
+  // Escape cancels a drag wherever the focus is.
+  const onEscape = useEffectEvent(() => dispatch({ type: "escape" }));
+  const active = drag.kind !== "idle";
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === "Escape") onEscape();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [active]);
+
+  // A finger may scroll the page until its hold lifts the magnet; from then on its moves do not. The
+  // listener is added on mount: the browser decides at touchstart whether a touch may scroll, so a
+  // listener added during the press would come too late to hold the page still.
+  useEffect(() => {
+    const table = root.current;
+    if (table === null) return;
+    const hold = (event: TouchEvent): void => {
+      if (machine.current.kind === "dragging") event.preventDefault();
+    };
+    table.addEventListener("touchmove", hold, { passive: false });
+    return () => table.removeEventListener("touchmove", hold);
+  }, []);
+
+  // The page may scroll under a drag: the place under the disc is measured again.
+  const onScroll = useEffectEvent(() => refreshOver());
+  const dragging = drag.kind === "dragging";
+  useEffect(() => {
+    if (!dragging) return;
+    const scrolled = (): void => onScroll();
+    window.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", scrolled, { capture: true });
+  }, [dragging]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     if (event.key !== "Escape" || picked === null) return;
@@ -179,8 +285,10 @@ export function MagnetTable({ zones, players, board, label, canMove, children }:
     placement: board.placement,
     players: playersById,
     tags,
+    multi,
     picked,
     drag,
+    over,
     press: onPressStart,
     track: onPressMove,
     release: onPressEnd,
@@ -191,12 +299,47 @@ export function MagnetTable({ zones, players, board, label, canMove, children }:
 
   return (
     <BoardContext.Provider value={context}>
-      <div role="group" aria-label={label} className={styles.table} ref={root} onKeyDown={onKeyDown}>
+      <div
+        role="group"
+        aria-label={label}
+        className={cx(styles.table, dragging && styles.selectNone)}
+        ref={root}
+        onKeyDown={onKeyDown}
+      >
         {children}
         <p role="status" className={styles.announce}>
-          {board.message}
+          {/* The key changes with every message, so the same text said again is announced again. */}
+          <span key={board.serial} data-serial={board.serial}>
+            {board.message}
+          </span>
         </p>
       </div>
+      {dragLayer(drag, lifting, playersById, tags)}
     </BoardContext.Provider>
+  );
+}
+
+/**
+ * The magnet in the air: drawn once, in a layer on the page, above the court and the tray. It is
+ * moved by transform only, with no transition, so it stays under the pointer.
+ */
+function dragLayer(
+  drag: DragState,
+  look: Look,
+  players: ReadonlyMap<number, BoardPlayer>,
+  tags: ReadonlyMap<number, string>,
+): ReactNode {
+  if (drag.kind !== "dragging" || typeof document === "undefined") return null;
+  const player = players.get(drag.playerId) ?? unknownPlayer(drag.playerId);
+  return createPortal(
+    <div
+      className={cx(styles.dragFace, look.tray ? styles.bench : styles.courtMagnet, look.small && styles.small)}
+      data-drag-layer=""
+      aria-hidden="true"
+      style={{ transform: `translate3d(${drag.centre.x}px, ${drag.centre.y}px, 0) translate(-50%, -50%)` }}
+    >
+      <MagnetFace player={player} tag={tagText(player, tags, look)} tray={look.tray} />
+    </div>,
+    document.body,
   );
 }

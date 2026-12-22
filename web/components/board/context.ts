@@ -1,16 +1,9 @@
 import { createContext, useContext } from "react";
 import type { PointerEvent } from "react";
 
+import type { DragState } from "./dragState";
+import type { Look } from "./MagnetFace";
 import type { BoardPlayer, Place, Placement, Zone } from "./types";
-
-/** A magnet being dragged: how far it has moved, and the place under the pointer if any. */
-export interface DragState {
-  playerId: number;
-  dx: number;
-  dy: number;
-  over: Place | null;
-  settling: boolean;
-}
 
 export interface BoardContextValue {
   zones: readonly Zone[];
@@ -18,10 +11,15 @@ export interface BoardContextValue {
   players: ReadonlyMap<number, BoardPlayer>;
   /** Tag text per player on this table, before any cutting. */
   tags: ReadonlyMap<number, string>;
+  /** Whether this table has more than one court, so places name their court. */
+  multi: boolean;
   /** The player picked up by tap or key, or null. */
   picked: number | null;
-  drag: DragState | null;
-  press(playerId: number, event: PointerEvent<HTMLButtonElement>): void;
+  /** The press and drag state machine. The magnets only draw it. */
+  drag: DragState;
+  /** The place the dragged disc would land on, or null. */
+  over: Place | null;
+  press(player: BoardPlayer, event: PointerEvent<HTMLButtonElement>, look: Look): void;
   track(event: PointerEvent<HTMLButtonElement>): void;
   release(event: PointerEvent<HTMLButtonElement>): void;
   cancel(event: PointerEvent<HTMLButtonElement>): void;
