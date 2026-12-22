@@ -162,10 +162,20 @@ ERA_STATS: tuple[str, ...] = ("pts", "dreb")
 ERA_PLAYERS = 40
 ERA_TRAIN_IDS: tuple[int, ...] = tuple(range(1, 31))
 ERA_MODEL_TERMS: dict[str, dict[str, float]] = {
-    "pts": {"const": 0.25, "distance": 0.5, "inv_minutes": 0.01, "rank_sq": 0.05,
-            "intercept": 1.5},  # fmt: skip
-    "dreb": {"const": 0.36, "distance": 0.4, "inv_minutes": 0.02, "rank_sq": 0.04,
-             "intercept": -0.8},  # fmt: skip
+    "pts": {
+        "const": 0.25,
+        "distance": 0.5,
+        "inv_minutes": 0.01,
+        "rank_sq": 0.05,
+        "intercept": 1.5,
+    },  # fmt: skip
+    "dreb": {
+        "const": 0.36,
+        "distance": 0.4,
+        "inv_minutes": 0.02,
+        "rank_sq": 0.04,
+        "intercept": -0.8,
+    },  # fmt: skip
 }
 # (label, stat-independent case, source, target, player id, minutes, member)
 ERA_CASES: tuple[tuple[str, str, str, int, float, bool], ...] = (
@@ -875,7 +885,7 @@ def build_era() -> dict[str, Any]:
         for label, source, target, pid, template, member in ERA_CASES:
             own = r[(r["season"] == source) & (r["player_id"] == pid)]
             rate = float(own["rate"].iloc[0])
-            # A member is translated at his own row's minutes; the template minutes are for outsiders.
+            # A member uses his own row's minutes; the template minutes are for outsiders.
             minutes = float(own["weight"].iloc[0]) if member else template
             ref = refs[stat][source]
             if member:
