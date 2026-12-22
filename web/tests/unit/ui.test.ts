@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import { BigFigure } from "@/components/ui/BigFigure";
 import { Button } from "@/components/ui/Button";
-import { count, percent, plain, signed, span } from "@/components/ui/format";
+import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
+import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
 import { playerDetail } from "@/components/ui/playerDetail";
@@ -117,6 +118,23 @@ describe("percent", () => {
 
   it("takes a number of digits", () => {
     expect(percent(0.0875, 1)).toBe("8.8%");
+  });
+});
+
+describe("sharePercent", () => {
+  it("writes a share as a whole percentage", () => {
+    expect(sharePercent(0.234)).toBe("23%");
+    expect(sharePercent(0.5)).toBe("50%");
+  });
+
+  it("writes exact 0 and 1 as 0% and 100%", () => {
+    expect(sharePercent(0)).toBe("0%");
+    expect(sharePercent(1)).toBe("100%");
+  });
+
+  it("never writes 0% or 100% for a share that is not exactly 0 or 1", () => {
+    expect(sharePercent(0.004)).toBe("under 1%");
+    expect(sharePercent(0.996)).toBe("over 99%");
   });
 });
 
@@ -542,6 +560,13 @@ describe("BeforeAfter markup", () => {
     expect(markup).not.toContain('data-tone="other"');
   });
 
+  it("colours the after mark with the tone given, so a second team keeps its colour", () => {
+    const markup = render({ tone: "other" });
+    expect(markup).toContain('data-tone="other"');
+    expect(markup).not.toContain('data-tone="accent"');
+    expect(markup).toContain('data-tone="muted"');
+  });
+
   it("draws no reference line unless one is given", () => {
     expect(render()).not.toContain('data-role="reference"');
     expect(render({ reference: 0 })).toContain('data-role="reference"');
@@ -554,6 +579,21 @@ describe("BeforeAfter markup", () => {
 
 describe("BigFigure markup", () => {
   const estimate: Estimate = { point: 61, lo: 59, hi: 63 };
+  it("says the range in the words the page gives", () => {
+    const markup = renderToStaticMarkup(
+      createElement(BigFigure, {
+        label: "Win chance",
+        estimate,
+        format: (x: number) => percent(x / 100),
+        size: "hero",
+        rangeWords: (low: string, high: string) =>
+          `Between ${low} and ${high} from game to game luck in the simulation`,
+      }),
+    );
+    expect(markup).toContain("Between 59% and 63% from game to game luck in the simulation");
+    expect(markup).not.toContain("Likely");
+  });
+
   it("writes a percentage and says likely between", () => {
     const markup = renderToStaticMarkup(
       createElement(BigFigure, { label: "Win chance", estimate, format: (x: number) => percent(x / 100), size: "hero" }),
@@ -634,5 +674,25 @@ describe("playerDetail", () => {
     expect(playerDetail(base)).toBe("G");
     expect(playerDetail({ ...base, draw: null })).toBe("G, no rating");
     expect(playerDetail({ ...base, pos: null, draw: null })).toBe("no position, no rating");
+  });
+});
+
+describe("MinutesSlider markup", () => {
+  const render = (props: Record<string, unknown> = {}): string =>
+    renderToStaticMarkup(
+      createElement(MinutesSlider, {
+        playerName: "Ana Lopez",
+        minutes: 24,
+        onChange: () => undefined,
+        ...props,
+      }),
+    );
+
+  it("is disabled when it is given isDisabled", () => {
+    expect(render({ isDisabled: true })).toMatch(/disabled/);
+  });
+
+  it("is not disabled by default", () => {
+    expect(render()).not.toMatch(/disabled/);
   });
 });

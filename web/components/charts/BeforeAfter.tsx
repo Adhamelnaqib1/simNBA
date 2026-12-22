@@ -14,13 +14,23 @@ export interface BeforeAfterProps {
   readonly format: (x: number) => string;
   /** A line across both marks. None is drawn unless one is given. */
   readonly reference?: number;
+  /** The colour of the after mark. "other" is the second team, so its colour stays with it. */
+  readonly tone?: "accent" | "other";
 }
 
 /**
  * Two range marks on one shared axis, labelled. Before is neutral grey; after is the accent. The
  * second team's colour is never used here, so orange only ever means the second team.
  */
-export function BeforeAfter({ label, before, after, domain, format, reference }: BeforeAfterProps) {
+export function BeforeAfter({
+  label,
+  before,
+  after,
+  domain,
+  format,
+  reference,
+  tone = "accent",
+}: BeforeAfterProps) {
   const x = linearScale(domain, [0, TRACK]);
   const ticks = niceTicks(domain, 2);
   return (
@@ -41,7 +51,7 @@ export function BeforeAfter({ label, before, after, domain, format, reference }:
           domain={domain}
           format={format}
           reference={reference}
-          tone="accent"
+          tone={tone}
         />
         <span className={styles.name} aria-hidden="true" />
         <span className={styles.axis} aria-hidden="true">

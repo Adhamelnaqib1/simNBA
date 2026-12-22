@@ -91,6 +91,7 @@ export default async function UiPartsPage() {
     city: team.city,
     name: team.name,
     abbr: team.abbr,
+    ...(team.id === 3 ? { disabledReason: "not in this season" } : {}),
   }));
   const fullField = sampleField(570);
 
@@ -176,6 +177,13 @@ export default async function UiPartsPage() {
 
       <section className={styles.section}>
         <h2>Margin histogram</h2>
+        <BigFigure
+          label="Average margin, sample"
+          estimate={{ point: 0.5, lo: 0, hi: 2 }}
+          format={plain}
+          size="side"
+          rangeWords={(low, high) => `Between ${low} and ${high} from game to game luck in the simulation`}
+        />
         {typeof simulated === "object" && "kind" in simulated ? null : (
           <MarginHistogram
             margins={simulated.margins}
@@ -190,14 +198,25 @@ export default async function UiPartsPage() {
       <section className={styles.section}>
         <h2>Before and after</h2>
         {typeof swap === "object" && "kind" in swap ? null : (
-          <BeforeAfter
-            label="Change in net per 100 possessions"
-            before={swap.before.net}
-            after={swap.after.net}
-            domain={SCALE}
-            format={signed}
-            reference={0}
-          />
+          <>
+            <BeforeAfter
+              label="Change in net per 100 possessions"
+              before={swap.before.net}
+              after={swap.after.net}
+              domain={SCALE}
+              format={signed}
+              reference={0}
+            />
+            <BeforeAfter
+              label="The second team, same change"
+              before={swap.before.net}
+              after={swap.after.net}
+              domain={SCALE}
+              format={signed}
+              reference={0}
+              tone="other"
+            />
+          </>
         )}
       </section>
 

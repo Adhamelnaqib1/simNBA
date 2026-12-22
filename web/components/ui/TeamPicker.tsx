@@ -8,6 +8,8 @@ export interface TeamPickerTeam {
   readonly city: string;
   readonly name: string;
   readonly abbr: string;
+  /** Shown but not chosen. The reason is written beside the name, as for a player. */
+  readonly disabledReason?: string;
 }
 
 export interface TeamPickerProps {
@@ -36,6 +38,7 @@ export function TeamPicker({
           key: String(team.id),
           text: `${team.city} ${team.name}`,
           detail: team.abbr,
+          ...(team.disabledReason === undefined ? {} : { disabledReason: team.disabledReason }),
         }))}
         current={current === undefined ? undefined : String(current)}
         emptyText="No team to choose."

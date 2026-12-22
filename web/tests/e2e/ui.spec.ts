@@ -397,3 +397,29 @@ test.describe("team field touch on empty space", () => {
     await expect(readout).toHaveText(before ?? "");
   });
 });
+
+test("a team that cannot be picked is shown disabled with the reason, and a click leaves the list open", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Pick a team");
+  const option = page.getByRole("option", { name: "Cold River Foxes" });
+  await expect(option).toHaveAttribute("aria-disabled", "true");
+  await expect(option).toContainText("CRF, not in this season");
+  // Playwright will not click an aria-disabled option by itself; force sends the click anyway.
+  await option.click({ force: true });
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText("Picked: nothing yet")).toBeVisible();
+});
+
+test("the minutes slider can be shown disabled", async ({ page }) => {
+  await page.goto(PAGE);
+  await expect(page.getByRole("slider", { name: /Minutes for Ty Harlow/ })).toBeDisabled();
+});
+
+test("a big figure says its range in the words the page gives", async ({ page }) => {
+  await page.goto(PAGE);
+  await expect(
+    page.getByText("Between 0.0 and 2.0 from game to game luck in the simulation"),
+  ).toBeVisible();
+});

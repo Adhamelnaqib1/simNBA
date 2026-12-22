@@ -10,6 +10,8 @@ export interface MinutesSliderProps {
   readonly max?: number;
   readonly onChange: (minutes: number) => void;
   readonly onChangeEnd?: (minutes: number) => void;
+  /** Shown but not moved. A page says why in words beside it. */
+  readonly isDisabled?: boolean;
 }
 
 /**
@@ -22,6 +24,7 @@ export function MinutesSlider({
   max = 48,
   onChange,
   onChangeEnd,
+  isDisabled = false,
 }: MinutesSliderProps) {
   return (
     <Slider
@@ -33,6 +36,7 @@ export function MinutesSlider({
       formatOptions={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
       onChange={onChange}
       onChangeEnd={onChangeEnd}
+      isDisabled={isDisabled}
     >
       <div className={styles.head}>
         <Label className={styles.label}>{`Minutes for ${playerName}`}</Label>

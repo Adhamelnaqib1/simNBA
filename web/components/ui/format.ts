@@ -38,6 +38,20 @@ export function percent(x: number, digits = 0): string {
   return `${plain(x * 100, digits)}%`;
 }
 
+/**
+ * A share written as a whole percentage. Only an exact 0 or 1 reads 0% or 100%; a share that
+ * rounds to either reads "under 1%" or "over 99%", so the page never says a thing is impossible
+ * or certain when it is not.
+ */
+export function sharePercent(x: number): string {
+  if (x <= 0) return "0%";
+  if (x >= 1) return "100%";
+  const shown = Math.round(x * 100);
+  if (shown === 0) return "under 1%";
+  if (shown === 100) return "over 99%";
+  return `${shown}%`;
+}
+
 /** Both ends of a likely range in one format: "0.0 to +13.9". */
 export function span(lo: number, hi: number, format: (x: number) => string): string {
   return `${format(lo)} to ${format(hi)}`;

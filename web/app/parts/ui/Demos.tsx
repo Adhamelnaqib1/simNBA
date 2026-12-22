@@ -64,7 +64,12 @@ export function PickerDemo({ players, teams, seasons }: PickerDemoProps) {
 /** A minutes slider that keeps its value, so the keys can be tested. */
 export function MinutesDemo() {
   const [minutes, setMinutes] = useState(24);
-  return <MinutesSlider playerName="Mateo Ñúñez-Ruiz" minutes={minutes} onChange={setMinutes} />;
+  return (
+    <>
+      <MinutesSlider playerName="Mateo Ñúñez-Ruiz" minutes={minutes} onChange={setMinutes} />
+      <MinutesSlider playerName="Ty Harlow" minutes={12} onChange={() => undefined} isDisabled />
+    </>
+  );
 }
 
 /** A load state that fails once and then gives way to a result, so Retry can be tested. */
