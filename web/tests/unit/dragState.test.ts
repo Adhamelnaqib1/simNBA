@@ -120,8 +120,18 @@ describe("a touch press", () => {
     expect(step.outcome).toEqual({ kind: "drop", playerId: 7, centre: { x: 290, y: 385 } });
   });
 
-  it("a hold that is not followed by a move and release is still a drop at the disc", () => {
+  it("a slow tap, held past the hold time and released without any travel, is a tap", () => {
     const step = run(pressedTouch(), [{ type: "holdElapsed", pointerId: 1 }, { type: "up", pointerId: 1, point: { x: 110, y: 215 } }]);
+    expect(step).toEqual({ state: IDLE, outcome: { kind: "tap", playerId: 7 } });
+  });
+
+  it("a lifted magnet that moves and is then released is a drop, even if it ends where it began", () => {
+    const step = run(pressedTouch(), [
+      { type: "holdElapsed", pointerId: 1 },
+      { type: "move", pointerId: 1, point: { x: 130, y: 215 }, buttons: 1 },
+      { type: "move", pointerId: 1, point: { x: 110, y: 215 }, buttons: 1 },
+      { type: "up", pointerId: 1, point: { x: 110, y: 215 } },
+    ]);
     expect(step.outcome).toEqual({ kind: "drop", playerId: 7, centre: { x: 100, y: 200 } });
   });
 });

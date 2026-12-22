@@ -396,6 +396,21 @@ test.describe("touch", () => {
     await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the right corner/);
   });
 
+  test("a slow tap, a finger held still past the hold time and lifted, picks the magnet up as a tap does", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const dario = await discOf(board, "Dario Velasquez");
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [dario] });
+    await expect.poll(() => page.locator("[data-drag-layer]").count()).toBe(1);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await session.detach();
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("a tap picks a magnet up and a tap on a place moves it", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(PAGE);

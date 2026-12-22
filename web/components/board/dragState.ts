@@ -35,6 +35,8 @@ export type DragState =
       readonly grab: Point;
       /** Where the disc's centre is now, in client pixels. */
       readonly centre: Point;
+      /** False until the pointer moves after the lift: a release before that is a tap, not a drop. */
+      readonly moved: boolean;
     };
 
 export type DragEvent =
@@ -131,14 +133,23 @@ function hold(state: DragState, pointerId: number): DragStep {
     return stay(state);
   }
   return {
-    state: { kind: "dragging", pointerId: state.pointerId, playerId: state.playerId, pointerType: state.pointerType, grab: state.grab, centre: at(state.grab, state.start) },
+    state: {
+      kind: "dragging",
+      pointerId: state.pointerId,
+      playerId: state.playerId,
+      pointerType: state.pointerType,
+      grab: state.grab,
+      centre: at(state.grab, state.start),
+      moved: false,
+    },
     outcome: NONE,
   };
 }
 
+/** A release with no travel is a tap, whether the press was short or held: a slow tap picks the magnet up. */
 function release(state: DragState, pointerId: number, point: Point): DragStep {
   if (state.kind === "idle" || state.pointerId !== pointerId) return stay(state);
-  if (state.kind === "pressed") return { state: IDLE, outcome: { kind: "tap", playerId: state.playerId } };
+  if (state.kind === "pressed" || !state.moved) return { state: IDLE, outcome: { kind: "tap", playerId: state.playerId } };
   return { state: IDLE, outcome: { kind: "drop", playerId: state.playerId, centre: at(state.grab, point) } };
 }
 
@@ -156,6 +167,7 @@ function follow(state: Extract<DragState, { kind: "pressed" | "dragging" }>, poi
     pointerType: state.pointerType,
     grab: state.grab,
     centre: at(state.grab, point),
+    moved: true,
   };
 }
 
