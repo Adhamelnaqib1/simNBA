@@ -824,6 +824,35 @@ def _stint_check_row(
     }
 
 
+def _fit_and_save_rapm(
+    frame: pd.DataFrame,
+    label: str,
+    *,
+    seed: int,
+    B: int,
+    commit: str,
+    outputs_dir: Path,
+    models_dir: Path,
+) -> tuple[RapmFit, dict[str, int]]:
+    """Fit RAPM on ``frame``, add game-bootstrap intervals, and write its table and model JSON.
+
+    ``label`` is a season or ``"pooled"``; the files are ``rapm_<label>.parquet`` and
+    ``rapm_<label>.json``. Returns the fit (kept by the caller only when it is needed) and its
+    bootstrap draw-failure counts.
+    """
+    timings: dict[str, float] = {}
+    with timed(timings, "fit"):
+        fit = fit_rapm(frame, seed=seed)
+        bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
+    merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
+    write_parquet(merged, outputs_dir / f"rapm_{label}.parquet")
+    write_json(
+        models_dir / f"rapm_{label}.json",
+        _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+    )
+    return fit, draw_failures(merged, B)
+
+
 def run_rapm(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -837,7 +866,19 @@ def run_rapm(
     rebuild: bool = False,
     unavailable: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
-    """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25."""
+    """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25.
+
+    Raises ValueError in two cases, both before this part writes any output or model file (the
+    factors and usage parts of a run may already have written theirs):
+
+    - a cached season file is partial (fewer covered games than the game log),
+      ``stint_skipped.parquet`` is missing from ``outputs_dir`` and ``rebuild`` is False, since the
+      skipped games are then unknown; checked after all seasons are loaded;
+    - ``load_season_stints`` finds a game listed as unavailable that has rotation rows in the
+      database; this stops the run while that season is loaded.
+
+    Stints built earlier in this run may already be in the shared cache under ``processed_dir``.
+    """
     start = time.perf_counter()
     seasons = season_range(RAPM_FIRST, RAPM_LAST)
     last_train = season_start_year(TRAIN_LAST)
@@ -913,7 +954,8 @@ def run_rapm(
         checks.append(_stint_check_row(con, season, got, coef, n_skipped))
         if got.stints is not None:
             stints[season] = got.stints
-    if unrecorded:  # raised before any write, so a rerun cannot pass silently
+    # raised before this part writes any output or model file; stints built here may be cached
+    if unrecorded:
         raise ValueError(
             f"cached stints look partial for {', '.join(unrecorded)} but "
             f"{prior_path} does not exist, so their skipped games are unknown; "
@@ -954,31 +996,25 @@ def run_rapm(
         )
     draw_failed: dict[str, dict[str, int]] = {}
     for season, frame in sorted(training.items()):
-        timings: dict[str, float] = {}
-        with timed(timings, "fit"):
-            fit = fit_rapm(frame, seed=seed)
-            bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
-        merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
-        draw_failed[season] = draw_failures(merged, B)
-        write_parquet(merged, outputs_dir / f"rapm_{season}.parquet")
-        write_json(
-            models_dir / f"rapm_{season}.json",
-            _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+        _, draw_failed[season] = _fit_and_save_rapm(
+            frame,
+            season,
+            seed=seed,
+            B=B,
+            commit=commit,
+            outputs_dir=outputs_dir,
+            models_dir=models_dir,
         )
     if training:
         pooled_stints = pd.concat([training[s] for s in sorted(training)], ignore_index=True)
-        timings = {}
-        with timed(timings, "fit"):
-            pooled = fit_rapm(pooled_stints, seed=seed)
-            bounds = bootstrap_rapm(pooled_stints, pooled, B=B, seed=seed)
-        merged_pooled = pooled.table.merge(
-            bounds, on="player_id", how="left", validate="one_to_one"
-        )
-        draw_failed["pooled"] = draw_failures(merged_pooled, B)
-        write_parquet(merged_pooled, outputs_dir / "rapm_pooled.parquet")
-        write_json(
-            models_dir / "rapm_pooled.json",
-            _rapm_model_json(pooled, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
+        pooled, draw_failed["pooled"] = _fit_and_save_rapm(
+            pooled_stints,
+            "pooled",
+            seed=seed,
+            B=B,
+            commit=commit,
+            outputs_dir=outputs_dir,
+            models_dir=models_dir,
         )
         summary["pooled"] = {"seasons": list(pooled.seasons)}
         held = TARGETS[0]
