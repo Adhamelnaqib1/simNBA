@@ -270,6 +270,10 @@ describe("a single load starts its requests together", () => {
     ["loadTeams", "teams.json", (l) => l.loadTeams()],
     ["loadUnits", "units.json", (l) => l.loadUnits()],
     ["loadFit", "fit.json", (l) => l.loadFit()],
+    ["loadField", "field.json", (l) => l.loadField()],
+    ["loadLeague", "league.json", (l) => l.loadLeague()],
+    ["loadSim", "sim.json", (l) => l.loadSim()],
+    ["loadEraIndex", "eras/index.json", (l) => l.loadEraIndex()],
   ];
 
   it.each(loads)("%s asks for its file before meta.json has answered", async (_name, file, load) => {
@@ -1165,6 +1169,18 @@ describe("every loader waits for a valid meta first", () => {
 
   it.each(loaders)("%s rejects a version other than the site's", async (_name, load) => {
     const error = await errorOf(load(createDataLoaders(fixtureIo({ "meta.json": version2 }))));
+    expect(error.kind).toBe("version");
+    expect(error.file).toBe("meta.json");
+  });
+
+  it.each([
+    ["loadField", (l: DataLoaders) => l.loadField(), "field.json"],
+    ["loadLeague", (l: DataLoaders) => l.loadLeague(), "league.json"],
+    ["loadSim", (l: DataLoaders) => l.loadSim(), "sim.json"],
+    ["loadEraIndex", (l: DataLoaders) => l.loadEraIndex(), "eras/index.json"],
+  ])("%s reports the version, not a missing file, when meta has another version", async (_name, load, file) => {
+    const io = fixtureIo({ "meta.json": version2, [file]: null });
+    const error = await errorOf(load(createDataLoaders(io)));
     expect(error.kind).toBe("version");
     expect(error.file).toBe("meta.json");
   });

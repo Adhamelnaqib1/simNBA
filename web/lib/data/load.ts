@@ -135,8 +135,9 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
   const draws = cell<Draws>();
   const eraSeasons = new Map<string, Cell<EraSeason>>();
 
-  // Every file other than meta.json waits for a valid meta first: a version mismatch is reported
-  // before any other file is read.
+  // Every file other than meta.json is requested alongside meta and only handed back once meta
+  // has passed (see behindMeta), so a version mismatch is the error reported even when another
+  // file's request also fails. A file whose name or parsing needs meta waits for it instead.
   const loadMeta = (): Promise<Meta> =>
     memo(meta, async () => parseMeta(await readJson(io, "meta.json")));
   const loadPlayers = (): Promise<PlayersFile> =>
@@ -155,18 +156,19 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     });
   const loadField = (): Promise<FieldFile> =>
     memo(field, async () => {
-      await loadMeta();
-      return parseField(await readJson(io, "field.json"));
+      const meta = loadMeta();
+      return parseField(await behindMeta(meta, readJson(io, "field.json")));
     });
   const loadLeague = (): Promise<League> =>
     memo(league, async () => {
-      const drawCount = (await loadMeta()).ratings.draws;
-      return parseLeague(await readJson(io, "league.json"), drawCount);
+      const meta = loadMeta();
+      const raw = await behindMeta(meta, readJson(io, "league.json"));
+      return parseLeague(raw, (await meta).ratings.draws);
     });
   const loadSim = (): Promise<SimFile> =>
     memo(sim, async () => {
-      await loadMeta();
-      return parseSim(await readJson(io, "sim.json"));
+      const meta = loadMeta();
+      return parseSim(await behindMeta(meta, readJson(io, "sim.json")));
     });
   const loadUnits = (): Promise<UnitsFile> =>
     memo(units, async () => {
@@ -180,8 +182,8 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     });
   const loadEraIndex = (): Promise<EraIndex> =>
     memo(eraIndex, async () => {
-      await loadMeta();
-      return parseEraIndex(await readJson(io, "eras/index.json"));
+      const meta = loadMeta();
+      return parseEraIndex(await behindMeta(meta, readJson(io, "eras/index.json")));
     });
   const loadEraPlayers = (): Promise<EraPlayersFile> =>
     memo(eraPlayers, async () => {
