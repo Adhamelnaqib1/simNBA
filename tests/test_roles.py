@@ -1,19 +1,18 @@
 """Tests for simnba.roles: fit, select, map and assign player roles."""
 
 import json
-import os
 from pathlib import Path
 
 import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import real_duckdb
 from sklearn.metrics import adjusted_rand_score
 from synthetic import planted_gaussians
 
 import simnba.roles as roles_mod
 from simnba.clustering import WeightedGMM, load_model
-from simnba.config import DUCKDB_PATH
 from simnba.player_features import ROLE_FEATURES, Tier
 from simnba.roles import FitConfig, RoleResult, fit_roles, fit_roles_from_frames, write_outputs
 
@@ -428,14 +427,9 @@ def test_write_outputs_round_trip(small: RoleResult, tmp_path: Path) -> None:
 # ---- real data ---------------------------------------------------------------------------
 
 
-def _real_duckdb() -> Path | None:
-    path = Path(os.environ.get("SIMNBA_DUCKDB", str(DUCKDB_PATH)))
-    return path if path.exists() else None
-
-
-@pytest.mark.skipif(_real_duckdb() is None, reason="needs the Phase 1 DuckDB")
+@pytest.mark.skipif(real_duckdb() is None, reason="needs the Phase 1 DuckDB")
 def test_real_data_smoke() -> None:
-    db = _real_duckdb()
+    db = real_duckdb()
     assert db is not None
     con = duckdb.connect(str(db), read_only=True)
     try:

@@ -37,6 +37,7 @@ from simnba.coaches import (
 )
 from simnba.config import (
     DUCKDB_PATH,
+    FIRST_SEASON,
     REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
@@ -1055,6 +1056,20 @@ def _coverage_section(cov: pd.DataFrame) -> str:
     )
 
 
+def _origin_note(pbp: pd.DataFrame) -> str:
+    """The (0,0) note; it quotes the season with the highest (0,0) share, read from the table."""
+    # Seasons are sorted first so that a tie resolves to the earliest one, not the table order.
+    known = pbp.dropna(subset=["origin_share"]).sort_values("season", kind="stable")
+    clause = ""
+    if not known.empty:
+        best = known.iloc[int(np.argmax(known["origin_share"].to_numpy()))]
+        clause = f"; their share of FGA is highest in {best['season']} ({best['origin_share']:.2%})"
+    return (
+        f"Shots recorded at exactly (0,0) are classed rim{clause}. The within-season rank "
+        "transform removes the level shift, but not misclassification within a season.\n\n"
+    )
+
+
 def _pbp_section(pbp: pd.DataFrame) -> str:
     # files written before the (0,0) count lack these columns: show only what they hold
     has_origin = {"origin_fga", "origin_share"} <= set(pbp.columns)
@@ -1071,13 +1086,8 @@ def _pbp_section(pbp: pd.DataFrame) -> str:
         )
         for r in pbp.to_dict("records")
     ]
-    origin_note = (
-        "Shots recorded at exactly (0,0) are classed rim; in 2007-08…2009-10 they are about a "
-        "quarter of FGA. The within-season rank transform removes the level shift, but not "
-        "misclassification within a season.\n\n"
-        if has_origin
-        else ""
-    )
+    origin_note = _origin_note(pbp) if has_origin else ""
+
     return (
         "## PBP unknown-coordinate share\n\n"
         "Field-goal attempts whose shot coordinates are missing or unusable; they are counted "
@@ -1085,17 +1095,22 @@ def _pbp_section(pbp: pd.DataFrame) -> str:
     )
 
 
-def _coef_notes(coef: float | None) -> list[str]:
+def _coef_notes(coef: float | None, train: Sequence[str]) -> list[str]:
     if coef is None:  # outputs of a fit that predates the recorded coefficient
         return []
+    # the same filter as systems.fit_systems: only training seasons with box data
+    box_first = season_start_year(FIRST_SEASON["box"])
+    coef_seasons = [s for s in train if season_start_year(s) >= box_first]
     return [
         "**Possession coefficient.** Possessions are estimated as `fga + c * fta - oreb + tov` "
-        f"with c = {coef:.3f}. c is fitted on 1996-97…2023-24 team-seasons by least squares; it "
-        "partly tracks each era's FTA rate, and box-tier `pace` depends on it."
+        f"with c = {coef:.3f}. c is fitted on {coef_seasons[0]}…{coef_seasons[-1]} team-seasons "
+        "by least squares; it partly tracks each era's FTA rate, and box-tier `pace` depends on it."
     ]
 
 
-def _method_notes(heldout: Sequence[str], possession_coef: float | None) -> str:
+def _method_notes(
+    train: Sequence[str], heldout: Sequence[str], possession_coef: float | None
+) -> str:
     return "## Method notes\n\n" + _bullets(
         [
             "**Transform (M1).** Features are rank-normal within each season. This keeps only "
@@ -1112,9 +1127,9 @@ def _method_notes(heldout: Sequence[str], possession_coef: float | None) -> str:
             "so it biases shares by at most 10 possessions per team and play type, relative to "
             "the player's total possessions (more for traded players).",
             "**Synergy shares of exactly 1.0.** Some defined player-seasons have a play-type "
-            "share of exactly 1.0: 17 in 2023-24 (measured in Phase 2 T5/T6 review). They are a "
-            "censoring artefact: only one play type reached 10 possessions.",
-            *_coef_notes(possession_coef),
+            "share of exactly 1.0. They are a censoring artefact: only one play type reached "
+            "10 possessions.",
+            *_coef_notes(possession_coef, train),
             f"**Held-out seasons.** {', '.join(heldout)}. Nothing from them enters selection, "
             "fitting, the mapping or the PCA; they are transformed, scored and assigned.",
             "**Baselines.** Roles are scored against the K=1 Gaussian. System models are "
@@ -1157,7 +1172,7 @@ def render_report(outputs_dir: Path, names_path: Path | None = None) -> str:
             ]
         ),
     ]
-    parts = [*header, _method_notes(held, s["systems"].get("possession_coef"))]
+    parts = [*header, _method_notes(train, held, s["systems"].get("possession_coef"))]
     parts += [_roles_section(t, v, outputs_dir, names) for t, v in s["roles"]["tiers"].items()]
     models = sorted(
         s["systems"]["models"],

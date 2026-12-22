@@ -17,12 +17,11 @@ from typing import Any
 import duckdb
 import pandas as pd
 
-from simnba.config import DUCKDB_PATH, PROCESSED_DIR, RAW_DIR
+from simnba.config import DUCKDB_PATH, PROCESSED_DIR, RAW_DIR, season_start_year
 from simnba.nba_client import RawCache
 from simnba.parse import frames
 from simnba.schema import SchemaError, table_name, validate
 
-_SEASON = re.compile(r"^\d{4}-\d{2}$|^none$")
 _SAFE_NAME = re.compile(r"^[a-z0-9_]+$")
 _PARAM_NAME = re.compile(r"^[A-Za-z0-9_]+$")
 # Season is the request's own identity (a hive partition), not a parameter column.
@@ -31,8 +30,12 @@ _SKIPPED_PARAMS = frozenset({"season", "season_nullable"})
 
 def _check_season(season: str) -> str:
     """Return ``season`` if it is ``YYYY-YY`` or ``none``; it flows into file paths."""
-    if not _SEASON.fullmatch(season):
-        raise ValueError(f"invalid season {season!r}: expected 'YYYY-YY' or 'none'")
+    if season == "none":
+        return season
+    try:
+        season_start_year(season)
+    except ValueError as exc:
+        raise ValueError(f"{exc} (or 'none')") from exc
     return season
 
 
