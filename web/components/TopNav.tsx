@@ -63,14 +63,21 @@ export default function TopNav() {
     current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [pathname]);
 
-  // Which ends hide links, kept current before the first paint, on scroll and on resize.
-  // Content can change width without the nav changing size (fonts loading), so the list is
-  // watched as well.
+  // Which ends hide links, kept current on scroll and on resize. The effect runs after
+  // hydration, so the server-rendered page has no hints until then. Links can grow wider while
+  // the nav keeps its size (a font or letter-spacing arriving late), so the list is watched as
+  // well as the nav: its width follows its links, which is what the nav's scroll width counts.
   useLayoutEffect(() => {
     const nav = navRef.current;
     if (!nav) return;
     const list = nav.querySelector("ul");
-    const update = (): void => setEdges(readEdges(nav));
+    // Keep the previous state when no edge moved, so a scroll that changes nothing does not re-render.
+    const update = (): void => {
+      const next = readEdges(nav);
+      setEdges((previous) =>
+        previous.start === next.start && previous.end === next.end ? previous : next,
+      );
+    };
     update();
     nav.addEventListener("scroll", update, { passive: true });
     const observer = new ResizeObserver(update);

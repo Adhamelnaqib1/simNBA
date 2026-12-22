@@ -158,9 +158,12 @@ nav::-webkit-scrollbar {
   display: none;
 }
 
+/* The list is as wide as its links, so a change in their width resizes it and the hints follow. */
 nav ul {
   display: flex;
   gap: var(--space-1);
+  width: max-content;
+  min-width: 100%;
 }
 
 nav li {
