@@ -1,0 +1,297 @@
+import { describe, expect, it } from "vitest";
+
+import { addPlayer, applyMove } from "@/components/board/moves";
+import { stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
+import type { BoardState } from "@/components/board/history";
+import { cutText, magnetLabel, positionText, splitName, tagLabels } from "@/components/board/labels";
+import type { Move, Placement, Zone } from "@/components/board/types";
+
+const zones: readonly Zone[] = [
+  { id: "floor", kind: "spots", label: "Floor", places: 5 },
+  { id: "bench", kind: "tray", label: "Bench" },
+  { id: "lane", kind: "tray", label: "Trade lane" },
+];
+
+function base(): Placement {
+  return { floor: [1, 2, null, null, 5], bench: [6, 7], lane: [] };
+}
+
+function mv(playerId: number, from: [string, number], to: [string, number]): Move {
+  return { playerId, from: { zone: from[0], index: from[1] }, to: { zone: to[0], index: to[1] } };
+}
+
+function expectOk(result: ReturnType<typeof applyMove>): Placement {
+  if (!result.ok) throw new Error(`expected a move, got refusal: ${result.reason}`);
+  return result.placement;
+}
+
+function expectRefused(result: ReturnType<typeof applyMove>): string {
+  if (result.ok) throw new Error("expected a refusal");
+  expect(result.reason.length).toBeGreaterThan(0);
+  return result.reason;
+}
+
+describe("applyMove", () => {
+  it("moves a player to an empty spot", () => {
+    const next = expectOk(applyMove(zones, base(), mv(1, ["floor", 0], ["floor", 2])));
+    expect(next.floor).toEqual([null, 2, 1, null, 5]);
+    expect(next.bench).toEqual([6, 7]);
+  });
+
+  it("swaps two players when the target spot is taken", () => {
+    const next = expectOk(applyMove(zones, base(), mv(1, ["floor", 0], ["floor", 4])));
+    expect(next.floor).toEqual([5, 2, null, null, 1]);
+  });
+
+  it("swaps a bench player with a spot player, the spot player goes to the bench place", () => {
+    const next = expectOk(applyMove(zones, base(), mv(6, ["bench", 0], ["floor", 1])));
+    expect(next.floor).toEqual([1, 6, null, null, 5]);
+    expect(next.bench).toEqual([2, 7]);
+  });
+
+  it("moves a bench player to an empty spot", () => {
+    const next = expectOk(applyMove(zones, base(), mv(7, ["bench", 1], ["floor", 2])));
+    expect(next.floor).toEqual([1, 2, 7, null, 5]);
+    expect(next.bench).toEqual([6]);
+  });
+
+  it("inserts a spot player into the tray at the index and does not displace anyone", () => {
+    const next = expectOk(applyMove(zones, base(), mv(1, ["floor", 0], ["bench", 1])));
+    expect(next.bench).toEqual([6, 1, 7]);
+    expect(next.floor).toEqual([null, 2, null, null, 5]);
+  });
+
+  it("moves a tray player to the end of the tray", () => {
+    const next = expectOk(applyMove(zones, base(), mv(6, ["bench", 0], ["bench", 2])));
+    expect(next.bench).toEqual([7, 6]);
+  });
+
+  it("moves a tray player earlier in the same tray", () => {
+    const next = expectOk(applyMove(zones, base(), mv(7, ["bench", 1], ["bench", 0])));
+    expect(next.bench).toEqual([7, 6]);
+  });
+
+  it("returns the same placement when a player is dropped where he already is", () => {
+    const start = base();
+    const next = expectOk(applyMove(zones, start, mv(2, ["floor", 1], ["floor", 1])));
+    expect(next).toEqual(start);
+  });
+
+  it("does not change the placement it was given", () => {
+    const start = base();
+    applyMove(zones, start, mv(1, ["floor", 0], ["floor", 4]));
+    expect(start).toEqual(base());
+  });
+
+  it("refuses an unknown zone with a plain reason", () => {
+    expectRefused(applyMove(zones, base(), mv(1, ["floor", 0], ["court", 0])));
+  });
+
+  it("refuses an index that is not on the board", () => {
+    expectRefused(applyMove(zones, base(), mv(1, ["floor", 0], ["floor", 5])));
+    expectRefused(applyMove(zones, base(), mv(6, ["bench", 0], ["bench", 3])));
+    expectRefused(applyMove(zones, base(), mv(6, ["bench", -1], ["floor", 0])));
+  });
+
+  it("refuses a player who is not on the board", () => {
+    expectRefused(applyMove(zones, base(), mv(99, ["floor", 0], ["floor", 3])));
+  });
+
+  it("refuses a player who is on the board but not at the place named", () => {
+    expectRefused(applyMove(zones, base(), mv(2, ["floor", 0], ["floor", 3])));
+  });
+
+  it("never leaves a player in two places after any sequence of moves", () => {
+    let current = base();
+    const steps: Move[] = [
+      mv(1, ["floor", 0], ["bench", 0]),
+      mv(6, ["bench", 1], ["floor", 0]),
+      mv(5, ["floor", 4], ["bench", 2]),
+      mv(7, ["bench", 0], ["lane", 0]),
+      mv(2, ["floor", 1], ["lane", 0]),
+    ];
+    for (const step of steps) {
+      const result = applyMove(zones, current, step);
+      if (result.ok) current = result.placement;
+    }
+    const ids = Object.values(current)
+      .flat()
+      .filter((id): id is number => id !== null);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("addPlayer", () => {
+  it("adds a player to an empty spot", () => {
+    const next = expectOk(addPlayer(zones, base(), 9, { zone: "floor", index: 2 }));
+    expect(next.floor).toEqual([1, 2, 9, null, 5]);
+  });
+
+  it("inserts a player into the tray at the index", () => {
+    const next = expectOk(addPlayer(zones, base(), 9, { zone: "bench", index: 1 }));
+    expect(next.bench).toEqual([6, 9, 7]);
+  });
+
+  it("refuses a player who is already on the board, anywhere", () => {
+    expectRefused(addPlayer(zones, base(), 2, { zone: "bench", index: 0 }));
+    expectRefused(addPlayer(zones, base(), 7, { zone: "lane", index: 0 }));
+  });
+
+  it("refuses a taken spot rather than pushing its player off the board", () => {
+    expectRefused(addPlayer(zones, base(), 9, { zone: "floor", index: 1 }));
+  });
+
+  it("refuses an unknown zone or an index that is not on the board", () => {
+    expectRefused(addPlayer(zones, base(), 9, { zone: "court", index: 0 }));
+    expectRefused(addPlayer(zones, base(), 9, { zone: "bench", index: 3 }));
+  });
+});
+
+describe("board history", () => {
+  const names = new Map<number, string>([
+    [1, "Dario Velasquez"],
+    [2, "Pell Ostrander"],
+    [5, "Ty Harlow"],
+    [6, "Ben Harlow"],
+    [7, "Ilse Brannock"],
+    [9, "Sami Kowal"],
+  ]);
+  const start: BoardState = startBoard(base());
+
+  it("undoes moves one step at a time, many steps deep", () => {
+    let state = start;
+    state = stepMove(zones, names, state, mv(1, ["floor", 0], ["floor", 3])).state;
+    state = stepMove(zones, names, state, mv(7, ["bench", 1], ["bench", 0])).state;
+    state = stepMove(zones, names, state, mv(2, ["floor", 1], ["lane", 0])).state;
+    expect(stepUndo(state).placement).toEqual({ floor: [null, 2, null, 1, 5], bench: [7, 6], lane: [] });
+    state = stepUndo(state);
+    state = stepUndo(state);
+    state = stepUndo(state);
+    expect(state.placement).toEqual(base());
+    expect(state.past).toEqual([]);
+  });
+
+  it("does not add an undo step when the player is dropped where he is", () => {
+    const step = stepMove(zones, names, start, mv(2, ["floor", 1], ["floor", 1]));
+    expect(step.ok).toBe(true);
+    expect(step.state.past).toEqual([]);
+  });
+
+  it("keeps the board and adds no undo step when a move is refused, and says why", () => {
+    const step = stepMove(zones, names, start, mv(1, ["floor", 0], ["court", 0]));
+    expect(step.ok).toBe(false);
+    expect(step.state.placement).toEqual(base());
+    expect(step.state.past).toEqual([]);
+    expect(step.state.message.length).toBeGreaterThan(0);
+  });
+
+  it("refuses a move the page does not allow, with the page's reason", () => {
+    const guard = (m: Move) => (m.playerId === 7 ? "Ilse Brannock is injured and stays on the bench." : null);
+    const step = stepMove(zones, names, start, mv(7, ["bench", 1], ["floor", 2]), guard);
+    expect(step.ok).toBe(false);
+    expect(step.state.message).toBe("Ilse Brannock is injured and stays on the bench.");
+    expect(step.state.placement).toEqual(base());
+  });
+
+  it("refuses adding a player who is already on the board, and says so", () => {
+    const step = stepAdd(zones, names, start, 1, { zone: "bench", index: 0 });
+    expect(step.ok).toBe(false);
+    expect(step.state.message.length).toBeGreaterThan(0);
+    expect(step.state.placement).toEqual(base());
+  });
+
+  it("adds a player and makes the add undoable", () => {
+    const step = stepAdd(zones, names, start, 9, { zone: "bench", index: 0 });
+    expect(step.ok).toBe(true);
+    expect(stepUndo(step.state).placement).toEqual(base());
+  });
+
+  it("does nothing when there is nothing to undo, and says so", () => {
+    const state = stepUndo(start);
+    expect(state.placement).toEqual(base());
+    expect(state.message).toBe("Nothing to undo.");
+  });
+
+  it("replaces the whole placement as one undoable step", () => {
+    const next = stepReplace(start, { floor: [9, null, null, null, null], bench: [], lane: [] });
+    expect(next.placement.floor).toEqual([9, null, null, null, null]);
+    expect(stepUndo(next).placement).toEqual(base());
+  });
+
+  it("says in plain words what moved", () => {
+    const moved = (m: Move, from: BoardState = start) => stepMove(zones, names, from, m).state.message;
+    expect(moved(mv(1, ["floor", 0], ["floor", 3]))).toBe("Dario Velasquez moved to the left wing.");
+    expect(moved(mv(1, ["floor", 0], ["floor", 4]))).toBe("Dario Velasquez and Ty Harlow changed places.");
+    expect(moved(mv(6, ["bench", 0], ["floor", 1]))).toBe(
+      "Ben Harlow moved to the right wing, in place of Pell Ostrander, who is now on the bench.",
+    );
+    expect(moved(mv(1, ["floor", 0], ["bench", 1]))).toBe("Dario Velasquez moved to the bench.");
+  });
+});
+
+describe("tag names", () => {
+  it("splits a name into first and last, the last name keeps its suffix", () => {
+    expect(splitName("Dario Velasquez")).toEqual({ first: "Dario", last: "Velasquez" });
+    expect(splitName("Thaddeus Montgomery-Okonkwo-Lindqvist III")).toEqual({
+      first: "Thaddeus",
+      last: "Montgomery-Okonkwo-Lindqvist III",
+    });
+    expect(splitName("Frenkie Van Dijk")).toEqual({ first: "Frenkie", last: "Van Dijk" });
+  });
+
+  it("uses the last name when nobody else on the table shares it", () => {
+    const labels = tagLabels([
+      { id: 1, name: "Dario Velasquez" },
+      { id: 2, name: "Pell Ostrander" },
+    ]);
+    expect(labels.get(1)).toBe("Velasquez");
+    expect(labels.get(2)).toBe("Ostrander");
+  });
+
+  it("adds the first initial when two players on the table share a last name", () => {
+    const labels = tagLabels([
+      { id: 1, name: "Jordan Hale" },
+      { id: 2, name: "Jamal Hale" },
+      { id: 3, name: "Pell Ostrander" },
+    ]);
+    expect(labels.get(1)).toBe("Jo. Hale");
+    expect(labels.get(2)).toBe("Ja. Hale");
+    expect(labels.get(3)).toBe("Ostrander");
+  });
+
+  it("adds more letters when the initial clashes", () => {
+    const labels = tagLabels([
+      { id: 1, name: "Jaylen Williams" },
+      { id: 2, name: "J. Williams" },
+    ]);
+    expect(labels.get(1)).toBe("Ja. Williams");
+    expect(labels.get(2)).toBe("J. Williams");
+  });
+
+  it("keeps a suffix with the last name", () => {
+    const labels = tagLabels([{ id: 1, name: "Thaddeus Montgomery-Okonkwo-Lindqvist III" }]);
+    expect(labels.get(1)).toBe("Montgomery-Okonkwo-Lindqvist III");
+  });
+
+  it("cuts a long tag with an ellipsis and never goes over the limit", () => {
+    expect(cutText("Velasquez", 12)).toBe("Velasquez");
+    const cut = cutText("Montgomery-Okonkwo-Lindqvist III", 12);
+    expect(cut).toBe("Montgomery-…");
+    expect([...cut].length).toBe(12);
+  });
+
+  it("gives the position letters, or a plain unknown", () => {
+    expect(positionText("G")).toEqual({ text: "G", two: false, phrase: "position G" });
+    expect(positionText("G-F")).toEqual({ text: "G-F", two: true, phrase: "position G-F" });
+    expect(positionText(null)).toEqual({ text: "?", two: false, phrase: "position unknown" });
+  });
+
+  it("builds the accessible name with the full name, position and place", () => {
+    expect(
+      magnetLabel({ name: "Ben Harlow", pos: "G-F", rated: true }, "on the left wing", "Tap to pick up."),
+    ).toBe("Ben Harlow, position G-F, on the left wing. Tap to pick up.");
+    expect(
+      magnetLabel({ name: "Ilse Brannock", pos: null, rated: false }, "on the bench", "Tap to pick up."),
+    ).toBe("Ilse Brannock, position unknown, no rating, on the bench. Tap to pick up.");
+  });
+});
