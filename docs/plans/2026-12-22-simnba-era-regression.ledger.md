@@ -40,3 +40,4 @@ Finding: held-out, regression against rank: beats 6 (fga, fta, oreb, dreb, tov, 
 Finding: pts RMSE 4.326 regression, 4.388 rank, 4.323 pace-only: beats rank (z 2.64), ties pace-only (z -0.07)
 Finding: suggestions fixed before the run: "either" for oreb, dreb and tov, where the regression then beat rank; "regression" for blk and pf, where it only tied. No suggestion was changed
 Final review dispatched (reviewer, whole branch); parked Minor fixes in parallel (branch feat/simnba-era-regression-t4)
+Task T4: implementer report in (ce41679..0931c26; 59 module tests, ruff, format, mypy clean; report diff = the two intended texts); waits for the final review
