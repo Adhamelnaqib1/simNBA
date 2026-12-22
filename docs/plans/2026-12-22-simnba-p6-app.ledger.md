@@ -122,3 +122,6 @@ UI wave 1: T21 re-review and T22 dispatched
 Task T22: implementer report accepted (feat/simnba-p6-t22, 85360bc..8cdcb72; 238 unit tests, e2e 62 passed; no lockfile change; skills not loaded, noted); review dispatched (reviewer)
 UI wave 2: T10, T11 dispatched next to the T22 review, from T22's branch
 Decision: do not wait for the T22 verdict — T10 and T11 use only its test-page switch, and its types come from the orchestrator — cost if wrong: fixes merged into two branches
+Task T21: complete (branch feat/simnba-p6-t21, commits 1175082..85360bc, approved in review round 2 | 4 parked, all Minor); merged. Its worktree goes once T22, T10 and T11 are merged
+For T26 from T21: `runServer` in shell.spec.ts needs `timeout: 10_000` so that a server which should refuse to start is not left running; the fresh-load test at 1360px must wait for hydration (React key on the nav), not for window.next; drop the redundant raw check in hostLike
+Finding: the formula branch is feat/simnba-era-regression; so far a plan only, by title and files about the era machine (T6, T8, T14). To be checked when it is done
