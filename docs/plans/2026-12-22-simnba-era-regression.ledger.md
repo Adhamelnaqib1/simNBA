@@ -35,3 +35,8 @@ Task T2: limit sentence corrected (efdcdd6); scoped re-review of 61ecbb6..efdcdd
 Task T2: complete (branch feat/simnba-era-regression-t2, commits f795a8f..efdcdd6, approved in review round 3 | 3 Minor parked for the final fix pass: two small test gaps, wording of the 44-seasons limit, "same interval" text printed without such a cell)
 Wave 2: merged into feat/simnba-era-regression (934c838), integration gate green (1751 passed, 3 skipped with DB; ruff, format, mypy clean; 116 s)
 Wave 3: T3 real run started by the orchestrator
+Task T3: complete (orchestrator run at 6a9866e): train stage fit_sha256 c8f3f66e..., equal to the reviewed model; held-out stage run once (heldout_runs.jsonl: 1 line), Phase 5 check passed to 1e-9; 6,444 pairs per stat, 261 players
+Finding: held-out, regression against rank: beats 6 (fga, fta, oreb, dreb, tov, pts), ties 4 (ast, stl, blk, pf), loses 1 (fg3a, z -2.53); against pace-only: beats 7, ties 4 (fga, ast, dreb, pts), loses 0; against raw: beats 11
+Finding: pts RMSE 4.326 regression, 4.388 rank, 4.323 pace-only: beats rank (z 2.64), ties pace-only (z -0.07)
+Finding: suggestions fixed before the run: "either" for oreb, dreb and tov, where the regression then beat rank; "regression" for blk and pf, where it only tied. No suggestion was changed
+Final review dispatched (reviewer, whole branch); parked Minor fixes in parallel (branch feat/simnba-era-regression-t4)
