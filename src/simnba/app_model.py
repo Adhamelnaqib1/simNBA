@@ -65,6 +65,7 @@ from simnba.system_factors import (
 FloatArray = npt.NDArray[np.float64]
 
 FACTOR_TIER = "box"
+APP_USE = "app display only; not validated; never for accuracy claims"
 LATEST_TRAIN_CHOICES = ("2023-24", "2025-26")
 PARTS = ("ratings", "factors")
 # Tolerances for proving the rebuilt fits equal the saved Phase 3 ones. Both are numerical
@@ -216,7 +217,7 @@ def check_ratings_against_saved(table: pd.DataFrame, saved: pd.DataFrame) -> flo
     if [int(p) for p in saved["player_id"]] != [int(p) for p in table["player_id"]]:
         raise ValueError("refit differs from saved rapm_pooled: player sets or order differ")
     worst = max(
-        float(np.abs(saved[col].to_numpy() - table[col].to_numpy()).max())
+        _nan_aware_diff(saved[col].to_numpy(dtype="float64"), table[col].to_numpy(dtype="float64"))
         for col in ("o_rapm", "d_rapm")
     )
     if worst > CHECK_TOLERANCE:
@@ -243,7 +244,11 @@ def check_factor_betas(
     saved_map = {(int(row["r"]), int(row["j"])): float(row["beta"]) for row in saved}
     if saved_map.keys() != point.keys():
         raise ValueError("factor fit and saved model have different (role, axis) terms")
-    worst = max((abs(point[k] - saved_map[k]) for k in point), default=0.0)
+    keys = list(point)
+    worst = _nan_aware_diff(
+        np.array([point[k] for k in keys], dtype="float64"),
+        np.array([saved_map[k] for k in keys], dtype="float64"),
+    )
     if worst > FACTOR_TOLERANCE:
         raise ValueError(f"factor beta differs from saved model: max abs diff {worst:.3g}")
     return worst
@@ -362,6 +367,8 @@ def run_ratings(
             "fit_seasons": check_seasons,
             "tolerance": CHECK_TOLERANCE,
             "worst_abs_diff": worst,
+            "covers": "refit to 2023-24 only, against the saved pooled RAPM; "
+            "the full fit to train_last is not checked",
         }
     meta: dict[str, Any] = {
         "lam": lam,
@@ -375,6 +382,8 @@ def run_ratings(
         "n_games": app.n_games,
         "n_players": len(app.table),
         "heldout_included": any(s in HELDOUT_SEASONS for s in seasons),
+        "heldout_seasons_used": [s for s in seasons if s in HELDOUT_SEASONS],
+        "use": APP_USE,
         "check": check_result,
     }
     outputs_dir.mkdir(parents=True, exist_ok=True)
