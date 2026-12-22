@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BigFigure } from "@/components/ui/BigFigure";
+import { LoadState } from "@/components/ui/LoadState";
 import { Button } from "@/components/ui/Button";
 import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
@@ -499,6 +500,31 @@ describe("MarginHistogram markup", () => {
   });
 });
 
+describe("MarginHistogram wording", () => {
+  const render = (margins: { margin: number; games: number }[], homeWins: number): string =>
+    renderToStaticMarkup(
+      createElement(MarginHistogram, {
+        margins,
+        homeName: "Kestrels",
+        awayName: "Lanterns",
+        margin: { point: 1, lo: -4, hi: 6 },
+        homeWins: { point: homeWins, lo: homeWins - 0.02, hi: homeWins + 0.02 },
+      }),
+    );
+
+  it("says each team's share of wins in its summary, rounded and adding to 100", () => {
+    expect(render([{ margin: 2, games: 10 }, { margin: -2, games: 10 }], 0.262)).toContain(
+      "Kestrels won 26% and Lanterns won 74%",
+    );
+  });
+
+  it("labels only the sides that have games", () => {
+    const markup = render([{ margin: 2, games: 10 }, { margin: 0, games: 3 }], 0.7);
+    expect(markup).toContain("Kestrels win");
+    expect(markup).not.toContain("Lanterns win");
+  });
+});
+
 describe("RangeMark markup", () => {
   const domain: [number, number] = [-15, 15];
   const render = (estimate: Estimate | null, extra: Record<string, unknown> = {}): string =>
@@ -577,6 +603,16 @@ describe("BeforeAfter markup", () => {
   });
 });
 
+describe("LoadState markup", () => {
+  it("writes the text the page gives inside a status region", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LoadState, { state: "empty", text: "Nothing matches these choices." }),
+    );
+    expect(markup).toContain("Nothing matches these choices.");
+    expect(markup).toContain('role="status"');
+  });
+});
+
 describe("BigFigure markup", () => {
   const estimate: Estimate = { point: 61, lo: 59, hi: 63 };
   it("says the range in the words the page gives", () => {
@@ -637,6 +673,52 @@ describe("RangeTable markup", () => {
   });
 });
 
+describe("RangeTable row rules", () => {
+  const range = { label: "Range", domain: [-15, 15] as [number, number], format: signed };
+  it("refuses a table without exactly one row header", () => {
+    const none = () =>
+      renderToStaticMarkup(
+        createElement(RangeTable, {
+          caption: "No header",
+          columns: [{ id: "pos", label: "Pos." }],
+          rows: [{ key: "a", cells: { pos: "G" } }],
+        }),
+      );
+    const two = () =>
+      renderToStaticMarkup(
+        createElement(RangeTable, {
+          caption: "Two headers",
+          columns: [
+            { id: "a", label: "A", rowHeader: true },
+            { id: "b", label: "B", rowHeader: true },
+          ],
+          rows: [{ key: "a", cells: { a: "x", b: "y" } }],
+        }),
+      );
+    expect(none).toThrow(RangeError);
+    expect(two).toThrow(RangeError);
+  });
+
+  it("places a row on its own scale when the row brings one", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RangeTable, {
+        caption: "Row scale",
+        columns: [{ id: "name", label: "Player", rowHeader: true }],
+        rows: [
+          {
+            key: "a",
+            cells: { name: "Ana" },
+            range: { point: 5, lo: 4, hi: 6 },
+            scale: { domain: [0, 10], format: plain },
+          },
+        ],
+        range,
+      }),
+    );
+    expect(markup).toContain("left:50%");
+  });
+});
+
 describe("Button markup", () => {
   it("is disabled when it is disabled", () => {
     const markup = renderToStaticMarkup(createElement(Button, { isDisabled: true }, "Go"));
@@ -694,5 +776,11 @@ describe("MinutesSlider markup", () => {
 
   it("is not disabled by default", () => {
     expect(render()).not.toMatch(/disabled/);
+  });
+
+  it("takes a value above 48 and says it, so the value shown is the value given", () => {
+    const markup = render({ minutes: 52 });
+    expect(markup).toMatch(/max="52"/);
+    expect(markup).toContain("52.0");
   });
 });

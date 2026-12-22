@@ -452,3 +452,32 @@ test("in a wide table the range mark fills its column, at least about 280px wide
   expect(track.width).toBeGreaterThanOrEqual(280);
   expect(track.x + track.width).toBeLessThanOrEqual(cell.x + cell.width + 1);
 });
+
+test.describe("histogram touch", () => {
+  test.use({ hasTouch: true });
+
+  test("a tap reads a bar and the read-out stays after the finger lifts", async ({ page }) => {
+    await page.goto(PAGE);
+    const plot = page.getByRole("group", { name: /Games by final margin/ }).first();
+    const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+    const width = await plot.evaluate((el) => el.clientWidth);
+    await plot.tap({ position: { x: width * 0.2, y: 150 } });
+    await expect(readout).toContainText(/win by|Level/);
+    const read = await readout.textContent();
+    await page.waitForTimeout(300);
+    await expect(readout).toHaveText(read ?? "");
+  });
+});
+
+for (const picker of CURRENT_PICKERS) {
+  test(`${picker.button}: each option is a full control height`, async ({ page }) => {
+    await page.goto(PAGE);
+    await openPicker(page, picker.button);
+    const option = page.getByRole("option", { name: picker.other });
+    const box = await option.boundingBox();
+    if (box === null) throw new Error("the option has no box");
+    const viewport = page.viewportSize();
+    const minimum = viewport !== null && viewport.width <= 720 ? 44 : 40;
+    expect(box.height).toBeGreaterThanOrEqual(minimum);
+  });
+}
