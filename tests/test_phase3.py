@@ -1478,6 +1478,15 @@ def test_target_line_gives_a_verdict_and_signed_z_per_target() -> None:
     )
 
 
+def test_target_line_ties_a_zero_difference_without_a_usable_se() -> None:
+    nan = float("nan")
+    diffs = {"B1": (0.0, nan), "B2": (0.0, nan), "ablation": (0.0, nan)}
+    line = phase3.target_verdict_line(pd.DataFrame(val_rows("pooled", "2024-25", diffs, FLAT)))
+    assert line == (
+        "2024-25 alone: ties B1 (z n/a), ties B2 (z n/a), ties the no-system ablation (z n/a)."
+    )
+
+
 def _gain_units(
     shift_b1: float, shift_b2: float, n: int = 400, seed: int = 0, model_gain: float = 0.0
 ) -> pd.DataFrame:

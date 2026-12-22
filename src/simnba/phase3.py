@@ -1195,7 +1195,7 @@ def target_verdict_line(validation: pd.DataFrame) -> str:
             label = "the no-system ablation" if baseline == "ablation" else baseline
             r = rows[rows["predictor"] == baseline].iloc[0]
             diff, se = float(r["dev_diff_vs_model"]), float(r["se_dev_diff"])
-            if _usable(se) and abs(diff) < TIE_Z * se:
+            if (_usable(se) and abs(diff) < TIE_Z * se) or (not _usable(se) and diff == 0):
                 verb = "ties"
             else:
                 verb = "beats" if diff > 0 else "loses to"
