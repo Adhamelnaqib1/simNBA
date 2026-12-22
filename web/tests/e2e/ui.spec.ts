@@ -300,3 +300,24 @@ for (const picker of CURRENT_PICKERS) {
     });
   });
 }
+
+for (const width of [390, 1360]) {
+  test(`the minutes thumb sits on the centre line of the track and at its value at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const slider = page.getByRole("slider", { name: /Minutes for Mateo/ });
+    const min = Number(await slider.getAttribute("min"));
+    const max = Number(await slider.getAttribute("max"));
+    const value = Number(await slider.inputValue());
+    // The slider's input sits in a visually hidden box inside the thumb, which sits in the track.
+    const thumb = await slider.locator("xpath=../..").boundingBox();
+    const track = await slider.locator("xpath=../../..").boundingBox();
+    if (thumb === null || track === null) throw new Error("the thumb or the track has no box");
+    const thumbX = thumb.x + thumb.width / 2;
+    const thumbY = thumb.y + thumb.height / 2;
+    expect(Math.abs(thumbY - (track.y + track.height / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(thumbX - (track.x + (track.width * (value - min)) / (max - min)))).toBeLessThanOrEqual(1);
+  });
+}
