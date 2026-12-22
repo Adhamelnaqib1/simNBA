@@ -10,3 +10,4 @@ Decision: the suggested method per stat comes from training CV and is fixed befo
 Decision: the full suite runs as 3 parallel pytest processes split by file, every test included — cost if wrong: an order-dependent test could behave differently; counts are compared with the baseline.
 Wave 1: dispatched T1 (branch feat/simnba-era-regression-t1, worktree simNBA-worktrees/er-t1)
 Decision: league averages use all players (Phase 5 D4) and are passed to the fit as an argument; the plan's "no held-out row reaches any fit" was too strong and is corrected — one player is about 1/400 of a season — cost if wrong: negligible leakage.
+Baseline (4bfde90, with DB): 1666 passed, 3 skipped (1669 collected); ruff, format, mypy clean; 361 s in 3 parallel parts on a busy machine
