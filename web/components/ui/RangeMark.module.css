@@ -24,6 +24,13 @@
   min-width: 0;
 }
 
+/* A wide table gives its marks the mockup's width; the column grows past it, never shrinks under. */
+@media (min-width: 721px) {
+  .compact.fill .track {
+    min-width: var(--size-track);
+  }
+}
+
 .track::before {
   content: "";
   position: absolute;
@@ -36,7 +43,7 @@
 .bar {
   position: absolute;
   top: 50%;
-  height: 4px;
+  height: 5px;
   min-width: 2px;
   transform: translateY(-50%);
   border-radius: 2px;

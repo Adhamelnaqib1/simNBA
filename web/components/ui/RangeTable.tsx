@@ -92,6 +92,7 @@ export function RangeTable({ caption, columns, rows, range }: RangeTableProps) {
                     reference={(row.scale ?? range).reference}
                     missingText={row.missingText}
                     compact
+                    fill
                   />
                 </td>
               )}

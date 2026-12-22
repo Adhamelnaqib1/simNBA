@@ -100,6 +100,8 @@
   --size-small: 13px;
   --size-min: 12px;
   --size-logo: 24px;
+  /* The range mark's track in a wide table: about the mockup's 280px. */
+  --size-track: 280px;
 
   /* Radii */
   --radius-panel: 12px;

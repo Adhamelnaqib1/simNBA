@@ -423,3 +423,32 @@ test("a big figure says its range in the words the page gives", async ({ page })
     page.getByText("Between 0.0 and 2.0 from game to game luck in the simulation"),
   ).toBeVisible();
 });
+
+for (const width of [320, 360, 390]) {
+  test(`the roster table fits the screen at ${width}px with no sideways scroll`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const fits = await page
+      .getByRole("table", { name: "Players on the sample roster" })
+      .evaluate((table) => {
+        const wrap = table.parentElement;
+        return (wrap?.scrollWidth ?? 0) <= (wrap?.clientWidth ?? 0);
+      });
+    expect(fits).toBe(true);
+    await expectNoSidewaysScroll(page);
+  });
+}
+
+test("in a wide table the range mark fills its column, at least about 280px wide", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(PAGE);
+  const table = page.getByRole("table", { name: "Players on the sample roster" });
+  const row = table.getByRole("row").nth(1);
+  const cell = await row.locator("td").last().boundingBox();
+  const track = await table.locator("[data-role='bar']").first().locator("xpath=..").boundingBox();
+  if (cell === null || track === null) throw new Error("the range cell or its mark has no box");
+  expect(track.width).toBeGreaterThanOrEqual(280);
+  expect(track.x + track.width).toBeLessThanOrEqual(cell.x + cell.width + 1);
+});

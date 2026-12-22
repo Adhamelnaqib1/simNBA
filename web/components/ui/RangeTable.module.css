@@ -49,9 +49,11 @@
   min-width: 0;
 }
 
+/* A phone has no room for the widest word of a name or a header: such words wrap instead. */
 @media (max-width: 720px) {
   .table th,
   .table td {
     padding-inline: var(--space-1);
+    overflow-wrap: anywhere;
   }
 }
