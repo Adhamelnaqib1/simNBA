@@ -8,22 +8,67 @@ export type DataState<T> =
   | { status: "error"; error: DataError; retry: () => void }
   | { status: "ready"; data: T };
 
-interface Settled<T> {
+/** The outcome of one attempt at one key. */
+export interface Settled<T> {
   key: string;
   attempt: number;
   result: { ok: true; data: T } | { ok: false; error: DataError };
 }
 
 /** Anything a loader rejects with that is not a DataError is a bug, reported as invalid data. */
-function toDataError(cause: unknown): DataError {
+export function toDataError(cause: unknown): DataError {
   if (cause instanceof DataError) return cause;
   return new DataError("invalid", "", "The data could not be read.", { cause });
 }
 
 /**
+ * Starts `load` for one key and attempt and reports its outcome through `report`. Returns the
+ * cancel function: after it runs, the outcome is dropped, so a result that arrives late (after
+ * the key changed or the component unmounted) never reaches the page.
+ */
+export function startLoad<T>(
+  load: () => Promise<T>,
+  key: string,
+  attempt: number,
+  report: (settled: Settled<T>) => void,
+): () => void {
+  let active = true;
+  load().then(
+    (data) => {
+      if (active) report({ key, attempt, result: { ok: true, data } });
+    },
+    (cause: unknown) => {
+      if (active) {
+        report({ key, attempt, result: { ok: false, error: toDataError(cause) } });
+      }
+    },
+  );
+  return () => {
+    active = false;
+  };
+}
+
+/**
+ * The state to show for the current key and attempt. A settled outcome counts only when both
+ * still match; until then the page is loading.
+ */
+export function stateFor<T>(
+  settled: Settled<T> | null,
+  key: string,
+  attempt: number,
+  retry: () => void,
+): DataState<T> {
+  if (settled === null || settled.key !== key || settled.attempt !== attempt) {
+    return { status: "loading" };
+  }
+  if (settled.result.ok) return { status: "ready", data: settled.result.data };
+  return { status: "error", error: settled.result.error, retry };
+}
+
+/**
  * Runs `load` and reports loading, error or ready. Pass a `key` that changes when the request
  * changes (for example the season of an era load); the loader itself may be an inline arrow.
- * A result that arrives after the key changed, or after unmount, is ignored.
+ * The state logic lives in `startLoad` and `stateFor`, which the tests call directly.
  */
 export function useData<T>(load: () => Promise<T>, key = ""): DataState<T> {
   const [attempt, setAttempt] = useState(0);
@@ -34,28 +79,11 @@ export function useData<T>(load: () => Promise<T>, key = ""): DataState<T> {
     loadRef.current = load;
   });
 
-  useEffect(() => {
-    let active = true;
-    loadRef.current().then(
-      (data) => {
-        if (active) setSettled({ key, attempt, result: { ok: true, data } });
-      },
-      (cause: unknown) => {
-        if (active) {
-          setSettled({ key, attempt, result: { ok: false, error: toDataError(cause) } });
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [key, attempt]);
+  useEffect(
+    () => startLoad(() => loadRef.current(), key, attempt, setSettled),
+    [key, attempt],
+  );
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-
-  if (settled === null || settled.key !== key || settled.attempt !== attempt) {
-    return { status: "loading" };
-  }
-  if (settled.result.ok) return { status: "ready", data: settled.result.data };
-  return { status: "error", error: settled.result.error, retry };
+  return stateFor(settled, key, attempt, retry);
 }
