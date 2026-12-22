@@ -1,7 +1,8 @@
-"""Tests for the learned miss behind the team ranges (M7). Synthetic data only, offline."""
+"""Tests for the learned miss (M7) and the learned shrink (M8). Synthetic data only, offline."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,8 @@ from test_rapm import make_stints, make_truth
 
 from simnba.app_model import fit_app_rapm
 from simnba.app_range import (
+    BacktestJob,
+    OriginFit,
     TeamDraws,
     backtest_origin,
     backtest_rows,
@@ -21,14 +24,22 @@ from simnba.app_range import (
     change_miss,
     change_pairs,
     coverage,
+    fit_origin,
+    forward_stage,
+    held_change_block,
+    learn_shrink,
+    level_ends,
     mixture_ends,
+    project_all,
+    project_target,
     range_ends,
     require_learning_seasons,
     run_backtest,
+    scale_ratings,
     team_draws,
     team_miss,
 )
-from simnba.projection import oncourt_shares, project_teams, team_ratings
+from simnba.projection import oncourt_shares, project_teams, rating_noise_sd
 
 LAM = 1e3
 RATINGS = ("ortg", "drtg", "net")
@@ -46,23 +57,25 @@ def _stints(seasons: tuple[str, ...], n_games: int = 150) -> pd.DataFrame:
     )
 
 
-def _write_world(processed: Path, stints: pd.DataFrame) -> Path:
+def _world(tmp_path: Path, seasons: tuple[str, ...], n_games: int = 60) -> Path:
     """Write stints in the derived layout ``read_stints`` reads, one file per season."""
+    stints = _stints(seasons, n_games=n_games)
     for season, frame in stints.groupby("season"):
-        path = processed / "derived" / "stints" / f"season={season}" / "data.parquet"
+        path = tmp_path / "derived" / "stints" / f"season={season}" / "data.parquet"
         path.parent.mkdir(parents=True)
         frame.drop(columns=["season"]).to_parquet(path, index=False)
-    return processed
+    return tmp_path
+
+
+def _fitted(seasons: tuple[str, ...] = ("2010-11", "2011-12"), b: int = 6):  # type: ignore[no-untyped-def]
+    stints = _stints(seasons)
+    return stints, fit_app_rapm(stints, LAM, B=b, seed=42)
 
 
 def _level_rows(
     seed: int, n: int, miss_sd: float, noise_sd: float, draw_sd: float, b: int = 100
 ) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
-    """Synthetic team-seasons whose true error is a draw from the mixture plus planted miss.
-
-    The true error for each team is one of its own bootstrap draws plus N(0, noise^2 + miss^2),
-    so the mixture the app builds is the right distribution by construction.
-    """
+    """Synthetic team-seasons whose true error is one draw of the mixture plus planted miss."""
     rng = np.random.default_rng(seed)
     keys = pd.DataFrame({"season": "2011-12", "team_id": np.arange(n)})
     draws = {r: BASE + rng.normal(0.0, draw_sd, (n, b)) for r in RATINGS}
@@ -78,150 +91,253 @@ def _level_rows(
     return centre_errors(rows), row_draws
 
 
-def _ends(rows: pd.DataFrame, draws: dict[str, np.ndarray], rating: str, miss: float) -> tuple:
-    """Ranges on the error scale: mixture of draw deviations with sd sqrt(noise^2 + miss^2)."""
-    dev = draws[rating] - rows[f"proj_{rating}"].to_numpy()[:, None]
-    sd = np.sqrt(rows[f"noise_var_{rating}"].to_numpy() + miss**2)
-    return mixture_ends(dev, sd)
-
-
-def _pairs_world(n_teams: int, n_seasons: int = 2) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Rows and shares for one origin with two target seasons per team (team t -> id t)."""
-    seasons = ["2011-12", "2012-13"][:n_seasons]
-    rows = pd.DataFrame(
-        {
-            "origin": "2010-11",
-            "season": [s for _ in range(n_teams) for s in seasons],
-            "team_id": [t for t in range(n_teams) for _ in seasons],
-        }
-    )
-    for r in RATINGS:
-        rows[f"e_{r}"] = 0.0
-        rows[f"noise_var_{r}"] = 1.0
-    return rows, pd.DataFrame()
-
-
-def _share_rows(season: str, team: int, shares: dict[int, float]) -> list[dict[str, object]]:
+def _share_rows(
+    season: str, team: int, shares: dict[int, tuple[float, float]]
+) -> list[dict[str, object]]:
     return [
-        {
-            "season": season,
-            "team_id": team,
-            "player_id": p,
-            "share_o": v,
-            "share_d": v,
-        }
-        for p, v in shares.items()
+        {"season": season, "team_id": team, "player_id": p, "share_o": so, "share_d": sd}
+        for p, (so, sd) in shares.items()
     ]
 
 
-# --- projection: the draws reproduce project_teams --------------------------------------
+# --- the hand-computed pair -----------------------------------------------------------------
+# Team 1 changes from 2011-12 (a) to 2012-13 (b). Shares as (share_o, share_d):
+#   a: p1 (0.6, 0.3), p2 (0.4, 0.7)        b: p1 (0.2, 0.9), p2 (0.8, 0.1)
+# Share changes: offence -0.4 / +0.4, defence +0.6 / -0.6, net (mean of the two) -0.1 / +0.1.
+# So C = 0.32 for ortg, 0.72 for drtg, 0.02 for net. Team 2 has the same shares and zero errors,
+# so each origin-season group has two teams and n / (n - 1) = 2 for ortg and drtg.
+# Centred errors: ortg a 0.5, b -1.5 (de -2); drtg a 2.0, b 1.0 (de -1); net a 1.0, b 3.0 (de 2).
+# Noise variances a 1, b 4 (sum 5). Team 1's four draws: a = [0, 1, 0, 1], b = [0, 0, 2, 2], so
+# the paired change is [0, -1, 2, 1] with sample variance 5 / 3.
 
 
-def _fitted() -> tuple[pd.DataFrame, object]:
-    stints = _stints(("2010-11", "2011-12"))
-    return stints, fit_app_rapm(stints, LAM, B=6, seed=42)
-
-
-def test_team_draws_match_project_teams_point_and_zero_noise() -> None:
-    stints, fit = _fitted()
-    season = "2011-12"
-    shares = oncourt_shares(stints[stints["season"] == season])
-    players = [int(p) for p in fit.table["player_id"]]
-    args = (shares, fit.table, fit.level[season], fit.home[season], fit.draws_o, fit.draws_d)
-    proj = project_teams(*args, players, dict.fromkeys(RATINGS, 0.0), seed=42)
-    mine = team_draws(*args, players)
-    assert list(mine.keys["team_id"]) == list(proj["team_id"])
+def _hand_world() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, np.ndarray]]:
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": ["2011-12", "2012-13", "2011-12", "2012-13"],
+            "team_id": [1, 1, 2, 2],
+            "e_ortg": [0.5, -1.5, 0.0, 0.0],
+            "e_drtg": [2.0, 1.0, 0.0, 0.0],
+            "e_net": [1.0, 3.0, 0.0, 0.0],
+        }
+    )
     for r in RATINGS:
-        np.testing.assert_allclose(mine.hat[r], proj[f"{r}_hat"], rtol=0, atol=1e-10)
-        np.testing.assert_allclose(
-            np.percentile(mine.draws[r], 2.5, axis=1), proj[f"{r}_lo"], rtol=0, atol=1e-10
-        )
-        np.testing.assert_allclose(
-            np.percentile(mine.draws[r], 97.5, axis=1), proj[f"{r}_hi"], rtol=0, atol=1e-10
-        )
+        rows[f"noise_var_{r}"] = [1.0, 4.0, 1.0, 4.0]
+    base = {1: (0.6, 0.3), 2: (0.4, 0.7)}
+    after = {1: (0.2, 0.9), 2: (0.8, 0.1)}
+    shares = pd.DataFrame(
+        _share_rows("2011-12", 1, base)
+        + _share_rows("2012-13", 1, after)
+        + _share_rows("2011-12", 2, base)
+        + _share_rows("2012-13", 2, after)
+    )
+    # one row per team-season, in the order of ``rows``; four draws each
+    per_row = np.array(
+        [
+            [0.0, 1.0, 0.0, 1.0],  # team 1, 2011-12
+            [0.0, 0.0, 2.0, 2.0],  # team 1, 2012-13
+            [0.0, 0.0, 0.0, 0.0],  # team 2, 2011-12
+            [0.0, 0.0, 0.0, 0.0],  # team 2, 2012-13
+        ]
+    )
+    draws = {r: per_row.copy() for r in RATINGS}
+    return rows, shares, draws
 
 
-def test_nan_draw_uses_the_point_estimate_as_project_teams_does() -> None:
-    stints, fit = _fitted()
-    season = "2011-12"
-    shares = oncourt_shares(stints[stints["season"] == season])
-    players = [int(p) for p in fit.table["player_id"]]
-    args = (shares, fit.table, fit.level[season], fit.home[season])
-    holed = fit.draws_o.copy()
-    holed[0, 0] = np.nan
-    filled = fit.draws_o.copy()
-    filled[0, 0] = fit.table["o_rapm"].iloc[0]
-    a = team_draws(*args, holed, fit.draws_d, players)
-    b = team_draws(*args, filled, fit.draws_d, players)
+# --- shrink (M8) ----------------------------------------------------------------------------
+
+
+def test_scale_ratings_at_one_changes_nothing_bit_for_bit() -> None:
+    stints, app = _fitted()
+    shares = oncourt_shares(stints[stints["season"] == "2011-12"])
+    same = scale_ratings(app, "2010-11", shares, 1.0)
+    pd.testing.assert_frame_equal(same.table, app.table)
+    np.testing.assert_array_equal(same.draws_o, app.draws_o)
+    np.testing.assert_array_equal(same.draws_d, app.draws_d)
+    assert same.level == app.level["2010-11"]
+    assert same.home == app.home["2010-11"]
+
+
+def test_scaled_ratings_are_league_mean_plus_k_times_the_deviation_point_and_draws() -> None:
+    stints, app = _fitted()
+    shares = oncourt_shares(stints[stints["season"] == "2011-12"])
+    players = [int(p) for p in app.table["player_id"]]
+    k = 0.7
+    raw = team_draws(
+        shares,
+        app.table,
+        app.level["2010-11"],
+        app.home["2010-11"],
+        app.draws_o,
+        app.draws_d,
+        players,
+    )
+    scaled = scale_ratings(app, "2010-11", shares, k)
+    new = team_draws(
+        shares, scaled.table, scaled.level, scaled.home, scaled.draws_o, scaled.draws_d, players
+    )
+    # League mean at the point: level + home / 2 + Obar - Dbar, unscaled.
+    unscaled = scale_ratings(app, "2010-11", shares, 1.0)
+    mean = unscaled.level + unscaled.home / 2.0 + unscaled.obar - unscaled.dbar
+    for r in ("ortg", "drtg"):
+        np.testing.assert_allclose(new.hat[r], mean + k * (raw.hat[r] - mean), rtol=0, atol=1e-9)
+        np.testing.assert_allclose(
+            new.draws[r], mean + k * (raw.draws[r] - mean), rtol=0, atol=1e-9
+        )
+    np.testing.assert_allclose(new.hat["net"], k * raw.hat["net"], rtol=0, atol=1e-9)
+    np.testing.assert_allclose(new.draws["net"], k * raw.draws["net"], rtol=0, atol=1e-9)
+
+
+def test_league_means_and_table_are_scaled_and_the_level_moves_by_one_minus_k() -> None:
+    stints, app = _fitted()
+    shares = oncourt_shares(stints[stints["season"] == "2011-12"])
+    raw = scale_ratings(app, "2010-11", shares, 1.0)
+    out = scale_ratings(app, "2010-11", shares, 0.5)
+    assert out.obar == pytest.approx(0.5 * raw.obar)
+    assert out.dbar == pytest.approx(0.5 * raw.dbar)
+    np.testing.assert_allclose(out.draws_obar, 0.5 * raw.draws_obar, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(out.draws_dbar, 0.5 * raw.draws_dbar, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(
+        out.table["o_rapm"].to_numpy(), 0.5 * app.table["o_rapm"].to_numpy(), rtol=0, atol=1e-12
+    )
+    assert out.level == pytest.approx(app.level["2010-11"] + 0.5 * (raw.obar - raw.dbar), abs=1e-12)
+
+
+def test_unrated_players_contribute_zero_and_do_not_change_the_projection() -> None:
+    stints, app = _fitted()
+    shares = oncourt_shares(stints[stints["season"] == "2011-12"])
+    team = int(shares["team_id"].iloc[0])
+    extra = pd.DataFrame(
+        {
+            "season": ["2011-12"],
+            "team_id": [team],
+            "player_id": [999_999],
+            "share_o": [0.5],
+            "share_d": [0.5],
+            "team_poss_o": [shares.loc[shares["team_id"] == team, "team_poss_o"].iloc[0]],
+            "team_poss_d": [shares.loc[shares["team_id"] == team, "team_poss_d"].iloc[0]],
+        }
+    )
+    with_extra = pd.concat([shares, extra], ignore_index=True)
+    players = [int(p) for p in app.table["player_id"]]
+    plain = scale_ratings(app, "2010-11", shares, 0.8)
+    padded = scale_ratings(app, "2010-11", with_extra, 0.8)
+    a = team_draws(
+        shares, plain.table, plain.level, plain.home, plain.draws_o, plain.draws_d, players
+    )
+    b = team_draws(
+        with_extra, padded.table, padded.level, padded.home, padded.draws_o, padded.draws_d, players
+    )
+    assert padded.level == plain.level
     for r in RATINGS:
-        assert np.isfinite(a.draws[r]).all()
+        np.testing.assert_allclose(a.hat[r], b.hat[r], rtol=0, atol=1e-12)
         np.testing.assert_allclose(a.draws[r], b.draws[r], rtol=0, atol=1e-12)
 
 
-def test_backtest_rows_projection_equals_project_teams_and_draw_variance_is_direct() -> None:
-    stints, fit = _fitted()
-    season = "2011-12"
-    target = stints[stints["season"] == season]
-    shares = oncourt_shares(target)
-    players = [int(p) for p in fit.table["player_id"]]
-    level, home = fit.level[season], fit.home[season]
-    noise = {"ortg": 1.1, "drtg": 1.2, "net": 1.5}
-    proj = team_draws(shares, fit.table, level, home, fit.draws_o, fit.draws_d, players)
-    actual = team_ratings(target)
-    rows, draws = backtest_rows("2010-11", season, proj, actual, noise)
-    point = project_teams(
-        shares, fit.table, level, home, fit.draws_o, fit.draws_d, players, noise, seed=42
+def test_learn_shrink_centres_each_side_on_its_origin_season_mean() -> None:
+    # One origin-season group: actual net 11, 12, 14 and projected 5.5, 6, 6.5. Centred on the
+    # group means, sum(a p) / sum(p^2) = 1.5 / 0.5 = 3. Uncentred it is about 2.06.
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": "2011-12",
+            "team_id": [1, 2, 3],
+            "actual_net": [11.0, 12.0, 14.0],
+            "proj_net": [5.5, 6.0, 6.5],
+        }
     )
-    merged = rows.merge(point, on=["season", "team_id"], suffixes=("", "_pt"))
-    assert len(merged) == len(rows) == len(point)
-    for r in RATINGS:
-        np.testing.assert_allclose(merged[f"proj_{r}"], merged[f"{r}_hat"], atol=1e-10)
-        np.testing.assert_allclose(merged[f"noise_var_{r}"], noise[r] ** 2)
-        np.testing.assert_allclose(
-            merged[f"draw_var_{r}"], np.var(draws[r], axis=1, ddof=1), rtol=1e-12
-        )
-    assert (rows["origin"] == "2010-11").all()
-
-
-def test_backtest_rows_refuses_a_team_with_no_actual_rating() -> None:
-    keys = pd.DataFrame({"season": ["2011-12", "2011-12"], "team_id": [1, 2]})
-    proj = TeamDraws(
-        keys=keys,
-        hat={r: np.zeros(2) for r in RATINGS},
-        draws={r: np.zeros((2, 3)) for r in RATINGS},
+    shifted = rows.assign(
+        season="2012-13", actual_net=rows["actual_net"] + 10.0, proj_net=rows["proj_net"] + 4.0
     )
-    actual = pd.DataFrame({"season": ["2011-12"], "team_id": [1], **dict.fromkeys(RATINGS, 0.0)})
-    with pytest.raises(ValueError, match="no actual rating"):
-        backtest_rows("2010-11", "2011-12", proj, actual, dict.fromkeys(RATINGS, 1.0))
+    out = learn_shrink(pd.concat([rows, shifted], ignore_index=True))
+    assert out["factor"] == pytest.approx(3.0, abs=1e-9)
+    assert out["n"] == 6
 
 
-# --- errors and the team miss -----------------------------------------------------------
+def test_learn_shrink_interval_is_a_seeded_team_bootstrap_around_the_point() -> None:
+    rng = np.random.default_rng(3)
+    n = 60
+    p = rng.normal(0.0, 5.0, n)
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": "2011-12",
+            "team_id": np.arange(n) % 30,
+            "proj_net": p,
+            "actual_net": 0.7 * p + rng.normal(0.0, 3.0, n),
+        }
+    )
+    first = learn_shrink(rows)
+    assert first == learn_shrink(rows)
+    assert first["lo"] < first["factor"] < first["hi"]
+    assert first["se"] > 0.0
 
 
-def test_centre_errors_removes_the_origin_season_mean_for_ortg_and_drtg_only() -> None:
-    rows, _ = _level_rows(seed=3, n=50, miss_sd=0.0, noise_sd=1.0, draw_sd=1.0)
-    raw_net = rows["actual_net"] - rows["proj_net"]
-    raw_ortg = rows["actual_ortg"] - rows["proj_ortg"]
+def test_learn_shrink_refuses_a_group_with_no_spread() -> None:
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": "2011-12",
+            "team_id": [1, 2],
+            "actual_net": [3.0, 3.0],
+            "proj_net": [1.0, 1.0],
+        }
+    )
+    with pytest.raises(ValueError, match="no spread"):
+        learn_shrink(rows)
+
+
+# --- centring, n / (n - 1) and the team miss -------------------------------------------------
+
+
+def test_centring_is_within_each_origin_and_season_even_when_seasons_are_shared() -> None:
+    rows = pd.DataFrame(
+        {
+            "origin": ["A", "A", "B", "B"],
+            "season": ["2012-13"] * 4,
+            "team_id": [1, 2, 1, 2],
+            "actual_ortg": [10.0, 12.0, 105.0, 111.0],
+            "proj_ortg": [9.0, 9.0, 99.0, 99.0],
+            "actual_drtg": [0.0] * 4,
+            "proj_drtg": [0.0] * 4,
+            "actual_net": [0.0] * 4,
+            "proj_net": [0.0] * 4,
+        }
+    )
     out = centre_errors(rows)
-    assert abs(out["e_ortg"].mean()) < 1e-12
-    assert abs(out["e_drtg"].mean()) < 1e-12
-    np.testing.assert_allclose(out["e_net"], raw_net)
-    np.testing.assert_allclose(out["e_ortg"], raw_ortg - raw_ortg.mean())
+    # origin A errors 1 and 3 centre to -1 and +1; origin B errors 6 and 12 centre to -3 and +3
+    np.testing.assert_allclose(out["e_ortg"], [-1.0, 1.0, -3.0, 3.0])
+
+
+def test_team_miss_uses_n_over_n_minus_one_for_ortg_and_drtg_but_not_net() -> None:
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": "2011-12",
+            "team_id": [1, 2],
+            "e_ortg": [1.0, -1.0],
+            "e_drtg": [1.0, -1.0],
+            "e_net": [1.0, -1.0],
+        }
+    )
+    for r in RATINGS:
+        rows[f"draw_var_{r}"] = 0.0
+        rows[f"noise_var_{r}"] = 0.0
+    miss = team_miss(rows)
+    assert miss["ortg"] == pytest.approx(np.sqrt(2.0))
+    assert miss["drtg"] == pytest.approx(np.sqrt(2.0))
+    assert miss["net"] == pytest.approx(1.0)
 
 
 def test_team_miss_recovers_a_planted_team_miss_of_3() -> None:
-    # Tolerance 0.2: SE of mean(e^2) is sqrt(2)*v/sqrt(N) with v ~ 11.4, N = 3000, so SE of
-    # miss^2 ~ 0.30 and SE of miss ~ 0.05; 0.2 is about 4 SE. Centring on 200 teams a season
-    # biases miss^2 down by v/200 ~ 0.06, i.e. miss by ~0.01.
     rows, _ = _level_rows(seed=11, n=3000, miss_sd=3.0, noise_sd=1.2, draw_sd=1.0)
     miss = team_miss(rows)
     for r in RATINGS:
         assert abs(miss[r] - 3.0) < 0.2, (r, miss[r])
 
 
-def test_team_miss_is_near_zero_when_none_is_planted_and_never_negative() -> None:
-    # N = 30000: SE of miss^2 ~ sqrt(2)*11.4/sqrt(30000) ~ 0.09, so a sd above 0.6 (miss^2
-    # about 0.36, four SE) would need an unlucky draw.
+def test_team_miss_is_near_zero_when_none_is_planted() -> None:
     rows, _ = _level_rows(seed=12, n=30000, miss_sd=0.0, noise_sd=1.2, draw_sd=1.0)
     miss = team_miss(rows)
     for r in RATINGS:
@@ -230,19 +346,75 @@ def test_team_miss_is_near_zero_when_none_is_planted_and_never_negative() -> Non
 
 def test_team_miss_is_exactly_zero_when_the_errors_are_smaller_than_the_draws_and_noise() -> None:
     rows, _ = _level_rows(seed=13, n=500, miss_sd=0.0, noise_sd=1.2, draw_sd=1.0)
-    rows[[f"e_{r}" for r in RATINGS]] = 0.0  # every error zero: mean(e^2 - draw - noise) < 0
-    miss = team_miss(rows)
-    assert miss == {r: 0.0 for r in RATINGS}
+    rows[[f"e_{r}" for r in RATINGS]] = 0.0
+    assert team_miss(rows) == {r: 0.0 for r in RATINGS}
 
 
-# --- the change miss --------------------------------------------------------------------
+# --- change learning (M7 correction) --------------------------------------------------------
 
 
-def _planted_pairs(seed: int, n: int, slope: float, noise_var: float) -> pd.DataFrame:
-    rng = np.random.default_rng(seed)
+def test_change_pairs_hand_computed_values_for_one_team() -> None:
+    rows, shares, draws = _hand_world()
+    pairs = change_pairs(rows, shares, draws).set_index(["team_id", "rating"])
+    one = pairs.loc[1]
+    assert one.loc["ortg", "de"] == pytest.approx(-2.0)
+    assert one.loc["drtg", "de"] == pytest.approx(-1.0)
+    assert one.loc["net", "de"] == pytest.approx(2.0)
+    assert one.loc["ortg", "C"] == pytest.approx(0.32)
+    assert one.loc["drtg", "C"] == pytest.approx(0.72)
+    assert one.loc["net", "C"] == pytest.approx(0.02)
+    for r in RATINGS:
+        assert one.loc[r, "noise_var"] == pytest.approx(5.0)
+        assert one.loc[r, "draw_var"] == pytest.approx(5.0 / 3.0)
+    assert one.loc["ortg", "scale"] == pytest.approx(2.0)
+    assert one.loc["drtg", "scale"] == pytest.approx(2.0)
+    assert one.loc["net", "scale"] == pytest.approx(1.0)
+
+
+def test_change_pairs_with_no_share_change_has_zero_share_distance() -> None:
+    rows, shares, draws = _hand_world()
+    still = shares.copy()
+    later = still["season"] == "2012-13"
+    still.loc[later, ["share_o", "share_d"]] = still.loc[~later, ["share_o", "share_d"]].to_numpy()
+    assert (change_pairs(rows, still, draws)["C"] == 0.0).all()
+
+
+def test_team_missing_one_target_season_gives_no_pair() -> None:
+    rows, shares, draws = _hand_world()
+    keep = ~((rows["team_id"] == 2) & (rows["season"] == "2012-13")).to_numpy()
+    # team 3 appears in 2012-13 only, so that origin-season group keeps two teams (n/(n-1) is
+    # defined) and team 3 has no pair of its own
+    extra = pd.DataFrame(
+        {
+            "origin": ["2010-11"],
+            "season": ["2012-13"],
+            "team_id": [3],
+            "e_ortg": [0.0],
+            "e_drtg": [0.0],
+            "e_net": [0.0],
+            **{f"noise_var_{r}": [1.0] for r in RATINGS},
+        }
+    )
+    rows2 = pd.concat([rows[keep], extra], ignore_index=True)
+    draws2 = {r: np.vstack([draws[r][keep], np.zeros((1, 4))]) for r in RATINGS}
+    pairs = change_pairs(rows2, shares, draws2)
+    assert set(pairs["team_id"]) == {1}
+
+
+def test_change_miss_recovers_slope_intercept_and_sd_with_planted_draw_variance() -> None:
+    # E[de^2] = noise_a + noise_b + draw_var + intercept + slope * C, with draw_var = 1 + 3C
+    # growing with C, so an unsubtracted draw variance would show up as a larger slope. Planted
+    # slope 2, intercept 0.5, sd sqrt(2). The slope tolerance is 4 of the fit's clustered SE;
+    # the intercept tolerance 0.5 is about 4 of its SE at n = 20000; the sd tolerance 0.3 is
+    # about 4 SE of sqrt(slope).
+    rng = np.random.default_rng(21)
+    n = 20_000
     c = rng.uniform(0.0, 2.0, n)
-    de = rng.normal(0.0, np.sqrt(noise_var + slope * c))
-    return pd.DataFrame(
+    nv_a = 1.0 + rng.uniform(0.0, 1.0, n)
+    nv_b = 3.0 + rng.uniform(0.0, 1.0, n)
+    dv = 1.0 + 3.0 * c
+    de = rng.normal(0.0, np.sqrt(nv_a + nv_b + dv + 0.5 + 2.0 * c))
+    pairs = pd.DataFrame(
         {
             "rating": "net",
             "origin": "2010-11",
@@ -251,59 +423,42 @@ def _planted_pairs(seed: int, n: int, slope: float, noise_var: float) -> pd.Data
             "season_b": "2012-13",
             "de": de,
             "C": c,
-            "noise_var": noise_var,
+            "noise_var": nv_a + nv_b,
+            "draw_var": dv,
+            "scale": 1.0,
         }
     )
-
-
-def test_change_miss_recovers_a_planted_per_share_miss_of_2() -> None:
-    # slope = 4 gives sd 2. The fit reports its own clustered SE, and the estimate must sit
-    # within 4 of those SEs (about 0.3 at N = 3000, so sd within about 0.3 of 2).
-    out = change_miss(_planted_pairs(seed=21, n=3000, slope=4.0, noise_var=2.5))["net"]
-    assert abs(out["slope"] - 4.0) < 4 * out["se_slope"], out
-    assert abs(out["sd"] - 2.0) < 0.3, out
+    out = change_miss(pairs)["net"]
+    assert abs(out["slope"] - 2.0) < 4 * out["se_slope"], out
+    assert abs(out["intercept"] - 0.5) < 0.5, out
+    assert abs(out["sd"] - np.sqrt(2.0)) < 0.3, out
 
 
 def test_change_miss_is_near_zero_with_no_planted_miss_and_never_negative_variance() -> None:
-    # N = 30000: SE of the slope ~ 0.1, so sd = sqrt(slope) stays below 0.6 (slope 0.36).
-    out = change_miss(_planted_pairs(seed=22, n=30000, slope=0.0, noise_var=2.5))["net"]
+    rng = np.random.default_rng(22)
+    n = 30_000
+    c = rng.uniform(0.0, 2.0, n)
+    dv = 1.0 + 3.0 * c
+    de = rng.normal(0.0, np.sqrt(2.5 + dv))
+    pairs = pd.DataFrame(
+        {
+            "rating": "net",
+            "origin": "2010-11",
+            "team_id": rng.integers(0, 30, n),
+            "season_a": "2011-12",
+            "season_b": "2012-13",
+            "de": de,
+            "C": c,
+            "noise_var": 2.5,
+            "draw_var": dv,
+            "scale": 1.0,
+        }
+    )
+    out = change_miss(pairs)["net"]
     assert 0.0 <= out["sd"] < 0.6, out
-    flipped = change_miss(_planted_pairs(seed=23, n=3000, slope=0.0, noise_var=40.0))["net"]
+    flipped = change_miss(pairs.assign(noise_var=40.0))["net"]
     assert flipped["sd"] == 0.0
     assert flipped["slope"] < 0.0
-
-
-# --- pairs and the share distance C -----------------------------------------------------
-
-
-def test_c_for_one_full_time_player_replaced_is_two_and_for_no_change_is_zero() -> None:
-    rows, _ = _pairs_world(n_teams=2)
-    shares_frame = pd.DataFrame(
-        _share_rows("2011-12", 0, {1: 1.0, 2: 0.0})
-        + _share_rows("2012-13", 0, {1: 0.0, 2: 1.0})
-        + _share_rows("2011-12", 1, {1: 1.0, 2: 0.0})
-        + _share_rows("2012-13", 1, {1: 1.0, 2: 0.0})
-    )
-    pairs = change_pairs(rows, shares_frame)
-    swap = pairs[(pairs["team_id"] == 0) & (pairs["rating"] == "net")]
-    still = pairs[(pairs["team_id"] == 1) & (pairs["rating"] == "net")]
-    assert swap["C"].item() == pytest.approx(2.0)
-    assert still["C"].item() == pytest.approx(0.0)
-    for r in RATINGS:
-        mine = pairs[(pairs["team_id"] == 0) & (pairs["rating"] == r)]
-        assert mine["C"].item() == pytest.approx(2.0)
-
-
-def test_team_missing_one_target_season_gives_no_pair() -> None:
-    rows, _ = _pairs_world(n_teams=2)
-    rows = rows[~((rows["team_id"] == 1) & (rows["season"] == "2012-13"))]
-    shares_frame = pd.DataFrame(
-        _share_rows("2011-12", 0, {1: 1.0})
-        + _share_rows("2012-13", 0, {1: 1.0})
-        + _share_rows("2011-12", 1, {1: 1.0})
-    )
-    pairs = change_pairs(rows, shares_frame)
-    assert set(pairs["team_id"]) == {0}
 
 
 def test_change_band_means_are_paired_draw_changes_around_the_point() -> None:
@@ -325,12 +480,58 @@ def test_change_band_means_are_paired_draw_changes_around_the_point() -> None:
             "season_b": ["2012-13"],
         }
     )
-    means = change_band_means(rows, draws, pairs, "net")
     # deviations from the point: season a [1, -1], season b [2, 1]; change = b - a
-    np.testing.assert_allclose(means, [[1.0, 2.0]])
+    np.testing.assert_allclose(change_band_means(rows, draws, pairs, "net"), [[1.0, 2.0]])
 
 
-# --- ranges and coverage ----------------------------------------------------------------
+def _block_world() -> tuple[
+    pd.DataFrame, pd.DataFrame, dict[str, dict[str, float]], dict[str, np.ndarray]
+]:
+    rows = pd.DataFrame(
+        {
+            "origin": ["2010-11", "2010-11"],
+            "season": ["2011-12", "2012-13"],
+            "team_id": [1, 1],
+            "proj_net": [0.0, 0.0],
+        }
+    )
+    draws = {"net": np.zeros((2, 2))}
+    pairs = pd.DataFrame(
+        {
+            "rating": ["net"],
+            "origin": ["2010-11"],
+            "team_id": [1],
+            "season_a": ["2011-12"],
+            "season_b": ["2012-13"],
+            "de": [4.0],
+            "C": [3.0],
+            "noise_var": [2.0],
+            "draw_var": [0.0],
+            "scale": [1.0],
+        }
+    )
+    change = {"net": {"slope": 1.0, "intercept": -4.5, "sd": 1.0, "se_slope": 0.1}}
+    return rows, pairs, change, draws
+
+
+def test_held_change_block_counts_each_variance_term() -> None:
+    rows, pairs, change, draws = _block_world()
+    block = held_change_block(rows, draws, pairs, change)["net"]
+    # de = 4. Without the miss sd^2 = 2 (band 2.77): outside. Slope only, sd^2 = 2 + 3 (band
+    # 4.38): inside. With the intercept, sd^2 = 2 - 4.5 + 3 = 0.5 (band 1.39): outside.
+    assert block["before_no_miss"]["hits"] == 0
+    assert block["after_slope"]["hits"] == 1
+    assert block["after_intercept"]["hits"] == 0
+
+
+def test_held_change_block_refuses_a_negative_variance_with_a_clear_message() -> None:
+    rows, pairs, change, draws = _block_world()
+    change["net"]["intercept"] = -6.0  # 2 - 6 + 3 = -1
+    with pytest.raises(ValueError, match="negative variance"):
+        held_change_block(rows, draws, pairs, change)
+
+
+# --- ranges, zero sd and coverage -----------------------------------------------------------
 
 
 def test_range_ends_match_scipy_for_one_normal_and_for_one_draw() -> None:
@@ -354,6 +555,13 @@ def test_range_ends_match_scipy_root_finding_for_a_two_draw_mixture() -> None:
     assert hi == pytest.approx(brentq(lambda x: cdf(x) - 0.975, -20, 20), abs=1e-8)
 
 
+def test_zero_sd_gives_the_plain_percentiles_of_the_draws() -> None:
+    draws = np.array([3.0, 1.0, 7.0, 5.0, 9.0])
+    lo, hi = range_ends(draws, 0.0)
+    assert lo == pytest.approx(np.percentile(draws, 2.5))
+    assert hi == pytest.approx(np.percentile(draws, 97.5))
+
+
 def test_mixture_ends_rowwise_equal_range_ends() -> None:
     rng = np.random.default_rng(5)
     means = rng.normal(0.0, 2.0, (4, 30))
@@ -365,11 +573,6 @@ def test_mixture_ends_rowwise_equal_range_ends() -> None:
         assert hi[i] == pytest.approx(one_hi, abs=1e-9)
 
 
-def test_range_ends_refuse_a_zero_sd() -> None:
-    with pytest.raises(ValueError, match="sd"):
-        range_ends(np.array([0.0]), 0.0)
-
-
 def test_coverage_wilson_interval_matches_the_textbook_value() -> None:
     cov = coverage(np.array([0.0, 0.0, 5.0, 5.0]), np.full(4, -1.0), np.full(4, 1.0))
     assert cov.hits == 2
@@ -379,20 +582,143 @@ def test_coverage_wilson_interval_matches_the_textbook_value() -> None:
     assert cov.wilson_hi == pytest.approx(0.850, abs=1e-3)
 
 
-def test_learned_miss_gives_about_95_percent_on_fresh_teams_and_clearly_less_without() -> None:
-    learn_rows, _ = _level_rows(seed=31, n=4000, miss_sd=3.0, noise_sd=1.2, draw_sd=1.0)
-    miss = team_miss(learn_rows)
-    fresh, draws = _level_rows(seed=32, n=4000, miss_sd=3.0, noise_sd=1.2, draw_sd=1.0)
+def _two_point_ends(sd: float) -> tuple[float, float]:
+    means = np.array([-1.0, 1.0])
+
+    def cdf(x: float) -> float:
+        return float(np.mean(norm.cdf((x - means) / sd)))
+
+    return (
+        brentq(lambda x: cdf(x) - 0.025, -30, 30),
+        brentq(lambda x: cdf(x) - 0.975, -30, 30),
+    )
+
+
+def test_level_ends_use_noise_and_the_miss_in_the_mixture_scale() -> None:
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": "2011-12",
+            "team_id": [1],
+            "proj_net": [0.0],
+            "noise_var_net": [1.0],
+        }
+    )
+    draws = {"net": np.array([[-1.0, 1.0]])}
+    lo, hi = level_ends(rows, draws, "net", 0.0)
+    assert (lo[0], hi[0]) == pytest.approx(_two_point_ends(1.0), abs=1e-7)
+    lo, hi = level_ends(rows, draws, "net", 1.0)
+    assert (lo[0], hi[0]) == pytest.approx(_two_point_ends(np.sqrt(2.0)), abs=1e-7)
+    lo, hi = level_ends(rows.assign(noise_var_net=0.0), draws, "net", 1.0)
+    assert (lo[0], hi[0]) == pytest.approx(_two_point_ends(1.0), abs=1e-7)
+
+
+def test_level_ends_with_no_spread_at_all_are_the_draw_percentiles() -> None:
+    rows = pd.DataFrame(
+        {
+            "origin": "2010-11",
+            "season": "2011-12",
+            "team_id": [1],
+            "proj_net": [0.0],
+            "noise_var_net": [0.0],
+        }
+    )
+    draws = {"net": np.array([[-1.0, 3.0, 5.0]])}
+    lo, hi = level_ends(rows, draws, "net", 0.0)
+    assert lo[0] == pytest.approx(np.percentile(draws["net"][0], 2.5))
+    assert hi[0] == pytest.approx(np.percentile(draws["net"][0], 97.5))
+
+
+# --- the backtest wiring ---------------------------------------------------------------------
+
+
+def test_origin_fit_trains_on_its_past_only_and_projects_with_its_own_level(tmp_path: Path) -> None:
+    seasons = ("2007-08", "2008-09", "2009-10", "2010-11", "2011-12")
+    processed = _world(tmp_path, seasons)
+    fit = fit_origin(processed, "2007-08", "2009-10", ("2010-11", "2011-12"), LAM, 4, 42)
+    train = _stints(seasons[:3], n_games=60)
+    assert fit.app.seasons == ("2007-08", "2008-09", "2009-10")
+    direct = fit_app_rapm(train, LAM, B=4, seed=42)
+    pd.testing.assert_frame_equal(fit.app.table, direct.table)
     for r in RATINGS:
-        lo, hi = _ends(fresh, draws, r, miss[r])
-        cov = coverage(fresh[f"e_{r}"].to_numpy(), lo, hi)
-        assert 0.93 <= cov.rate <= 0.97, (r, cov)
-        lo0, hi0 = _ends(fresh, draws, r, 0.0)
-        without = coverage(fresh[f"e_{r}"].to_numpy(), lo0, hi0)
-        assert without.rate < 0.80, (r, without)
+        assert fit.noise_sd[r] == pytest.approx(rating_noise_sd(train)[r])
+    target = fit.targets[0]
+    assert target.season == "2010-11"
+    proj = project_target(fit, target, 1.0)
+    players = [int(p) for p in direct.table["player_id"]]
+    point = project_teams(
+        target.shares,
+        direct.table,
+        direct.level["2009-10"],
+        direct.home["2009-10"],
+        direct.draws_o,
+        direct.draws_d,
+        players,
+        dict.fromkeys(RATINGS, 0.0),
+        seed=42,
+    )
+    merged = proj.rows.merge(point, on=["season", "team_id"])
+    assert len(merged) == len(point)
+    for r in RATINGS:
+        np.testing.assert_allclose(merged[f"proj_{r}"], merged[f"{r}_hat"], atol=1e-9)
+    assert set(proj.rows["origin"]) == {"2009-10"}
+    assert set(proj.rows["season"]) == {"2010-11"}
 
 
-# --- learning guard and determinism -----------------------------------------------------
+def test_origin_fit_rows_use_the_noise_of_the_training_seasons(tmp_path: Path) -> None:
+    seasons = ("2007-08", "2008-09", "2009-10", "2010-11")
+    processed = _world(tmp_path, seasons)
+    fit = fit_origin(processed, "2007-08", "2008-09", ("2009-10",), LAM, 4, 42)
+    proj = project_target(fit, fit.targets[0], 1.0)
+    train_noise = rating_noise_sd(_stints(seasons[:2], n_games=60))
+    for r in RATINGS:
+        np.testing.assert_allclose(proj.rows[f"noise_var_{r}"], train_noise[r] ** 2)
+
+
+def _forward_fits(tmp_path: Path) -> list[OriginFit]:
+    seasons = ("2007-08", "2008-09", "2009-10", "2010-11", "2011-12", "2012-13", "2013-14")
+    processed = _world(tmp_path, seasons)
+    jobs = [
+        ("2008-09", ("2009-10", "2010-11")),
+        ("2009-10", ("2010-11", "2011-12")),
+        ("2010-11", ("2011-12", "2012-13")),
+        ("2011-12", ("2012-13", "2013-14")),
+    ]
+    return [fit_origin(processed, "2007-08", o, t, LAM, 4, 42) for o, t in jobs]
+
+
+def test_forward_results_do_not_move_when_seasons_after_their_targets_change(
+    tmp_path: Path,
+) -> None:
+    fits = _forward_fits(tmp_path)
+
+    def shifted(fit: OriginFit) -> OriginFit:
+        targets = []
+        for t in fit.targets:
+            if t.season == "2013-14":
+                targets.append(
+                    replace(
+                        t,
+                        actual=t.actual.assign(
+                            ortg=t.actual["ortg"] + 50.0,
+                            drtg=t.actual["drtg"] - 50.0,
+                            net=t.actual["net"] + 100.0,
+                        ),
+                    )
+                )
+            else:
+                targets.append(t)
+        return replace(fit, targets=tuple(targets))
+
+    base = forward_stage(fits, ["2010-11"])
+    moved = forward_stage([shifted(f) for f in fits], ["2010-11"])
+    assert base["by_origin"] == moved["by_origin"]
+    assert base["criterion"] == moved["criterion"]
+
+
+def test_backtest_targets_come_after_their_origin(tmp_path: Path) -> None:
+    bt = project_all(_forward_fits(tmp_path), 1.0)
+    assert (bt.rows["season"] > bt.rows["origin"]).all()
 
 
 def test_learning_refuses_a_held_out_season() -> None:
@@ -402,8 +728,6 @@ def test_learning_refuses_a_held_out_season() -> None:
 
 
 def test_backtest_origin_refuses_targets_that_are_held_out(tmp_path: Path) -> None:
-    from simnba.app_range import BacktestJob
-
     job = BacktestJob(
         processed_dir=tmp_path,
         first="2010-11",
@@ -433,7 +757,7 @@ def test_run_backtest_refuses_a_held_out_target_before_any_fit(tmp_path: Path) -
 
 def test_one_and_three_workers_give_the_same_backtest(tmp_path: Path) -> None:
     seasons = ("2007-08", "2008-09", "2009-10", "2010-11", "2011-12", "2012-13")
-    processed = _write_world(tmp_path, _stints(seasons, n_games=60))
+    processed = _world(tmp_path, seasons)
     kwargs = {
         "first": "2007-08",
         "origins": ["2008-09", "2009-10", "2010-11"],
@@ -442,12 +766,27 @@ def test_one_and_three_workers_give_the_same_backtest(tmp_path: Path) -> None:
         "B": 4,
         "seed": 42,
     }
-    one = run_backtest(processed, workers=1, **kwargs)
-    three = run_backtest(processed, workers=3, **kwargs)
+    one = project_all(run_backtest(processed, workers=1, **kwargs), 1.0)
+    three = project_all(run_backtest(processed, workers=3, **kwargs), 1.0)
     pd.testing.assert_frame_equal(one.rows, three.rows)
     for r in RATINGS:
         np.testing.assert_array_equal(one.draws[r], three.draws[r])
-    pd.testing.assert_frame_equal(one.shares, three.shares)
+
+
+# --- learned miss on fresh teams -----------------------------------------------------------
+
+
+def test_learned_miss_gives_about_95_percent_on_fresh_teams_and_clearly_less_without() -> None:
+    learn_rows, _ = _level_rows(seed=31, n=4000, miss_sd=3.0, noise_sd=1.2, draw_sd=1.0)
+    miss = team_miss(learn_rows)
+    fresh, draws = _level_rows(seed=32, n=4000, miss_sd=3.0, noise_sd=1.2, draw_sd=1.0)
+    for r in RATINGS:
+        lo, hi = level_ends(fresh, draws, r, miss[r])
+        cov = coverage(fresh[f"e_{r}"].to_numpy(), lo, hi)
+        assert 0.93 <= cov.rate <= 0.97, (r, cov)
+        lo0, hi0 = level_ends(fresh, draws, r, 0.0)
+        without = coverage(fresh[f"e_{r}"].to_numpy(), lo0, hi0)
+        assert without.rate < 0.80, (r, without)
 
 
 def test_held_out_points_must_match_the_saved_phase4_points() -> None:
@@ -462,8 +801,7 @@ def test_held_out_points_must_match_the_saved_phase4_points() -> None:
         saved[f"{r}_hat"] = 1.0
         saved[f"{r}_lo"] = 0.0
         saved[f"{r}_hi"] = 2.0
-    merged = _attach_phase4(rows, saved)
-    assert merged["p4_lo_net"].item() == 0.0
+    assert _attach_phase4(rows, saved)["p4_lo_net"].item() == 0.0
     saved["net_hat"] = 1.001
     with pytest.raises(ValueError, match="Phase 4"):
         _attach_phase4(rows, saved)
@@ -474,3 +812,18 @@ def test_targets_are_the_next_two_seasons_capped_at_the_last_learning_season() -
 
     assert _targets("2010-11", "2023-24") == ("2011-12", "2012-13")
     assert _targets("2022-23", "2023-24") == ("2023-24",)
+
+
+def test_mixture_ends_refuse_a_negative_sd() -> None:
+    with pytest.raises(ValueError, match="sd"):
+        mixture_ends(np.zeros((1, 3)), np.array([-1.0]))
+
+
+def test_forward_stage_evaluates_each_requested_origin(tmp_path: Path) -> None:
+    fits = _forward_fits(tmp_path)
+    out = forward_stage(fits, ["2010-11", "2011-12"])
+    assert set(out["by_origin"]) == {"2010-11", "2011-12"}
+    assert out["from"] == "2010-11"
+    assert set(out["criterion"]) >= {"z", "met", "net_rmse_unscaled", "net_rmse_scaled"}
+    assert np.isfinite(out["criterion"]["z"])
+    assert np.isfinite(out["by_origin"]["2010-11"]["k"]["factor"])
