@@ -1671,6 +1671,16 @@ def test_changed_flag_marks_a_check_verdict_that_differs_from_the_main_run() -> 
     assert changed == [{"check": "two_way_se", "stat": "dreb", "baseline": "rank"}]
 
 
+def test_changed_column_is_set_exactly_where_a_check_differs_from_the_main_run(
+    sensitive: Path,
+) -> None:
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    assert len(table) == len(run.CHECKS) * len(COUNT_STATS) * len(run.BASELINES)
+    differs = table["verdict"] != table["main_verdict"]
+    assert (table["changed"].astype(bool) == differs).all()
+    assert (~table["changed"].astype(bool)).any()
+
+
 def test_sensitivity_refuses_an_edited_model_and_a_missing_held_out_run(
     planted: World, tmp_path: Path
 ) -> None:
