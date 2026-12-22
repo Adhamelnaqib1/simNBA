@@ -14,6 +14,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.special import ndtr
 
 from simnba import era_data, era_segments, era_translate, phase5, three_point
 from simnba.benchmarks import _wilson
@@ -119,6 +120,39 @@ def test_coverage_clause_counts_stats_whose_wilson_upper_bound_is_below_nominal(
 
 def _interval_models(distance: dict[str, float]) -> pd.DataFrame:
     return pd.DataFrame({"stat": list(distance), "distance": list(distance.values())})
+
+
+def _centre_models(rows: list[tuple[str, float, float]]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "stat": [r[0] for r in rows],
+            "intercept": [r[1] for r in rows],
+            "slope": [r[2] for r in rows],
+        }
+    )
+
+
+def test_centre_sentence_gives_the_fixed_point_range_over_the_stats_with_a_slope_below_one() -> (
+    None
+):
+    # Fixed points Phi(a/(1-b)): pts Phi(0.1/0.3), fga Phi(-0.1/0.2).
+    models = _centre_models([("pts", 0.1, 0.7), ("fga", -0.1, 0.8)])
+    sentence = phase5.centre_sentence(models)
+    assert "run from 0.700 to 0.800" in sentence
+    pts, fga = ndtr(0.1 / 0.3), ndtr(-0.1 / 0.2)
+    assert f"source rank {fga:.3f} (fga) to {pts:.3f} (pts)" in sentence
+    assert "above its fixed point is pulled down" in sentence
+    assert "no fixed point" not in sentence
+
+
+def test_centre_sentence_stays_true_when_a_slope_is_one_or_more() -> None:
+    models = _centre_models([("pts", 0.1, 0.7), ("ast", 0.2, 1.05)])
+    sentence = phase5.centre_sentence(models)
+    assert "run from 0.700 to 1.050" in sentence
+    assert "Stats with b ≥ 1 have no fixed point: ast." in sentence
+    assert f"source rank {ndtr(0.1 / 0.3):.3f} (pts) to {ndtr(0.1 / 0.3):.3f} (pts)" in sentence
+    none = phase5.centre_sentence(_centre_models([("ast", 0.2, 1.05)]))
+    assert "No stat has b < 1" in none and "fixed point" in none
 
 
 def test_widening_sentence_names_the_stats_with_a_zero_distance_coefficient() -> None:
@@ -1355,7 +1389,7 @@ def test_report_says_the_point_keeps_the_rank_and_names_no_q95(run: Path) -> Non
     assert "q95" not in text
     back_test = _sections(run)["Translation back-test"]
     assert "keeps the player's rank" in back_test
-    assert "leans toward the average" in back_test
+    assert "moves each source rank toward its fixed point" in back_test
 
 
 def test_report_back_test_has_the_rank_table_and_the_top_bin_sentence(run: Path) -> None:

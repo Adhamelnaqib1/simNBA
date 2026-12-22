@@ -971,14 +971,39 @@ def _top_rank_row(out: Path) -> dict[str, Any]:
 
 
 def centre_sentence(models: pd.DataFrame) -> str:
-    """The fitted slope range, and what the centre does with it: the point keeps the rank (D5)."""
-    lo, hi = float(models["slope"].min()), float(models["slope"].max())
-    return (
-        f"The fitted slopes run from {_fmt(lo, '.3f')} to {_fmt(hi, '.3f')}. The point keeps the "
-        "player's rank (D5) while the interval centre a + b·z_s leans toward the average, so the "
-        "point can sit near one end of its interval: near the top end for a high-ranked player and "
-        "near the bottom end for a low-ranked one, where the slope is below 1."
+    """What the centre a + b·z_s does, with the fitted slope range and fixed-point ranks (D5, M3d).
+
+    The fixed point Φ(a/(1 − b)) exists only for b < 1, so the ranks are read over those stats.
+    Stats with b ≥ 1 are named as having none. The sentence stays true for any slopes.
+    """
+    slopes = models["slope"].to_numpy(dtype=np.float64)
+    text = (
+        f"The fitted slopes run from {_fmt(float(slopes.min()), '.3f')} to "
+        f"{_fmt(float(slopes.max()), '.3f')}. The point keeps the player's rank (D5), while the "
+        "interval centre a + b·z_s moves each source rank toward its fixed point Φ(a/(1 − b)) when "
+        "b < 1 and away from it when b > 1, so the point can sit near one end of its interval."
     )
+    pulled = models[models["slope"] < 1.0]
+    if pulled.empty:
+        return text + (
+            " No stat has b < 1, so no stat has a fixed point and the centre pulls no rank toward "
+            "the average."
+        )
+    ranks = [
+        (float(special.ndtr(a / (1.0 - b))), stat)
+        for stat, a, b in zip(pulled["stat"], pulled["intercept"], pulled["slope"], strict=True)
+    ]
+    low_rank, low_stat = min(ranks)
+    high_rank, high_stat = max(ranks)
+    text += (
+        f" For the stats with b < 1 the fixed points run from source rank {_fmt(low_rank)} "
+        f"({low_stat}) to {_fmt(high_rank)} ({high_stat}); a source rank above its fixed point is "
+        "pulled down and one below it is pulled up."
+    )
+    no_fixed = list(models.loc[models["slope"] >= 1.0, "stat"])
+    if no_fixed:
+        text += f" Stats with b ≥ 1 have no fixed point: {', '.join(no_fixed)}."
+    return text
 
 
 def _rank_section_text(out: Path) -> str:
@@ -1458,9 +1483,9 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
                 "equal to source minutes (D6).",
                 "The 3P% interval is for the player's skill; the other stats' intervals are for a "
                 "season's observed rate.",
-                "The box interval's centre leans toward the average (M3d), so a top-ranked "
-                "player's point can sit near the top of his interval, and a low-ranked player's "
-                "near the bottom.",
+                "The box interval's centre a + b·z_s moves each rank toward its fixed point (M3d; "
+                "the range is in the back-test section), so a top-ranked player's point can sit "
+                "near the top of his interval, and a low-ranked player's near the bottom.",
             ]
         ),
         "Interval ends are read after rescaling every reference season to the noise of the "
@@ -1506,9 +1531,10 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "is mapped on its own, so translated pts are not forced to agree with translated "
             "fga/fta.",
             "Back-test errors include ageing and regression to the mean (D5; the `rho` "
-            "diagnostic). The point keeps the player's rank (D5) while the interval centre leans "
-            "toward the average (M3d). Hypothetical translations (the worked example) set target "
-            "minutes equal "
+            "diagnostic). The point keeps the player's rank (D5) while the interval centre "
+            "a + b·z_s moves toward its fitted fixed point Φ(a/(1 − b)) when b < 1 (the range is "
+            "in the back-test section; M3d). Hypothetical translations (the worked example) set "
+            "target minutes equal "
             "to source minutes (D6). The back-test uses the same interval formula with each pair's "
             "own minutes, so it checks that formula, not the equal-minutes shortcut itself. "
             "Pooled-era targets (the worked example's last-era rows) are not back-tested: the "
