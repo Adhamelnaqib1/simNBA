@@ -484,7 +484,7 @@ def _profile_variance(y: FloatArray, x: FloatArray) -> tuple[float, float]:
     def objective(lam: float) -> float:
         b = (1.0 - lam) + lam * xs
         k = float(np.mean(y / b))
-        return 0.5 * (n * np.log(k) + float(np.sum(np.log(b))) + n)
+        return float(0.5 * (n * np.log(k) + float(np.sum(np.log(b))) + n))
 
     values = np.array([objective(float(lam)) for lam in _PROFILE_GRID])
     best = int(np.argmin(values))
