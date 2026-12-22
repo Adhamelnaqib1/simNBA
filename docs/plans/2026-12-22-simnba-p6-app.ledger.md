@@ -109,3 +109,4 @@ Decision: the criterion "200 of 200" counts as met if no remaining failure comes
 Task T21: review round 1: changes needed, 1 Important (the parallel-request test also passes with the old backlog of 5), 6 Minor; fix round 1 sent to the same implementer
 Finding: Chrome stall control, 200 repeats each: installed Chrome 4 stalls, cached headless shell 1254 0 stalls
 Decision: gates may use the cached headless shell through a new variable SIMNBA_E2E_BROWSER; the default stays installed Chrome, and T16's final run uses installed Chrome — no download needed, no retries — cost if wrong: a fault seen only in full Chrome shows up at T16 instead of at a wave gate
+Task T17: fix round 2 in from the fresh implementer (82f6dfc..88e491c; 64 tests, suite 1628 passed, 24 skipped; numbers byte-identical, no real run repeated); scoped re-review running (reviewer)
