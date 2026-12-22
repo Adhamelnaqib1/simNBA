@@ -1,5 +1,6 @@
 import type { Position } from "@/lib/data/types";
 
+import { placeName, placePhrase } from "./spots";
 import type { BoardPlayer } from "./types";
 
 export interface NameParts {
@@ -92,4 +93,32 @@ export function magnetLabel(
     where,
   ].filter((part): part is string => part !== null);
   return `${parts.join(", ")}. ${hint}`;
+}
+
+/** What an empty place or the end of a tray says: "Left wing, empty", or what a press would do. */
+export function emptyPlaceLabel(
+  kind: "spots" | "tray",
+  zoneLabel: string,
+  index: number,
+  mover: string | null,
+): string {
+  if (mover === null) {
+    return kind === "tray" ? `${zoneLabel}, end` : `${placeName(kind, zoneLabel, index)}, empty`;
+  }
+  if (kind === "tray") return `Put ${mover} at the end of ${placePhrase(kind, zoneLabel, index)}`;
+  return `Put ${mover} on ${placePhrase(kind, zoneLabel, index)}`;
+}
+
+/** What a press on a magnet would do while another player is picked up. */
+export function dropLabel(
+  kind: "spots" | "tray",
+  zoneLabel: string,
+  index: number,
+  mover: string,
+  occupant: string,
+): string {
+  if (kind === "spots") {
+    return `Put ${mover} on ${placePhrase(kind, zoneLabel, index)}, in place of ${occupant}`;
+  }
+  return `Put ${mover} on ${placePhrase(kind, zoneLabel, index)}, before ${occupant}`;
 }

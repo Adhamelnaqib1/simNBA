@@ -1,0 +1,280 @@
+/*
+ * The magnet board. Colours, fonts, sizes and radii come from tokens.css only.
+ * Motion is state only: transform and colour, 140ms, one curve; globals.css turns it off
+ * for reduced motion.
+ */
+
+.table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+/* Read by screen readers only. Taken out of the flow so it takes no grid cell. */
+.announce,
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.caption {
+  margin-bottom: var(--space-2);
+  font: 600 var(--size-small) / 20px var(--body);
+  color: var(--ink-2);
+}
+
+/* Court */
+
+.court {
+  min-width: 0;
+  width: 100%;
+  max-width: 560px;
+}
+
+.floor {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 500 / 380;
+  /* Room for a tag that hangs below the lowest magnet. */
+  margin-bottom: var(--space-8);
+}
+
+.floorSmall {
+  max-width: 300px;
+  margin-bottom: var(--space-6);
+}
+
+.drawing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.wood {
+  fill: var(--wood);
+}
+
+.plank line {
+  stroke: var(--plank);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.paint {
+  fill: var(--accent);
+}
+
+.lines * {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.rim {
+  stroke: var(--rim) !important;
+  stroke-width: 3px !important;
+}
+
+.spot {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  transform: translate(-50%, -50%);
+}
+
+.spot[data-over] > * {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 50%;
+}
+
+/* An empty place: a thin dashed ring with room for a thumb. */
+.empty {
+  display: block;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px dashed var(--line);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.empty.small {
+  width: 40px;
+  height: 40px;
+}
+
+/* Magnets */
+
+.magnet {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: grab;
+  transition: transform var(--fast) var(--ease);
+}
+
+/* A page scrolls vertically when a finger starts on a court magnet; sideways is a drag. */
+.courtMagnet {
+  touch-action: pan-y;
+}
+
+/* A tray scrolls sideways when a finger swipes sideways on a tray magnet; up and down is a drag. */
+.bench {
+  touch-action: pan-x;
+}
+
+.magnet:hover:not(.dragging) {
+  transform: translateY(-2px);
+}
+
+.dragging {
+  position: relative;
+  z-index: 2;
+  cursor: grabbing;
+  pointer-events: none;
+}
+
+.settling {
+  transition: transform var(--fast) var(--ease);
+}
+
+.picked .disc {
+  box-shadow: 0 0 0 3px var(--accent), var(--lift);
+}
+
+.disc {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 3px solid var(--disc-edge);
+  border-radius: 50%;
+  background: var(--disc);
+  color: var(--disc-ink);
+  box-shadow: var(--lift);
+  font: 700 28px / 1 var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+.disc.two {
+  font-size: 21px;
+}
+
+/* No rating: an empty dashed disc, never a number. */
+.disc.unrated {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.small .disc {
+  width: 40px;
+  height: 40px;
+  border-width: 2px;
+  font-size: 22px;
+}
+
+.small .disc.two {
+  font-size: 17px;
+}
+
+.tag {
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border-radius: 4px;
+  background: var(--tag);
+  color: var(--tag-ink);
+  font: 500 var(--size-min) / 18px var(--body);
+  white-space: nowrap;
+}
+
+/* Tray magnets are smaller, and their names are plain text on the tray. */
+
+.bench .disc {
+  width: 44px;
+  height: 44px;
+  border-width: 2px;
+  font-size: 22px;
+}
+
+.bench .disc.two {
+  font-size: 17px;
+}
+
+.bench .tag {
+  padding: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.norating {
+  font: 400 var(--size-min) / 16px var(--body);
+  color: var(--muted);
+}
+
+/* Tray */
+
+.trayWrap {
+  min-width: 0;
+  width: 100%;
+}
+
+.tray {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: 96px;
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-panel);
+  background: var(--well);
+  overflow-x: auto;
+}
+
+.item {
+  flex: none;
+  border-radius: 50%;
+}
+
+.item[data-over] > * {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 50%;
+}
+
+.emptyText {
+  align-self: center;
+  padding: var(--space-2);
+  color: var(--ink-2);
+}
+
+.endSlot {
+  display: block;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 2px dashed var(--ink-2);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magnet,
+  .settling {
+    transition: none;
+  }
+}

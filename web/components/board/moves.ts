@@ -112,7 +112,7 @@ export function addPlayer(
   to: Place,
 ): MoveResult {
   if (findPlayer(placement, playerId)) {
-    return refuse("That player is already on this board, so he cannot be added twice.");
+    return refuse("That player is already on this board, and cannot be added twice.");
   }
   const zone = zoneOf(zones, to.zone);
   const list = placement[to.zone];

@@ -1,0 +1,83 @@
+/* Layout of the test page only. Colours, sizes and spacing come from tokens.css. */
+
+.cases {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-12);
+}
+
+.case {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 560px;
+}
+
+.case h2 {
+  font: 600 var(--size-section) / 24px var(--body);
+}
+
+/* Two small courts with the lane between: stacked up to 1024px, side by side above. */
+.trade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+@media (min-width: 768px) {
+  .case {
+    max-width: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .trade {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 200px) minmax(0, 1fr);
+  }
+}
+
+.controls {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.button {
+  min-height: var(--control-h);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.button:hover {
+  background: var(--well);
+}
+
+.button[aria-disabled="true"] {
+  color: var(--muted);
+}
+
+.select {
+  min-height: var(--control-h);
+  max-width: 100%;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+.message {
+  min-height: 24px;
+  color: var(--ink-2);
+}

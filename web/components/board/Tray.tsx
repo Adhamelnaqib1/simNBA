@@ -1,0 +1,55 @@
+"use client";
+
+import styles from "./board.module.css";
+import { pickedName, unknownPlayer, useBoardContext } from "./context";
+import { emptyPlaceLabel } from "./labels";
+import { Magnet } from "./Magnet";
+import type { Zone } from "./types";
+
+interface Props {
+  zone: Zone;
+  /** Said when the tray holds nobody. */
+  emptyText: string;
+}
+
+/** A list of magnets, in order. Dropping on a magnet inserts before it; the end slot appends. */
+export function Tray({ zone, emptyText }: Props) {
+  const ctx = useBoardContext();
+  const list = ctx.placement[zone.id] ?? [];
+  const active = ctx.picked !== null || ctx.drag !== null;
+  const over = ctx.drag?.over ?? null;
+  const mover = pickedName(ctx);
+
+  return (
+    <div className={styles.trayWrap}>
+      <p className={styles.caption}>{zone.label}</p>
+      <ul className={styles.tray} aria-label={zone.label}>
+        {list.length === 0 ? <li className={styles.emptyText}>{emptyText}</li> : null}
+        {list.map((playerId, index) => {
+          if (playerId === null) return null;
+          const isOver = over?.zone === zone.id && over.index === index;
+          return (
+            <li key={playerId} className={styles.item} data-zone={zone.id} data-index={index} data-over={isOver ? "" : undefined}>
+              <Magnet player={ctx.players.get(playerId) ?? unknownPlayer(playerId)} zone={zone} index={index} />
+            </li>
+          );
+        })}
+        {active ? (
+          <li
+            className={styles.item}
+            data-zone={zone.id}
+            data-index={list.length}
+            data-over={over?.zone === zone.id && over.index === list.length ? "" : undefined}
+          >
+            <button
+              type="button"
+              className={styles.endSlot}
+              aria-label={emptyPlaceLabel(zone.kind, zone.label, list.length, mover)}
+              onClick={() => ctx.activatePlace({ zone: zone.id, index: list.length })}
+            />
+          </li>
+        ) : null}
+      </ul>
+    </div>
+  );
+}

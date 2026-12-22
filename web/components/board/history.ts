@@ -1,5 +1,5 @@
 import { addPlayer, applyMove } from "./moves";
-import { placeName } from "./spots";
+import { placePhrase } from "./spots";
 import type { Move, MoveGuard, Placement, Place, Zone } from "./types";
 
 /** The board's state: where everyone is, the placements to go back to, and the last message. */
@@ -44,22 +44,17 @@ function zoneNamed(zones: readonly Zone[], id: string): Zone | undefined {
   return zones.find((zone) => zone.id === id);
 }
 
-/** A place as a sentence needs it: "the left wing", "the bench". */
-function placePhrase(zone: Zone, index: number): string {
-  return `the ${placeName(zone.kind, zone.label, index).toLowerCase()}`;
-}
-
 /** Says in plain words what a move did. `before` is the placement the move started from. */
 function describeMove(zones: readonly Zone[], names: Names, move: Move, before: Placement): string {
   const who = nameOf(names, move.playerId);
   const from = zoneNamed(zones, move.from.zone);
   const to = zoneNamed(zones, move.to.zone);
   if (!from || !to) return `${who} moved.`;
-  const where = placePhrase(to, move.to.index);
+  const where = placePhrase(to.kind, to.label, move.to.index);
   const occupant = to.kind === "spots" ? (before[to.id]?.[move.to.index] ?? null) : null;
   if (occupant !== null) {
     if (from.kind === "spots") return `${who} and ${nameOf(names, occupant)} changed places.`;
-    const left = placePhrase(from, move.from.index);
+    const left = placePhrase(from.kind, from.label, move.from.index);
     return `${who} moved to ${where}, in place of ${nameOf(names, occupant)}, who is now on ${left}.`;
   }
   return `${who} moved to ${where}.`;
@@ -101,7 +96,7 @@ export function stepAdd(
   const result = addPlayer(zones, state.placement, playerId, to);
   if (!result.ok) return refused(state, result.reason);
   const zone = zoneNamed(zones, to.zone);
-  const where = zone ? placePhrase(zone, to.index) : "the board";
+  const where = zone ? placePhrase(zone.kind, zone.label, to.index) : "the board";
   return {
     state: {
       placement: result.placement,

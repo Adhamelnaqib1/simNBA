@@ -13,8 +13,13 @@ export const FIVE_SPOTS: readonly { name: string; x: number; y: number }[] = [
 export const COURT_WIDTH = 500;
 export const COURT_HEIGHT = 380;
 
-/** The name of a place as a player would say it: "Left wing", "the bench". */
+/** The name of a place as a player would say it: "Left wing", or the tray's label. */
 export function placeName(zoneKind: "spots" | "tray", zoneLabel: string, index: number): string {
   if (zoneKind === "tray") return zoneLabel;
   return FIVE_SPOTS[index]?.name ?? `Place ${index + 1}`;
+}
+
+/** The same place inside a sentence: "the left wing", "the bench". */
+export function placePhrase(zoneKind: "spots" | "tray", zoneLabel: string, index: number): string {
+  return `the ${placeName(zoneKind, zoneLabel, index).toLowerCase()}`;
 }
