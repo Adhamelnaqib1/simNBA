@@ -15,3 +15,8 @@ Decision: worktrees made by hand at simNBA-worktrees/p6-t<ID> from feat/simnba-p
 Decision: the pasted CLAUDE.md rules live in one shared file that every brief tells the agent to read first — 16 tasks need the same text — cost if wrong: re-send a brief
 Decision: e2e tests use the installed Google Chrome, no browser download — cost if wrong: one config line
 Wave 1: dispatched T1, T2, T3 (implementer, Haiku, worktrees simNBA-worktrees/p6-t1..t3, branches from 2a0605d)
+Task T1: implementer report accepted (feat/simnba-p6-t1, 2a0605d..9c661df); review round 1: changes needed, 0 Critical, 3 Important (nav cut off at 721-899px; the sideways-scroll test could not fail; focus ring clipped), 4 Minor; all sent back
+Decision: TypeScript 6.0.3 instead of 7 — eslint-config-next 16.5.3 supports typescript below 6.1 — cost if wrong: one version bump
+Decision: ESLint 10 stays although three nested plugins do not list it — the reviewer confirmed the rules still fire — cost if wrong: pin ESLint 9
+Decision: T1 also adds web/app/icon.svg and web/tests/e2e/helpers.ts, both outside the plan's file list — no other task owns them — cost if wrong: none
+Note for T10-T14: accent text on the well colour is 4.26:1 in light mode; do not use that pair for text
