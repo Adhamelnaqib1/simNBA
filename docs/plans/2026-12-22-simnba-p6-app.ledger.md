@@ -54,3 +54,4 @@ Decision: shared links keep minutes in tenths, with the rounding spread so the t
 Note for T9: compare with the golden at 20,000 games, and add an own test for overtime and for the home term, which the golden cannot catch
 Notice: feat/simnba-fixes-2 is finished, not in main yet (message from that session, 2026-12-22); it reports that Phase 6 merges with it without conflicts but mypy then needs five import changes: app_model.py:33-34 and app_lineups.py:30-31: git_commit from simnba.report_util, HELDOUT_SEASONS and TRAIN_LAST from simnba.config. Do this when Phase 6 takes in main after the user has merged that branch; not verified here
 Note for T5 and T6: avoid importing those three names where possible; season_start_year already lives in config
+Task T4: fix round 1 in (f58bb35..0c3fa68; 102 web unit tests, 13 golden tests, full suite 1577 passed, 24 skipped); scoped re-review next
