@@ -360,3 +360,13 @@ for (const picker of CURRENT_PICKERS) {
     expect(backgrounds[0]).not.toBe(backgrounds[1]);
   });
 }
+
+test("a load state stays in place in the page while its state changes", async ({ page }) => {
+  await page.goto(PAGE);
+  const waiting = page.getByRole("status").filter({ hasText: "Waiting for the numbers" });
+  await expect(waiting).toBeVisible();
+  await waiting.evaluate((el) => el.setAttribute("data-kept", "yes"));
+  await page.getByRole("button", { name: "Finish loading", exact: true }).click();
+  const done = page.getByRole("status").filter({ hasText: "Nothing matches these choices" });
+  await expect(done).toHaveAttribute("data-kept", "yes");
+});

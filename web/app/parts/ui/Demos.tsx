@@ -83,6 +83,25 @@ export function RetryDemo() {
   return <DroppedNote items={[{ text: "Retry worked" }]} />;
 }
 
+/** One load state that moves on while it stays mounted, as a page's own state does. */
+export function LoadStateDemo() {
+  const [loading, setLoading] = useState(true);
+  return (
+    <div className={styles.block}>
+      <LoadState
+        state={loading ? "loading" : "empty"}
+        text={loading ? "Waiting for the numbers. Your choices are kept." : "Nothing matches these choices."}
+        minHeight={120}
+      />
+      <div className={styles.row}>
+        <Button onPress={() => setLoading(!loading)}>
+          {loading ? "Finish loading" : "Start again"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** Every button state side by side: main and quiet, each with and without disabled. */
 export function ButtonDemo() {
   return (

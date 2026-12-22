@@ -18,7 +18,7 @@ import teamsFile from "@/tests/fixtures/data/teams.json";
 import type { FieldFile, FieldPoint, Player, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { Outcome, Problem } from "@/lib/results/types";
 
-import { ButtonDemo, MinutesDemo, PickerDemo, RetryDemo } from "./Demos";
+import { ButtonDemo, LoadStateDemo, MinutesDemo, PickerDemo, RetryDemo } from "./Demos";
 import styles from "./page.module.css";
 
 // Test page: sample numbers only. Kept out of search and out of the normal build.
@@ -235,6 +235,8 @@ export default async function UiPartsPage() {
         <LoadState state="notConnected" text="The numbers are not connected yet." minHeight={120} />
         <LoadState state="empty" text="Pick a player or a team to see a result here." minHeight={120} />
         <RetryDemo />
+        <h3>Changes while it stays on the page</h3>
+        <LoadStateDemo />
       </section>
 
       <p className={styles.note}>{SAMPLE_NOTE}</p>

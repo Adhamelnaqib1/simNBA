@@ -25,7 +25,9 @@ const TITLES: Record<LoadStateKind, string> = {
 
 /**
  * What a page shows instead of an answer. The status region is in place before its text changes,
- * so a screen reader announces the change; an error keeps Retry beside it.
+ * so a screen reader announces the change; an error keeps Retry beside it. A page keeps one
+ * LoadState mounted while its state changes: do not unmount and mount it again, or the
+ * announcement is lost.
  */
 export function LoadState({ state, title, text, onRetry, minHeight }: LoadStateProps) {
   const isError = state === "error";
