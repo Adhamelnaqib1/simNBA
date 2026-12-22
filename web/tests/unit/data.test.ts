@@ -502,6 +502,14 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadFit(),
   },
   {
+    name: "a fit team entry for an unknown team",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.teams)[0]).teamId = 99;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
     name: "a fit with no draws",
     file: "fit.json",
     override: edited("fit.json", (r) => {
