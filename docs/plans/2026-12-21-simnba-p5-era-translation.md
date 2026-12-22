@@ -309,17 +309,17 @@ Cost, stated plainly: the chosen interval scores 1.3% worse than the T6 method w
 - **Interval:** lo = Q_T(Φ(z_s − q95·σ)), hi = Q_T(Φ(z_s + q95·σ)). Back-test pairs use their own D, min_s, min_t; hypotheticals use min_t = min_s and otherwise the **same formula**, so the back-test now validates the hypothetical setting (amends D6).
 
 **M3c. Noise-matched interval ends (added after T8 review 1; amends the "Interval" line of M3b).** With the wider sigma, interval ends reach the extreme tail of the target reference, which is set by player-seasons of a few minutes (108 pts per 36 in 1 minute). The ends are therefore read from a reference whose rows have the sampling noise of the target's own minutes.
-- **Noise model per target reference** (one season, or the pooled seasons): m = weighted mean rate; Var(r | w) = τ² + s²·1000/w, τ², s² ≥ 0, by the same Gaussian-ML IRLS as M3b on (r − m)² (rows weighted equally, stop at max|Δc| < 1e-8·max(1, max|c|), 200 iterations).
+- **Noise model per target reference** (one season, or the pooled seasons): m = weighted mean rate; Var(r | w) = τ² + s²·1000/w, τ², s² ≥ 0, by Gaussian maximum likelihood on y = (r − m)², rows weighted equally. **Solver (corrected after fix round 1; the IRLS of M3b does not converge on 17 of 495 references):** a one-dimensional profile search. With x = 1000/w and b(λ) = (1 − λ) + λ·x/mean(x), λ ∈ [0, 1], the best scale is k(λ) = mean(y / b) in closed form and the objective is f(λ) = ½·(n·log k + Σ log b + n). Evaluate f on the grid {0, expit(linspace(−12, 12, 97)), 1}, refine with `minimize_scalar(method="bounded")` between the best grid point's neighbours, and keep the better of the two. Then τ² = k(1 − λ), s² = k·λ/mean(x). If every y is 0, both are 0. No iteration limit and no failure mode; it equals the best of three L-BFGS-B starts on all 495 references (difference < 1e-13).
 - **Matched reference for target minutes w\*:** r̃ = max(0, m + (r − m)·sqrt((τ² + s²·1000/w\*) / (τ² + s²·1000/w))), same weights (factor 1 where both variances are 0). A row with w = w\* does not move.
 - **Interval:** lo = min(point, Q̃(Φ(z_s − q95·σ))), hi = max(point, Q̃(Φ(z_s + q95·σ))), with Q̃ from the matched reference at the target minutes (min_t for back-test pairs, the source minutes for hypotheticals). The point still comes from Q_T, unchanged. Compute it once per unique (target season, min_t); no grid.
-- Chosen by the same 5-fold CV on training players (`p5-scratch/proto/tail_cv.py`):
+- Chosen by the same 5-fold CV on training players (`p5-scratch/proto/tail2_cv.py`; the two rejected rows come from `tail_cv.py`, whose noise fits had not all converged):
 
 | Interval ends | coverage | target > 1000 min: width | interval score | coverage, gap 10+ | Jordan pts 1995-96 → 2023-24 |
 |---|---|---|---|---|---|
 | raw reference (M3b) | 0.945 | 2.49 | 3.599 | 0.928 | 34.9 [16.8, 48.0] |
 | shrunk to the noise-free spread | 0.845 | 2.07 | 4.500 | 0.814 | 34.9 [16.8, 36.7] |
 | matched to the average exposure | 0.910 | 2.29 | 3.770 | 0.884 | 34.9 [16.8, 37.1] |
-| **matched to the target's minutes (chosen)** | **0.944** | **2.30** | **3.508** | **0.931** | 34.9 [16.8, 37.0] |
+| **matched to the target's minutes (chosen)** | **0.945** | **2.29** | **3.441** | **0.931** | 34.9 [16.8, 37.0] |
 
 (The prototype used a 25-point minutes grid; the exact version may differ in the third decimal.) The chosen version also beats the T6 method with the real gap (3.552).
 
