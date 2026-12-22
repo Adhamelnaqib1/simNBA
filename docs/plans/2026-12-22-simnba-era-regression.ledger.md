@@ -52,3 +52,4 @@ Decision: "keeps its verdict" means equal to the main run's verdict; every beats
 Parked: `league_means` in the model JSON is outside `fit_sha256`; the stages recompute it from the data, so an edited value reaches only the report text
 Skill: data:validate-data read by the orchestrator before the headline number is reported
 Task T4: text fixes in (c990498; 75 module tests, ruff, format, mypy clean; report diff = the two intended lines); re-review of ce41679..55ab43c running (reviewer)
+Task T4: review round 1 (55ab43c): changes needed, 0 Critical, 3 Important (stale sensitivity files beside a new model; two ties that turn into losses in a check not named in section 1; 20 of 23 planted bugs survive), 4 Minor. All 33 comparisons of the own-player-out and two-way checks equal the reviewer's own, Holm keeps the same 12; the two-way SE ruling confirmed as the better form. Section 14 box now met. Fix round 1 sent (implementer)
