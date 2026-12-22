@@ -138,6 +138,9 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
       }, 0);
       if (target !== null) submit(step.outcome.playerId, target);
     }
+    // A drag that Escape ends is still a drag: the click that may follow its release is not a tap.
+    // Unlike a drop, this is not cleared by a timer; the next press clears it, so a late click is ignored.
+    if (step.outcome.kind === "cancel") justDragged.current = true;
     if (step.state.kind === "idle") {
       press.current = null;
       setOver(null);

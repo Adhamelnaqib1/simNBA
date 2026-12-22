@@ -605,6 +605,24 @@ test.describe("a drag, and where the magnet is drawn", () => {
     await expect(board.getByRole("status")).toHaveText("");
   });
 
+  test("Escape during a drag, then a release on the same magnet, does not pick it up", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = centre(await magnet(board, "Dario Velasquez").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y + 30, { steps: 4 });
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+    // Back over the magnet and let go there: the browser's click must not count as a tap.
+    await page.mouse.move(start.x, start.y, { steps: 4 });
+    await page.mouse.up();
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "false");
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the top/);
+  });
+
   test("a drag over a place shows that place as the drop", async ({ page }) => {
     await page.goto(PAGE);
     const board = group(page, EMPTY);
