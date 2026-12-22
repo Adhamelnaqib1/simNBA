@@ -111,6 +111,13 @@ Each line has a test in the named task.
 4. A player with no rating, no position or no usage row: shown as unrated, never as 0.0 with a range (T7, T9).
 5. Data file fails to load, or a phone goes offline midway: error state with Retry, chosen team kept (T4).
 
+## UI first (user, 2026-12-22)
+Another branch is changing the formulas. Until it is done: work on the site's look and menus only (`web/`), no maths, no `src/`, no `main` merge, no model runs.
+- **On hold:** T17 (built, last review stopped, not merged), T18, T5, T6, T7, T8, T9, T12, T13, T14, T15.
+- **Go on:** T21, T22, T10, T11, T23, T24, T25, T26.
+- Pages never calculate. They ask an `Engine` (T22) and draw its answer. The site ships with the engine "not connected", which shows a plain message and no number. T12 to T14 later connect the real maths.
+- Sample numbers exist only in test pages under `/parts/`. A normal build leaves those pages out.
+
 ## Tasks
 
 ### T1 — Web project, tokens, shell
@@ -260,10 +267,21 @@ Each line has a test in the named task.
 - **Tests:** `npm --prefix web test -- simulate`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** typescript-pro
 
+### T22 — Results interface and test pages
+- **Files:** `web/lib/results`, `web/tests/fixtures/sampleEngine.ts`, `web/tests/unit/results.test.ts`, `web/next.config.ts`, `web/package.json`, `web/app/parts/page.parts.tsx`, `web/tests/e2e/parts.spec.ts`
+- **Shared resources:** `web results interface`
+- **Depends on:** T4, T21
+- **Acceptance criteria:**
+  - [ ] Types and `Engine` as in the brief; `notConnected` answers every call with the problem `not_connected`; no calculation
+  - [ ] `npm run build` holds no `/parts/` page and no sample number; `npm run build:e2e` holds them
+  - [ ] No new package; the lockfile does not change
+- **Tests:** `npm --prefix web test -- results`; `npm --prefix web run e2e -- parts`
+- **Model:** haiku. **Reviewer:** `reviewer` (public interface). **Skills:** typescript-pro
+
 ### T10 — Magnet board
-- **Files:** `web/components/board`, `web/tests/e2e/board.spec.ts`
+- **Files:** `web/components/board`, `web/app/parts/board`, `web/tests/e2e/board.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T4
+- **Depends on:** T4, T22
 - **Acceptance criteria:**
   - [ ] Court, five spots, bench tray, magnets as in the mockup, position on the disc; unrated players have a dashed disc and say so in text
   - [ ] Three ways to move a player: drag (mouse and touch), tap then tap, keyboard; each move announced to screen readers; Undo restores the last move
@@ -272,19 +290,59 @@ Each line has a test in the named task.
 - **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
 
 ### T11 — Range mark, dot field, histogram, picker, notes
-- **Files:** `web/components/ui`, `web/components/charts`, `web/tests/e2e/ui.spec.ts`
+- **Files:** `web/components/ui`, `web/components/charts`, `web/app/parts/ui`, `web/tests/e2e/ui.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T4
+- **Depends on:** T4, T22
 - **Acceptance criteria:**
   - [ ] `RangeMark`, `TeamField`, `MarginHistogram`, `RangeTable`, `PlayerPicker` (search ignores accents and case), `MinutesSlider`, `TestNote`, `Button`, `LoadState`
   - [ ] Charts have hover and keyboard read-out, a text summary and a table view; axis text is HTML, at least 12px on a phone
 - **Tests:** `npm --prefix web run e2e -- ui`
 - **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** dataviz, hallmark, unslop
 
+### T23 — Layout: Team builder and Player swap
+- **Files:** `web/components/pages/team`, `web/app/page.tsx`, `web/app/swap`, `web/app/parts/team`, `web/app/parts/swap`, `web/tests/e2e/team-layout.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22
+- **Acceptance criteria:**
+  - [ ] Both screens match the design table and the mockup, with sample numbers under `/parts/`; minutes keep 240 and the user sees whose minutes moved
+  - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
+- **Tests:** `npm --prefix web run e2e -- team-layout`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+
+### T24 — Layout: Simulator and Trade lab
+- **Files:** `web/components/pages/games`, `web/app/simulator`, `web/app/trade`, `web/app/parts/simulator`, `web/app/parts/trade`, `web/tests/e2e/games-layout.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22
+- **Acceptance criteria:**
+  - [ ] Both screens match the design table, with sample numbers under `/parts/`; Trade lab says salaries are not checked
+  - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
+- **Tests:** `npm --prefix web run e2e -- games-layout`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+
+### T25 — Layout: Era machine, System fit, How it was tested
+- **Files:** `web/components/pages/eras`, `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/app/parts/eras`, `web/app/parts/fit`, `web/app/parts/tested`, `web/tests/e2e/eras-layout.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22
+- **Acceptance criteria:**
+  - [ ] The three screens match the design table, with sample numbers under `/parts/`; System fit opens with its verdict
+  - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
+- **Tests:** `npm --prefix web run e2e -- eras-layout`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+
+### T26 — UI audit before the numbers
+- **Files:** `web/app`, `web/components`, `web/tests/e2e`
+- **Shared resources:** none
+- **Depends on:** T23, T24, T25
+- **Acceptance criteria:**
+  - [ ] sloplint app scope 0 FAIL; no-ai-slop, unslop and apple-design findings fixed; axe 0 violations in light and dark at 390, 768 and 1360px; full keyboard run; 200% text
+  - [ ] Pictures of all screens, marked as sample numbers, shown to the user
+- **Tests:** `npm --prefix web run e2e`
+- **Model:** haiku for fixes, opus for the audit. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, no-ai-slop, apple-design
+
 ### T12 — Team builder and Player swap pages
 - **Files:** `web/app/page.tsx`, `web/app/swap`, `web/tests/e2e/team.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T7, T10, T11
+- **Depends on:** T7, T10, T11, T23, T26
 - **Acceptance criteria:**
   - [ ] Both screens match the design table; the numbers update as minutes or players change; other players' minutes rescale to keep 240 and the user sees it
   - [ ] The five on the floor show their combined usage and what cutting to 100% costs, as information only
@@ -295,7 +353,7 @@ Each line has a test in the named task.
 ### T13 — Simulator and Trade lab pages
 - **Files:** `web/app/simulator`, `web/app/trade`, `web/tests/e2e/games.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T7, T9, T10, T11
+- **Depends on:** T7, T9, T10, T11, T24, T26
 - **Acceptance criteria:**
   - [ ] Simulator: two teams, home side choice, win chance, margin histogram, seed shown, share link repeats the result
   - [ ] Trade: up to all players either way; incoming players take the outgoing minutes in order, editable; both teams show change with range; says salaries are not checked
@@ -305,7 +363,7 @@ Each line has a test in the named task.
 ### T14 — Era machine, System fit, How it was tested
 - **Files:** `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/tests/e2e/eras.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T8, T11
+- **Depends on:** T8, T11, T25, T26
 - **Acceptance criteria:**
   - [ ] Era: all 11 stats and 3-point percentage with ranges; the two losing stats marked; warning flag shown
   - [ ] System fit opens with its verdict; testing page lists each model, its baseline, win, tie or loss, coverage, seasons, tiers, and the exact meaning of "likely"
@@ -340,15 +398,20 @@ Each line has a test in the named task.
 - T5 and T6 write different files under `web/public/data`; T15 is the only task that writes both.
 
 ## Execution waves
+Tasks on hold (see "UI first") are skipped until the formulas are done; the UI tasks keep this order among themselves.
+
 | Wave | Tasks (run simultaneously) | Waits for |
 |---|---|---|
 | 1 | T1 Web project, tokens, shell, T2 App ratings, T3 Sampled fives check | — |
 | 2 | T17 Learned miss for the ranges, T19 Leftovers in the app ratings, T20 Leftovers in the web shell, T4 Data contract, loader, URL state, golden cases | W1 |
 | 3 | T18 Simulator check with scaled ratings, T21 Test server that drops no requests, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage | W2 |
-| 4 | T8 Model: era translation, 3-point, system fit, T9 Model: simulator and worker, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W3 |
-| 5 | T5 Export: teams, ratings, statements, T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W4 |
-| 6 | T15 Full export run and output check | W5 |
-| 7 | T16 Finish pass, docs, commands | W6 |
+| 4 | T8 Model: era translation, 3-point, system fit, T9 Model: simulator and worker | W3 |
+| 5 | T5 Export: teams, ratings, statements, T22 Results interface and test pages | W4 |
+| 6 | T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes, T15 Full export run and output check | W5 |
+| 7 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested | W6 |
+| 8 | T26 UI audit before the numbers | W7 |
+| 9 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W8 |
+| 10 | T16 Finish pass, docs, commands | W9 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.
