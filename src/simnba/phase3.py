@@ -866,7 +866,14 @@ def run_rapm(
     rebuild: bool = False,
     unavailable: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
-    """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25."""
+    """Build or read stints, check them, fit per-season and pooled RAPM, validate on 2024-25.
+
+    Raises ValueError when a cached season file is partial (fewer covered games than the game
+    log), ``stint_skipped.parquet`` is missing from ``outputs_dir``, and ``rebuild`` is False:
+    the skipped games are then unknown. This is checked after the stints are loaded and before
+    any output or model file is written, but stints built earlier in this run may already be in
+    the shared cache under ``processed_dir``.
+    """
     start = time.perf_counter()
     seasons = season_range(RAPM_FIRST, RAPM_LAST)
     last_train = season_start_year(TRAIN_LAST)
@@ -942,7 +949,8 @@ def run_rapm(
         checks.append(_stint_check_row(con, season, got, coef, n_skipped))
         if got.stints is not None:
             stints[season] = got.stints
-    if unrecorded:  # raised before any write, so a rerun cannot pass silently
+    # raised before any output or model is written; stints built in this run may already be cached
+    if unrecorded:
         raise ValueError(
             f"cached stints look partial for {', '.join(unrecorded)} but "
             f"{prior_path} does not exist, so their skipped games are unknown; "
