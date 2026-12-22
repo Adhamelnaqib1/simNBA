@@ -372,26 +372,40 @@ Player-clustered SE: 0.007 for the top-5% coverage, 0.012 for the > 1000-minute 
 - **Fit:** maximum likelihood on all training pairs, equal weights, by block coordinate ascent. Start: (a, b) by OLS of z_t on [1, z_s]. Repeat: c by the M3b solver (`_fit_gaussian_variance`) on (z_t − a − b·z_s)² with design [1, D, h, z_s²]; then (a, b) by least squares weighted by 1/σ² (floor 1e-6). Stop when the largest change over all six parameters is < 1e-8; more than 200 rounds: `RuntimeError`. It equals the best L-BFGS-B start on all 11 stats (difference < 1e-15 per pair) in 7 to 10 rounds.
 - **Learned quantiles** (replace q95): q_lo, q_hi = `np.quantile((z_t − a − b·z_s)/σ, [0.025, 0.975])` over the cross-era training pairs. ValueError if there are none, or unless q_lo < 0 < q_hi.
 - **Interval:** lo = min(point, Q̃(Φ(a + b·z_s + q_lo·σ))), hi = max(point, Q̃(Φ(a + b·z_s + q_hi·σ))), Q̃ as in M3c. The point is unchanged. The centre does not depend on D and σ rises with it, so for a fixed target reference the interval at a larger distance contains the one at a smaller distance.
-- An extreme rank can have an end equal to the point (e.g. a top scorer translated to a near season): the model then sees no room beyond keeping the rank. The report counts these pairs (this also settles N2).
+- An end can equal the point: at the edge of the reference, for a point of 0, or for an extreme rank translated to a near season. The report counts these pairs (this also settles N2).
 - mean_e and rho stay as diagnostics.
 
-**Reference values (all training players).** Third-decimal differences are fine.
+**M3d correction after T10 review 1: fit on both directions.** The first version fitted earlier → later pairs only, so the intercept (negative for 9 of 11 stats) absorbed the average decline between a player's seasons. Two consequences: the centre did not lean toward the average for low-to-middle ranks, and intervals for later → earlier translations, which the Era Machine needs, sat too low. M3b did not depend on direction, so this was new. **Now every training pair enters the fit and the learned quantiles twice, once as (z_s, z_t) and once as (z_t, z_s)**, with the same D and h. Everything else in M3d stands; mean_e and rho stay forward-only diagnostics. n_pairs and n_cross keep counting each pair once.
+
+Training-player CV (`star4_cv.py`; 298,705 pairs per direction):
+
+| Fit | forward: coverage / score | backward: coverage (below / above) / score | mean score | top 5% forward / backward | bottom 5% forward / backward |
+|---|---|---|---|---|---|
+| M3b/M3c | 0.944 / 3.441 | 0.942 (0.019 / 0.039) / 3.522 | 3.482 | 0.855 / 0.863 | 0.876 / 0.841 |
+| M3d, forward pairs only | 0.946 / **3.179** | **0.924** (0.015 / 0.061) / 3.613 | 3.396 | 0.928 / 0.910 | 0.912 / 0.876 |
+| **M3d, both directions (chosen)** | 0.943 / 3.247 | 0.947 (0.017 / 0.036) / 3.310 | **3.279** | 0.930 / 0.921 | 0.925 / 0.927 |
+
+Cost: the forward score is 2.1% worse than the forward-only fit, because ageing is no longer in the centre; forward misses lean below (0.036 / 0.020) and backward ones above. Weakest top-5% cells: pts 0.894 forward and 0.877 backward, fga 0.874 forward, fg3a 0.849 backward, fta 0.880 backward. Full-time stars: 0.913 forward, 0.895 backward.
+
+**Note on the choice of the z_s² term:** taken alone it improves the forward score by 0.7%, under the 1% threshold used for the more complex forms. It is kept because it raises top-5% coverage (0.915 to 0.928 forward-only; 0.917 to 0.930 with both directions), which is what the fix is for.
+
+**Reference values (all training players, both directions).** Third-decimal differences are fine.
 
 | stat | a | b | c₀ | c_D | c_h | c_z | q_lo | q_hi |
 |---|---|---|---|---|---|---|---|---|
-| fga | -0.1655 | 0.7800 | 0.1196 | 0.4938 | 0.0369 | 0.0136 | -2.124 | 1.883 |
-| fg3a | 0.0005 | 0.8718 | 0.0932 | 0.2913 | 0.0323 | 0.0156 | -1.850 | 2.280 |
-| fta | -0.2257 | 0.7332 | 0.1388 | 0.4524 | 0.0823 | 0.0079 | -2.139 | 1.821 |
-| ast | -0.0101 | 0.8285 | 0.0298 | 0.2242 | 0.0568 | 0.0312 | -2.166 | 1.902 |
-| oreb | -0.1406 | 0.9000 | 0.0000 | 0.1613 | 0.0879 | 0.0530 | -2.227 | 1.786 |
-| dreb | -0.0264 | 0.8972 | 0.0441 | 0.1699 | 0.0550 | 0.0549 | -2.060 | 1.965 |
-| tov | -0.1399 | 0.6566 | 0.1499 | 0.3240 | 0.1227 | 0.0230 | -2.055 | 1.878 |
-| stl | -0.1175 | 0.7272 | 0.1077 | 0.1381 | 0.1648 | 0.0102 | -2.044 | 1.843 |
-| blk | -0.1011 | 0.8433 | 0.0232 | 0.1086 | 0.1057 | 0.0161 | -2.204 | 1.798 |
-| pf | 0.0094 | 0.7781 | 0.0388 | 0.4183 | 0.1051 | 0.0032 | -1.988 | 1.986 |
-| pts | -0.2114 | 0.7676 | 0.1192 | 0.5410 | 0.0588 | 0.0000 | -2.151 | 1.782 |
+| fga | -0.0306 | 0.7068 | 0.1008 | 0.4889 | 0.0359 | 0.0172 | -2.023 | 2.030 |
+| fg3a | -0.0043 | 0.8164 | 0.1019 | 0.2408 | 0.0280 | 0.0283 | -1.960 | 2.155 |
+| fta | -0.0233 | 0.6421 | 0.0841 | 0.5191 | 0.0752 | 0.0225 | -2.077 | 1.924 |
+| ast | -0.0164 | 0.8322 | 0.0408 | 0.2304 | 0.0517 | 0.0296 | -2.189 | 1.856 |
+| oreb | -0.0027 | 0.8468 | 0.0000 | 0.1979 | 0.0790 | 0.0488 | -2.096 | 1.976 |
+| dreb | -0.0020 | 0.8576 | 0.0592 | 0.1358 | 0.0517 | 0.0551 | -2.081 | 1.931 |
+| tov | -0.0041 | 0.6189 | 0.1595 | 0.3443 | 0.1134 | 0.0139 | -1.996 | 1.977 |
+| stl | -0.0034 | 0.7018 | 0.1183 | 0.1955 | 0.1426 | 0.0045 | -1.969 | 1.913 |
+| blk | -0.0041 | 0.8382 | 0.0171 | 0.1320 | 0.0993 | 0.0269 | -2.140 | 1.875 |
+| pf | 0.0224 | 0.7260 | 0.0928 | 0.3357 | 0.0906 | 0.0046 | -1.947 | 2.000 |
+| pts | -0.0388 | 0.6713 | 0.0707 | 0.5668 | 0.0549 | 0.0177 | -2.072 | 1.923 |
 
-1995-96 to 2023-24, pts: Jordan 34.9 [13.4, 37.0], Pippen 24.0 [9.2, 33.7], Rodman 8.1 [4.2, 17.1]; Jordan fga 22.8 [11.1, 27.3].
+The fixed point of the line, Φ(a/(1 − b)), is at source rank 0.453 (pts) to 0.533 (pf), so the centre does lean toward the middle of the league. 1995-96 to 2023-24, pts: Jordan 34.9 [13.0, 37.0], Pippen 24.0 [9.5, 36.3], Rodman 8.1 [4.2, 20.6]; Jordan fga 22.8 [11.3, 27.3].
 
 ---
 
@@ -716,6 +730,7 @@ Player-clustered SE: 0.007 for the top-5% coverage, 0.012 for the > 1000-minute 
   - [ ] Report: the rank table in the back-test section with one computed sentence on the top-5% bin that reads correctly in either direction (verdict from coverage ± 1.96 SE); the same number in the Summary bullet; the number of held-out pairs with an end equal to the point; the formula paragraph, coefficient table, worked-example notes, disclosure on D5 and disclosure 11 follow M3d. The report says that the point keeps the rank while the interval leans toward the average, so the point can sit near one end. No sentence still names q95 or one multiplier for the box interval.
   - [ ] Recovery test: planted a, b, c₀, c_D, c_h, c_z recovered within stated tolerances; q_lo, q_hi ≈ ∓1.96 for normal errors and asymmetric for skewed ones. Planted regression to the mean: top-rank coverage near 0.95 under M3d.
   - [ ] Property tests: lo ≤ point ≤ hi; for a fixed target reference the interval at larger D contains the one at smaller D, for low, middle and top ranks; the hypothetical equals the back-test for equal inputs on the mixed-minutes league; held-out players never enter the fit; no cross-era pairs and q_lo ≥ 0 raise.
+  - [ ] Added after review 1: the both-direction fit (M3d correction); `backtest_units(..., reverse=False)` can build the later → earlier units, used for coverage only; `translation_coverage_direction.parquet` (direction, bin, n, n_players, coverage, se, below, above; bins all, < 5%, ≥ 95%, ≥ 95% full-time) and `translation_coverage_star_stat.parquet` (direction, stat, and the same columns, ≥ 95% only), both on pace-defined pairs; the report shows both, names the worst stat with its SE and n, and gives the bottom bin a verdict too.
   - [ ] Points, RMSEs, gains, SEs, and every 3P output are identical to T9 on the real data (smoke run); coefficients and quantiles match the reference table.
 - **Tests:** `uv run pytest -q tests/test_era_translate.py tests/test_phase5.py`
 - **Model:** haiku (`implementer`)
