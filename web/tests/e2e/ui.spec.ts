@@ -342,3 +342,21 @@ test("with forced colours, every range mark bar and dot and every team field dot
   for (const color of result.marks) expect(color).not.toBe(result.background);
   for (const fill of result.fields) expect(fill).not.toBe(result.background);
 });
+
+for (const picker of CURRENT_PICKERS) {
+  test(`${picker.button}: the current item says Current and its row looks selected`, async ({
+    page,
+  }) => {
+    await page.goto(PAGE);
+    await openPicker(page, picker.button);
+    const current = page.getByRole("option", { name: picker.current });
+    const other = page.getByRole("option", { name: picker.other });
+    await expect(current).toContainText("Current");
+    await expect(other).not.toContainText("Current");
+    const backgrounds = await Promise.all([
+      current.evaluate((el) => getComputedStyle(el).backgroundColor),
+      other.evaluate((el) => getComputedStyle(el).backgroundColor),
+    ]);
+    expect(backgrounds[0]).not.toBe(backgrounds[1]);
+  });
+}

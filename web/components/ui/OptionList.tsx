@@ -54,22 +54,28 @@ export function OptionList({
       onAction={selecting ? undefined : (key) => onPick(String(key))}
       renderEmptyState={() => <p className={styles.empty}>{emptyText ?? "Nothing to choose."}</p>}
     >
-      {(option: Option) => (
-        <ListBoxItem
-          id={option.key}
-          textValue={option.text}
-          isDisabled={option.disabledReason !== undefined}
-          onPress={selecting ? () => onPick(option.key) : undefined}
-          className={styles.item}
-        >
-          <span className={styles.text}>{option.text}</span>
-          {option.detail === undefined && option.disabledReason === undefined ? null : (
-            <span className={styles.detail}>
-              {[option.detail, option.disabledReason].filter(Boolean).join(", ")}
-            </span>
-          )}
-        </ListBoxItem>
-      )}
+      {(option: Option) => {
+        const marked = option.key === current;
+        const hasDetail = option.detail !== undefined || option.disabledReason !== undefined || marked;
+        return (
+          <ListBoxItem
+            id={option.key}
+            textValue={option.text}
+            isDisabled={option.disabledReason !== undefined}
+            onPress={selecting ? () => onPick(option.key) : undefined}
+            className={styles.item}
+          >
+            <span className={styles.text}>{option.text}</span>
+            {hasDetail ? (
+              <span className={styles.detail}>
+                {[option.detail, marked ? "Current" : undefined, option.disabledReason]
+                  .filter(Boolean)
+                  .join(", ")}
+              </span>
+            ) : null}
+          </ListBoxItem>
+        );
+      }}
     </ListBox>
   );
 }

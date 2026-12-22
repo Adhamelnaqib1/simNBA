@@ -20,6 +20,11 @@
   transition: background-color var(--fast) var(--ease);
 }
 
+/* The current option keeps the accent tint, so it reads as chosen before the reader moves. */
+.item[data-selected] {
+  background: var(--band);
+}
+
 .item[data-hovered],
 .item[data-focused] {
   background: var(--well);
