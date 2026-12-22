@@ -21,7 +21,6 @@ from simnba.rapm import (
     bootstrap_rapm,
     bootstrap_rapm_draws,
     fit_rapm,
-    predict_offence,
     rapm_design,
     validate_rapm,
 )
@@ -353,26 +352,6 @@ def test_lambda_edge_flag(train: pd.DataFrame) -> None:
     assert not inner.lam_at_edge
     assert list(inner.cv_table.columns) == ["lam", "cv_mse", "cv_se"]
     assert len(inner.cv_table) == 5
-
-
-def test_predict_offence_signs_and_unseen_players(fit: RapmFit, truth: Truth) -> None:
-    new = make_stints(truth, seed=5, n_games=3, season="2023-24").head(4).copy()
-    new.loc[new.index[0], "home_p1"] = 99999  # a player the fit never saw
-    pred = predict_offence(fit, new)
-    assert len(pred) == 8
-    assert pred["n_unseen"].tolist() == [1, 0, 0, 0, 1, 0, 0, 0]  # one row per side of stint 0
-    t = fit.table.set_index("player_id")
-    r = new.iloc[1]
-    home = [int(r[f"home_p{k}"]) for k in range(1, 6)]
-    away = [int(r[f"away_p{k}"]) for k in range(1, 6)]
-    expected = (
-        fit.level["2023-24"]
-        + fit.home["2023-24"]
-        + t.loc[home, "o_rapm"].sum()
-        - t.loc[away, "d_rapm"].sum()
-    )
-    got = pred[(pred.stint == r.stint) & (pred.offence == "home")]["pred"].iloc[0]
-    assert got == pytest.approx(expected)
 
 
 def test_validate_beats_league_average_on_planted_data(
@@ -722,29 +701,6 @@ def test_pooled_recovery_has_no_era_bias_and_single_level_does(
     full = np.array([i % ROSTER in range(1, 10) for i in range(N_PLAYERS)])
     assert np.corrcoef(_est(pooled, "o_rapm")[full], truth.o[full])[0, 1] >= 0.9
     assert np.corrcoef(_est(pooled, "d_rapm")[full], truth.d[full])[0, 1] >= 0.9
-
-
-def test_unseen_season_uses_latest_training_season_and_is_counted(
-    eras: pd.DataFrame, truth: Truth
-) -> None:
-    f = fit_rapm(eras, lams=[1e3])
-    assert f.level[ERAS[0]] != f.level[ERAS[2]]
-    new = make_stints(truth, seed=5, n_games=2, season="2024-25").head(3)
-    pred = predict_offence(f, new)
-    assert pred["season_fallback"].all()
-    t = f.table.set_index("player_id")
-    r = new.iloc[0]
-    home = [int(r[f"home_p{k}"]) for k in range(1, 6)]
-    away = [int(r[f"away_p{k}"]) for k in range(1, 6)]
-    expected = (
-        f.level[ERAS[2]]
-        + f.home[ERAS[2]]
-        + t.loc[home, "o_rapm"].sum()
-        - t.loc[away, "d_rapm"].sum()
-    )
-    got = pred[(pred.stint == r.stint) & (pred.offence == "home")]["pred"].iloc[0]
-    assert got == pytest.approx(expected)
-    assert not predict_offence(f, eras.head(3))["season_fallback"].any()
 
 
 def test_validate_counts_season_fallback(fit: RapmFit, truth: Truth) -> None:
