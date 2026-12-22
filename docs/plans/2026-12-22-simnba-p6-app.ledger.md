@@ -79,3 +79,4 @@ Decision: new tasks T18 (simulator check with scaled ratings, T3 leftovers), T19
 Not fixable here, stays reported: System fit loses to its baseline, the era tool loses for two stats, held-out team coverage a little under 95% (nothing may be tuned on held-out seasons)
 Wave 2: dispatched T4 (contract fields and 4 Minors), T19, T20; T17 gets its fix round once its review is in
 Task T4: last small round in (9e47ba0..98c2616; 195 web unit tests, 18 golden tests, full suite 1582 passed; all 20 list lengths and 68 failure sites caught when removed); short re-review running
+Task T19: implementer report accepted (feat/simnba-p6-t19, d50a36a..01b6c90; 30 tests, also with -W error; suite 1570 passed; fitted numbers bit-identical); review running (reviewer-routine)
