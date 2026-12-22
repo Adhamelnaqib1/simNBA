@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "NEXT_TELEMETRY_DISABLED=1 next dev",
-    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "build": "SIMNBA_PARTS= NEXT_TELEMETRY_DISABLED=1 next build",
+    "postbuild": "SIMNBA_NORMAL_BUILD=1 npm test -- results -t \"normal build\"",
     "build:e2e": "SIMNBA_PARTS=1 NEXT_TELEMETRY_DISABLED=1 next build",
     "test": "vitest run",
     "lint": "eslint . --max-warnings 0",

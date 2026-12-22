@@ -687,17 +687,20 @@ describe("the sample engine's delay and failure respect the signal", () => {
 // ---------------------------------------------------------------- normal build
 
 /**
- * Checks the output of a normal build: no test page and no sample numbers in web/out.
- * It reads web/out, so it runs only against a fresh normal build. It is gated by
- * SIMNBA_NORMAL_BUILD=1 so that a plain `npm test` (which has no build) does not fail on it; with
- * the gate on, a missing build fails rather than passing. Run it as:
+ * Checks the output of a normal build: no test page, no sample numbers and no fixture data in
+ * web/out. It reads web/out, so it runs only against a fresh normal build. It is gated by
+ * SIMNBA_NORMAL_BUILD=1, which `npm run build` sets in its postbuild step, so a plain `npm test`
+ * (with no build) skips it. With the gate on, a missing build fails rather than passing.
+ * Run it by hand as:
  *
- *   npm --prefix web run build && SIMNBA_NORMAL_BUILD=1 npm --prefix web test -- results
+ *   npm --prefix web run build && SIMNBA_NORMAL_BUILD=1 npm --prefix web test -- results -t "normal build"
  *
  * A build:e2e output fails it, by design: it holds the test pages.
  */
 const SAMPLE_MARKER = "simnba-sample-8c41e2";
 const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
+const SAMPLE_ENGINE = fileURLToPath(new URL("../fixtures/sampleEngine.ts", import.meta.url));
+const FIXTURE_PLAYERS = fileURLToPath(new URL("../fixtures/data/players.json", import.meta.url));
 
 /** Every file under a folder, found recursively. */
 function filesUnder(folder: string): string[] {
@@ -705,6 +708,12 @@ function filesUnder(folder: string): string[] {
     const path = join(folder, entry.name);
     return entry.isDirectory() ? filesUnder(path) : [path];
   });
+}
+
+/** The names of the fixture players, which the site must never show. */
+function fixtureNames(): string[] {
+  const file = JSON.parse(readFileSync(FIXTURE_PLAYERS, "utf8")) as { players: { name: string }[] };
+  return file.players.map((player) => player.name);
 }
 
 describe.runIf(process.env.SIMNBA_NORMAL_BUILD === "1")("a normal build", () => {
@@ -720,5 +729,20 @@ describe.runIf(process.env.SIMNBA_NORMAL_BUILD === "1")("a normal build", () => 
     for (const file of filesUnder(OUT)) {
       expect(readFileSync(file).includes(SAMPLE_MARKER), file).toBe(false);
     }
+  });
+
+  it("holds no fixture player's name in any file", () => {
+    const names = fixtureNames();
+    expect(names.length).toBeGreaterThan(0);
+    for (const file of filesUnder(OUT)) {
+      const text = readFileSync(file);
+      for (const name of names) {
+        expect(text.includes(name), `${name} in ${file}`).toBe(false);
+      }
+    }
+  });
+
+  it("still carries the marker in the sample engine, so the check above cannot pass by accident", () => {
+    expect(readFileSync(SAMPLE_ENGINE, "utf8").includes(SAMPLE_MARKER)).toBe(true);
   });
 });
