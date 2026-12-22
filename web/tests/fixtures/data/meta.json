@@ -55,6 +55,13 @@
   },
   "tests": [
     {
+      "key": "team-range",
+      "pages": [
+        "team",
+        "swap",
+        "trade"
+      ],
+      "stat": null,
       "model": "Team range",
       "target": "Held-out team seasons",
       "baseline": "Last season's rating",
@@ -67,6 +74,11 @@
       "heldout": "2024-25 to 2025-26"
     },
     {
+      "key": "simulator-brier",
+      "pages": [
+        "simulator"
+      ],
+      "stat": null,
       "model": "Simulator",
       "target": "Win probability",
       "baseline": "Rating-only",
@@ -79,6 +91,11 @@
       "heldout": "2024-25 to 2025-26"
     },
     {
+      "key": "era-fga",
+      "pages": [
+        "eras"
+      ],
+      "stat": "fga",
       "model": "Era translation",
       "target": "Field goal attempts",
       "baseline": "Pace-only",
@@ -91,6 +108,7 @@
       "heldout": "1995-96 to 2023-24"
     }
   ],
+  "simulatorUsageMissing": 0.03,
   "styleTest": {
     "difference": 0.107,
     "z": 2.7,

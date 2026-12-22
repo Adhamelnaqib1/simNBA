@@ -6,7 +6,7 @@
       "abbr": "NFK",
       "city": "Northfield",
       "name": "Kestrels",
-      "pace": 100.58,
+      "pace": 99.81,
       "roster": [
         {
           "playerId": 101,
@@ -59,7 +59,7 @@
       "abbr": "BAY",
       "city": "Bayport",
       "name": "Lanterns",
-      "pace": 98.72,
+      "pace": 100.27,
       "roster": [
         {
           "playerId": 112,
@@ -112,7 +112,7 @@
       "abbr": "CRF",
       "city": "Cold River",
       "name": "Foxes",
-      "pace": 97.11,
+      "pace": 98.14,
       "roster": [
         {
           "playerId": 107,
@@ -165,7 +165,7 @@
       "abbr": "HAL",
       "city": "Halvard",
       "name": "Tides",
-      "pace": 100.4,
+      "pace": 100.49,
       "roster": [
         {
           "playerId": 133,
