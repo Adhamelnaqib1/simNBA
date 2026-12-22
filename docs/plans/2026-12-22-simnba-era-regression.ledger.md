@@ -23,3 +23,5 @@ Task T1: complete (branch feat/simnba-era-regression-t1, commits 4bfde90..e68c66
 Wave 1: merged into feat/simnba-era-regression (811608a), integration gate green (1693 passed, 3 skipped with DB; ruff, format, mypy clean; 226 s); worktree er-t1 removed, task branch deleted (-d)
 Decision: T2 may also edit tests/test_era_regression.py for the two Minor findings (N1 four untested CV-unit columns, N2 wording) — no other task uses the file — cost if wrong: none
 Wave 2: dispatched T2 (branch feat/simnba-era-regression-t2, worktree simNBA-worktrees/er-t2)
+Task T2: the first run was cut off by a usage limit after a8062d2; resumed from its saved state, nothing lost
+Task T2: implementer report in (f795a8f..fad19f2; 17 new tests, suite 1710 passed, 3 skipped, 105 s; real train stage run to scratch, 39 s, values match the plan; held-out stage not run); review dispatched (reviewer)
