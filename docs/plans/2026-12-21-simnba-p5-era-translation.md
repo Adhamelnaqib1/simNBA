@@ -308,6 +308,21 @@ Cost, stated plainly: the chosen interval scores 1.3% worse than the T6 method w
 - **Multiplier:** q95 = `np.quantile(|e| / σ, 0.95)` over the **cross-era** training pairs. It is learned and replaces Z95. No cross-era pairs: `ValueError`.
 - **Interval:** lo = Q_T(Φ(z_s − q95·σ)), hi = Q_T(Φ(z_s + q95·σ)). Back-test pairs use their own D, min_s, min_t; hypotheticals use min_t = min_s and otherwise the **same formula**, so the back-test now validates the hypothetical setting (amends D6).
 
+**M3c. Noise-matched interval ends (added after T8 review 1; amends the "Interval" line of M3b).** With the wider sigma, interval ends reach the extreme tail of the target reference, which is set by player-seasons of a few minutes (108 pts per 36 in 1 minute). The ends are therefore read from a reference whose rows have the sampling noise of the target's own minutes.
+- **Noise model per target reference** (one season, or the pooled seasons): m = weighted mean rate; Var(r | w) = τ² + s²·1000/w, τ², s² ≥ 0, by the same Gaussian-ML IRLS as M3b on (r − m)² (rows weighted equally, stop at max|Δc| < 1e-8·max(1, max|c|), 200 iterations).
+- **Matched reference for target minutes w\*:** r̃ = max(0, m + (r − m)·sqrt((τ² + s²·1000/w\*) / (τ² + s²·1000/w))), same weights (factor 1 where both variances are 0). A row with w = w\* does not move.
+- **Interval:** lo = min(point, Q̃(Φ(z_s − q95·σ))), hi = max(point, Q̃(Φ(z_s + q95·σ))), with Q̃ from the matched reference at the target minutes (min_t for back-test pairs, the source minutes for hypotheticals). The point still comes from Q_T, unchanged. Compute it once per unique (target season, min_t); no grid.
+- Chosen by the same 5-fold CV on training players (`p5-scratch/proto/tail_cv.py`):
+
+| Interval ends | coverage | target > 1000 min: width | interval score | coverage, gap 10+ | Jordan pts 1995-96 → 2023-24 |
+|---|---|---|---|---|---|
+| raw reference (M3b) | 0.945 | 2.49 | 3.599 | 0.928 | 34.9 [16.8, 48.0] |
+| shrunk to the noise-free spread | 0.845 | 2.07 | 4.500 | 0.814 | 34.9 [16.8, 36.7] |
+| matched to the average exposure | 0.910 | 2.29 | 3.770 | 0.884 | 34.9 [16.8, 37.1] |
+| **matched to the target's minutes (chosen)** | **0.944** | **2.30** | **3.508** | **0.931** | 34.9 [16.8, 37.0] |
+
+(The prototype used a 25-point minutes grid; the exact version may differ in the third decimal.) The chosen version also beats the T6 method with the real gap (3.552).
+
 **M5b. 3P skill drift.**
 - logit(p_T) = logit(p_s) + a_T − a_s + N(0, c₃·D), c₃ ≥ 0. At D = 0 the interval is the posterior's.
 - **Fit c₃** by maximum likelihood on training pairs (s < t, fg3a_t ≥ 1, within or across eras, equal weights). logit(p_s) is taken as normal with mean ψ(α) − ψ(β) and variance ψ₁(α) + ψ₁(β). k_t ~ Binomial(fg3a_t, expit(·)), integrated with 21 Gauss–Hermite nodes (`hermegauss`), log-sum-exp. `scipy.optimize.minimize_scalar`, bounded (0, 1), xatol 1e-6. If the likelihood at 0 is at least as good, c₃ = 0. If c₃ > 0.999: `RuntimeError` (search edge).
@@ -621,6 +636,7 @@ c₃ = 0.00676 on 55,754 pairs; log-likelihood gain over no drift 190.3.
 - One task, not three: the runner and both modules change together through the same signatures (codependent).
 - **Acceptance criteria:**
   - [ ] `era_translate`: M3b exactly. `VAR_TERMS = ("const", "distance", "inv_minutes")`; `IntervalModel` gains `q95` and `n_cross`; `sigma(distance, min_s, min_t)`; `fit_interval_model(errors, stat, eras)`; `backtest_units` and `translate_hypothetical` use q95. `gap` stays a column of pairs, errors and units (it is reported, not modelled). Module and function docstrings match the new method.
+  - [ ] `era_translate`: M3c exactly, shared by `backtest_units` and `translate_hypothetical`. Recovery test: planted τ², s² recovered. Property tests: a row at the target minutes does not move; a 1-minute outlier no longer sets the upper end of a 3,000-minute interval; lo ≤ point ≤ hi. The noise parameters use training players only.
   - [ ] `three_point`: M5b exactly. `fit_drift(post, model, train_players, distances) -> SkillDrift` (frozen: `c`, `nll`, `nll_zero`, `n_pairs`); `translate_interval(median, lo, hi, a_source, a_target, drift_var) -> (point, lo, hi)`; `backtest_units` takes the drift and `distances` and adds a `distance` column. `distances` is a season × season DataFrame built once in `phase5.py` from `era_translate.era_distance` (the wave-1 modules still do not import each other).
   - [ ] `phase5`: fits on training players only; `interval_models.parquet` = stat, const, distance, inv_minutes, q95, n_pairs, n_cross, mean_e, rho; new `three_coverage_distance.parquet` (tertiles of distance over the held-out units, for all pairs and for pairs with ≥ 100 target attempts: group, bin, n, coverage, Wilson lo/hi, max_distance); `three_point.json` gains the drift; `translation_model.json` holds q95 per stat instead of Z95. The 3P rows of the worked example use `translate_interval` with D(source, target list).
   - [ ] Report text follows the new method everywhere. No sentence still says gap 0, "no era-distance term", or names a season-gap variance term. The interval-model formula line, `widening_sentence`, the variance split (distance, minutes, stat mix), worked-example limits, 3-point section, and disclosures 4 and 8 are updated. New disclosure 11: the interval method was changed after a first run on the same held-out players; its form was chosen by cross-validation on training players only, so held-out coverage is a second look; the distance term also carries ageing between seasons.
