@@ -62,7 +62,11 @@ export function applyMove(zones: readonly Zone[], placement: Placement, move: Mo
   if (!from || !to) return refuse(NOT_ON_BOARD);
   const next = copy(placement);
   takeOut(next, from, move.from);
-  putIn(next, from, to, move.to, move.playerId, move.from.index);
+  // Once the player is taken out of a tray, the places after him move up one. A drop that means
+  // "before X" moving forward in the same tray must land one place earlier.
+  const sameTray = from.kind === "tray" && from.id === to.id;
+  const target = sameTray && move.to.index > move.from.index ? { ...move.to, index: move.to.index - 1 } : move.to;
+  putIn(next, from, to, target, move.playerId, move.from.index);
   return { ok: true, placement: next };
 }
 
