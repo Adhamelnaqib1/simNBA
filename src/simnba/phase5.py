@@ -349,11 +349,50 @@ def grid_sentence(grid: pd.DataFrame) -> str:
     )
 
 
-def _wilson_note(pairs: str, players: str) -> str:
-    return (
+def _wilson_note(pairs: str, players: str, *, count_clause: bool) -> str:
+    """Why the Wilson intervals are too narrow; box text adds that the stat count may be high."""
+    note = (
         "Wilson treats pairs as independent, but many pairs share a player "
-        f"({pairs} pairs from {players} players), so the Wilson intervals are too narrow and the "
-        "count of stats below nominal may be overstated."
+        f"({pairs} pairs from {players} players), so the Wilson intervals are too narrow"
+    )
+    if count_clause:
+        return note + " and the count of stats below nominal may be overstated."
+    return note + "."
+
+
+def coverage_reading(subject: str, coverage: float) -> str:
+    """Whether a coverage sits above, below or at nominal, and what that says about the width."""
+    if coverage > NOMINAL_COVERAGE:
+        side = f"above nominal {NOMINAL_COVERAGE}, so the interval is wider than it needs to be"
+    elif coverage < NOMINAL_COVERAGE:
+        side = f"below nominal {NOMINAL_COVERAGE}, so the interval is too narrow"
+    else:
+        side = f"at nominal {NOMINAL_COVERAGE}"
+    return f"{subject} coverage {_fmt(coverage)} is {side}."
+
+
+def gap_sentence(by_gap: pd.DataFrame) -> str:
+    """The longest season-gap bin's coverage, with the Wilson upper bound that decides 'below'."""
+    row = by_gap.loc[by_gap["bin"] == _GAP_BINS[-1]].iloc[0]
+    hi = float(row["coverage_hi"])
+    if hi < NOMINAL_COVERAGE:
+        verdict = f"which is below nominal because its Wilson upper bound {_fmt(hi)} is under "
+        verdict += f"{NOMINAL_COVERAGE}"
+    else:
+        verdict = f"which is not below nominal because its Wilson upper bound {_fmt(hi)} is at "
+        verdict += f"least {NOMINAL_COVERAGE}"
+    covers = f"covers {_fmt(row['coverage'])} {_interval(row['coverage_lo'], hi)}"
+    return f"The longest gap bin ({row['bin']} seasons apart) {covers}, {verdict}."
+
+
+def gap_clause(by_gap: pd.DataFrame) -> str:
+    """The Summary's short form of ``gap_sentence``: coverage and the nominal verdict."""
+    row = by_gap.loc[by_gap["bin"] == _GAP_BINS[-1]].iloc[0]
+    hi = float(row["coverage_hi"])
+    verdict = "below nominal" if hi < NOMINAL_COVERAGE else "not below nominal"
+    return (
+        f"the longest gap bin ({row['bin']} seasons apart) covers {_fmt(row['coverage'])}, "
+        f"{verdict} (Wilson upper bound {_fmt(hi)})"
     )
 
 
@@ -801,7 +840,8 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
         verdict_clause(three[f"gain_{base}"], three[f"se_{base}"], name, "(3P%)²")
         for base, name in THREE_BASELINES
     )
-    wilson = _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"]))
+    wilson = _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True)
+    gap = gap_clause(_read(out, "translation_coverage_gap"))
     widening = widening_sentence(_read(out, "interval_models"))
     return "## Summary\n\n" + _bullets(
         [
@@ -811,7 +851,8 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
             f"{translation_headline(summary)} Stat counts, {_translation_counts(summary)}. 95% "
             f"intervals cover {_fmt(summary['coverage'].min())} to "
             f"{_fmt(summary['coverage'].max())} of held-out pairs across stats, "
-            f"{coverage_clause(summary)}. {wilson} Mean interval sigma {rises} from the low to "
+            f"{coverage_clause(summary)}; {gap}. {wilson} "
+            f"Mean interval sigma {rises} from the low to "
             f"the high era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
             f"{largest_term_sentence(_rise(out))} {widening}",
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
@@ -999,11 +1040,13 @@ def _translation_section(out: Path) -> str:
             ),
             f"Stat counts, {_translation_counts(summary)}.",
             "Coverage intervals in the table above and the pooled tables below (per stat): "
-            + _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"])),
+            + _wilson_note(
+                _span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True
+            ),
             "Interval model, sigma² = const + distance·D + inv_minutes·h, fitted by Gaussian ML on "
             "training players (all pairs, equal weight). q95 is the 95th percentile of |e|/sigma "
             "over the cross-era training pairs (n_cross), so it is learned, not the normal 1.96 "
-            "(M3b). mean_e and rho are diagnostics:",
+            "(M3b; ends from M3c). mean_e and rho are diagnostics:",
             _md_table(
                 [
                     "stat",
@@ -1038,6 +1081,7 @@ def _translation_section(out: Path) -> str:
             widening("translation_coverage_distance", "distance"),
             "All stats pooled, by seasons between source and target:",
             widening("translation_coverage_gap", "seasons apart"),
+            gap_sentence(_read(out, "translation_coverage_gap")),
         ]
     )
 
@@ -1046,6 +1090,8 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
     three = _one_row(out, "three_summary")
     drift = model["drift"]
     large = large_volume_clause(_read(out, "three_units"))
+    units = _read(out, "three_units")
+    large_n, large_cov, _, _ = _covered(units[units["fg3a_t"] >= MIN_TARGET_ATTEMPTS])
     eras = _read(out, "eras")
     mu = [p["mu"] for p in model["ft_prior"].values()]
     kappa = [p["kappa"] for p in model["ft_prior"].values()]
@@ -1109,10 +1155,17 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
                     "mean wide binomial noise in the observed 3P%; "
                     f"{MIN_TARGET_ATTEMPTS} is a reporting bin only, and the pooled figure mixes "
                     "pairs with and without that noise. "
-                    + _wilson_note(str(three["n_pairs"]), str(three["n_players"])),
+                    + _wilson_note(
+                        str(three["n_pairs"]), str(three["n_players"]), count_clause=False
+                    ),
                     f"n_b1_fallback = {three['n_b1_fallback']} pairs with no source attempts, "
                     "where B1 is the source season's league 3P%.",
                     "Pace-only (B2) equals B1 for a percentage.",
+                    coverage_reading("Pooled", float(three["coverage"])),
+                    coverage_reading(
+                        f"Pairs with at least {MIN_TARGET_ATTEMPTS} target 3PA (n = {large_n})",
+                        large_cov,
+                    ),
                 ]
             ),
             "Predictive 95% coverage by era-distance tertile (upper edges in max_distance):",
@@ -1163,12 +1216,16 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
                 "forecast that he would shoot that much.",
                 "Each stat is mapped alone, so fga, fg3a, 3P% and pts in one row may not fit "
                 "together.",
-                "The box intervals have no season-gap term, so the years between seasons add no "
-                "width; target minutes are set equal to source minutes (D6).",
+                "The box interval has no separate season-gap term: the distance term already "
+                "carries the average ageing and role change between seasons that far apart, so "
+                "the interval is probably wide for a same-age hypothetical. Target minutes are set "
+                "equal to source minutes (D6).",
                 "The 3P% interval is for the player's skill; the other stats' intervals are for a "
                 "season's observed rate.",
             ]
         ),
+        "Interval ends are read at the noise level of the player's own minutes (M3c), so "
+        "few-minute seasons do not set them.",
     ]
     for target, rows in example.groupby("target", sort=False):
         blocks.append(f"### Target: {target}")
@@ -1211,7 +1268,9 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "Back-test errors include ageing and regression to the mean (D5; the `rho` "
             "diagnostic). Hypothetical translations (the worked example) set target minutes equal "
             "to source minutes (D6). The back-test uses the same interval formula with each pair's "
-            "own minutes, so it checks that formula, not the equal-minutes shortcut itself.",
+            "own minutes, so it checks that formula, not the equal-minutes shortcut itself. "
+            "Pooled-era targets (the worked example's last-era rows) are not back-tested: the "
+            "back-test targets single seasons.",
             "Rejected alternative: per-season GLM effects (D1, age–period–cohort).",
             "The rule-change seasons are unverified recall (D7).",
             f"{s['heldout_share']:.0%} of players are held out. League features and pace use all "
@@ -1226,7 +1285,9 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "Its form was chosen by 5-fold cross-validation on training players only (plan: "
             "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22), so the "
             "held-out coverage here is a second look, not a fresh test. The distance term also "
-            "carries ageing between seasons, not only era change.",
+            "carries ageing between seasons, not only era change. The interval ends changed too: "
+            "they are read at the noise level of the player's own minutes (M3c), chosen by the "
+            "same cross-validation, so few-minute seasons do not set them.",
         ]
     )
 

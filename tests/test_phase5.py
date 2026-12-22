@@ -1050,8 +1050,8 @@ def test_worked_example_states_the_four_limits(run: Path) -> None:
     for phrase in (
         "not a forecast that he would shoot that much",
         "Each stat is mapped alone",
-        "The box intervals have no season-gap term",
-        "target minutes are set equal to source minutes (D6)",
+        "The box interval has no separate season-gap term",
+        "Target minutes are set equal to source minutes (D6)",
         "The 3P% interval is for the player's skill",
         "observed rate",
     ):
@@ -1066,3 +1066,104 @@ def test_disclosure_names_both_hypothetical_settings(run: Path) -> None:
     disclosures = _sections(run)["Disclosures"]
     assert "target minutes equal to source minutes (D6)" in disclosures
     assert "gap 0" not in disclosures
+
+
+def test_coverage_reading_says_which_way_the_interval_misses_in_either_direction() -> None:
+    nominal = phase5.NOMINAL_COVERAGE
+    above = phase5.coverage_reading("Pooled", 0.97)
+    assert f"above nominal {nominal}" in above
+    assert "wider than it needs to be" in above
+    below = phase5.coverage_reading("Pooled", 0.91)
+    assert f"below nominal {nominal}" in below
+    assert "too narrow" in below
+    assert "wider" not in below
+
+
+def test_gap_sentence_calls_the_longest_gap_bin_below_nominal_only_when_its_upper_bound_is() -> (
+    None
+):
+    def table(hi: float) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "bin": ["1", "2-3", "4-6", "7+"],
+                "n": [10, 10, 10, 10],
+                "coverage": [0.96, 0.96, 0.95, 0.93],
+                "coverage_lo": [0.9, 0.9, 0.9, 0.9],
+                "coverage_hi": [0.99, 0.99, 0.99, hi],
+            }
+        )
+
+    below = phase5.gap_sentence(table(0.94))
+    assert "(7+ seasons apart) covers 0.930" in below
+    assert "which is below nominal because its Wilson upper bound 0.940 is under 0.95" in below
+    short = phase5.gap_clause(table(0.94))
+    assert "below nominal (Wilson upper bound 0.940)" in short
+    not_below = phase5.gap_sentence(table(0.96))
+    assert "which is not below nominal because its Wilson upper bound 0.960 is at least 0.95" in (
+        not_below
+    )
+    assert "not below nominal (Wilson upper bound 0.960)" in phase5.gap_clause(table(0.96))
+
+
+def test_three_point_section_reads_pooled_and_large_volume_coverage_by_direction(
+    run: Path,
+) -> None:
+    section = _sections(run)["3-point skill"]
+    three = _read(run, "three_summary").to_dict("records")[0]
+    units = _read(run, "three_units")
+    large = units[units["fg3a_t"] >= phase5.MIN_TARGET_ATTEMPTS]
+    _, large_cov, _, _ = phase5._covered(large)
+    subject = f"Pairs with at least {phase5.MIN_TARGET_ATTEMPTS} target 3PA (n = {len(large)})"
+    assert phase5.coverage_reading("Pooled", three["coverage"]) in section
+    assert phase5.coverage_reading(subject, large_cov) in section
+
+
+def test_count_clause_appears_only_with_the_box_text(run: Path) -> None:
+    text = (run / "phase5.md").read_text()
+    clause = "count of stats below nominal may be overstated"
+    assert clause in _sections(run)["Summary"]
+    assert clause in _sections(run)["Translation back-test"]
+    assert clause not in _sections(run)["3-point skill"]
+    assert text.count(clause) == 2
+
+
+def test_back_test_and_summary_give_the_longest_gap_bin(run: Path) -> None:
+    by_gap = _read(run, "translation_coverage_gap")
+    assert phase5.gap_sentence(by_gap) in _sections(run)["Translation back-test"]
+    assert phase5.gap_clause(by_gap) in _sections(run)["Summary"]
+
+
+def test_worked_example_has_no_gap_term_sentence_and_the_noise_level_sentence(run: Path) -> None:
+    section = _sections(run)["Worked example: 1995-96 Bulls"]
+    assert "add no width" not in section
+    assert "has no separate season-gap term" in section
+    assert "probably wide" in section
+    assert "ageing and role change between seasons" in section
+    assert "noise level of the player's own minutes" in section
+    assert "few-minute seasons do not set them" in section
+
+
+def test_disclosure_four_says_pooled_era_targets_are_not_back_tested(run: Path) -> None:
+    disclosures = _sections(run)["Disclosures"]
+    bullet = [line for line in disclosures.splitlines() if line.startswith("- ")][3]
+    assert "not back-tested" in bullet
+
+
+def test_disclosure_eleven_names_the_second_look_the_ageing_and_the_ends_method(run: Path) -> None:
+    disclosures = _sections(run)["Disclosures"]
+    bullet = [line for line in disclosures.splitlines() if line.startswith("- ")][10]
+    assert "second look" in bullet
+    assert "ageing between seasons" in bullet
+    assert "M3c" in bullet
+    assert "noise level of the player's own minutes" in bullet
+
+
+def test_translation_annotation_points_to_the_ends_method(run: Path) -> None:
+    assert "ends from M3c" in _sections(run)["Translation back-test"]
+
+
+def test_largest_term_sentence_ignores_a_negative_term_however_large() -> None:
+    rise = {"distance": 0.2, "minutes": -0.5, "stat mix": 0.1, "total": -0.2}
+    assert phase5.largest_term_sentence(rise) == (
+        "The largest positive term in the sigma² rise is distance (+0.200)."
+    )
