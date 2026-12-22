@@ -4,6 +4,8 @@ import dataclasses
 import json
 import math
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import duckdb
@@ -632,3 +634,30 @@ def test_usage_guard_starts_at_the_first_heldout_season() -> None:
     uc._check_not_heldout([TRAIN_LAST])
     with pytest.raises(ValueError, match="held-out"):
         uc._check_not_heldout([HELDOUT_SEASONS[0]])
+
+
+def test_guards_follow_config_heldout_seasons_in_a_fresh_interpreter() -> None:
+    """A year typed into any guard would survive the test above; a patched config must reach it.
+
+    The config is patched before the modules are imported, so each guard must read it at import.
+    """
+    import simnba.config as config
+
+    src = Path(config.__file__).resolve().parents[1]
+    script = (
+        "import simnba.config as config\n"
+        "config.HELDOUT_SEASONS = ('2022-23', '2023-24')\n"
+        "from simnba import rapm, system_factors, usage_curve\n"
+        "for module in (usage_curve, rapm, system_factors):\n"
+        "    module._check_not_heldout(['2021-22'])\n"
+        "    try:\n"
+        "        module._check_not_heldout(['2022-23'])\n"
+        "    except ValueError:\n"
+        "        continue\n"
+        "    raise SystemExit(f'{module.__name__} accepted the patched first held-out season')\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(src)}
+    done = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr

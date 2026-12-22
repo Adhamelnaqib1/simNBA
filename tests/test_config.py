@@ -6,7 +6,17 @@ from types import ModuleType
 
 import pytest
 
-from simnba import benchmarks, config, phase2, phase3, phase4, phase5, rapm, system_factors
+from simnba import (
+    benchmarks,
+    config,
+    era_data,
+    phase2,
+    phase3,
+    phase4,
+    phase5,
+    rapm,
+    system_factors,
+)
 
 
 def test_season_str_boundaries() -> None:
@@ -108,12 +118,28 @@ def test_importers_use_the_config_objects(module: ModuleType, name: str) -> None
     assert getattr(module, name) is getattr(config, name)
 
 
-@pytest.mark.parametrize("module", ["rapm", "system_factors", "benchmarks"])
+def test_targets_are_the_config_heldout_seasons() -> None:
+    assert phase3.TARGETS is config.HELDOUT_SEASONS
+
+
+def test_era_last_is_the_config_train_last() -> None:
+    assert era_data.ERA_LAST is config.TRAIN_LAST
+
+
+def _simnba_phase_imports(source: str) -> set[str]:
+    """Every simnba.phase* module the source names, in any import form."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            # "from simnba import phase2" names the module only in the alias list.
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return {name for name in found if name.startswith("simnba.phase")}
+
+
+@pytest.mark.parametrize("module", ["rapm", "system_factors", "benchmarks", "usage_curve"])
 def test_library_modules_import_no_phase_script(module: str) -> None:
     source = Path(config.__file__).with_name(f"{module}.py").read_text()
-    imported = [
-        node.module or ""
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.ImportFrom)
-    ]
-    assert not [name for name in imported if name.startswith("simnba.phase")]
+    assert _simnba_phase_imports(source) == set()
