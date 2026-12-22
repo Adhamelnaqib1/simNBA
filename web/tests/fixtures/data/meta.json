@@ -45,6 +45,20 @@
       "coverage": 0.62,
       "nominal": 0.95
     },
+    "netBefore": {
+      "what": "Net before the change",
+      "held": 52,
+      "n": 60,
+      "coverage": 0.87,
+      "nominal": 0.95
+    },
+    "change": {
+      "what": "Change in net",
+      "held": 55,
+      "n": 60,
+      "coverage": 0.92,
+      "nominal": 0.95
+    },
     "margin": {
       "what": "Margin",
       "held": 37,

@@ -374,6 +374,8 @@ def _meta() -> Obj:
             "net": cov,
             "ortg": {**cov, "what": "Offence"},
             "drtg": {**cov, "what": "Defence"},
+            "netBefore": {**cov, "what": "Net before the change", "held": 52, "coverage": 0.87},
+            "change": {**cov, "what": "Change in net", "held": 55, "coverage": 0.92},
             "margin": {**cov, "what": "Margin"},
         },
         "tests": tests,
@@ -418,6 +420,8 @@ def _league(rng: np.random.Generator) -> Obj:
         "oBarDraws": [round(float(x), 4) for x in rng.normal(1.12, 0.01, DRAWS)],
         "dBarDraws": [round(float(x), 4) for x in rng.normal(1.09, 0.01, DRAWS)],
         "noiseSd": {"ortg": 1.9, "drtg": 1.8, "net": 3.4},
+        "missSd": {"ortg": 1.1, "drtg": 0.9, "net": 2.2},
+        "changeMissSd": {"ortg": 0.7, "drtg": 0.6, "net": 1.3},
         "usage": {
             "basis": "spline",
             "center": 0.2,

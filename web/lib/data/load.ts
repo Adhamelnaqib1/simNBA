@@ -542,6 +542,12 @@ export function parseMeta(raw: unknown): Meta {
       net: readCoverage(r, r.field(covRaw, "net", "meta.coverage"), "meta.coverage.net"),
       ortg: readCoverage(r, r.field(covRaw, "ortg", "meta.coverage"), "meta.coverage.ortg"),
       drtg: readCoverage(r, r.field(covRaw, "drtg", "meta.coverage"), "meta.coverage.drtg"),
+      netBefore: readCoverage(
+        r,
+        r.field(covRaw, "netBefore", "meta.coverage"),
+        "meta.coverage.netBefore",
+      ),
+      change: readCoverage(r, r.field(covRaw, "change", "meta.coverage"), "meta.coverage.change"),
       margin: readCoverage(r, r.field(covRaw, "margin", "meta.coverage"), "meta.coverage.margin"),
     },
     tests,
@@ -707,10 +713,19 @@ function readCurve(r: Reader, value: unknown, path: string): UsageCurve {
   };
 }
 
+/** A spread for ortg, drtg and net: each zero or more and finite. */
+function readSpread(r: Reader, value: unknown, path: string): { ortg: number; drtg: number; net: number } {
+  const o = r.obj(value, path);
+  return {
+    ortg: r.nonNeg(r.field(o, "ortg", path), `${path}.ortg`),
+    drtg: r.nonNeg(r.field(o, "drtg", path), `${path}.drtg`),
+    net: r.nonNeg(r.field(o, "net", path), `${path}.net`),
+  };
+}
+
 export function parseLeague(raw: unknown, drawCount: number): League {
   const r = new Reader("league.json");
   const o = r.obj(raw, "league");
-  const noise = r.obj(r.field(o, "noiseSd", "league"), "league.noiseSd");
   return {
     season: r.str(r.field(o, "season", "league"), "league.season"),
     level: r.num(r.field(o, "level", "league"), "league.level"),
@@ -720,11 +735,9 @@ export function parseLeague(raw: unknown, drawCount: number): League {
     dBar: r.num(r.field(o, "dBar", "league"), "league.dBar"),
     oBarDraws: r.numbers(r.field(o, "oBarDraws", "league"), "league.oBarDraws", drawCount),
     dBarDraws: r.numbers(r.field(o, "dBarDraws", "league"), "league.dBarDraws", drawCount),
-    noiseSd: {
-      ortg: r.nonNeg(r.field(noise, "ortg", "league.noiseSd"), "league.noiseSd.ortg"),
-      drtg: r.nonNeg(r.field(noise, "drtg", "league.noiseSd"), "league.noiseSd.drtg"),
-      net: r.nonNeg(r.field(noise, "net", "league.noiseSd"), "league.noiseSd.net"),
-    },
+    noiseSd: readSpread(r, r.field(o, "noiseSd", "league"), "league.noiseSd"),
+    missSd: readSpread(r, r.field(o, "missSd", "league"), "league.missSd"),
+    changeMissSd: readSpread(r, r.field(o, "changeMissSd", "league"), "league.changeMissSd"),
     usage: readCurve(r, r.field(o, "usage", "league"), "league.usage"),
   };
 }

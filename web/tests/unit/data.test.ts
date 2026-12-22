@@ -737,6 +737,46 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadMeta(),
   },
   {
+    name: "a negative miss spread for net in the team range",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      obj(r.missSd).net = -1;
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "no miss spread for the before-and-after change",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      delete r.changeMissSd;
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "a before-and-after miss spread that is not a number",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      obj(r.changeMissSd).ortg = "0.7";
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "net coverage without the learned miss above one",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(obj(r.coverage).netBefore).coverage = 1.2;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "no coverage for the before-and-after change",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      delete obj(r.coverage).change;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
     name: "an accuracy test on a stat that does not exist",
     file: "meta.json",
     override: edited("meta.json", (r) => {

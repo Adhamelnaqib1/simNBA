@@ -63,7 +63,15 @@ export interface Meta {
     testedThrough: string;
   };
   drawsFile: { file: string; players: number; draws: number; scale: number };
-  coverage: { net: Coverage; ortg: Coverage; drtg: Coverage; margin: Coverage };
+  /** `netBefore`: the same teams without the learned miss. `change`: season-to-season net changes. */
+  coverage: {
+    net: Coverage;
+    ortg: Coverage;
+    drtg: Coverage;
+    netBefore: Coverage;
+    change: Coverage;
+    margin: Coverage;
+  };
   tests: TestResult[];
   /** Share of held-out possessions whose five got no usage adjustment in the simulator's test. */
   simulatorUsageMissing: number;
@@ -137,7 +145,12 @@ export interface League {
   dBar: number;
   oBarDraws: number[];
   dBarDraws: number[];
+  /** Game luck in a team season rating. */
   noiseSd: { ortg: number; drtg: number; net: number };
+  /** How far the model missed real teams beyond rating uncertainty and luck, learned from past seasons. */
+  missSd: { ortg: number; drtg: number; net: number };
+  /** The same for a change of players: sd of the miss per square root of sum((change in share)^2). */
+  changeMissSd: { ortg: number; drtg: number; net: number };
   usage: UsageCurve;
 }
 export interface UsageCurve {
