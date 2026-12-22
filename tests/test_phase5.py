@@ -19,6 +19,7 @@ from scipy.special import ndtr, ndtri
 from simnba import era_data, era_segments, era_translate, phase5, three_point
 from simnba.benchmarks import _wilson
 from simnba.exposure import COUNT_STATS
+from simnba.phase2 import _fmt
 
 N_PLAYERS = 120
 HEAVY_PLAYERS = 40  # players 1..40 also play ten high-volume games a season (>= 100 3PA)
@@ -1551,6 +1552,124 @@ def test_report_back_test_has_the_rank_table_and_the_top_bin_sentence(run: Path)
     assert phase5.rank_clause(top) in _sections(run)["Summary"]
     counted, total = phase5.point_end_count(_read(run, "translation_units"))
     assert f"Held-out stat-pairs with an end equal to the point: {counted} of {total} " in back_test
+
+
+def _rendered_rows(text: str, header_start: str) -> list[list[str]]:
+    """Cells of the markdown table whose header line starts with ``header_start``, as strings."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(header_start))
+    rows: list[list[str]] = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return rows
+
+
+def test_rendered_coefficient_table_prints_each_term_in_its_own_column(run: Path) -> None:
+    rows = {
+        r[0]: r for r in _rendered_rows(_sections(run)["Translation back-test"], "| stat | const")
+    }
+    models = _read(run, "interval_models").set_index("stat")
+    assert set(rows) == set(models.index)
+    for stat, m in models.iterrows():
+        expected = [
+            _fmt(m["const"], ".4f"),
+            _fmt(m["distance"], ".4f"),
+            _fmt(m["inv_minutes"], ".4f"),
+            _fmt(m["rank_sq"], ".4f"),
+            _fmt(m["intercept"], ".4f"),
+            _fmt(m["slope"], ".4f"),
+            _fmt(m["q_lo"], ".3f"),
+            _fmt(m["q_hi"], ".3f"),
+            str(int(m["n_pairs"])),
+            str(int(m["n_cross"])),
+            _fmt(m["mean_e"]),
+            _fmt(m["rho"]),
+        ]
+        assert rows[stat][1:] == expected, stat
+
+
+def test_translation_model_json_quantiles_and_line_match_the_saved_table(run: Path) -> None:
+    stats = _json(run / "models" / "translation_model.json")["stats"]
+    assert isinstance(stats, dict)
+    for stat, m in _read(run, "interval_models").set_index("stat").iterrows():
+        assert stats[stat]["q_lo"] == pytest.approx(float(m["q_lo"]))
+        assert stats[stat]["q_hi"] == pytest.approx(float(m["q_hi"]))
+        assert stats[stat]["intercept"] == pytest.approx(float(m["intercept"]))
+        assert stats[stat]["slope"] == pytest.approx(float(m["slope"]))
+
+
+def _printed_coverage(text: str, header_start: str, table: pd.DataFrame, keys: list[str]) -> None:
+    """Every printed row matches the saved row with the same keys, value by value."""
+    rows = _rendered_rows(text, header_start)
+    assert len(rows) == len(table)
+    for printed, (_, saved) in zip(rows, table.iterrows(), strict=True):
+        assert [str(saved[k]) for k in keys] == printed[: len(keys)]
+        expected = [
+            str(int(saved["n"])),
+            str(int(saved["n_players"])),
+            _fmt(saved["coverage"]),
+            _fmt(saved["se"]),
+            _fmt(saved["below"]),
+            _fmt(saved["above"]),
+        ]
+        assert printed[len(keys) :] == expected
+
+
+def test_printed_rank_table_matches_the_saved_coverage_below_and_above(run: Path) -> None:
+    table = _read(run, "translation_coverage_rank")
+    _printed_coverage(
+        _sections(run)["Translation back-test"],
+        "| source rank |",
+        table,
+        ["bin"],
+    )
+
+
+def test_printed_direction_and_star_tables_match_the_saved_tables(run: Path) -> None:
+    text = _sections(run)["Translation back-test"]
+    direction = _read(run, "translation_coverage_direction")
+    rows = _rendered_rows(text, "| direction | bin |")
+    assert [r[:2] for r in rows] == [
+        [d, b] for d, b in zip(direction["direction"], direction["bin"], strict=True)
+    ]
+    _printed_coverage(text, "| direction | bin |", direction, ["direction", "bin"])
+    star = _read(run, "translation_coverage_star_stat")
+    _printed_coverage(text, "| direction | stat |", star, ["direction", "stat"])
+
+
+def test_printed_centre_sentence_gives_the_slope_range_in_order(run: Path) -> None:
+    slopes = _read(run, "interval_models")["slope"]
+    text = _sections(run)["Translation back-test"]
+    assert (
+        f"run from {_fmt(float(slopes.min()), '.3f')} to {_fmt(float(slopes.max()), '.3f')}" in text
+    )
+
+
+def test_forward_top_bin_in_the_direction_table_is_the_forward_units_coverage(run: Path) -> None:
+    units = _used_translation_units(run)
+    rank = ndtr(units["z_s"].to_numpy(dtype=np.float64))
+    top = rank >= 0.95
+    inside = (units["y"] >= units["lo"]) & (units["y"] <= units["hi"])
+    table = _read(run, "translation_coverage_direction").set_index(["direction", "bin"])
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "n"] == int(top.sum())
+    assert table.loc[("forward", phase5.TOP_RANK_LABEL), "coverage"] == pytest.approx(
+        float(inside[top].mean())
+    )
+    large = top & (units["min_s"] > 1000.0).to_numpy() & (units["min_t"] > 1000.0).to_numpy()
+    assert table.loc[("forward", phase5.TOP_LARGE_LABEL), "n"] == int(large.sum())
+
+
+def test_summary_names_top_coverage_in_both_directions_and_the_weakest_stat(run: Path) -> None:
+    table = _read(run, "translation_coverage_direction").set_index(["direction", "bin"])
+    star = _read(run, "translation_coverage_star_stat")
+    worst = star.loc[star["coverage"].idxmin()]
+    summary = _sections(run)["Summary"]
+    fwd = _fmt(table.loc[("forward", phase5.TOP_RANK_LABEL), "coverage"])
+    bwd = _fmt(table.loc[("backward", phase5.TOP_RANK_LABEL), "coverage"])
+    assert f"Top-5% coverage is {fwd} forward and {bwd} backward" in summary
+    assert f"the weakest top-5% stat is {worst['stat']} ({worst['direction']}, " in summary
 
 
 def test_translation_model_json_carries_the_m3d_terms(run: Path) -> None:
