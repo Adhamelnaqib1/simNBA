@@ -140,3 +140,5 @@ Task T10: re-review 1 (second failed review) changes required, text and tests on
 Decision: D20 — the reviewer supplied a tested patch (p5-scratch/rv_t10/t10_fix2.patch). The orchestrator reviewed it line by line, since its author cannot, and a fresh implementer applies it and proves it (CLAUDE.md §1 ladder). Closing check: the branch diff equals the patch and the gates are green. Cost if wrong: a wording error in the report.
 Parked (Minor): T10 m5, the floored-row mask in the solver gradient is untested; real fits never reach the floor.
 Finding: (held-out, both directions) 122 upper ends for targets above 1,000 minutes are more than 25% above the largest actual rate in that group (108 backward, 14 forward), from source seasons of 5 to 25 minutes. Phase 6 must warn on tiny source minutes.
+Task T10: complete (branch feat/simnba-p5-t10, commits d22abd3..d2ae8ea; the reviewer's closing condition is met: the branch diff equals the reviewed patch, gates green (1521 passed, 3 skipped with DB; 1500 passed, 24 skipped without; 1524 collected), 10 of 10 wiring mutations caught)
+Parked (Minor): T10 test_disclosure_eleven_names_the_second_look_… keeps an old name
