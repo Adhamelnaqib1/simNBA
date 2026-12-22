@@ -94,6 +94,7 @@ describe("each guard rejects a broken copy with the right kind", () => {
     );
     expect(error.kind).toBe("invalid");
     expect(error.file).toBe("meta.json");
+    expect(error.message).toBe("meta.json: meta.latestSeason should be present.");
   });
 
   it("rejects an array whose length disagrees with the draw count", async () => {
@@ -193,6 +194,44 @@ describe("failures and retries", () => {
     expect(error.file).toBe("league.json");
   });
 
+  it("reports a server error as a network failure that names the status", async () => {
+    const io: DataIo = {
+      fetch: (url) =>
+        url === "/data/league.json"
+          ? Promise.resolve(new Response("oops", { status: 500 }))
+          : fixtureIo().fetch(url),
+    };
+    const error = await errorOf(createDataLoaders(io).loadLeague());
+    expect(error.kind).toBe("network");
+    expect(error.file).toBe("league.json");
+    expect(error.message).toBe("league.json failed to load (status 500).");
+  });
+
+  it("reports a body cut off part way through as a network failure", async () => {
+    const cut = (): Response =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error("connection reset"));
+          },
+        }),
+        { status: 200 },
+      );
+    const io: DataIo = {
+      fetch: (url) =>
+        url === "/data/league.json" || url === "/data/draws.bin"
+          ? Promise.resolve(cut())
+          : fixtureIo().fetch(url),
+    };
+    const loaders = createDataLoaders(io);
+    const league = await errorOf(loaders.loadLeague());
+    expect(league.kind).toBe("network");
+    expect(league.message).toBe("league.json stopped loading part way through.");
+    const draws = await errorOf(loaders.loadDraws());
+    expect(draws.kind).toBe("network");
+    expect(draws.message).toBe("draws.bin stopped loading part way through.");
+  });
+
   it("reports a dropped connection with kind network", async () => {
     const io: DataIo = {
       fetch: (url) =>
@@ -254,6 +293,17 @@ describe("a single load starts its requests together", () => {
   });
 });
 
+describe("a season the era data does not have", () => {
+  it("is missing, named as such, and its file is never requested", async () => {
+    const requests: string[] = [];
+    const loaders = createDataLoaders(fixtureIo({}, requests));
+    const error = await errorOf(loaders.loadEraSeason("1990-91"));
+    expect(error.kind).toBe("missing");
+    expect(error.message).toBe("1990-91 is not in the era data.");
+    expect(requests).not.toContain("eras/1990-91.json");
+  });
+});
+
 describe("shared loads", () => {
   it("fetches a file once when several callers ask at the same time", async () => {
     const requests: string[] = [];
@@ -299,6 +349,8 @@ interface GuardCase {
   file: string;
   override: Override;
   load: (loaders: DataLoaders) => Promise<unknown>;
+  /** The exact sentence the failure must show, when the rule's wording is part of the contract. */
+  message?: string;
 }
 
 const guardCases: GuardCase[] = [
@@ -479,6 +531,7 @@ const guardCases: GuardCase[] = [
       table.weights = [];
     }),
     load: (l) => l.loadUnits(),
+    message: "units.json: units.teams[0].o.fives should be at least one five.",
   },
   {
     name: "a units table with no positive weight",
@@ -805,12 +858,176 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadMeta(),
   },
   {
-    name: "a provenance block with no training tiers",
+    name: "a provenance block with no training tiers (the list is empty)",
     file: "meta.json",
     override: edited("meta.json", (r) => {
       obj(obj(r.provenance).projection).tiers = [];
     }),
     load: (l) => l.loadMeta(),
+    message: "meta.json: meta.provenance.projection.tiers should be at least one tier.",
+  },
+  {
+    name: "a negative probability with the rest adding to one",
+    file: "sim.json",
+    override: edited("sim.json", (r) => {
+      r.pi = [-0.1, 0.6, 0.3, 0.1, 0.1];
+    }),
+    load: (l) => l.loadSim(),
+  },
+  {
+    name: "a spline usage curve with fewer than three knots",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      obj(r.usage).knots = [-1, 1];
+      obj(r.usage).coef = [0.1];
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "a linear usage curve that lists knots",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      obj(r.usage).basis = "linear";
+      obj(r.usage).knots = [-1, 0, 1, 2];
+      obj(r.usage).coef = [0.1];
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "a linear usage curve with two coefficients",
+    file: "league.json",
+    override: edited("league.json", (r) => {
+      obj(r.usage).basis = "linear";
+      obj(r.usage).knots = [];
+      obj(r.usage).coef = [0.1, 0.2];
+    }),
+    load: (l) => l.loadLeague(),
+  },
+  {
+    name: "a units table naming a player the data does not have",
+    file: "units.json",
+    override: edited("units.json", (r) => {
+      arr(obj(arr(r.teams)[0]).players)[0] = 9999;
+    }),
+    load: (l) => l.loadUnits(),
+  },
+  {
+    name: "model quantiles that do not straddle zero",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).qLo = 0.5;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a non-zero era distance on the diagonal",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(arr(r.distance)[1])[1] = 0.1;
+    }),
+    load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "an era distance list with no seasons",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      r.seasons = [];
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.seasons should be at least one season.",
+  },
+  {
+    name: "a fit player with a negative role share",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(r.players)[0]).roles = [-0.2, 0.6, 0.6];
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "a fit term with an axis past the last axis",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      obj(arr(obj(arr(r.stats)[0]).terms)[0]).axis = 2;
+    }),
+    load: (l) => l.loadFit(),
+  },
+  {
+    name: "a fit with no roles",
+    file: "fit.json",
+    override: edited("fit.json", (r) => {
+      r.roles = [];
+    }),
+    load: (l) => l.loadFit(),
+    message: "fit.json: fit.roles should be at least one role.",
+  },
+  {
+    name: "an era season whose minutes name different stats from its totals",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      delete obj(r.minutes).pts;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.minutes should be the same stats as era.total.",
+  },
+  {
+    name: "a style test marked as used",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.styleTest).used = true;
+    }),
+    load: (l) => l.loadMeta(),
+  },
+  {
+    name: "a draw count of zero",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.drawsFile).draws = 0;
+      obj(r.ratings).draws = 0;
+    }),
+    load: (l) => l.loadMeta(),
+    message: "meta.json: meta.drawsFile.draws should be a whole number above zero.",
+  },
+  {
+    name: "a player name that is not text",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).name = 7;
+    }),
+    load: (l) => l.loadPlayers(),
+    message: "players.json: players[0].name should be text.",
+  },
+  {
+    name: "a yes-or-no flag that is not true or false",
+    file: "meta.json",
+    override: edited("meta.json", (r) => {
+      obj(r.ratings).includesHeldout = "yes";
+    }),
+    load: (l) => l.loadMeta(),
+    message: "meta.json: meta.ratings.includesHeldout should be true or false.",
+  },
+  {
+    name: "a list that is an object",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      r.players = {};
+    }),
+    load: (l) => l.loadPlayers(),
+    message: "players.json: players.players should be a list.",
+  },
+  {
+    name: "a root that is null",
+    file: "meta.json",
+    override: "null",
+    load: (l) => l.loadMeta(),
+    message: "meta.json: meta should be an object.",
+  },
+  {
+    name: "a file that is not JSON",
+    file: "league.json",
+    override: "{",
+    load: (l) => l.loadLeague(),
+    message: "league.json is not valid JSON.",
   },
   {
     name: "an accuracy test on no pages",
@@ -839,11 +1056,12 @@ const guardCases: GuardCase[] = [
 ];
 
 describe("every guard rule rejects its broken copy as invalid", () => {
-  it.each(guardCases)("rejects $name", async ({ file, override, load }) => {
+  it.each(guardCases)("rejects $name", async ({ file, override, load, message }) => {
     const loaders = createDataLoaders(fixtureIo({ [file]: override }));
     const error = await errorOf(load(loaders));
     expect(error.kind).toBe("invalid");
     expect(error.file).toBe(file);
+    if (message !== undefined) expect(error.message).toBe(message);
   });
 });
 
