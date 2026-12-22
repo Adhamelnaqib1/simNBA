@@ -516,6 +516,72 @@ def rank_coverage(units: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+DIRECTION_COLUMNS = ["direction", "bin", "n", "n_players", "coverage", "se", "below", "above"]
+STAR_COLUMNS = ["direction", "stat", "bin", "n", "n_players", "coverage", "se", "below", "above"]
+
+
+def _direction_rows(direction: str, units: pd.DataFrame) -> list[dict[str, Any]]:
+    """All, bottom-5%, top-5% and full-time top-5% coverage for one direction (pace-defined)."""
+    used = units[units["pred_b2"].notna()]
+    rank = special.ndtr(used["z_s"].to_numpy(dtype=np.float64))
+    bottom_upper = RANK_BINS[0][2]
+    top_lower = RANK_BINS[-1][1]
+    both_large = (used["min_s"].to_numpy() > LARGE_MINUTES) & (
+        used["min_t"].to_numpy() > LARGE_MINUTES
+    )
+    masks = [
+        ("all", np.ones(len(used), dtype=bool)),
+        (RANK_BINS[0][0], rank < bottom_upper),
+        (TOP_RANK_LABEL, rank >= top_lower),
+        (TOP_LARGE_LABEL, (rank >= top_lower) & both_large),
+    ]
+    return [{"direction": direction, **_rank_row(label, used[mask])} for label, mask in masks]
+
+
+def direction_coverage(forward: pd.DataFrame, backward: pd.DataFrame) -> pd.DataFrame:
+    """Coverage by direction (forward: earlier to later; backward: later to earlier) and bin.
+
+    Reporting only: no fit reads this table. Both directions use pace-defined pairs.
+    """
+    rows = _direction_rows("forward", forward) + _direction_rows("backward", backward)
+    return pd.DataFrame(rows, columns=DIRECTION_COLUMNS)
+
+
+def star_stat_coverage(forward: pd.DataFrame, backward: pd.DataFrame) -> pd.DataFrame:
+    """Top-5% (``≥ 95%``) coverage per stat and direction, on pace-defined pairs. Reporting only."""
+    rows: list[dict[str, Any]] = []
+    for direction, units in (("forward", forward), ("backward", backward)):
+        used = units[units["pred_b2"].notna()]
+        top = special.ndtr(used["z_s"].to_numpy(dtype=np.float64)) >= RANK_BINS[-1][1]
+        for stat in used["stat"].unique():
+            is_stat = (used["stat"] == stat).to_numpy()
+            rows.append(
+                {
+                    "direction": direction,
+                    "stat": str(stat),
+                    **_rank_row(TOP_RANK_LABEL, used[is_stat & top]),
+                }
+            )
+    return pd.DataFrame(rows, columns=STAR_COLUMNS)
+
+
+def worst_top_cell(star: pd.DataFrame) -> pd.Series:
+    """The top-5% stat and direction with the lowest coverage, among cells with any pairs."""
+    valid = star[star["n"] > 0]
+    coverage = valid["coverage"].to_numpy(dtype=np.float64)
+    return valid.iloc[int(np.argmin(coverage))]
+
+
+def worst_top_cell_sentence(star: pd.DataFrame) -> str:
+    """Names the worst top-5% cell with its coverage, player-clustered SE, pairs and players."""
+    row = worst_top_cell(star)
+    return (
+        f"The weakest top-5% cell is {row['stat']} {row['direction']} at "
+        f"{_fmt(row['coverage'])} (player-clustered SE {_fmt(row['se'])}; {int(row['n'])} pairs, "
+        f"{int(row['n_players'])} players)."
+    )
+
+
 def point_end_count(units: pd.DataFrame) -> tuple[int, int]:
     """Pairs with a lower or upper end exactly at the point, and all pace-defined pairs.
 
@@ -529,6 +595,8 @@ def point_end_count(units: pd.DataFrame) -> tuple[int, int]:
 
 def rank_verdict(row: Mapping[str, Any]) -> str:
     """Whether a rank bin's coverage is below, above or consistent with nominal (±1.96 SE)."""
+    if not np.isfinite(float(row["se"])):
+        return "the SE is undefined, so there is no verdict"
     lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
     hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
     nominal = _fmt(NOMINAL_COVERAGE, ".2f")
@@ -632,21 +700,34 @@ def _translate_stats(
     heldout: frozenset[int],
     eras: _Eras,
     pace: pd.Series,
-) -> tuple[dict[str, era_translate.IntervalModel], pd.DataFrame]:
-    """Fit each stat's interval model on training players and back-test the held-out ones."""
+) -> tuple[dict[str, era_translate.IntervalModel], pd.DataFrame, pd.DataFrame]:
+    """Fit each stat's interval model on training players and back-test the held-out ones.
+
+    Returns the models, the forward units (the earlier season to the later, used for every gain
+    and RMSE) and the reverse units (later to earlier, used for the direction coverage only).
+    """
     models: dict[str, era_translate.IntervalModel] = {}
-    units = []
+    forward, reverse = [], []
     for stat in COUNT_STATS:
         r = era_translate.rates(box, stat)
         refs = era_translate.build_refs(r, train)
         errors = era_translate.training_errors(r, refs, train, eras.z)
         models[stat] = era_translate.fit_interval_model(errors, stat, eras.by_season)
-        units.append(
-            era_translate.backtest_units(
-                r, refs, heldout, eras.by_season, eras.z, pace, models[stat], stat
+        for direction, bucket in ((False, forward), (True, reverse)):
+            bucket.append(
+                era_translate.backtest_units(
+                    r,
+                    refs,
+                    heldout,
+                    eras.by_season,
+                    eras.z,
+                    pace,
+                    models[stat],
+                    stat,
+                    reverse=direction,
+                )
             )
-        )
-    return models, pd.concat(units, ignore_index=True)
+    return models, pd.concat(forward, ignore_index=True), pd.concat(reverse, ignore_index=True)
 
 
 @dataclass(frozen=True)
@@ -782,7 +863,9 @@ def run(args: argparse.Namespace) -> None:
     train = frozenset(ids) - heldout
     eras = _define_eras(features, args.seed, args.n_perm)
     distances = _season_distances(eras.z)
-    models, units = _translate_stats(box, train, heldout, eras, pace.set_index("season")["pace"])
+    models, units, reverse_units = _translate_stats(
+        box, train, heldout, eras, pace.set_index("season")["pace"]
+    )
     summary_rows = pd.DataFrame(
         [translation_summary_row(s, units[units["stat"] == s]) for s in COUNT_STATS]
     )
@@ -835,6 +918,8 @@ def run(args: argparse.Namespace) -> None:
         "translation_units": units,
         "translation_summary": summary_rows,
         "translation_coverage_rank": rank_coverage(units),
+        "translation_coverage_direction": direction_coverage(units, reverse_units),
+        "translation_coverage_star_stat": star_stat_coverage(units, reverse_units),
         "translation_coverage_distance": by_distance,
         "translation_coverage_gap": by_gap,
         "three_posterior": three.posterior,
