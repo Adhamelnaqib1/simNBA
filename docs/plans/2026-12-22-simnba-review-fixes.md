@@ -2,7 +2,8 @@
 
 **Status:** approved by user on 2026-12-22 ("start executing what can be executed from the changes.md file")
 **Feature branch:** feat/simnba-fixes, cut from feat/simnba-p5 at fef63e9 (task branches: feat/simnba-fixes-t<ID>)
-**Source:** `changes.md` (repo root of the main checkout, untracked). Task IDs are kept from that file.
+**Outcome:** T1-T5, T9, T13, T15 merged; T11 approved but held on its branch, because Phase 5 T8 now edits `three_point.py` (see the ledger). The text below is the plan as approved.
+**Source:** `docs/plans/changes.md` in the main checkout (untracked; in the repo root when this plan was written). Task IDs are kept from that file.
 
 ## Goal
 Apply the review findings whose tasks touch no file Phase 5 is still changing: T1-T5 (behaviour fixes) and
