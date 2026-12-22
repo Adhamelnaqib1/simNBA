@@ -26,11 +26,8 @@ export function SeasonPicker({
     <PickerDialog heading={heading} isOpen={isOpen} onOpenChange={onOpenChange}>
       <OptionList
         label="Seasons"
-        options={seasons.map((season) => ({
-          key: season,
-          text: season,
-          ...(season === current ? { detail: "Current" } : {}),
-        }))}
+        options={seasons.map((season) => ({ key: season, text: season }))}
+        current={current}
         emptyText="No season to choose."
         onPick={(season) => {
           onPick(season);

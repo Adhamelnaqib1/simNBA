@@ -7,29 +7,44 @@ import styles from "./BeforeAfter.module.css";
 const TRACK = 160;
 
 export interface BeforeAfterProps {
+  readonly label: string;
   readonly before: Estimate;
   readonly after: Estimate;
   readonly domain: readonly [number, number];
   readonly format: (x: number) => string;
+  /** A line across both marks. None is drawn unless one is given. */
+  readonly reference?: number;
 }
 
-/** Two range marks on one shared axis, each labelled, so a change reads as the gap between them. */
-export function BeforeAfter({ before, after, domain, format }: BeforeAfterProps) {
+/**
+ * Two range marks on one shared axis, labelled. Before is neutral grey; after is the accent. The
+ * second team's colour is never used here, so orange only ever means the second team.
+ */
+export function BeforeAfter({ label, before, after, domain, format, reference }: BeforeAfterProps) {
   const x = linearScale(domain, [0, TRACK]);
   const ticks = niceTicks(domain, 2);
   return (
-    <div className={styles.wrap}>
-      <div className={styles.row}>
+    <figure className={styles.figure}>
+      <figcaption className={styles.label}>{label}</figcaption>
+      <div className={styles.wrap}>
         <span className={styles.name}>Before</span>
-        <RangeMark estimate={before} domain={domain} format={format} reference={0} tone="other" />
-      </div>
-      <div className={styles.row}>
+        <RangeMark
+          estimate={before}
+          domain={domain}
+          format={format}
+          reference={reference}
+          tone="muted"
+        />
         <span className={styles.name}>After</span>
-        <RangeMark estimate={after} domain={domain} format={format} reference={0} tone="accent" />
-      </div>
-      <div className={styles.row} aria-hidden="true">
-        <span className={styles.name} />
-        <span className={styles.axis}>
+        <RangeMark
+          estimate={after}
+          domain={domain}
+          format={format}
+          reference={reference}
+          tone="accent"
+        />
+        <span className={styles.name} aria-hidden="true" />
+        <span className={styles.axis} aria-hidden="true">
           {ticks.map((tick) => (
             <span key={tick} className={styles.tick} style={{ left: `${(x(tick) / TRACK) * 100}%` }}>
               {format(tick)}
@@ -37,6 +52,6 @@ export function BeforeAfter({ before, after, domain, format }: BeforeAfterProps)
           ))}
         </span>
       </div>
-    </div>
+    </figure>
   );
 }

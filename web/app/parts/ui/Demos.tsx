@@ -6,26 +6,22 @@ import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
-import { PlayerPicker } from "@/components/ui/PlayerPicker";
+import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { SeasonPicker } from "@/components/ui/SeasonPicker";
 import { TeamPicker, type TeamPickerTeam } from "@/components/ui/TeamPicker";
-import type { Player } from "@/lib/data/types";
 
 import styles from "./page.module.css";
 
 export interface PickerDemoProps {
-  readonly players: readonly Player[];
-  /** Pairs of player id and the reason that player cannot be picked. */
-  readonly unavailable: readonly (readonly [number, string])[];
+  readonly players: readonly PickerPlayer[];
   readonly teams: readonly TeamPickerTeam[];
   readonly seasons: readonly string[];
 }
 
 /** Opens each picker from a button, so the focus path into the dialog and back can be tested. */
-export function PickerDemo({ players, unavailable, teams, seasons }: PickerDemoProps) {
+export function PickerDemo({ players, teams, seasons }: PickerDemoProps) {
   const [open, setOpen] = useState<"player" | "season" | "team" | null>(null);
   const [picked, setPicked] = useState("nothing yet");
-  const unavailableMap = new Map(unavailable);
   return (
     <div className={styles.block}>
       <div className={styles.row}>
@@ -41,7 +37,6 @@ export function PickerDemo({ players, unavailable, teams, seasons }: PickerDemoP
       <PlayerPicker
         heading="Add a player"
         players={players}
-        unavailable={unavailableMap}
         isOpen={open === "player"}
         onOpenChange={(isOpen) => setOpen(isOpen ? "player" : null)}
         onPick={(id) => setPicked(`player ${id}`)}
@@ -76,7 +71,14 @@ export function MinutesDemo() {
 export function RetryDemo() {
   const [failing, setFailing] = useState(true);
   if (failing) {
-    return <LoadState state="error" onRetry={() => setFailing(false)} minHeight={120} />;
+    return (
+      <LoadState
+        state="error"
+        text="Something went wrong while getting the numbers. Your choices are kept."
+        onRetry={() => setFailing(false)}
+        minHeight={120}
+      />
+    );
   }
   return <DroppedNote items={[{ text: "Retry worked" }]} />;
 }

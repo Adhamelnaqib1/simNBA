@@ -2,11 +2,12 @@
 
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { plain, signed, span } from "@/components/ui/format";
+import { count, signed, span } from "@/components/ui/format";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { useWidth } from "@/components/charts/useWidth";
 import { TableSwitch } from "@/components/charts/TableSwitch";
 import { linearScale, niceTicks } from "@/components/charts/scale";
+import { homeAwayShares } from "@/components/charts/shares";
 import type { Estimate } from "@/lib/results/types";
 
 import styles from "./MarginHistogram.module.css";
@@ -26,6 +27,8 @@ export interface MarginHistogramProps {
   readonly awayName: string;
   /** Average margin and the middle 95% of games. */
   readonly margin: Estimate;
+  /** The share of games the home team won, with its range. */
+  readonly homeWins: Estimate;
 }
 
 /** The words for one margin: who won, by how much. A zero margin is said as level. */
@@ -33,14 +36,28 @@ export function marginWords(margin: number, homeName: string, awayName: string):
   if (margin === 0) return "Level, no margin";
   const points = Math.abs(margin);
   const who = margin > 0 ? homeName : awayName;
-  return `${who} win by ${plain(points, 0)} ${points === 1 ? "point" : "points"}`;
+  return `${who} win by ${count(points)} ${points === 1 ? "point" : "points"}`;
+}
+
+/** Which side a margin belongs to, for its colour: a level game is neither side. */
+function signOf(margin: number): "home" | "away" | "level" {
+  if (margin > 0) return "home";
+  if (margin < 0) return "away";
+  return "level";
 }
 
 /**
- * Games per final margin. Home wins are green, away wins the second colour, and the bars are
- * labelled by name so the colour is never the only clue. Hover and the arrow keys read one bar out.
+ * Games per final margin. Home wins are green, away wins the second colour and a level game
+ * neutral, and each side is labelled by name so the colour is never the only clue. Pointing,
+ * tapping and the arrow keys read one bar out.
  */
-export function MarginHistogram({ margins, homeName, awayName, margin }: MarginHistogramProps) {
+export function MarginHistogram({
+  margins,
+  homeName,
+  awayName,
+  margin,
+  homeWins,
+}: MarginHistogramProps) {
   const [plotRef, width] = useWidth<HTMLDivElement>(DEFAULT_WIDTH);
   const [showTable, setShowTable] = useState(false);
   const [active, setActive] = useState<number | null>(null);
@@ -53,17 +70,13 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
   const ticks = niceTicks(domain, 4);
   const games = sorted.reduce((sum, entry) => sum + entry.games, 0);
   const most = Math.max(1, ...sorted.map((entry) => entry.games));
-  const perPoint = width / (domain[1] - domain[0]);
-  const barWidth = Math.max(1, perPoint - 2);
-  // A level game (margin 0, after the last overtime) is half a win for each side.
-  const sideGames = (test: (margin: number) => boolean): number =>
-    sorted.filter((entry) => test(entry.margin)).reduce((sum, entry) => sum + entry.games, 0);
-  const levelGames = sideGames((m) => m === 0);
-  const homeWins = sideGames((m) => m > 0) + levelGames / 2;
-  const awayWins = sideGames((m) => m < 0) + levelGames / 2;
-  const share = (count: number): string => `${plain((count / Math.max(1, games)) * 100, 0)}%`;
+  const barWidth = Math.max(1, width / (domain[1] - domain[0]) - 2);
+  const homeGames = sorted.filter((entry) => entry.margin > 0).reduce((s, e) => s + e.games, 0);
+  const awayGames = sorted.filter((entry) => entry.margin < 0).reduce((s, e) => s + e.games, 0);
+  const shares = homeAwayShares(homeWins.point);
   const activeEntry = active === null ? null : (sorted[active] ?? null);
 
+  /** The index of the margin nearest a target, among the margins that have games. */
   const nearest = (target: number): number => {
     let best = 0;
     sorted.forEach((entry, index) => {
@@ -74,7 +87,7 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
     return best;
   };
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+  const readAt = (event: PointerEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
     const fraction = (event.clientX - box.left) / Math.max(1, width);
     setActive(nearest(domain[0] + fraction * (domain[1] - domain[0])));
@@ -98,12 +111,13 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
     const target = moves[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    setActive(target);
+    // The first press reads the bar nearest the average; the next presses walk from there.
+    setActive(active === null ? nearest(margin.point) : target);
   };
 
   const summary =
-    `${plain(games, 0)} simulated games. ${homeName} won ${share(homeWins)} and ${awayName} won ` +
-    `${share(awayWins)}. The average margin is ${signed(margin.point)} points, and the middle 95% ` +
+    `${count(games)} simulated games. ${homeName} won ${shares.home} and ${awayName} won ` +
+    `${shares.away}. The average margin is ${signed(margin.point)} points, and the middle 95% ` +
     `of games fall between ${span(margin.lo, margin.hi, signed)}.`;
 
   return (
@@ -128,7 +142,7 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
               {sorted.map((entry) => (
                 <tr key={entry.margin}>
                   <th scope="row">{marginWords(entry.margin, homeName, awayName)}</th>
-                  <td className={styles.num}>{plain(entry.games, 0)}</td>
+                  <td className={styles.num}>{count(entry.games)}</td>
                 </tr>
               ))}
             </tbody>
@@ -137,14 +151,22 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
       ) : (
         <>
           <div className={styles.labels} aria-hidden="true">
-            <span className={styles.label}>
-              <span className={styles.swatchAway} />
-              {`${awayName} win`}
-            </span>
-            <span className={styles.label}>
-              <span className={styles.swatchHome} />
-              {`${homeName} win`}
-            </span>
+            <div className={styles.side}>
+              {awayGames > 0 ? (
+                <span className={styles.label}>
+                  <span className={styles.swatchAway} />
+                  {`${awayName} win`}
+                </span>
+              ) : null}
+            </div>
+            <div className={styles.sideRight}>
+              {homeGames > 0 ? (
+                <span className={styles.label}>
+                  <span className={styles.swatchHome} />
+                  {`${homeName} win`}
+                </span>
+              ) : null}
+            </div>
           </div>
           <div
             ref={plotRef}
@@ -153,19 +175,32 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
             tabIndex={0}
             aria-label="Games by final margin. Use the arrow keys to read out one bar at a time."
             aria-describedby={readoutId}
-            onPointerMove={onPointerMove}
-            onPointerLeave={() => setActive(null)}
+            onPointerDown={readAt}
+            onPointerMove={(event) => {
+              if (event.pointerType === "mouse") readAt(event);
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === "mouse") setActive(null);
+            }}
             onKeyDown={onKeyDown}
           >
-            <svg width={width} height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} aria-hidden="true" focusable="false">
+            <svg
+              width={width}
+              height={HEIGHT}
+              viewBox={`0 0 ${width} ${HEIGHT}`}
+              aria-hidden="true"
+              focusable="false"
+            >
               <line className={styles.zero} x1={x(0)} x2={x(0)} y1={0} y2={HEIGHT} />
               {sorted.map((entry, index) => {
                 const barHeight = (entry.games / most) * (HEIGHT - 8);
+                const sign = signOf(entry.margin);
                 const tone =
-                  entry.margin === 0 ? styles.level : entry.margin > 0 ? styles.home : styles.away;
+                  sign === "level" ? styles.level : sign === "home" ? styles.home : styles.away;
                 return (
                   <rect
                     key={entry.margin}
+                    data-sign={sign}
                     className={`${tone} ${index === active ? styles.picked : ""}`}
                     x={x(entry.margin) - barWidth / 2}
                     y={HEIGHT - barHeight}
@@ -183,14 +218,24 @@ export function MarginHistogram({ margins, homeName, awayName, margin }: MarginH
               </span>
             ))}
           </div>
-          <div className={styles.estimate}>
-            <p className={styles.estimateLabel}>Average and middle 95% of games</p>
-            <RangeMark estimate={margin} domain={domain} format={(v) => signed(v)} reference={0} />
+          <div className={styles.range}>
+            <p className={styles.rangeLabel}>
+              {`Middle 95% of games: ${span(margin.lo, margin.hi, signed)}`}
+            </p>
+            <RangeMark
+              estimate={margin}
+              domain={domain}
+              format={signed}
+              reference={0}
+              showEnds={false}
+              srText={`Average ${signed(margin.point)}, middle 95% of games between ${signed(margin.lo)} and ${signed(margin.hi)}`}
+              fill
+            />
           </div>
           <p id={readoutId} className={styles.readout} aria-live="polite">
             {activeEntry === null
-              ? "Move over a bar or use the arrow keys to read it out."
-              : `${marginWords(activeEntry.margin, homeName, awayName)}: ${plain(activeEntry.games, 0)} games`}
+              ? "Point at a bar, tap it, or use the arrow keys."
+              : `${marginWords(activeEntry.margin, homeName, awayName)}: ${count(activeEntry.games)} games`}
           </p>
         </>
       )}

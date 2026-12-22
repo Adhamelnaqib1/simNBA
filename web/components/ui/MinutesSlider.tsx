@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  Label,
-  Slider,
-  SliderOutput,
-  SliderThumb,
-  SliderTrack,
-} from "react-aria-components";
+import { Label, Slider, SliderOutput, SliderThumb, SliderTrack } from "react-aria-components";
 
 import styles from "./MinutesSlider.module.css";
 
@@ -18,7 +12,10 @@ export interface MinutesSliderProps {
   readonly onChangeEnd?: (minutes: number) => void;
 }
 
-/** Minutes for one player, in halves. The value is written beside the slider and the keys move it. */
+/**
+ * Minutes for one player, in tenths. The value is written beside the slider and the keys move it.
+ * The scale grows to take a value outside 0 to `max`, so the value shown is always the value given.
+ */
 export function MinutesSlider({
   playerName,
   minutes,
@@ -30,9 +27,9 @@ export function MinutesSlider({
     <Slider
       className={styles.slider}
       value={minutes}
-      minValue={0}
-      maxValue={max}
-      step={0.5}
+      minValue={Math.min(0, minutes)}
+      maxValue={Math.max(max, minutes)}
+      step={0.1}
       formatOptions={{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}
       onChange={onChange}
       onChangeEnd={onChangeEnd}

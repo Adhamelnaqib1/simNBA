@@ -6,7 +6,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: rgb(13 21 38 / 0.4);
+  background: var(--overlay);
 }
 
 .modal {
@@ -20,6 +20,7 @@
   gap: var(--space-3);
   max-height: inherit;
   padding: var(--space-5);
+  border: 1px solid var(--rule);
   border-radius: var(--radius-panel);
   background: var(--card);
   color: var(--ink);
@@ -27,7 +28,20 @@
   overflow: hidden;
 }
 
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
 .heading {
   font: 600 var(--size-section) / 24px var(--body);
   margin: 0;
+}
+
+@media (forced-colors: active) {
+  .dialog {
+    border-color: CanvasText;
+  }
 }

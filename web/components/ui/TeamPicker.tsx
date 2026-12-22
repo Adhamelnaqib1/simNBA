@@ -35,8 +35,9 @@ export function TeamPicker({
         options={teams.map((team) => ({
           key: String(team.id),
           text: `${team.city} ${team.name}`,
-          detail: team.id === current ? `${team.abbr}, current` : team.abbr,
+          detail: team.abbr,
         }))}
+        current={current === undefined ? undefined : String(current)}
         emptyText="No team to choose."
         onPick={(key) => {
           onPick(Number(key));

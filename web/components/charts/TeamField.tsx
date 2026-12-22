@@ -2,11 +2,11 @@
 
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { signed, span } from "@/components/ui/format";
+import { count, signed, span } from "@/components/ui/format";
 import { useWidth } from "@/components/charts/useWidth";
 import { TableSwitch } from "@/components/charts/TableSwitch";
 import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
-import { insideRange, isInside, stackDots } from "@/components/charts/stack";
+import { insideRange, isInside, PLOT_INSET, stackDots } from "@/components/charts/stack";
 import type { FieldPoint } from "@/lib/data/types";
 import type { Estimate } from "@/lib/results/types";
 
@@ -24,12 +24,12 @@ export interface TeamFieldProps {
   readonly seasons: readonly FieldPoint[];
   /** This team's net rating, with its likely range. */
   readonly estimate: Estimate;
-  readonly value: "net";
 }
 
 /**
  * Every real team season as a dot on a net rating axis. Dots inside the team's range are green,
- * the rest grey, and a line marks the estimate. Hover, touch and the arrow keys read one dot out.
+ * the rest grey, and a line marks the estimate. Pointing, tapping and the arrow keys read one dot
+ * out; a tap keeps its read-out after the finger lifts.
  */
 export function TeamField({ seasons, estimate }: TeamFieldProps) {
   const [plotRef, width] = useWidth<HTMLDivElement>(DEFAULT_WIDTH);
@@ -41,7 +41,8 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
     () => niceDomain([...values, estimate.lo, estimate.hi]),
     [values, estimate.lo, estimate.hi],
   );
-  const dots = useMemo(
+  const scale = linearScale(domain, [PLOT_INSET, width - PLOT_INSET]);
+  const layout = useMemo(
     () => stackDots(values, domain, { width, height: HEIGHT, radius: DOT_RADIUS, gap: DOT_GAP }),
     [values, domain, width],
   );
@@ -50,12 +51,12 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
     () => seasons.map((_, index) => index).sort((a, b) => (values[a] ?? 0) - (values[b] ?? 0)),
     [seasons, values],
   );
-  const x = linearScale(domain, [0, width]);
   const ticks = niceTicks(domain, 6);
   const inside = insideRange(values, estimate);
   const activeIndex = rank === null ? null : (order[rank] ?? null);
   const active = activeIndex === null ? null : (seasons[activeIndex] ?? null);
 
+  /** The rank of the season whose net rating is nearest the target. */
   const nearestRank = (target: number): number => {
     let best = 0;
     for (let r = 1; r < order.length; r += 1) {
@@ -66,20 +67,20 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
     return best;
   };
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+  const readAt = (event: PointerEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
     const py = event.clientY - box.top;
     let nearest = -1;
     let nearestDistance = Number.POSITIVE_INFINITY;
-    for (const dot of dots) {
+    for (const dot of layout.dots) {
       const distance = Math.hypot(dot.x - px, dot.y - py);
       if (distance < nearestDistance) {
         nearest = dot.index;
         nearestDistance = distance;
       }
     }
-    setRank(nearestDistance <= HOVER_REACH ? order.indexOf(nearest) : null);
+    if (nearestDistance <= HOVER_REACH) setRank(order.indexOf(nearest));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -88,25 +89,25 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
       return;
     }
     const last = order.length - 1;
-    const current = rank ?? nearestRank(estimate.point);
     const moves: Record<string, number> = {
-      ArrowRight: Math.min(last, current + 1),
-      ArrowUp: Math.min(last, current + 1),
-      ArrowLeft: Math.max(0, current - 1),
-      ArrowDown: Math.max(0, current - 1),
+      ArrowRight: Math.min(last, (rank ?? 0) + 1),
+      ArrowUp: Math.min(last, (rank ?? 0) + 1),
+      ArrowLeft: Math.max(0, (rank ?? 0) - 1),
+      ArrowDown: Math.max(0, (rank ?? 0) - 1),
       Home: 0,
       End: last,
     };
     const target = moves[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    setRank(target);
+    // The first press reads the dot nearest the estimate; the next presses walk from there.
+    setRank(rank === null ? nearestRank(estimate.point) : target);
   };
 
   const summary =
-    `${seasons.length} real team seasons by net rating. This team is likely between ` +
+    `${count(seasons.length)} real team seasons by net rating. This team is likely between ` +
     `${span(estimate.lo, estimate.hi, signed)}, at ${signed(estimate.point)}. ` +
-    `${inside} of ${seasons.length} seasons fall inside that range.`;
+    `${count(inside)} of ${count(seasons.length)} seasons fall inside that range.`;
 
   return (
     <figure className={styles.figure}>
@@ -147,8 +148,13 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
             tabIndex={0}
             aria-label="Team seasons by net rating. Use the arrow keys to read out one dot at a time."
             aria-describedby={readoutId}
-            onPointerMove={onPointerMove}
-            onPointerLeave={() => setRank(null)}
+            onPointerDown={readAt}
+            onPointerMove={(event) => {
+              if (event.pointerType === "mouse") readAt(event);
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === "mouse") setRank(null);
+            }}
             onKeyDown={onKeyDown}
           >
             <svg
@@ -159,34 +165,41 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
               focusable="false"
             >
               <rect
+                data-role="band"
                 className={styles.band}
-                x={x(estimate.lo)}
+                x={scale(estimate.lo)}
                 y={0}
-                width={Math.max(0, x(estimate.hi) - x(estimate.lo))}
+                width={Math.max(0, scale(estimate.hi) - scale(estimate.lo))}
                 height={HEIGHT}
               />
               <line
+                data-role="estimate"
                 className={styles.estimate}
-                x1={x(estimate.point)}
-                x2={x(estimate.point)}
+                x1={scale(estimate.point)}
+                x2={scale(estimate.point)}
                 y1={0}
                 y2={HEIGHT}
               />
-              {dots.map((dot) => (
-                <circle
-                  key={dot.index}
-                  className={isInside(values[dot.index] ?? 0, estimate) ? styles.dotIn : styles.dotOut}
-                  cx={dot.x}
-                  cy={dot.y}
-                  r={DOT_RADIUS}
-                />
-              ))}
+              {layout.dots.map((dot) => {
+                const value = values[dot.index] ?? 0;
+                return (
+                  <circle
+                    key={dot.index}
+                    data-inside={isInside(value, estimate) ? "yes" : "no"}
+                    className={isInside(value, estimate) ? styles.dotIn : styles.dotOut}
+                    cx={dot.x}
+                    cy={dot.y}
+                    r={layout.radius}
+                  />
+                );
+              })}
               {activeIndex === null ? null : (
                 <circle
+                  data-role="active"
                   className={styles.active}
-                  cx={dots[activeIndex]?.x ?? 0}
-                  cy={dots[activeIndex]?.y ?? 0}
-                  r={DOT_RADIUS + 3}
+                  cx={layout.dots[activeIndex]?.x ?? 0}
+                  cy={layout.dots[activeIndex]?.y ?? 0}
+                  r={layout.radius + 3}
                 />
               )}
             </svg>
@@ -196,19 +209,20 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
               <span
                 key={tick}
                 className={styles.tick}
-                style={{ left: `${(x(tick) / width) * 100}%` }}
+                style={{ left: `${(scale(tick) / width) * 100}%` }}
               >
                 {signed(tick, 0)}
               </span>
             ))}
           </div>
           <p className={styles.key}>
-            Each dot is one real team season, {seasons.length} in all. Green dots fall inside this
-            team&apos;s range. The line marks the estimate. Net rating is points per 100 possessions.
+            Each dot is one real team season, {count(seasons.length)} in all. Green dots fall inside
+            this team&apos;s range. The line marks the estimate. Net rating is points per 100
+            possessions.
           </p>
           <p id={readoutId} className={styles.readout} aria-live="polite">
             {active === null
-              ? "Move over a dot or use the arrow keys to read it out."
+              ? "Point at a dot, tap it, or use the arrow keys."
               : `${active.name}, ${active.season}: ${signed(active.net)}`}
           </p>
         </>

@@ -1,19 +1,20 @@
 import type { Metadata } from "next";
 
 import { BigFigure } from "@/components/ui/BigFigure";
+import { DroppedNote } from "@/components/ui/DroppedNote";
+import { LoadState } from "@/components/ui/LoadState";
+import { playerDetail, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { ProblemNote } from "@/components/ui/ProblemNote";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
 import { TestNote } from "@/components/ui/TestNote";
-import { LoadState } from "@/components/ui/LoadState";
-import { DroppedNote } from "@/components/ui/DroppedNote";
 import { BeforeAfter, MarginHistogram, TeamField } from "@/components/charts";
 import { plain, signed } from "@/components/ui/format";
 import { sampleEngine, SAMPLE_NOTE } from "@/tests/fixtures/sampleEngine";
 import fieldFile from "@/tests/fixtures/data/field.json";
 import playersFile from "@/tests/fixtures/data/players.json";
 import teamsFile from "@/tests/fixtures/data/teams.json";
-import type { FieldFile, Player, PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, FieldPoint, Player, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { Outcome, Problem } from "@/lib/results/types";
 
 import { ButtonDemo, MinutesDemo, PickerDemo, RetryDemo } from "./Demos";
@@ -33,6 +34,27 @@ const SEASONS = ["2025-26", "2024-25", "2023-24", "2022-23"];
 
 function nameOf(playerId: number): string {
   return players.find((player) => player.id === playerId)?.name ?? "this player";
+}
+
+/** A sample field of 570 team seasons, made up and seeded, for the full-size dot field. */
+function sampleField(count: number): FieldPoint[] {
+  let state = 7;
+  const random = (): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  return Array.from({ length: count }, (_, i) => {
+    const net = (random() + random() + random() - 1.5) * 14;
+    return {
+      season: `${1996 + (i % 29)}-${String((i % 29) + 97).slice(-2)}`,
+      teamId: i % 30,
+      abbr: "SMP",
+      name: `Sample team ${i % 30}`,
+      net,
+      ortg: 110,
+      drtg: 110,
+    };
+  });
 }
 
 /** The sample answer's value, or the problem it reports. The sample engine never fails here. */
@@ -57,7 +79,19 @@ export default async function UiPartsPage() {
       signal,
     ),
   );
-  const teamsOptions = teams.map((team) => ({ id: team.id, city: team.city, name: team.name, abbr: team.abbr }));
+  const pickerPlayers: PickerPlayer[] = players.map((player) => ({
+    id: player.id,
+    name: player.name,
+    detail: playerDetail(player),
+    ...(player.id === 101 ? { disabledReason: "Already on this team" } : {}),
+  }));
+  const teamsOptions = teams.map((team) => ({
+    id: team.id,
+    city: team.city,
+    name: team.name,
+    abbr: team.abbr,
+  }));
+  const fullField = sampleField(570);
 
   return (
     <>
@@ -96,24 +130,35 @@ export default async function UiPartsPage() {
           <ProblemNote problem={teamAnswer} nameOf={nameOf} />
         ) : (
           <>
-            <BigFigure label="This team, net rating per 100 possessions" estimate={teamAnswer.ratings.net} format={signed} />
-            <div className={styles.wide}>
-              <RangeTable
-                caption="Players on the sample roster"
-                columns={[{ label: "Position" }, { label: "Minutes", numeric: true }]}
-                rows={teamAnswer.players.map((entry) => {
-                  const player = players.find((p) => p.id === entry.playerId);
-                  const slot = roster.find((s) => s.playerId === entry.playerId);
-                  return {
-                    key: String(entry.playerId),
-                    header: player?.name ?? "Unknown player",
-                    cells: [player?.pos ?? "no position", plain(slot?.minutes ?? 0)],
-                    range: entry.impact,
-                  };
-                })}
-                range={{ label: "Likely range per 100 possessions", domain: SCALE, format: signed, reference: 0 }}
-              />
-            </div>
+            <BigFigure
+              label="This team, net rating per 100 possessions"
+              estimate={teamAnswer.ratings.net}
+              format={signed}
+              size="hero"
+            />
+            <RangeTable
+              caption="Players on the sample roster"
+              columns={[
+                { id: "name", label: "Player", rowHeader: true },
+                { id: "pos", label: "Pos." },
+                { id: "minutes", label: "Minutes", numeric: true },
+              ]}
+              rows={teamAnswer.players.map((entry) => {
+                const player = players.find((p) => p.id === entry.playerId);
+                const slot = roster.find((s) => s.playerId === entry.playerId);
+                return {
+                  key: String(entry.playerId),
+                  cells: {
+                    name: player?.name ?? "Unknown player",
+                    pos: player?.pos ?? "no position",
+                    minutes: plain(slot?.minutes ?? 0),
+                  },
+                  range: entry.impact,
+                  missingText: "no rating",
+                };
+              })}
+              range={{ label: "Likely range per 100 possessions", domain: SCALE, format: signed, reference: 0 }}
+            />
           </>
         )}
       </section>
@@ -121,7 +166,10 @@ export default async function UiPartsPage() {
       <section className={styles.section}>
         <h2>Team field</h2>
         {typeof teamAnswer === "object" && "kind" in teamAnswer ? null : (
-          <TeamField seasons={field.seasons} estimate={teamAnswer.ratings.net} value="net" />
+          <>
+            <TeamField seasons={field.seasons} estimate={teamAnswer.ratings.net} />
+            <TeamField seasons={fullField} estimate={teamAnswer.ratings.net} />
+          </>
         )}
       </section>
 
@@ -133,6 +181,7 @@ export default async function UiPartsPage() {
             homeName="Kestrels"
             awayName="Lanterns"
             margin={simulated.margin}
+            homeWins={{ point: simulated.homeWins, lo: simulated.homeWins, hi: simulated.homeWins }}
           />
         )}
       </section>
@@ -140,18 +189,20 @@ export default async function UiPartsPage() {
       <section className={styles.section}>
         <h2>Before and after</h2>
         {typeof swap === "object" && "kind" in swap ? null : (
-          <BeforeAfter before={swap.before.net} after={swap.after.net} domain={SCALE} format={signed} />
+          <BeforeAfter
+            label="Change in net per 100 possessions"
+            before={swap.before.net}
+            after={swap.after.net}
+            domain={SCALE}
+            format={signed}
+            reference={0}
+          />
         )}
       </section>
 
       <section className={styles.section}>
         <h2>Pickers</h2>
-        <PickerDemo
-          players={players}
-          unavailable={[[101, "Already on this team"]]}
-          teams={teamsOptions}
-          seasons={SEASONS}
-        />
+        <PickerDemo players={pickerPlayers} teams={teamsOptions} seasons={SEASONS} />
       </section>
 
       <section className={styles.section}>
@@ -179,9 +230,9 @@ export default async function UiPartsPage() {
 
       <section className={styles.section}>
         <h2>Load states</h2>
-        <LoadState state="loading" minHeight={120} />
-        <LoadState state="notConnected" minHeight={120} />
-        <LoadState state="empty" minHeight={120} />
+        <LoadState state="loading" text="This can take a moment. Your choices are kept." minHeight={120} />
+        <LoadState state="notConnected" text="The numbers are not connected yet." minHeight={120} />
+        <LoadState state="empty" text="Pick a player or a team to see a result here." minHeight={120} />
         <RetryDemo />
       </section>
 

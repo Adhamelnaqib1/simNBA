@@ -1,4 +1,5 @@
 .figure {
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -19,6 +20,7 @@
   display: flex;
   justify-content: space-between;
   gap: var(--space-3);
+  min-height: 24px;
   font-size: var(--size-small);
   font-weight: 500;
 }
@@ -43,6 +45,27 @@
 
 .swatchAway {
   background: var(--other);
+}
+
+.side,
+.sideRight {
+  display: flex;
+  flex: 1;
+}
+
+.sideRight {
+  justify-content: flex-end;
+}
+
+.range {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rangeLabel {
+  color: var(--ink-2);
+  font-size: var(--size-small);
 }
 
 .plot {
@@ -100,17 +123,6 @@
   white-space: nowrap;
 }
 
-.estimate {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.estimateLabel {
-  color: var(--ink-2);
-  font-size: var(--size-small);
-}
-
 .readout {
   min-height: 24px;
   font-variant-numeric: tabular-nums;
@@ -143,4 +155,17 @@
 .num {
   text-align: end !important;
   font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: active) {
+  .home,
+  .away,
+  .level {
+    fill: CanvasText;
+  }
+
+  .swatchHome,
+  .swatchAway {
+    border: 1px solid CanvasText;
+  }
 }

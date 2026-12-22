@@ -1,21 +1,29 @@
 /**
- * Places every value of a dot field so no two dots touch and every dot stays inside the plot.
+ * Places every value of a dot field on the same scale as the axis, the band and the estimate line.
  *
- * Dots sit on a grid of cells one dot-and-gap wide. A dot takes the lowest free cell in its own
- * column; when that column is full it takes the nearest column to either side that has room. So
- * a dense spot spreads sideways a few cells instead of growing past the top of the plot. The dot
- * is drawn at its cell, so its position is right to within a cell, and the read-out gives the
- * exact value.
+ * The plot is split into columns, one dot wide with a gap. A value's dot stands in the column
+ * nearest its true place, so it is never more than half a column from where it belongs, and it is
+ * never moved sideways into another value's column. Dots stack up their column from the baseline.
+ * When the tallest stack would pass the top of the plot, the dots shrink (radius and gap together)
+ * until it fits, so the layout never throws and never leaves the plot.
  */
 import type { Estimate } from "@/lib/results/types";
 import { linearScale } from "@/components/charts/scale";
+
+/** Space kept clear at each end of the plot, so a dot at the edge is not cut off. */
+export const PLOT_INSET = 4;
+
+/** Each shrink step keeps this share of the size. */
+const SHRINK = 0.9;
+/** The dots never shrink below this radius; the layout always fits well before it. */
+const MIN_SCALE = 0.15;
 
 export interface StackOptions {
   /** Plot width and height in pixels. */
   readonly width: number;
   readonly height: number;
+  /** The largest dot radius and gap wanted; both shrink if the field does not fit. */
   readonly radius: number;
-  /** Clear space between two dots, in pixels. */
   readonly gap: number;
 }
 
@@ -26,43 +34,82 @@ export interface PlacedDot {
   readonly y: number;
 }
 
-/** Places each value; the result keeps the order of `values` in `index`. */
+export interface StackLayout {
+  /** The radius and gap the dots were drawn with. */
+  readonly radius: number;
+  readonly gap: number;
+  /** Distance between two neighbouring columns, in pixels. */
+  readonly cell: number;
+  readonly dots: readonly PlacedDot[];
+}
+
+/** Places each value; `dots` keeps the order of `values` in `index`. */
 export function stackDots(
   values: readonly number[],
   domain: readonly [number, number],
   options: StackOptions,
-): PlacedDot[] {
-  const { width, height, radius, gap } = options;
-  const cell = 2 * radius + gap;
-  const columns = Math.floor((width - 2 * radius) / cell) + 1;
-  const rows = Math.floor((height - 2 * radius) / cell) + 1;
+): StackLayout {
+  let scale = 1;
+  for (;;) {
+    const layout = tryLayout(values, domain, options, scale);
+    if (layout !== null || scale <= MIN_SCALE) return layout ?? fallback(values, domain, options);
+    scale *= SHRINK;
+  }
+}
+
+/** The layout at one size, or null when a column would need more rows than the plot has. */
+function tryLayout(
+  values: readonly number[],
+  domain: readonly [number, number],
+  options: StackOptions,
+  scale: number,
+): StackLayout | null {
+  const { width, height } = options;
+  const radius = options.radius * scale;
+  const gap = options.gap * scale;
+  const pitch = 2 * radius + gap;
+  const usable = width - 2 * PLOT_INSET;
+  const columns = Math.max(1, Math.floor(usable / pitch) + 1);
+  const cell = columns > 1 ? usable / (columns - 1) : 0;
+  const rows = Math.floor((height - 2 * radius) / pitch) + 1;
   const toColumn = linearScale(domain, [0, columns - 1]);
   const filled = Array.from({ length: columns }, () => 0);
-
-  return values.map((value, index) => {
-    const target = clamp(Math.round(toColumn(value)), 0, columns - 1);
-    const column = nearestWithRoom(filled, target, rows);
-    filled[column] = (filled[column] ?? 0) + 1;
-    return {
+  const dots: PlacedDot[] = [];
+  for (let index = 0; index < values.length; index += 1) {
+    const column = Math.min(columns - 1, Math.max(0, Math.round(toColumn(values[index] ?? 0))));
+    const row = (filled[column] ?? 0) + 1;
+    if (row > rows) return null;
+    filled[column] = row;
+    dots.push({
       index,
-      x: radius + column * cell,
-      y: height - radius - (filled[column] ?? 1) * cell + cell,
-    };
-  });
-}
-
-/** The column nearest to `target` that still has a free row, the left side first on a tie. */
-function nearestWithRoom(filled: readonly number[], target: number, rows: number): number {
-  for (let distance = 0; distance < filled.length; distance += 1) {
-    for (const column of [target - distance, target + distance]) {
-      if (column >= 0 && column < filled.length && (filled[column] ?? 0) < rows) return column;
-    }
+      x: columns > 1 ? PLOT_INSET + column * cell : width / 2,
+      y: height - radius - (row - 1) * pitch,
+    });
   }
-  throw new RangeError("The plot has no room left for another dot");
+  return { radius, gap, cell, dots };
 }
 
-function clamp(value: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, value));
+/**
+ * The smallest layout, used only if even the smallest dots could not fit. Dots then share the
+ * top row of their column; this is never reached with the sizes the charts use.
+ */
+function fallback(
+  values: readonly number[],
+  domain: readonly [number, number],
+  options: StackOptions,
+): StackLayout {
+  const radius = options.radius * MIN_SCALE;
+  const gap = options.gap * MIN_SCALE;
+  const { width, height } = options;
+  const usable = width - 2 * PLOT_INSET;
+  const columns = Math.max(1, Math.floor(usable / (2 * radius + gap)) + 1);
+  const cell = columns > 1 ? usable / (columns - 1) : 0;
+  const toColumn = linearScale(domain, [0, columns - 1]);
+  const dots = values.map((value, index) => {
+    const column = Math.min(columns - 1, Math.max(0, Math.round(toColumn(value))));
+    return { index, x: columns > 1 ? PLOT_INSET + column * cell : width / 2, y: height - radius };
+  });
+  return { radius, gap, cell, dots };
 }
 
 /** True when a value lies inside a likely range, both ends included. */

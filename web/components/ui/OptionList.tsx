@@ -18,17 +18,25 @@ export interface OptionListProps {
   readonly label: string;
   readonly options: readonly Option[];
   readonly onPick: (key: string) => void;
+  /** The option that is current. It is marked, and it takes focus when the list opens. */
+  readonly current?: string;
   /** Shown in place of the list when there is nothing to choose. */
   readonly emptyText?: string;
 }
 
-/** A plain list of choices. Disabled options stay visible, with the reason written out. */
-export function OptionList({ label, options, onPick, emptyText }: OptionListProps) {
+/**
+ * A plain list of choices. Disabled options stay visible with the reason written out. When there
+ * is a current option it takes focus on open; otherwise the first option does.
+ */
+export function OptionList({ label, options, onPick, current, emptyText }: OptionListProps) {
   return (
     <ListBox
       aria-label={label}
       className={styles.list}
       items={options}
+      autoFocus
+      selectionMode={current === undefined ? "none" : "single"}
+      selectedKeys={current === undefined ? [] : [current]}
       onAction={(key) => onPick(String(key))}
       renderEmptyState={() => <p className={styles.empty}>{emptyText ?? "Nothing to choose."}</p>}
     >

@@ -16,8 +16,20 @@
   gap: var(--space-2) var(--space-4);
 }
 
-.value {
+.hero {
   font: 700 var(--size-hero) / 1 var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A phone gets a smaller hero: the same token, held to the width of the screen. */
+@media (max-width: 720px) {
+  .hero {
+    font-size: min(var(--size-hero), 18.5vw);
+  }
+}
+
+.side {
+  font: 600 var(--size-figure) / 32px var(--figure);
   font-variant-numeric: tabular-nums;
 }
 
@@ -25,10 +37,4 @@
   color: var(--ink-2);
   font-size: var(--size-lead);
   font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 720px) {
-  .value {
-    font-size: 72px;
-  }
 }

@@ -39,3 +39,9 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+@media (forced-colors: active) {
+  .button {
+    border-color: ButtonText;
+  }
+}

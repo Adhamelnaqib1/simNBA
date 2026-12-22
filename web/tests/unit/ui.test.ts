@@ -373,7 +373,7 @@ describe("TeamField markup", () => {
   const values = gaussian(570, 0, 5, 21);
   const estimate: Estimate = { point: -8.9, lo: -15.9, hi: -1.9 };
   const markup = renderToStaticMarkup(
-    createElement(TeamField, { seasons: seasonsOf(values), estimate, value: "net" }),
+    createElement(TeamField, { seasons: seasonsOf(values), estimate }),
   );
 
   it("draws one dot for every real team season", () => {
@@ -385,7 +385,7 @@ describe("TeamField markup", () => {
   });
 
   it("draws the band with a real width", () => {
-    const match = /data-role="band" width="([0-9.]+)"/.exec(markup);
+    const match = /data-role="band"[^>]*width="([0-9.]+)"/.exec(markup);
     expect(Number(match?.[1] ?? 0)).toBeGreaterThan(0);
   });
 
@@ -454,7 +454,7 @@ describe("RangeMark markup", () => {
 
   it("still gives screen readers the range when the ends are not shown", () => {
     const markup = render({ point: 1, lo: 0, hi: 2 }, { showEnds: false });
-    expect(markup).toContain("0.0 to +2.0");
+    expect(markup).toContain("between 0.0 and +2.0");
     expect(markup).not.toContain('data-role="ends"');
   });
 });
@@ -520,7 +520,7 @@ describe("RangeTable markup", () => {
   ];
   const markup = renderToStaticMarkup(
     createElement(RangeTable, {
-      caption: "Players",
+      caption: "Sample roster",
       columns: [
         { id: "pos", label: "Pos." },
         { id: "name", label: "Player", rowHeader: true },

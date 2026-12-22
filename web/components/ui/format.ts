@@ -42,3 +42,8 @@ export function percent(x: number, digits = 0): string {
 export function span(lo: number, hi: number, format: (x: number) => string): string {
   return `${format(lo)} to ${format(hi)}`;
 }
+
+/** A whole count with thousands separators: 2,000 games. */
+export function count(n: number): string {
+  return plain(n, 0).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}

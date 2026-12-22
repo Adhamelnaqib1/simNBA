@@ -5,7 +5,6 @@
 
 .table {
   width: 100%;
-  min-width: 320px;
   border-collapse: collapse;
   border-top: 2px solid var(--rule-2);
   border-bottom: 2px solid var(--rule-2);
@@ -47,11 +46,7 @@
 }
 
 .rangeCell {
-  white-space: nowrap;
-}
-
-.rangeHead {
-  min-width: 200px;
+  min-width: 0;
 }
 
 @media (max-width: 720px) {

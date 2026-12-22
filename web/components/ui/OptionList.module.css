@@ -11,6 +11,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
+  flex-shrink: 0;
   min-height: var(--control-h);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
@@ -50,4 +51,12 @@
 .empty {
   padding: var(--space-3);
   color: var(--ink-2);
+}
+
+@media (forced-colors: active) {
+  .item[data-focused],
+  .item[data-hovered],
+  .item[aria-selected="true"] {
+    outline: 1px solid CanvasText;
+  }
 }
