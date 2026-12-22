@@ -1224,8 +1224,9 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
                 "season's observed rate.",
             ]
         ),
-        "Interval ends are read at the noise level of the player's own minutes (M3c), so "
-        "few-minute seasons do not set them.",
+        "Interval ends are read after rescaling every reference season to the noise of the "
+        "player's own minutes (M3c), so a few-minute season no longer enters at its raw rate, "
+        "though its rescaled rate can still set an end.",
     ]
     for target, rows in example.groupby("target", sort=False):
         blocks.append(f"### Target: {target}")
@@ -1284,10 +1285,12 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
             "The interval method was changed after a first run (T6) on the same held-out players. "
             "Its form was chosen by 5-fold cross-validation on training players only (plan: "
             "docs/plans/2026-12-21-simnba-p5-era-translation.md, Amendment 2026-12-22), so the "
-            "held-out coverage here is a second look, not a fresh test. The distance term also "
-            "carries ageing between seasons, not only era change. The interval ends changed too: "
-            "they are read at the noise level of the player's own minutes (M3c), chosen by the "
-            "same cross-validation, so few-minute seasons do not set them.",
+            "held-out coverage here is a repeat look, not a fresh test: the held-out players were "
+            "scored in more than one version of the method. The distance term also carries ageing "
+            "between seasons, not only era change. The interval ends changed too: they are read "
+            "after rescaling every reference season to the noise of the player's own minutes "
+            "(M3c), so a few-minute season no longer enters at its raw rate, though its rescaled "
+            "rate can still set an end. The same cross-validation chose both.",
         ]
     )
 

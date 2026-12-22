@@ -10,8 +10,9 @@ variance ``sigma^2 = c0 + cD * D + ch * (1000/min_s + 1000/min_t)`` (all c >= 0)
 Gaussian maximum likelihood, and the interval maps ``Phi(z_s +- q95 * sigma)`` through ``Q_T``.
 ``q95`` is learned from the cross-era training pairs, not assumed normal (M3b). The season gap is
 reported but not modelled: it correlates with distance at 0.74 and a hypothetical has none.
-The ends are read from the target reference rescaled to the noise of the target's own minutes, so
-few-minute seasons do not set them (M3c). The point stays on the unmatched reference.
+Interval ends are read after rescaling every reference season to the noise of the player's own
+minutes (M3c), so a few-minute season no longer enters at its raw rate, though its rescaled rate
+can still set an end. The point stays on the unmatched reference.
 Point estimates keep the player's rank with no regression to the mean (D5); hypothetical queries
 use ``min_t = min_s`` (D6), with the same formula as the back-test.
 """

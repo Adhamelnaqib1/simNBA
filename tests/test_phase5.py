@@ -1139,8 +1139,9 @@ def test_worked_example_has_no_gap_term_sentence_and_the_noise_level_sentence(ru
     assert "has no separate season-gap term" in section
     assert "probably wide" in section
     assert "ageing and role change between seasons" in section
-    assert "noise level of the player's own minutes" in section
-    assert "few-minute seasons do not set them" in section
+    assert "rescaling every reference season to the noise of the player's own minutes" in section
+    assert "a few-minute season no longer enters at its raw rate" in section
+    assert "though its rescaled rate can still set an end" in section
 
 
 def test_disclosure_four_says_pooled_era_targets_are_not_back_tested(run: Path) -> None:
@@ -1152,10 +1153,13 @@ def test_disclosure_four_says_pooled_era_targets_are_not_back_tested(run: Path) 
 def test_disclosure_eleven_names_the_second_look_the_ageing_and_the_ends_method(run: Path) -> None:
     disclosures = _sections(run)["Disclosures"]
     bullet = [line for line in disclosures.splitlines() if line.startswith("- ")][10]
-    assert "second look" in bullet
+    assert "repeat look" in bullet
+    assert "more than one version of the method" in bullet
+    assert "second look" not in bullet
     assert "ageing between seasons" in bullet
     assert "M3c" in bullet
-    assert "noise level of the player's own minutes" in bullet
+    assert "rescaling every reference season to the noise of the player's own minutes" in bullet
+    assert "a few-minute season no longer enters at its raw rate" in bullet
 
 
 def test_translation_annotation_points_to_the_ends_method(run: Path) -> None:
