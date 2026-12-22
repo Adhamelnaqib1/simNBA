@@ -693,6 +693,14 @@ def test_matched_reference_hand_example_scales_deviations_by_the_noise_ratio() -
     assert matched.sorted_values[2] == pytest.approx(20.0 + 4.0 * np.sqrt(2.5), abs=1e-12)
 
 
+def test_matched_reference_floors_rates_at_zero_when_the_deviation_overshoots() -> None:
+    # Only the s^2 term, target 250 minutes against 1000: factor 2. The row at 5 sits 15 below the
+    # mean 20, so it would move to -10 without the floor; the row at 35 moves to 50.
+    ref = et.build_reference([5.0, 20.0, 35.0], [1000.0, 1000.0, 1000.0])
+    matched = et.matched_reference(ref, et.NoiseModel(mean=20.0, tau2=0.0, s2=1.0), 250.0)
+    np.testing.assert_allclose(matched.sorted_values, [0.0, 20.0, 50.0], atol=1e-12)
+
+
 def test_matched_reference_leaves_rows_at_the_target_minutes_unchanged() -> None:
     ref = et.build_reference([10.0, 20.0, 30.0, 40.0], [250.0, 1000.0, 3000.0, 1000.0])
     noise = et.NoiseModel(mean=22.0, tau2=0.5, s2=2.0)
@@ -728,8 +736,13 @@ def test_one_minute_outlier_does_not_set_the_upper_end_of_a_long_season() -> Non
     assert hi < 25.0
 
 
-def _mixed_minutes_league() -> tuple[pd.DataFrame, dict[str, et.Reference], dict[str, int]]:
-    """Training players with noisy rates at mixed minutes in two eras, plus held-out player 9."""
+def _mixed_minutes_league(
+    held_out: list[tuple[str, int, float, float]] | None = None,
+) -> tuple[pd.DataFrame, dict[str, et.Reference], dict[str, int]]:
+    """Training players with noisy rates at mixed minutes in two eras, plus held-out player 9.
+
+    ``held_out`` replaces player 9's rows (season, player, pts, minutes) when given.
+    """
     rng = np.random.default_rng(47)
     train = list(range(100, 160))
     rows: list[tuple[str, int, float, float]] = []
@@ -738,7 +751,9 @@ def _mixed_minutes_league() -> tuple[pd.DataFrame, dict[str, et.Reference], dict
             minutes = float(rng.uniform(250.0, 3000.0))
             rate = 20.0 + shift + rng.standard_normal() * np.sqrt(0.1 + 2.0 * 1000.0 / minutes)
             rows.append((season, pid, rate * minutes / 36.0, minutes))
-    rows += [("1979-80", 9, 8.0, 250.0), ("1985-86", 9, 30.0, 3000.0)]
+    if held_out is None:
+        held_out = [("1979-80", 9, 8.0, 250.0), ("1985-86", 9, 30.0, 3000.0)]
+    rows += held_out
     r = et.rates(_make_box(rows), "pts")
     return r, et.build_refs(r, train), {"1979-80": 1, "1985-86": 2}
 
@@ -779,6 +794,43 @@ def test_backtest_ends_are_matched_to_the_target_minutes_and_point_is_not() -> N
     assert float(at_source.quantile(np.array([ndtr(z_s + 1.96 * sigma)]))[0]) != pytest.approx(
         hi_hand, abs=1e-6
     )
+
+
+def test_hypothetical_matches_backtest_at_equal_minutes_on_mixed_minutes_league() -> None:
+    # Held-out player 9 has 1,500 minutes in both seasons, so min_t = min_s and the D6 shortcut
+    # is exact. Matching the ends at any other exposure (e.g. twice the minutes) must fail here.
+    # Rates 20 and 24 per 36 (points = rate * minutes / 36), inside the league's body.
+    equal = [
+        ("1979-80", 9, 20.0 * 1500.0 / 36.0, 1500.0),
+        ("1985-86", 9, 24.0 * 1500.0 / 36.0, 1500.0),
+    ]
+    r, refs, eras = _mixed_minutes_league(equal)
+    z = _make_z({"1979-80": (0.0,), "1985-86": (1.0,)})
+    pace = pd.Series({"1979-80": 100.0, "1985-86": 100.0})
+    model = et.IntervalModel(
+        stat="pts",
+        coef={"const": 1.0, "distance": 0.0, "inv_minutes": 0.0},
+        n_pairs=2,
+        n_cross=2,
+        mean_e=0.0,
+        rho=1.0,
+        q95=1.96,
+    )
+    row = et.backtest_units(r, refs, {9}, eras, z, pace, model, "pts").iloc[0]
+    assert row["min_s"] == row["min_t"] == 1500.0
+    point, lo, hi = et.translate_hypothetical(
+        20.0,
+        1500.0,
+        "1979-80",
+        ["1985-86"],
+        refs,
+        refs["1985-86"],
+        model,
+        z,
+        member=False,
+    )
+    assert row["lo"] < row["pred_model"] < row["hi"]
+    assert (point, lo, hi) == pytest.approx((row["pred_model"], row["lo"], row["hi"]), abs=1e-12)
 
 
 def _mixed_era_errors(rng: np.random.Generator, n_cross: int, n_same: int) -> pd.DataFrame:
