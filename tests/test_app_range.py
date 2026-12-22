@@ -178,6 +178,17 @@ def test_team_draws_match_project_teams_point_and_zero_noise() -> None:
         )
 
 
+def test_scale_ratings_refuses_draws_that_do_not_match_the_table() -> None:
+    stints, app = _fitted()
+    shares = oncourt_shares(stints[stints["season"] == "2011-12"])
+    short = replace(app, draws_o=app.draws_o[:, :-1], draws_d=app.draws_d[:, :-1])
+    with pytest.raises(ValueError, match="one column per table player"):
+        scale_ratings(short, "2010-11", shares, 0.8)
+    uneven = replace(app, draws_d=app.draws_d[:-1])
+    with pytest.raises(ValueError, match="same shape"):
+        scale_ratings(uneven, "2010-11", shares, 0.8)
+
+
 def test_nan_draw_uses_the_point_estimate_as_project_teams_does() -> None:
     stints, fit = _fitted()
     season = "2011-12"

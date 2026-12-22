@@ -200,6 +200,21 @@ def _check_columns(shares: pd.DataFrame, table: pd.DataFrame) -> None:
             raise ValueError(f"{name} is missing required columns: {missing}")
 
 
+def _check_draws(ratings: AppRatings) -> None:
+    """The draws are B x players in table order; a column count that differs from the table
+    would silently pair draws with the wrong players."""
+    if ratings.draws_o.shape != ratings.draws_d.shape:
+        raise ValueError(
+            f"draws_o and draws_d must have the same shape, got {ratings.draws_o.shape} and "
+            f"{ratings.draws_d.shape}"
+        )
+    n = len(ratings.table)
+    if ratings.draws_o.ndim != 2 or ratings.draws_o.shape[1] != n:
+        raise ValueError(
+            f"the draws need one column per table player ({n}), got shape {ratings.draws_o.shape}"
+        )
+
+
 def _point_maps(table: pd.DataFrame) -> tuple[dict[int, float], dict[int, float]]:
     point_o = {int(i): float(v) for i, v in zip(table["player_id"], table["o_rapm"], strict=True)}
     point_d = {int(i): float(v) for i, v in zip(table["player_id"], table["d_rapm"], strict=True)}
@@ -314,6 +329,7 @@ def scale_ratings(
         raise ValueError(f"no fitted level for season {season}")
     if shares["season"].nunique() != 1:
         raise ValueError("scale_ratings takes the shares of one projected season")
+    _check_draws(ratings)
     _check_columns(shares, ratings.table)
     m = _team_matrices(shares)
     point_o, point_d = _point_maps(ratings.table)
