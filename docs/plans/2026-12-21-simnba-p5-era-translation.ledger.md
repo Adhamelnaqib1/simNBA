@@ -100,3 +100,6 @@ Finding: clipping an end to the point leaves a zero-width side in 277 of 70,884 
 Finding: the back-test min_t test was written after its code (small CLAUDE.md §6 breach, declared; its mutation is caught).
 Task T8: fix round 2 report accepted (commits 065b020..69e812f; 1461 passed, 3 skipped with DB; 1440 passed, 24 skipped without; 1464 collected; ruff, format, mypy clean; both R2 mutants caught; all 19 parquets byte-identical to round 1). Scoped re-review 2 dispatched (same reviewer).
 Decision: the minutes-bin sentence does not repeat the "Wilson is too narrow" caveat; the same section already states it above its tables. Cost if wrong: a reader takes "below nominal" for one bin too literally.
+Task T8: complete (branch feat/simnba-p5-t8, commits 0ea5c8a..69e812f, review approved after 2 fix rounds (reviewer); 5/5 new mutations and both R2 mutants caught; skills loading was not confirmed in the fix-round reports)
+Parked (Minor): T8 test_disclosure_eleven_names_the_second_look_… keeps an old name although it asserts "repeat look"
+Finding: with player-clustered SEs the under-coverage at 7+ seasons and the over-coverage below 250 minutes hold; the 250–1000 bin (0.939, SE 0.0056) is borderline and the > 1000 bin (0.945, SE 0.0045) is consistent with 0.95.
