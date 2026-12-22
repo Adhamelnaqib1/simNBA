@@ -250,18 +250,21 @@ def test_segment_recovers_planted_changepoints() -> None:
     assert segment(x, 3) == [10, 18]
 
 
-def test_segment_validates_k_and_starts() -> None:
+def test_segment_validates_k() -> None:
     x = np.zeros((5, 2))
     with pytest.raises(ValueError, match="k"):
         segment(x, 0)
     with pytest.raises(ValueError, match="k"):
         segment(x, 6)
-    with pytest.raises(ValueError):
-        segment_sse(x, [0])
-    with pytest.raises(ValueError):
-        segment_sse(x, [3, 2])
-    with pytest.raises(ValueError):
-        segment_sse(x, [5])
+
+
+def test_era_table_validates_starts() -> None:
+    seasons = ["2000-01", "2001-02", "2002-03", "2003-04", "2004-05"]
+    post = np.ones((5, 1))
+    # Starts must be strictly increasing inside (0, len(seasons)).
+    for bad in ([0], [3, 2], [5]):
+        with pytest.raises(ValueError, match="strictly increasing"):
+            era_table(seasons, bad, post)
 
 
 def test_segment_sse_matches_manual_variance_sum() -> None:
