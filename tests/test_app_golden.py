@@ -258,6 +258,24 @@ def test_miss_spreads_are_stored_beside_the_noise_and_differ_by_rating() -> None
     assert len({miss[r] for r in RATINGS}) == len(RATINGS)
 
 
+def _linear_percentile(values: FloatArray, p: float) -> float:
+    """The p-th percentile with linear interpolation between order statistics (numpy's default)."""
+    ordered = np.sort(values)
+    h = (len(ordered) - 1) * p / 100.0
+    low = int(np.floor(h))
+    high = min(low + 1, len(ordered) - 1)
+    return float(ordered[low] + (h - low) * (ordered[high] - ordered[low]))
+
+
+def _point_ratings(proj: dict[str, Any], roster: list[dict[str, Any]]) -> dict[str, float]:
+    """Team ratings at the point estimates, with the stored point league means."""
+    point = {p["id"]: (p["o"], p["d"]) for p in proj["players"] if p["draw"] is not None}
+    values = {pid: (np.array([o]), np.array([d])) for pid, (o, d) in point.items()}
+    league = {"oBarDraws": [proj["league"]["oBar"]], "dBarDraws": [proj["league"]["dBar"]]}
+    ratings = _ratings_per_draw(roster, values, {**proj, "league": league})
+    return {rating: float(ratings[rating][0]) for rating in RATINGS}
+
+
 def test_pair_roster_changes_and_ranges_recompute_from_the_draws() -> None:
     proj = _committed("projection.json")
     values = _values(proj)
@@ -271,15 +289,25 @@ def test_pair_roster_changes_and_ranges_recompute_from_the_draws() -> None:
         assert pair["before"] == teams[pair["teamId"]], pair["name"]
         c = _share_moved(pair["before"], pair["after"])
         assert abs(pair["change"]["C"] - c) < 1e-12, pair["name"]
+        point_before = _point_ratings(proj, pair["before"])
+        point_after = _point_ratings(proj, pair["after"])
         before = _ratings_per_draw(pair["before"], values, proj)
         after = _ratings_per_draw(pair["after"], values, proj)
         for rating in RATINGS:
+            point = pair["change"][rating]["point"]
+            assert abs(point - (point_after[rating] - point_before[rating])) < 1e-9, (
+                pair["name"],
+                rating,
+            )
             change = after[rating] - before[rating]
+            miss = pair["changeMissSd"][rating]
             if c == 0:
                 assert np.all(change == 0), (pair["name"], rating)
                 lo, hi = 0.0, 0.0
+            elif miss == 0:
+                lo, hi = _linear_percentile(change, 2.5), _linear_percentile(change, 97.5)
             else:
-                lo, hi = _mixture_ends(change, proj["changeMissSd"][rating] * c**0.5)
+                lo, hi = _mixture_ends(change, miss * c**0.5)
             assert abs(pair["change"][rating]["lo"] - lo) < 1e-6, (pair["name"], rating)
             assert abs(pair["change"][rating]["hi"] - hi) < 1e-6, (pair["name"], rating)
 
@@ -296,8 +324,15 @@ def test_pairs_cover_no_change_and_minutes_only_moving() -> None:
         if p["before"] != p["after"]
         and {s["playerId"] for s in p["before"]} == {s["playerId"] for s in p["after"]}
     ]
-    assert len(proj["pairs"]) == 5
-    assert len(minutes_only) == 2
+    assert len(proj["pairs"]) == 6
+    assert len(minutes_only) == 3
+
+
+def test_a_zero_miss_pair_uses_the_plain_percentiles_of_the_draws() -> None:
+    proj = _committed("projection.json")
+    zero = [p for p in proj["pairs"] if all(v == 0 for v in p["changeMissSd"].values())]
+    assert len(zero) == 1
+    assert zero[0]["change"]["C"] > 0
 
 
 def test_player_ranges_are_net_ratings_against_an_average_player() -> None:

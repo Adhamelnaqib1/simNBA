@@ -10,9 +10,10 @@ projected teams themselves, and the league means are their possession-weighted m
 means ``project_teams`` computes inside every draw are the ones stored here. Each draw is then
 the same league for every team, and the two calculations are the same thing. The stored ends
 come from the exact mixture: team ends use rating noise and the learned miss together, and a
-before/after change uses the miss scaled by sqrt(C), the squared share movement. ``projectTeams``
-is the same case run through ``project_teams`` with the draws tiled to 1,000,000 rows, which adds
-the game noise.
+before/after change uses the miss scaled by sqrt(C), the squared share movement. A change with no
+miss has the plain 2.5 and 97.5 percentiles of its draws (numpy's default linear interpolation).
+``projectTeams`` is the same case run through ``project_teams`` with the draws tiled to 1,000,000
+rows, which adds the game noise.
 """
 
 from __future__ import annotations
@@ -67,6 +68,10 @@ PROJ_MISS: dict[str, float] = {"ortg": 1.2, "drtg": 0.8, "net": 2.5}
 # Miss per unit of sqrt(C) for a before-and-after change (C is defined in _share_moved).
 PROJ_CHANGE_MISS: dict[str, float] = {"ortg": 0.7, "drtg": 0.5, "net": 1.1}
 PROJ_PLAYER_IDS: tuple[int, ...] = (201, 205, 209, 212, 214)
+# A pair with no miss at all: its ends are the plain percentiles of its draws (see _change_ends).
+PROJ_ZERO_MISS: dict[str, float] = {"ortg": 0.0, "drtg": 0.0, "net": 0.0}
+PROJ_ZERO_MISS_PAIR: tuple[str, int, str] = ("zero miss: move 10 minutes from 210 to 205", 5,
+                                             "shift:210:205:10")  # fmt: skip
 PROJ_DRAWS = 100
 PROJ_TILED_ROWS = 1_000_000
 RATED_IDS: tuple[int, ...] = tuple(range(201, 215))
@@ -596,19 +601,23 @@ def build_projection() -> dict[str, Any]:
         ends.append(row_ends)
         cross.append(row_cross)
 
-    for name, team, spec in PROJ_PAIR_SPECS:
+    pair_specs = [(*spec, PROJ_CHANGE_MISS) for spec in PROJ_PAIR_SPECS]
+    pair_specs.append((*PROJ_ZERO_MISS_PAIR, PROJ_ZERO_MISS))
+    for name, team, spec, miss in pair_specs:
         before = dict(teams)[team]
         after = _apply_pair(before, spec)
-        change = _pair_change(before, after, filled, league, po, pd_)
+        change = _pair_change(before, after, filled, league, po, pd_, miss)
         pairs.append({"name": name, "teamId": team, "before": _roster_record(before),
-                      "after": _roster_record(after), "change": change})  # fmt: skip
+                      "after": _roster_record(after), "changeMissSd": miss,
+                      "change": change})  # fmt: skip
 
     return {
         "_about": _about(
             "projection.json",
             "project_teams cross-check: league fixed per draw, exact mixture ends, the same case "
-            "tiled to 1,000,000 rows through project_teams, five before/after pairs, and five "
-            "player net ranges",
+            "tiled to 1,000,000 rows through project_teams, six before/after pairs (the last with "
+            "no miss, so its ends are the plain 2.5 and 97.5 percentiles of its draws, numpy's "
+            "default linear interpolation), and five player net ranges",
         ),
         "season": PROJ_SEASON,
         "level": PROJ_LEVEL,
@@ -654,11 +663,17 @@ def _share_moved(before: list[tuple[int, float]], after: list[tuple[int, float]]
 
 
 def _change_ends(change: FloatArray, miss_sd: float, c: float) -> tuple[float, float]:
-    """Ends of the equal mixture of N(change_b, miss^2 * C). With C = 0 nothing moved: 0 and 0."""
+    """Ends of the equal mixture of N(change_b, miss^2 * C).
+
+    With C = 0 nothing moved: both ends are 0. With no miss the mixture is just the draws, so the
+    ends are their plain 2.5 and 97.5 percentiles (numpy's default linear interpolation).
+    """
     if c == 0.0:
         if np.any(change != 0.0):
             raise ValueError("a change with C = 0 must be exactly zero in every draw")
         return 0.0, 0.0
+    if miss_sd == 0.0:
+        return float(np.percentile(change, 2.5)), float(np.percentile(change, 97.5))
     return _mixture_ends(change, miss_sd * float(np.sqrt(c)))
 
 
@@ -682,6 +697,7 @@ def _pair_change(
     league: dict[str, Any],
     po: FloatArray,
     pd_: FloatArray,
+    miss: dict[str, float],
 ) -> dict[str, Any]:
     """After minus before per rating: the point, the 2.5 / 97.5 ends, and C.
 
@@ -699,7 +715,7 @@ def _pair_change(
     c = _share_moved(before, after)
     out: dict[str, Any] = {"C": c}
     for rating in ("ortg", "drtg", "net"):
-        lo, hi = _change_ends(draw_a[rating] - draw_b[rating], PROJ_CHANGE_MISS[rating], c)
+        lo, hi = _change_ends(draw_a[rating] - draw_b[rating], miss[rating], c)
         out[rating] = {
             "point": float(point_a[rating] - point_b[rating]),
             "lo": lo,

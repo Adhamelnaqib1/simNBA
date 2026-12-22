@@ -3,7 +3,7 @@
   "file": "projection.json",
   "generator": "simnba.app_golden",
   "seed": 42,
-  "what": "project_teams cross-check: league fixed per draw, exact mixture ends, the same case tiled to 1,000,000 rows through project_teams, five before/after pairs, and five player net ranges"
+  "what": "project_teams cross-check: league fixed per draw, exact mixture ends, the same case tiled to 1,000,000 rows through project_teams, six before/after pairs (the last with no miss, so its ends are the plain 2.5 and 97.5 percentiles of its draws, numpy's default linear interpolation), and five player net ranges"
  },
  "changeMissSd": {
   "drtg": 0.5,
@@ -3640,6 +3640,11 @@
      "point": 1.5759525656979179
     }
    },
+   "changeMissSd": {
+    "drtg": 0.5,
+    "net": 1.1,
+    "ortg": 0.7
+   },
    "name": "swap 212 for unrated 215",
    "teamId": 2
   },
@@ -3737,6 +3742,11 @@
      "lo": -1.2205647311383543,
      "point": -0.722651256711913
     }
+   },
+   "changeMissSd": {
+    "drtg": 0.5,
+    "net": 1.1,
+    "ortg": 0.7
    },
    "name": "move 10 minutes from 202 to 209",
    "teamId": 3
@@ -3836,6 +3846,11 @@
      "point": -0.479204591599256
     }
    },
+   "changeMissSd": {
+    "drtg": 0.5,
+    "net": 1.1,
+    "ortg": 0.7
+   },
    "name": "swap 203 (48 min) for 205",
    "teamId": 6
   },
@@ -3933,6 +3948,11 @@
      "lo": 0.0,
      "point": 0.0
     }
+   },
+   "changeMissSd": {
+    "drtg": 0.5,
+    "net": 1.1,
+    "ortg": 0.7
    },
    "name": "no change",
    "teamId": 4
@@ -4040,8 +4060,116 @@
      "point": -0.07860107477713996
     }
    },
+   "changeMissSd": {
+    "drtg": 0.5,
+    "net": 1.1,
+    "ortg": 0.7
+   },
    "name": "move 5 minutes from 201 to 213",
    "teamId": 1
+  },
+  {
+   "after": [
+    {
+     "minutes": 43.81818181818182,
+     "playerId": 205
+    },
+    {
+     "minutes": 31.636363636363637,
+     "playerId": 207
+    },
+    {
+     "minutes": 29.272727272727273,
+     "playerId": 210
+    },
+    {
+     "minutes": 28.363636363636363,
+     "playerId": 202
+    },
+    {
+     "minutes": 27.272727272727273,
+     "playerId": 204
+    },
+    {
+     "minutes": 24.0,
+     "playerId": 209
+    },
+    {
+     "minutes": 20.727272727272727,
+     "playerId": 215
+    },
+    {
+     "minutes": 19.636363636363637,
+     "playerId": 208
+    },
+    {
+     "minutes": 15.272727272727273,
+     "playerId": 213
+    }
+   ],
+   "before": [
+    {
+     "minutes": 39.27272727272727,
+     "playerId": 210
+    },
+    {
+     "minutes": 33.81818181818182,
+     "playerId": 205
+    },
+    {
+     "minutes": 31.636363636363637,
+     "playerId": 207
+    },
+    {
+     "minutes": 28.363636363636363,
+     "playerId": 202
+    },
+    {
+     "minutes": 27.272727272727273,
+     "playerId": 204
+    },
+    {
+     "minutes": 24.0,
+     "playerId": 209
+    },
+    {
+     "minutes": 20.727272727272727,
+     "playerId": 215
+    },
+    {
+     "minutes": 19.636363636363637,
+     "playerId": 208
+    },
+    {
+     "minutes": 15.272727272727273,
+     "playerId": 213
+    }
+   ],
+   "change": {
+    "C": 0.08680555555555558,
+    "drtg": {
+     "hi": -0.6977718455589021,
+     "lo": -1.2600711373252556,
+     "point": -0.9795971443067799
+    },
+    "net": {
+     "hi": 1.4612956239376558,
+     "lo": 0.8032911095736346,
+     "point": 1.1042077478968508
+    },
+    "ortg": {
+     "hi": 0.4682768596945747,
+     "lo": -0.16873563644754058,
+     "point": 0.12461060359007092
+    }
+   },
+   "changeMissSd": {
+    "drtg": 0.0,
+    "net": 0.0,
+    "ortg": 0.0
+   },
+   "name": "zero miss: move 10 minutes from 210 to 205",
+   "teamId": 5
   }
  ],
  "playerRanges": [
