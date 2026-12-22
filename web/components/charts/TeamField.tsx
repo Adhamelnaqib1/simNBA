@@ -80,7 +80,12 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
         nearestDistance = distance;
       }
     }
-    if (nearestDistance <= HOVER_REACH) setRank(order.indexOf(nearest));
+    if (nearestDistance <= HOVER_REACH) {
+      setRank(order.indexOf(nearest));
+    } else if (event.pointerType === "mouse") {
+      // A mouse that has left the dots has nothing to read. A finger keeps the last read-out.
+      setRank(null);
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {

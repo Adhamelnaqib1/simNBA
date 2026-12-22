@@ -5,7 +5,7 @@
  * nearest its true place, so it is never more than half a column from where it belongs, and it is
  * never moved sideways into another value's column. Dots stack up their column from the baseline.
  * When the tallest stack would pass the top of the plot, the dots shrink (radius and gap together)
- * until it fits, so the layout never throws and never leaves the plot.
+ * until it fits, so the dots never leave the plot.
  */
 import type { Estimate } from "@/lib/results/types";
 import { linearScale } from "@/components/charts/scale";
@@ -43,7 +43,11 @@ export interface StackLayout {
   readonly dots: readonly PlacedDot[];
 }
 
-/** Places each value; `dots` keeps the order of `values` in `index`. */
+/**
+ * Places each value; `dots` keeps the order of `values` in `index`. Throws a RangeError only when
+ * even the smallest dots cannot fit, which the charts' sizes never reach: drawing them overlapping
+ * would misstate the values.
+ */
 export function stackDots(
   values: readonly number[],
   domain: readonly [number, number],
@@ -52,7 +56,10 @@ export function stackDots(
   let scale = 1;
   for (;;) {
     const layout = tryLayout(values, domain, options, scale);
-    if (layout !== null || scale <= MIN_SCALE) return layout ?? fallback(values, domain, options);
+    if (layout !== null) return layout;
+    if (scale <= MIN_SCALE) {
+      throw new RangeError(`Cannot fit ${values.length} dots in a ${options.height}px plot`);
+    }
     scale *= SHRINK;
   }
 }
@@ -86,29 +93,6 @@ function tryLayout(
       y: height - radius - (row - 1) * pitch,
     });
   }
-  return { radius, gap, cell, dots };
-}
-
-/**
- * The smallest layout, used only if even the smallest dots could not fit. Dots then share the
- * top row of their column; this is never reached with the sizes the charts use.
- */
-function fallback(
-  values: readonly number[],
-  domain: readonly [number, number],
-  options: StackOptions,
-): StackLayout {
-  const radius = options.radius * MIN_SCALE;
-  const gap = options.gap * MIN_SCALE;
-  const { width, height } = options;
-  const usable = width - 2 * PLOT_INSET;
-  const columns = Math.max(1, Math.floor(usable / (2 * radius + gap)) + 1);
-  const cell = columns > 1 ? usable / (columns - 1) : 0;
-  const toColumn = linearScale(domain, [0, columns - 1]);
-  const dots = values.map((value, index) => {
-    const column = Math.min(columns - 1, Math.max(0, Math.round(toColumn(value))));
-    return { index, x: columns > 1 ? PLOT_INSET + column * cell : width / 2, y: height - radius };
-  });
   return { radius, gap, cell, dots };
 }
 

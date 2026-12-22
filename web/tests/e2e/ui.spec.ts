@@ -370,3 +370,30 @@ test("a load state stays in place in the page while its state changes", async ({
   const done = page.getByRole("status").filter({ hasText: "Nothing matches these choices" });
   await expect(done).toHaveAttribute("data-kept", "yes");
 });
+
+test("the team field clears its read-out when a mouse points at empty space", async ({ page }) => {
+  await page.goto(PAGE);
+  const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+  const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+  const width = await plot.evaluate((el) => el.clientWidth);
+  await plot.hover({ position: { x: width / 2, y: 232 } });
+  await expect(readout).toHaveText(/\d{4}-\d{2}: [+\u2212]?\d/);
+  await plot.hover({ position: { x: 2, y: 2 } });
+  await expect(readout).toHaveText(FIELD_PROMPT);
+});
+
+test.describe("team field touch on empty space", () => {
+  test.use({ hasTouch: true });
+
+  test("a tap on empty space keeps the read-out of the dot read before", async ({ page }) => {
+    await page.goto(PAGE);
+    const plot = page.getByRole("group", { name: /Team seasons by net rating/ }).first();
+    const readout = plot.locator("xpath=following-sibling::p[@aria-live='polite']");
+    const width = await plot.evaluate((el) => el.clientWidth);
+    await plot.tap({ position: { x: width / 2, y: 232 } });
+    await expect(readout).toHaveText(/\d{4}-\d{2}: [+\u2212]?\d/);
+    const before = await readout.textContent();
+    await plot.tap({ position: { x: 2, y: 2 } });
+    await expect(readout).toHaveText(before ?? "");
+  });
+});

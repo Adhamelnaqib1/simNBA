@@ -379,6 +379,13 @@ describe("stackDots", () => {
     for (const dot of layout.dots) expect(dot.y).toBeLessThanOrEqual(60 - layout.radius);
   });
 
+  it("refuses, rather than overlap dots, when even the smallest dots cannot fit", () => {
+    const stacked = Array.from({ length: 1000 }, () => 0);
+    expect(() =>
+      stackDots(stacked, [-10, 10], { width: 208, height: 10, radius: 3.5, gap: 2 }),
+    ).toThrow(RangeError);
+  });
+
   it("keeps each dot's index with its value and stacks from the baseline", () => {
     const layout = stackDots([0, 0, 0, 5], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
     expect(layout.dots.map((d) => d.index)).toEqual([0, 1, 2, 3]);
