@@ -22,8 +22,9 @@ dominated by glm's mu floor, about 709 per count, whenever the target count is p
 floor is invented), are excluded from every predictor
 for that stat and counted in `attrs["exclusions"]`.
 
-Nothing here fits on target seasons: `validate_factors` refuses fits whose design contains any
-target season, and the fits themselves come from `system_factors`, which refuses held-out ones.
+Nothing here fits on target seasons: `validate_factors_detailed` refuses fits whose design
+contains any target season, and the fits themselves come from `system_factors`, which refuses
+held-out ones.
 """
 
 from __future__ import annotations
@@ -37,12 +38,13 @@ import numpy.typing as npt
 import pandas as pd
 
 from simnba import glm
-from simnba.config import season_start_year
+from simnba.config import HELDOUT_SEASONS, TRAIN_LAST, season_start_year
 from simnba.exposure import COUNT_STATS
 from simnba.stats_util import clustered_se
 from simnba.system_factors import (
     Design,
     FactorFit,
+    FactorFitBase,
     _role_table,
     _team_season_coach,
     rate_start,
@@ -58,32 +60,13 @@ _SYSTEM_SOURCES = ("coach_segment", "team_fallback")
 
 
 @dataclass(frozen=True)
-class AblationFit:
+class AblationFit(FactorFitBase):
     """The system-factor GLM refit with the role-by-axis terms removed (beta = 0).
 
     Columns are the design's players, seasons (all but the first) and `age2`; nothing is
-    penalized, so lambda is 0 and the fit is deterministic (no seed).
+    penalized, so lambda is 0 and the fit is deterministic (no seed). The alpha, delta and
+    age2 readers are inherited from `FactorFitBase`, the same ones `FactorFit` uses.
     """
-
-    design: Design
-    fit: glm.PoissonFit
-
-    def alpha(self) -> dict[int, float]:
-        """Player effects by player_id."""
-        return {p: float(self.fit.coef[i]) for i, p in enumerate(self.design.players)}
-
-    def delta(self) -> dict[str, float]:
-        """Season effects by season; the first season is the reference (0)."""
-        d = self.design
-        n_p = len(d.players)
-        out = {d.seasons[0]: 0.0}
-        for k, season in enumerate(d.seasons[1:]):
-            out[season] = float(self.fit.coef[n_p + k])
-        return out
-
-    def age2(self) -> float:
-        """Coefficient on the squared standardised age."""
-        return float(self.fit.coef[self.design.term_start - 1])
 
     def beta(self) -> dict[tuple[int, int], float]:
         """Role-by-axis coefficients: identically 0 by construction, keyed (r, j)."""
@@ -111,8 +94,8 @@ def heldout_movers(
     exposure: pd.DataFrame,
     systems_assign: pd.DataFrame,
     *,
-    train_last: str = "2023-24",
-    targets: Sequence[str] = ("2024-25", "2025-26"),
+    train_last: str = TRAIN_LAST,
+    targets: Sequence[str] = HELDOUT_SEASONS,
 ) -> pd.DataFrame:
     """Return the target units of movers (see module docstring), one row per unit.
 
@@ -369,21 +352,6 @@ def _stat_units(
     exclusions["no_pace"] = int(no_pace.sum())
     u = u[~(no_b1 | no_pace)].reset_index(drop=True)
     return u, exclusions, dict(model.attrs["source_counts"])
-
-
-def validate_factors(
-    fits: Mapping[str, FactorFit],
-    ablations: Mapping[str, AblationFit],
-    movers: pd.DataFrame,
-    roles_assign: pd.DataFrame,
-    systems_assign: pd.DataFrame,
-    ages: pd.DataFrame,
-    team_pace: pd.Series,
-) -> pd.DataFrame:
-    """The summary table of `validate_factors_detailed` (see there for the columns)."""
-    return validate_factors_detailed(
-        fits, ablations, movers, roles_assign, systems_assign, ages, team_pace
-    )[0]
 
 
 def validate_factors_detailed(
