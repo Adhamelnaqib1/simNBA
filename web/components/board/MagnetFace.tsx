@@ -49,7 +49,6 @@ export function MagnetFace({ player, tag, align = "centre", lifted = false }: Fa
       <span
         className={cx(
           styles.label,
-          align === "start" && styles.alignStart,
           align === "end" && styles.alignEnd,
           lifted && styles.away,
         )}

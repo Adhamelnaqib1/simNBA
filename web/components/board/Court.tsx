@@ -62,7 +62,8 @@ export function Court({ zone, showLabel = false }: Props) {
         {list.map((playerId, index) => {
           if (FIVE_SPOTS[index] === undefined) return null;
           const style = {
-            "--x": `${((FIVE_SPOTS[index]?.x ?? 0) / COURT_WIDTH) * 100}%`,
+            // In container units, so a name's box can be sized from the same number as its place.
+            "--x": `${((FIVE_SPOTS[index]?.x ?? 0) / COURT_WIDTH) * 100}cqi`,
             "--y": `${((FIVE_SPOTS[index]?.y ?? 0) / COURT_HEIGHT) * 100}%`,
           } as CSSProperties;
           const isOver = over?.zone === zone.id && over.index === index;

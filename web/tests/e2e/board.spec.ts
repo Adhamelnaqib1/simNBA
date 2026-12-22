@@ -65,6 +65,11 @@ async function tabTo(page: Page, name: string, boardName?: string): Promise<void
   throw new Error(`Tab never reached "${name}"`);
 }
 
+/** True when a name is cut short: its text is wider than the space the name is given. */
+async function isCut(tag: Locator): Promise<boolean> {
+  return tag.evaluate((el) => el.scrollWidth > el.clientWidth);
+}
+
 function centre(box: { x: number; y: number; width: number; height: number } | null) {
   if (box === null) throw new Error("the element has no box");
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -985,6 +990,61 @@ test.describe("the magnet's look", () => {
     expect((disc.y - floor.y) / floor.height).toBeLessThanOrEqual(318 / 380 + 0.005);
   });
 
+  test("on a phone the names that fit their place are whole: Velasquez, Ostrander, Ñúñez-Ruiz, B. Harlow, T. Harlow", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const empty = group(page, EMPTY);
+    for (const [board, name] of [
+      [team, "Dario Velasquez"],
+      [team, "Pell Ostrander"],
+      [team, "Mateo Ñúñez-Ruiz"],
+      [empty, "Ben Harlow"],
+      [empty, "Ty Harlow"],
+    ] as const) {
+      expect(await isCut(magnet(board, name).locator("[data-tag]")), name).toBe(false);
+    }
+  });
+
+  test("on a phone an 18-letter name on the top place is whole", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const teamCase = section(page, TEAM);
+    await teamCase.getByLabel("Player to add").selectOption({ label: "Shai Gilgeous-Alexander" });
+    await teamCase.getByRole("button", { name: "Add to bench" }).click();
+    // Tap him to pick him up, then tap the top place, where Dario is: he goes there.
+    await magnet(team, "Shai Gilgeous-Alexander").click();
+    await team.getByRole("button", { name: /^Put Shai Gilgeous-Alexander on the top/ }).click();
+    await expect(magnet(team, "Shai Gilgeous-Alexander")).toHaveAccessibleName(/on the top/);
+    expect(await isCut(magnet(team, "Shai Gilgeous-Alexander").locator("[data-tag]")), "Gilgeous-Alexander").toBe(false);
+  });
+
+  test("on a phone a court name is centred under its disc, or moved in to the court's edge where it would leave", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    const floor = await team.locator("[data-court]").boundingBox();
+    if (floor === null) throw new Error("the court has no box");
+    const courtMagnets = team.locator("[data-court] [data-player]");
+    const count = await courtMagnets.count();
+    expect(count).toBe(5);
+    for (let i = 0; i < count; i += 1) {
+      const magnetHere = courtMagnets.nth(i);
+      const disc = await magnetHere.locator("[data-disc]").boundingBox();
+      const tag = await magnetHere.locator("[data-tag]").boundingBox();
+      if (disc === null || tag === null) throw new Error("a magnet has no box");
+      const offCentre = Math.abs(tag.x + tag.width / 2 - (disc.x + disc.width / 2));
+      const atEdge =
+        Math.abs(tag.x - floor.x) <= 1 || Math.abs(tag.x + tag.width - (floor.x + floor.width)) <= 1;
+      expect(offCentre <= 1 || atEdge, `tag of magnet ${i} is off centre and not at the court edge`).toBe(true);
+    }
+  });
+
   test("a disc on a phone is 52px, as approved, and it is never under 40px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(PAGE);
@@ -1002,7 +1062,7 @@ test.describe("the magnet's look", () => {
     await expect(magnet(team, "Dario Velasquez").locator("[data-tag]")).toHaveCSS("font-size", /^(12|13)px$/);
   });
 
-  test("a long name is shown in full on a 760px court, and cut only where a phone court needs it", async ({ page }) => {
+  test("a long name is shown in full on a 760px court and on a phone court, where the top place has the whole court", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(PAGE);
     const team = group(page, TEAM);
@@ -1013,9 +1073,9 @@ test.describe("the magnet's look", () => {
     await expect(tag).toHaveText("Vandenberghe-Ruiz");
     const fits = await tag.evaluate((el) => el.scrollWidth <= el.clientWidth);
     expect(fits, "the name fits the court").toBe(true);
+    // Cut only where it would touch a neighbour or leave the court: on the top place it has room at 320px too.
     await page.setViewportSize({ width: 320, height: 900 });
-    const cut = await tag.evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(cut, "the name is cut on a phone court").toBe(true);
+    expect(await isCut(tag), "the name is whole on a phone court").toBe(false);
   });
 
   test("the court has 12px rounded corners, and 12px of space to the bench", async ({ page }) => {

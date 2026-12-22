@@ -23,6 +23,8 @@ const PLAYERS: readonly BoardPlayer[] = [
   { id: 130, name: "Jaylen Williams", pos: "G-F", rated: true },
   { id: 131, name: "J. Williams", pos: "F", rated: true },
   { id: 140, name: "Pietro Vandenberghe-Ruiz", pos: "F", rated: true },
+  // An 18-letter last name, to test that the longest names fit the top place.
+  { id: 150, name: "Shai Gilgeous-Alexander", pos: "G", rated: true },
 ];
 
 const FLOOR: Zone = { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 };

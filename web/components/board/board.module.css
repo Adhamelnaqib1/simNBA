@@ -136,6 +136,8 @@
    the "no rating" line when there is one. */
 .spot {
   --hang: 0px;
+  /* Half the court's width on the nearer side of this place: a name centred here stays on the court. */
+  --m: min(var(--x), 100cqi - var(--x));
   position: absolute;
   left: var(--x);
   top: min(var(--y), calc(100% - max(var(--board-target), var(--d)) / 2 - var(--hang)));
@@ -289,7 +291,6 @@
   gap: var(--board-label-gap);
 }
 
-.courtMagnet .label,
 .dragFace .label {
   position: absolute;
   top: calc(100% + var(--space-1));
@@ -299,18 +300,56 @@
   max-width: var(--tag-max, none);
 }
 
-/* A name near a side of the court hangs inside it, from the side of its disc. */
-.courtMagnet .alignStart {
-  left: 0;
-  transform: none;
-  justify-items: start;
+/* On the court a name is a box as wide as its side of the court, centred under its disc. Its text
+   is centred inside it when it fits. When it is wider, it moves in to the court's edge on its own
+   side: safe alignment starts it at the edge it hangs from. The box is the court's width on the
+   nearer side, so it never leaves the court by itself. */
+.courtMagnet .label {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: calc(var(--d) / 2 - var(--m));
+  width: calc(2 * var(--m));
+  display: flex;
+  flex-direction: column;
+  align-items: safe center;
 }
 
+/* A name on the right of the court hangs from the court's right edge: a right-to-left box, so that
+   safe alignment starts an overflowing name at that edge. Its text stays left-to-right. */
 .courtMagnet .alignEnd {
-  left: auto;
-  right: 0;
-  transform: none;
-  justify-items: end;
+  direction: rtl;
+}
+
+.tag,
+.norating {
+  direction: ltr;
+}
+
+/* The room of each place, in container units: how far its name may run before it would touch a
+   neighbour's disc or name, or the court's edge. Worked out from the five fixed places (spots.ts). */
+.courtMagnet .tag {
+  width: max-content;
+  max-width: var(--room);
+}
+
+.spot[data-index="0"] {
+  --room: 100cqi;
+}
+
+.spot[data-index="1"] {
+  --room: 40cqi;
+}
+
+.spot[data-index="2"] {
+  --room: 64cqi;
+}
+
+.spot[data-index="3"] {
+  --room: 70cqi;
+}
+
+.spot[data-index="4"] {
+  --room: 33cqi;
 }
 
 /* The dark tag. A name that is too long for its place is cut with an ellipsis, by its width alone. */
@@ -332,8 +371,11 @@
   color: var(--muted);
 }
 
-/* On the bench the name is plain text, not a tag. */
+/* On the bench the name is plain text, not a tag. A bench is a row that scrolls, so the name takes
+   the width it needs; the names are cut to 16 characters by the page's own label, not by a disc. */
 .bench .tag {
+  width: max-content;
+  max-width: none;
   padding: 0;
   background: none;
   color: var(--ink);
