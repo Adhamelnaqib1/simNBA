@@ -41,6 +41,18 @@ async function expectHints(page: Page, edges: readonly ("start" | "end")[]): Pro
   }
 }
 
+/**
+ * Opens the home page and waits until its scripts run, then moves to the width the test needs.
+ * A nav hint only appears after hydration, so seeing one at 390px proves the page runs. Without
+ * that wait, "no hint" passes on a page whose scripts never loaded.
+ */
+async function openRunningPage(page: Page, width: number): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.goto("/");
+  await expectHints(page, ["end"]);
+  await page.setViewportSize({ width, height: 850 });
+}
+
 type Box = { x: number; y: number; width: number; height: number };
 
 /** Tests whether two boxes share any area. */
@@ -145,8 +157,7 @@ test.describe("keyboard focus in the nav", () => {
 
   for (const width of [390, 768]) {
     test(`every focused nav link is fully in view at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 850 });
-      await page.goto("/");
+      await openRunningPage(page, width);
       const nav = page.getByRole("navigation", { name: "Tools" });
 
       // Skip link and the wordmark come first; the seven nav links follow in order.
@@ -169,8 +180,7 @@ test.describe("keyboard focus in the nav", () => {
   }
 
   test("a mouse press on a cut-off link does not scroll the nav at 390px", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 850 });
-    await page.goto("/");
+    await openRunningPage(page, 390);
     const nav = page.getByRole("navigation", { name: "Tools" });
     const navBox = await nav.boundingBox();
     expect(navBox).not.toBeNull();
@@ -208,8 +218,7 @@ test.describe("nav scroll hint", () => {
     test(`a hint marks only the hidden end, at both ends of the nav at ${width}px`, async ({
       page,
     }) => {
-      await page.setViewportSize({ width, height: 850 });
-      await page.goto("/");
+      await openRunningPage(page, width);
       const nav = page.getByRole("navigation", { name: "Tools" });
       await expectHints(page, atStart);
 
@@ -226,8 +235,7 @@ test.describe("nav scroll hint", () => {
   // The links grow wider while the nav and the page stay the same size, as when a font
   // or a letter-spacing rule arrives late. The hint must follow the content, not the box.
   test("a hint appears when the links grow wider and the nav does not", async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 850 });
-    await page.goto("/");
+    await openRunningPage(page, 1024);
     await expectHints(page, []);
 
     await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
@@ -237,8 +245,7 @@ test.describe("nav scroll hint", () => {
   test("the hint goes when the links shrink back and the nav does not change", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1024, height: 850 });
-    await page.goto("/");
+    await openRunningPage(page, 1024);
     const style = await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
     await expectHints(page, ["end"]);
 
@@ -248,9 +255,9 @@ test.describe("nav scroll hint", () => {
 
   // The content is wider than the nav at both sizes, so only the nav's own size changes.
   test("the hint follows a nav that narrows while its links stay wide", async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 850 });
-    await page.goto("/");
+    await openRunningPage(page, 1024);
     await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
+    await expectHints(page, ["end"]);
     const nav = page.getByRole("navigation", { name: "Tools" });
     await nav.evaluate((element) => {
       element.scrollLeft = element.scrollWidth;
@@ -287,8 +294,7 @@ test.describe("nav scroll hint", () => {
   test("no hint covers a focused link while the user tabs through the nav at 390px", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 390, height: 850 });
-    await page.goto("/");
+    await openRunningPage(page, 390);
     const nav = page.getByRole("navigation", { name: "Tools" });
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
@@ -302,7 +308,9 @@ test.describe("nav scroll hint", () => {
         // An absent hint has no box to check against; boundingBox would wait for it.
         if ((await hint.count()) === 0) continue;
         const hintBox = await hint.boundingBox();
-        if (!linkBox || !hintBox) throw new Error(`no box for the focused link or the ${edge} hint`);
+        if (!linkBox || !hintBox) {
+          throw new Error(`no box for the focused link or the ${edge} hint`);
+        }
         expect(overlaps(linkBox, hintBox)).toBe(false);
       }
     }
@@ -321,8 +329,7 @@ test.describe("layout width", () => {
   }
 
   test("the last nav link is inside the viewport at 768px", async ({ page }) => {
-    await page.setViewportSize({ width: 768, height: 850 });
-    await page.goto("/");
+    await openRunningPage(page, 768);
     const last = page.getByRole("navigation", { name: "Tools" }).getByRole("link").last();
     await last.focus();
     const box = await last.boundingBox();
@@ -459,7 +466,8 @@ test.describe("test server", () => {
     test(`${name} is sent as ${type}`, async ({ request }) => {
       const response = await request.get(`${base}/${name}`);
       expect(response.status()).toBe(200);
-      expect(response.headers()["content-type"].split(";")[0]).toBe(type);
+      const contentType = response.headers()["content-type"] ?? "";
+      expect(contentType.split(";")[0]).toBe(type);
     });
   }
 
