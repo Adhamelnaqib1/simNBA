@@ -29,3 +29,15 @@ Task T6: complete (branch feat/simnba-fixes-2-t6, commits 6fb0c5d..abb3c36, scop
 Merge: T6 e3974f8, T11 bd6ffa0, T16 80f3330 into feat/simnba-fixes-2 (no conflicts)
 Wave 1: merged into feat/simnba-fixes-2 (80f3330), integration gate green (1593 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; a full Phase 5 fit into a scratch folder equals the saved 26 output and model files); worktrees and task branches t6, t11, t16 removed (-d)
 Wave 2: dispatched T7a, T12 (implementer, worktrees simNBA-worktrees/fx2-t<ID>)
+Task T7a: implementer report accepted (branch feat/simnba-fixes-2-t7a, commits fb67a61, 7653b8f; suite 1601 passed, 3 skipped with DB; gate OK; Phase 1 report identical except its Generated: timestamp); review dispatched (reviewer)
+Task T7a: complete (branch feat/simnba-fixes-2-t7a, commits fb67a61..7653b8f, review approved first pass (reviewer): old and new syntax trees equal in all six files after undoing the renames and writing the old defaults out)
+Parked (Minor): T7a no unit test pins the decimals of six interval calls in phase3 and phase4; the report gate does, but the gate script is not in the repo
+Task T12: implementer report accepted (branch feat/simnba-fixes-2-t12, commits 448a959..8b9aecc; 4 of 4 mutations caught; suite 1593 passed, 3 skipped with DB; gate OK); review dispatched (reviewer)
+Task T12: review 1 (reviewer) changes required: the per-row unseen count of _side_prediction lost its test (Important). Everything else is covered, and 7 mutations the old tests missed are now caught.
+Decision: drop that count instead of testing it. Why: no run reads it once predict_offence is gone, and the reviewer showed the validation table and predictions stay byte-identical. Cost if wrong: three lines to restore.
+Task T12: fix round 1 report accepted (commit 7a53ccd; predictions and validation table byte-identical to 259321a; suite 1593 passed, 3 skipped; gate OK); scoped re-review dispatched
+Task T12: complete (branch feat/simnba-fixes-2-t12, commits 448a959..7a53ccd, re-review approved, no findings left)
+Incident: two wait loops of the T12 reviewer matched each other and never ended; the orchestrator stopped those two processes (started by this session). No result affected.
+Merge: T7a 386cd47, T12 f84c013 into feat/simnba-fixes-2 (no conflicts)
+Wave 2: merged into feat/simnba-fixes-2 (f84c013), integration gate green (1605 passed, 1 skipped with DB; ruff, format, mypy clean; Phase 2-5 reports byte-identical; Phase 5 refit identical, 26 files); worktrees and task branches t7a, t12 removed (-d)
+Wave 3: dispatched T7b (implementer, worktree simNBA-worktrees/fx2-t7b)
