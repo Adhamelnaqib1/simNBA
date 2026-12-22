@@ -8,6 +8,7 @@ import { count, percent, plain, signed, span } from "@/components/ui/format";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
 import { playerDetail } from "@/components/ui/playerDetail";
+import { problemSentence } from "@/components/ui/problemText";
 import { searchNames } from "@/components/ui/search";
 import { TestNote } from "@/components/ui/TestNote";
 import { joinWords, tierWords } from "@/components/ui/words";
@@ -250,6 +251,43 @@ describe("words", () => {
       "play-by-play, rotation data and box scores",
     );
     expect(tierWords(["shot zones"])).toBe("shot zones");
+  });
+});
+
+describe("problemSentence", () => {
+  const nameOf = (id: number): string => (id === 7 ? "Ana Lopez" : "someone");
+
+  it("says the numbers are not connected", () => {
+    expect(problemSentence({ kind: "not_connected" }, nameOf)).toBe(
+      "The numbers are not connected yet.",
+    );
+  });
+
+  it("says how far the minutes are from 240 and how to fix it", () => {
+    expect(problemSentence({ kind: "minutes_total", total: 236 }, nameOf)).toBe(
+      "The minutes add up to 236 and must add up to 240: change them until they do.",
+    );
+    expect(problemSentence({ kind: "minutes_total", total: 240.5 }, nameOf)).toContain(
+      "240.5",
+    );
+  });
+
+  it("names the player whose minutes are over 48", () => {
+    expect(
+      problemSentence({ kind: "minutes_player", playerId: 7, minutes: 52 }, nameOf),
+    ).toBe("No player can play more than 48 minutes, so lower Ana Lopez from 52 to 48 or less.");
+  });
+
+  it("says a team needs five players and how many it has", () => {
+    expect(problemSentence({ kind: "too_few_players", count: 3 }, nameOf)).toBe(
+      "A team needs five players, and this one has 3, so add players until it has five.",
+    );
+  });
+
+  it("says the season has no record and asks for another", () => {
+    expect(problemSentence({ kind: "not_recorded", season: "1995-96" }, nameOf)).toBe(
+      "The 1995-96 season has no record for this, so pick another season.",
+    );
   });
 });
 
