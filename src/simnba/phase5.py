@@ -51,7 +51,7 @@ from simnba.report_util import (
     write_json,
     write_parquet,
 )
-from simnba.stats_util import clustered_se, wilson
+from simnba.stats_util import clustered_se, verdict, wilson
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -228,12 +228,6 @@ def three_summary_row(units: pd.DataFrame) -> dict[str, Any]:
     return row
 
 
-def _outcome(gain: float, se: float) -> str:
-    """``beats``, ``ties`` or ``loses``, exactly as ``verdict_clause`` words it."""
-    clause = verdict_clause(gain, se, "it", "")
-    return next((word for word in ("beats", "ties") if clause.startswith(word)), "loses")
-
-
 def translation_headline(summary: pd.DataFrame) -> str:
     """The Summary's first sentence for translation: every loss, by baseline and stat."""
     parts = []
@@ -241,7 +235,7 @@ def translation_headline(summary: pd.DataFrame) -> str:
         lost = [
             str(r["stat"])
             for r in summary.to_dict("records")
-            if _outcome(r[f"gain_{base}"], r[f"se_{base}"]) == "loses"
+            if verdict(r[f"gain_{base}"], r[f"se_{base}"]) == "loses to"
         ]
         if lost:
             parts.append(f"to {name} on {', '.join(lost)}")
@@ -255,7 +249,7 @@ def three_headline(row: Mapping[str, Any]) -> str:
     lost = [
         name
         for base, name in THREE_BASELINES
-        if _outcome(row[f"gain_{base}"], row[f"se_{base}"]) == "loses"
+        if verdict(row[f"gain_{base}"], row[f"se_{base}"]) == "loses to"
     ]
     if not lost:
         return "3-point skill loses to neither raw carry-over (B1) nor the no-FT ablation."
@@ -1238,8 +1232,9 @@ def _load(path: Path) -> dict[str, Any]:
 
 
 def _counts(pairs: Iterable[tuple[float, float]]) -> str:
-    outcomes = [_outcome(gain, se) for gain, se in pairs]
-    return ", ".join(f"{word} {outcomes.count(word)}" for word in ("beats", "ties", "loses"))
+    outcomes = [verdict(gain, se) for gain, se in pairs]
+    beats, ties, loses = (outcomes.count(word) for word in ("beats", "ties", "loses to"))
+    return f"beats {beats}, ties {ties}, loses {loses}"
 
 
 def _translation_counts(summary: pd.DataFrame) -> str:

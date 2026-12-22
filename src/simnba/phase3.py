@@ -82,7 +82,7 @@ from simnba.report_util import (
     write_json,
     write_parquet,
 )
-from simnba.stats_util import paired_gain, usable
+from simnba.stats_util import paired_gain, usable, verdict
 from simnba.stints import build_season_stints, possession_diagnostic, write_stints
 from simnba.system_factors import (
     MIN_MOVERS,
@@ -1009,11 +1009,6 @@ def draw_failures(table: pd.DataFrame, B: int) -> dict[str, int]:
 # ------------------------------------------------------------------ report: verdict lines
 
 
-def _beats(diff: float, se: float) -> bool:
-    """True when the difference is positive and outside the tie band."""
-    return diff >= TIE_Z * se if usable(se) else diff > 0
-
-
 def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
     """Sentence fragment for a paired difference (baseline minus model; positive favours the model).
 
@@ -1021,14 +1016,17 @@ def verdict_clause(diff: float, se: float, name: str, unit: str) -> str:
     Without a usable SE the sign decides.
     """
     amount = f"{fmt_diff(abs(diff))} {unit}"
+    result = verdict(diff, se)
     if not usable(se):
-        if diff == 0:
+        if result == "ties":
             return f"ties {name}"
-        return f"beats {name} by {amount}" if diff > 0 else f"**loses to {name}** by {amount}"
+        return (
+            f"beats {name} by {amount}" if result == "beats" else f"**loses to {name}** by {amount}"
+        )
     noise = f"SE {fmt_diff(se)}, {abs(diff) / se:.1f} SE"
-    if abs(diff) < TIE_Z * se:
+    if result == "ties":
         return f"ties {name} (difference {fmt_diff(diff)} {unit}; {noise})"
-    if diff > 0:
+    if result == "beats":
         return f"beats {name} by {amount} ({noise})"
     return f"**loses to {name}** by {amount} ({noise})"
 
@@ -1040,7 +1038,7 @@ def _on_its_own(per_stat: pd.DataFrame, direction: int) -> str:
     """
     diff = direction * per_stat["dev_diff_vs_model"].to_numpy(dtype=float)
     se = per_stat["se_dev_diff"].to_numpy(dtype=float)
-    alone = sum(_beats(float(d), float(e)) for d, e in zip(diff, se, strict=True))
+    alone = sum(verdict(float(d), float(e)) == "beats" for d, e in zip(diff, se, strict=True))
     verb = "beats" if direction > 0 else "loses to"
     return (
         f"({verb} it on its own, clustered |z| ≥ {TIE_Z}, for {alone} of {len(per_stat)} stats; "
@@ -1072,7 +1070,7 @@ def factor_verdict(validation: pd.DataFrame) -> str:
         clause = verdict_clause(diff, se, label, "mean Poisson deviance per unit")
         parts.append(f"{clause} {_on_its_own(per_stat, 1 if diff >= 0 else -1)}")
         if baseline == "ablation":
-            ablation_beaten = _beats(diff, se)
+            ablation_beaten = verdict(diff, se) == "beats"
     line = "The model " + "; ".join(parts) + "."
     if not ablation_beaten:
         line += (
@@ -1115,15 +1113,6 @@ def ablation_gain(units: pd.DataFrame, baseline: str) -> tuple[float, float, flo
     return paired_gain(units, baseline, "dev_ablation")
 
 
-def _gain_verdict(diff: float, se: float) -> str:
-    """ "beats", "ties" or "loses to" by the verdict rule; without a usable SE the sign decides."""
-    if not usable(se):
-        return "ties" if diff == 0 else ("beats" if diff > 0 else "loses to")
-    if abs(diff) < TIE_Z * se:
-        return "ties"
-    return "beats" if diff > 0 else "loses to"
-
-
 def _gain_text(verb: str, name: str, diff: float, se: float, z: float) -> str:
     ztext = f"clustered z {z:.1f}" if usable(se) else "clustered z n/a"
     if verb == "ties":
@@ -1143,7 +1132,7 @@ def gain_source_sentence(units: pd.DataFrame) -> str:
     clauses, beaten = [], 0
     for baseline, column in (("B1", "dev_b1"), ("B2", "dev_b2")):
         diff, se, z = ablation_gain(units, column)
-        verb = _gain_verdict(diff, se)
+        verb = verdict(diff, se)
         beaten += verb == "beats"
         clauses.append(_gain_text(verb, baseline, diff, se, z))
     head = (
@@ -1151,7 +1140,7 @@ def gain_source_sentence(units: pd.DataFrame) -> str:
         "over all held-out stat-units (SE clustered by player)"
     )
     m_diff, m_se, m_z = paired_gain(units, "dev_ablation", "dev_model")
-    m_verb = _gain_verdict(m_diff, m_se)
+    m_verb = verdict(m_diff, m_se)
     vs_ablation = _gain_text(m_verb, "the ablation", m_diff, m_se, m_z)
     if m_verb == "beats":
         m_ztext = f"clustered z {m_z:.1f}" if usable(m_se) else "clustered z n/a"
@@ -1180,10 +1169,7 @@ def target_verdict_line(validation: pd.DataFrame) -> str:
             label = "the no-system ablation" if baseline == "ablation" else baseline
             r = rows[rows["predictor"] == baseline].iloc[0]
             diff, se = float(r["dev_diff_vs_model"]), float(r["se_dev_diff"])
-            if (usable(se) and abs(diff) < TIE_Z * se) or (not usable(se) and diff == 0):
-                verb = "ties"
-            else:
-                verb = "beats" if diff > 0 else "loses to"
+            verb = verdict(diff, se)
             z = f"z {diff / se:.2f}" if usable(se) else "z n/a"
             clauses.append(f"{verb} {label} ({z})")
         parts.append(f"{target} alone: " + ", ".join(clauses))

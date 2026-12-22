@@ -99,7 +99,7 @@ from simnba.simulator import (
     simulate_games,
     usage_adjustment,
 )
-from simnba.stats_util import paired_gain, usable, wilson
+from simnba.stats_util import paired_gain, usable, verdict, wilson
 from simnba.usage_curve import UsageCurve, usage_frame
 
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/phase4"
@@ -330,22 +330,10 @@ def sim_season_losses(scores: pd.DataFrame) -> str:
     return f"Per-season losses (z <= -{TIE_Z}): " + "; ".join(lost) + "."
 
 
-def _verdict(diff: float, se: float) -> str:
-    """'beats' / 'ties' / 'loses to' by the report's tie rule (same as ``verdict_clause``)."""
-    if usable(se):
-        if abs(diff) < TIE_Z * se:
-            return "ties"
-    elif diff == 0:
-        return "ties"
-    return "beats" if diff > 0 else "loses to"
-
-
-def _verdict_group(ratings: list[str], verdict: str, baselines: tuple[str, ...]) -> str:
+def _verdict_group(ratings: list[str], word: str, baselines: tuple[str, ...]) -> str:
     """'net and ortg_c beat B1 and B1s' (verb agrees with the number of ratings)."""
     names = ", ".join(ratings[:-1]) + (" and " if len(ratings) > 1 else "") + ratings[-1]
-    verb = (
-        verdict if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(verdict, "lose to")
-    )
+    verb = word if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(word, "lose to")
     return f"{names} {verb} {' and '.join(baselines)}"
 
 
@@ -359,17 +347,17 @@ def projection_headline(val: pd.DataFrame) -> str:
     pooled = base[base["target_season"] == "both"]
     verdicts: dict[tuple[str, str], str] = {}
     for r in pooled.to_dict("records"):
-        verdicts[(str(r["rating"]), str(r["predictor"]))] = _verdict(
+        verdicts[(str(r["rating"]), str(r["predictor"]))] = verdict(
             float(r["mse_diff"]), float(r["se"])
         )
     groups: list[str] = []
-    for verdict in ("beats", "ties", "loses to"):
+    for word in ("beats", "ties", "loses to"):
         by_baselines: dict[tuple[str, ...], list[str]] = {}
         for rating in RATINGS:
-            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == verdict)
+            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == word)
             if names:
                 by_baselines.setdefault(names, []).append(rating)
-        groups += [_verdict_group(rs, verdict, bs) for bs, rs in by_baselines.items()]
+        groups += [_verdict_group(rs, word, bs) for bs, rs in by_baselines.items()]
     pooled_text = "; ".join(groups) if groups else "no pooled rating rows"
     z_of = {
         (str(r["target_season"]), str(r["rating"]), str(r["predictor"])): float(r["z"])
@@ -408,10 +396,10 @@ def simulator_information_clause(both: pd.DataFrame) -> str:
     r1, r2 = by_pred["r1"], by_pred["r2"]
     edge = (
         "its edge"
-        if _verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
+        if verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
         else "any edge"
     )
-    word = _verdict(float(r2["brier_diff"]), float(r2["se_game"]))
+    word = verdict(float(r2["brier_diff"]), float(r2["se_game"]))
     return (
         "The simulator sees the actual held-out lineups and pace, which R1 does not, so part of "
         f"{edge} over R1 is information; R2 uses the same information and the simulator {word} R2."
