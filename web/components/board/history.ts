@@ -138,8 +138,8 @@ function problemWith(zones: readonly Zone[], names: Names, placement: Placement)
 }
 
 /** Every zone as a list, spots padded with empty places, so the board always shows all of them. */
-function padded(zones: readonly Zone[], placement: Placement): Placement {
-  const out: Placement = {};
+function padded(zones: readonly Zone[], placement: Placement): Record<string, (number | null)[]> {
+  const out: Record<string, (number | null)[]> = {};
   for (const zone of zones) {
     const list = [...(placement[zone.id] ?? [])];
     if (zone.kind === "spots") {
