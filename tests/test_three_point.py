@@ -658,7 +658,10 @@ def _season_list(n: int) -> list[str]:
 
 
 def _drift_fixture(
-    c_true: float, n_pairs: int, seed: int
+    c_true: float,
+    n_pairs: int,
+    seed: int,
+    distance_range: tuple[float, float] = (0.3, 1.5),
 ) -> tuple[pd.DataFrame, ThreePointModel, pd.DataFrame]:
     """Player pairs whose target 3P% follows the M5b drift model exactly, with planted c_true.
 
@@ -669,7 +672,8 @@ def _drift_fixture(
     seasons = _season_list(40)
     a = {s: float(rng.normal(0.0, 0.3)) for s in seasons}
     dist = pd.DataFrame(0.0, index=seasons, columns=seasons)
-    upper = np.triu(rng.uniform(0.3, 1.5, size=(len(seasons), len(seasons))), k=1)
+    low, high = distance_range
+    upper = np.triu(rng.uniform(low, high, size=(len(seasons), len(seasons))), k=1)
     dist.loc[:, :] = upper + upper.T
     model = _simple_model(
         seasons=seasons, a=a, b=0.0, kappa=100.0, x_mean={s: 0.0 for s in seasons}
@@ -721,11 +725,31 @@ def test_fit_drift_recovers_planted_drift() -> None:
     assert drift.nll < drift.nll_zero
 
 
+def test_fit_drift_recovers_planted_drift_over_a_wide_distance_range() -> None:
+    # Distances from 0.2 to 6: a fit that uses D^2 instead of D recovers about 0.012, not 0.05.
+    post, model, dist = _drift_fixture(
+        c_true=0.05, n_pairs=6000, seed=21, distance_range=(0.2, 6.0)
+    )
+    drift = fit_drift(post, model, range(6000), dist)
+    assert drift.c == pytest.approx(0.05, abs=0.005)
+
+
 def test_fit_drift_is_zero_when_no_drift_is_planted() -> None:
     post, model, dist = _drift_fixture(c_true=0.0, n_pairs=6000, seed=22)
     drift = fit_drift(post, model, range(6000), dist)
-    assert 0.0 <= drift.c < 0.01
+    assert 0.0 <= drift.c < 0.001
     assert drift.nll <= drift.nll_zero + 1e-9
+
+
+def test_fit_drift_uses_every_target_with_an_attempt_not_only_large_volume_ones() -> None:
+    # Targets with 10 attempts are pairs too (fg3a_t >= 1); the fit must keep them.
+    post, model, dist = _drift_fixture(c_true=0.05, n_pairs=300, seed=26)
+    target = post["fg3a_p"] == 200.0
+    # Scale makes with attempts, so each small-volume target keeps its 3P% rate.
+    post.loc[target, "fg3m_p"] = np.round(10.0 * post.loc[target, "fg3m_p"] / 200.0)
+    post.loc[target, "fg3a_p"] = 10.0
+    drift = fit_drift(post, model, range(300), dist)
+    assert drift.n_pairs == 300
 
 
 def test_fit_drift_ignores_heldout_players() -> None:

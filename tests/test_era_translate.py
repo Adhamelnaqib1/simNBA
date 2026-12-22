@@ -712,3 +712,62 @@ def test_backtest_ends_are_matched_to_the_target_minutes_and_point_is_not() -> N
     assert float(at_source.quantile(np.array([ndtr(z_s + 1.96 * sigma)]))[0]) != pytest.approx(
         hi_hand, abs=1e-6
     )
+
+
+def _mixed_era_errors(rng: np.random.Generator, n_cross: int, n_same: int) -> pd.DataFrame:
+    """Cross-era pairs with a shifted, skewed error and same-era pairs with four times the spread."""
+    n = n_cross + n_same
+    d = rng.uniform(0.0, 2.0, size=n)
+    h = rng.uniform(0.05, 1.0, size=n)
+    var = 0.10 + 0.30 * d + 0.50 * h
+    cross = np.arange(n) < n_cross
+    scale = np.where(cross, 1.0, 4.0)
+    e = 0.4 * np.sqrt(var) + scale * rng.standard_normal(n) * np.sqrt(var)
+    min_s = 2000.0 / h
+    return pd.DataFrame(
+        {
+            "player_id": np.arange(n),
+            "season_s": np.where(cross, "2000-01", "1990-91"),
+            "season_t": np.where(cross, "2001-02", "1991-92"),
+            "gap": np.zeros(n),
+            "distance": d,
+            "min_s": min_s,
+            "min_t": min_s.copy(),
+            "z_s": np.zeros(n),
+            "z_t": e,
+            "e": e,
+        }
+    )
+
+
+def test_variance_fit_satisfies_the_gaussian_ml_score() -> None:
+    # At the ML fit, sum_i x_i (e_i^2 - v_i) / v_i^2 = 0 for every coefficient (all interior).
+    # IRLS with weights 1/sigma^2, or a single NNLS, would not satisfy this.
+    rng = np.random.default_rng(51)
+    errors = _mixed_era_errors(rng, n_cross=400, n_same=0)
+    model = et.fit_interval_model(errors, "pts", CROSS_ERAS)
+    d = errors["distance"].to_numpy()
+    h = 1000.0 / errors["min_s"].to_numpy() + 1000.0 / errors["min_t"].to_numpy()
+    design = np.column_stack([np.ones(len(d)), d, h])
+    v = design @ np.array([model.coef[t] for t in et.VAR_TERMS])
+    e2 = errors["e"].to_numpy() ** 2
+    score = design.T @ ((e2 - v) / v**2)
+    scale = design.T @ (1.0 / v)
+    assert min(model.coef.values()) > 0.0
+    np.testing.assert_allclose(score / scale, 0.0, atol=1e-6)
+
+
+def test_q95_is_the_cross_era_95th_percentile_of_abs_error_over_sigma() -> None:
+    # Hand formula from the fitted sigma: |e| / sigma on the cross-era pairs only. Same-era pairs
+    # have four times the spread and must not enter; a signed 97.5th percentile would differ.
+    rng = np.random.default_rng(52)
+    errors = _mixed_era_errors(rng, n_cross=3000, n_same=3000)
+    eras = {"2000-01": 1, "2001-02": 2, "1990-91": 1, "1991-92": 1}
+    model = et.fit_interval_model(errors, "pts", eras)
+    cross = errors.loc[errors["season_s"] == "2000-01"]
+    sigma = model.sigma(cross["distance"], cross["min_s"], cross["min_t"])
+    expected = float(np.quantile(np.abs(cross["e"].to_numpy()) / sigma, 0.95))
+    assert model.n_cross == len(cross)
+    assert model.q95 == pytest.approx(expected, abs=1e-12)
+    signed = float(np.quantile(cross["e"].to_numpy() / sigma, 0.975))
+    assert abs(expected - signed) > 0.05

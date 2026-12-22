@@ -20,6 +20,7 @@ from simnba.benchmarks import _wilson
 from simnba.exposure import COUNT_STATS
 
 N_PLAYERS = 120
+HEAVY_PLAYERS = 40  # players 1..40 also play ten high-volume games a season (>= 100 3PA)
 SHIFT_YEAR = 2016
 EXAMPLE_SEASON = "2010-11"
 CANDIDATES = {"2012-13": "placebo", "2016-17": "planted shift"}
@@ -256,6 +257,9 @@ def test_large_volume_clause_keeps_pairs_with_at_least_100_target_attempts() -> 
 
 def _player_logs(rng: np.random.Generator) -> pd.DataFrame:
     rows: list[dict[str, object]] = []
+    # Own generator for the heavy games, so the base league (and every value the tests pin) is
+    # the same as before the heavy players were added.
+    heavy_rng = np.random.default_rng(11)
     for pid in range(1, N_PLAYERS + 1):
         first = int(rng.integers(2008, 2016))
         length = int(rng.integers(6, 13))
@@ -300,7 +304,49 @@ def _player_logs(rng: np.random.Generator) -> pd.DataFrame:
                         "pts": 2 * fgm + fg3m + ftm,
                     }
                 )
+                if pid <= HEAVY_PLAYERS:
+                    rows.extend(_heavy_games(heavy_rng, season, pid, team, fg3_pct))
     return pd.DataFrame(rows)
+
+
+def _heavy_games(
+    rng: np.random.Generator, season: str, pid: int, team: int, fg3_pct: float
+) -> list[dict[str, object]]:
+    """Ten 36-minute games with 12 3PA each, so the season reaches 100 attempts.
+
+    Makes are drawn at the player's own 3P% so that the 3P model sees real variation; fixed
+    makes would push its concentration to the bound.
+    """
+    rows: list[dict[str, object]] = []
+    for game in range(10):
+        fg3m = int(rng.binomial(12, fg3_pct))
+        fgm = fg3m + 6
+        ftm = int(rng.binomial(4, 0.76))
+        rows.append(
+            {
+                "season": season,
+                "player_id": pid,
+                "player_name": f"Player {pid}",
+                "team_id": team,
+                "game_id": f"{season}-{team}-h{game}",
+                "min": 36.0,
+                "fga": 25,
+                "fgm": fgm,
+                "fg3a": 12,
+                "fg3m": fg3m,
+                "fta": 4,
+                "ftm": ftm,
+                "ast": 3,
+                "oreb": 1,
+                "dreb": 4,
+                "tov": 2,
+                "stl": 1,
+                "blk": 0,
+                "pf": 3,
+                "pts": 2 * fgm + fg3m + ftm,
+            }
+        )
+    return rows
 
 
 def _team_logs(rng: np.random.Generator) -> pd.DataFrame:
@@ -931,6 +977,15 @@ def test_three_point_section_states_the_drift_and_gives_100_attempt_coverage(
     assert "100 is a reporting bin only" in section
 
 
+def _wilson_by_hand(k: int, n: int) -> tuple[float, float]:
+    """Wilson 95% interval for k successes in n trials, written out from the formula (z = 1.96)."""
+    z = 1.96
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return centre - half, centre + half
+
+
 def test_three_point_coverage_by_distance_is_recomputed_from_the_saved_units(run: Path) -> None:
     units = _read(run, "three_units")
     table = _read(run, "three_coverage_distance")
@@ -939,15 +994,55 @@ def test_three_point_coverage_by_distance_is_recomputed_from_the_saved_units(run
     d = units["distance"].to_numpy()
     bins = [d <= edges[0], (d > edges[0]) & (d <= edges[1]), d > edges[1]]
     large = units["fg3a_t"].to_numpy() >= phase5.MIN_TARGET_ATTEMPTS
+    assert large.sum() >= 20  # the synthetic league must have enough large-volume pairs
     for group, subset in (("all pairs", np.ones(len(units), dtype=bool)), (large_label, large)):
         rows = table[table["group"] == group].to_dict("records")
         assert len(rows) == 3
+        assert sum(row["n"] for row in rows) == subset.sum()
         for mask, row in zip(bins, rows, strict=True):
             sub = units[mask & subset]
+            k = int(((sub["y"] >= sub["lo"]) & (sub["y"] <= sub["hi"])).sum())
             assert row["n"] == len(sub)
-            if len(sub):
-                covered = (sub["y"] >= sub["lo"]) & (sub["y"] <= sub["hi"])
-                assert row["coverage"] == pytest.approx(covered.mean())
+            assert row["coverage"] == pytest.approx(k / len(sub), abs=1e-12)
+            lo, hi = _wilson_by_hand(k, len(sub))
+            assert row["coverage_lo"] == pytest.approx(lo, abs=1e-9)
+            assert row["coverage_hi"] == pytest.approx(hi, abs=1e-9)
+
+
+def test_three_point_large_volume_clause_is_recomputed_by_hand(run: Path) -> None:
+    units = _read(run, "three_units")
+    large = units[units["fg3a_t"] >= phase5.MIN_TARGET_ATTEMPTS]
+    k = int(((large["y"] >= large["lo"]) & (large["y"] <= large["hi"])).sum())
+    lo, hi = _wilson_by_hand(k, len(large))
+    assert len(large) >= 20
+    assert phase5._covered(large) == pytest.approx((len(large), k / len(large), lo, hi))
+
+
+def test_three_point_distance_is_the_era_distance_between_the_two_seasons(run: Path) -> None:
+    features = _read(run, "era_features").set_index("season")
+    z = features[[f"z_{name}" for name in era_data.FEATURES]]
+    z.columns = list(era_data.FEATURES)
+    units = _read(run, "three_units").drop_duplicates(["season_s", "season_t"])
+    assert len(units) > 0
+    for row in units.itertuples():
+        expected = era_translate.era_distance(z, row.season_s, [row.season_t])
+        assert row.distance == pytest.approx(expected, abs=1e-12)
+
+
+def test_coverage_bins_include_exactly_the_pairs_with_100_target_attempts() -> None:
+    fg3a = [99.0, 100.0, 101.0]
+    units = pd.DataFrame(
+        {
+            "distance": [0.1, 0.2, 0.3],
+            "fg3a_t": fg3a,
+            "y": [0.3, 0.3, 0.3],
+            "lo": [0.2, 0.2, 0.2],
+            "hi": [0.4, 0.4, 0.4],
+        }
+    )
+    large = phase5.three_coverage_distance(units)
+    large = large[large["group"] == f"at least {phase5.MIN_TARGET_ATTEMPTS} target 3PA"]
+    assert int(large["n"].sum()) == 2
 
 
 def test_worked_example_states_the_four_limits(run: Path) -> None:
