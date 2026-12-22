@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import { addPlayer, applyMove } from "@/components/board/moves";
 import { stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
 import type { BoardState } from "@/components/board/history";
-import { cutText, magnetLabel, positionText, splitName, tagLabels } from "@/components/board/labels";
+import {
+  cutText,
+  magnetLabel,
+  positionText,
+  splitName,
+  tagLabels,
+} from "@/components/board/labels";
 import type { Move, Placement, Zone } from "@/components/board/types";
 
 const zones: readonly Zone[] = [
