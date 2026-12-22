@@ -321,3 +321,24 @@ for (const width of [390, 1360]) {
     expect(Math.abs(thumbX - (track.x + (track.width * (value - min)) / (max - min)))).toBeLessThanOrEqual(1);
   });
 }
+
+test("with forced colours, every range mark bar and dot and every team field dot differs from the background", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto(PAGE);
+  const result = await page.evaluate(() => {
+    const background = getComputedStyle(document.body).backgroundColor;
+    const bars = [...document.querySelectorAll<HTMLElement>("[data-role='bar'], [data-role='dot']")];
+    const dots = [...document.querySelectorAll<SVGElement>("circle[data-inside]")];
+    return {
+      background,
+      marks: bars.map((el) => getComputedStyle(el).backgroundColor),
+      fields: dots.map((el) => getComputedStyle(el).fill),
+    };
+  });
+  expect(result.marks.length).toBeGreaterThan(0);
+  expect(result.fields.length).toBeGreaterThan(0);
+  for (const color of result.marks) expect(color).not.toBe(result.background);
+  for (const fill of result.fields) expect(fill).not.toBe(result.background);
+});

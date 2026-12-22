@@ -108,12 +108,13 @@
     background: CanvasText;
   }
 
-  .bar {
+  /* The tone rules set a colour on the same element, so these must name the tone too to win. */
+  .bar[data-tone] {
     background: CanvasText;
     opacity: 1;
   }
 
-  .dot {
+  .dot[data-tone] {
     background: CanvasText;
     border: 1px solid Canvas;
   }

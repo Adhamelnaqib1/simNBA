@@ -48,18 +48,6 @@
   fill: var(--accent);
 }
 
-@media (forced-colors: active) {
-  .dotIn,
-  .dotOut {
-    fill: CanvasText;
-  }
-
-  .band {
-    fill: Canvas;
-    stroke: CanvasText;
-  }
-}
-
 .dotOut {
   fill: var(--dot);
 }
@@ -123,4 +111,16 @@
 .num {
   text-align: end !important;
   font-variant-numeric: tabular-nums;
+}
+
+@media (forced-colors: active) {
+  .dotIn,
+  .dotOut {
+    fill: CanvasText;
+  }
+
+  .band {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
 }
