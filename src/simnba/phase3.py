@@ -60,13 +60,7 @@ from simnba.factor_validation import (
     validate_factors_detailed,
 )
 from simnba.games import PLAYED_PREDICATE
-from simnba.phase2 import (
-    DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR,
-)
-from simnba.phase2 import (
-    _timed,
-    git_commit,
-)
+from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
 from simnba.rapm import (
     LOW_INFO_POSS,
     RapmFit,
@@ -74,7 +68,21 @@ from simnba.rapm import (
     fit_rapm,
     validate_rapm,
 )
-from simnba.report_util import bullets, by_predictor, fmt, fmt_diff, interval, md_table
+from simnba.report_util import (
+    bullets,
+    by_predictor,
+    fmt,
+    fmt_diff,
+    git_commit,
+    interval,
+    md_table,
+    model_meta,
+    parse_subset,
+    read_table,
+    timed,
+    write_json,
+    write_parquet,
+)
 from simnba.stints import build_season_stints, possession_diagnostic, write_stints
 from simnba.system_factors import (
     MIN_MOVERS,
@@ -147,48 +155,11 @@ def _train_range(first: str) -> list[str]:
     return season_range(first, TRAIN_LAST)
 
 
-def _native(value: Any) -> Any:
-    """JSON-safe copy of ``value``: numpy scalars and arrays become Python types."""
-    if isinstance(value, Mapping):
-        return {str(k): _native(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_native(v) for v in value]
-    if isinstance(value, np.ndarray):
-        return [_native(v) for v in value.tolist()]
-    if isinstance(value, np.generic):
-        return value.item()
-    return value
-
-
-def _write_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(_native(value), indent=2, sort_keys=True))
-
-
-def _write_parquet(frame: pd.DataFrame, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    frame.to_parquet(path, index=False)
-
-
 def _lam_edge(lam: float, cv_table: pd.DataFrame, at_edge: bool) -> str | None:
     """Which end of the lambda grid the winner sits on ("lower"/"upper"), or None."""
     if not at_edge:
         return None
     return "lower" if lam <= float(cv_table["lam"].min()) else "upper"
-
-
-def _model_meta(
-    *, seed: int, B: int, train: Sequence[str], tiers: Sequence[str], commit: str, wall: float
-) -> dict[str, Any]:
-    """Provenance every model JSON carries: seed, B, training seasons, tiers, commit, time."""
-    return {
-        "seed": seed,
-        "B": B,
-        "train_seasons": list(train),
-        "tiers": list(tiers),
-        "git_commit": commit,
-        "wall_seconds": round(wall, 2),
-    }
 
 
 # ------------------------------------------------------------------ game-log helpers
@@ -455,7 +426,7 @@ def _factor_model_json(
 ) -> dict[str, Any]:
     d = fit.design
     return {
-        **_model_meta(
+        **model_meta(
             seed=fit.seed,
             B=fit.B,
             train=[d.seasons[0], d.seasons[-1]],
@@ -516,7 +487,7 @@ def _fit_factor_tier(
     cv_tables: list[pd.DataFrame] = []
     for stat in cfg.stats:
         timings: dict[str, float] = {}
-        with _timed(timings, "fit"):
+        with timed(timings, "fit"):
             design = build_design(exposure, inputs.ages, roles, systems, stat, system_tier=tier)
             fit = fit_system_factors(design, seed=cfg.seed, B=cfg.B)
             if ablate:  # only the validated main tier needs the no-system baseline
@@ -524,7 +495,7 @@ def _fit_factor_tier(
         fits[stat] = fit
         cv_tables.append(fit.cv_table.assign(stat=stat, system_tier=tier)[_CV_COLUMNS])
         meta = _factor_model_json(fit, tiers, cfg.commit, timings["fit"], cfg.axis_source)
-        _write_json(cfg.models_dir / f"factors_{tier}_{stat}.json", meta)
+        write_json(cfg.models_dir / f"factors_{tier}_{stat}.json", meta)
         per_stat[stat] = {
             key: meta[key]
             for key in (
@@ -685,20 +656,20 @@ def run_factors(
     s_fits, _, s_ident, s_table, s_per_stat, s_cv = _fit_factor_tier(
         inputs, roles, full_systems, tier="full", first=SENSITIVITY_FIRST, cfg=cfg, ablate=False
     )
-    _write_parquet(
+    write_parquet(
         pd.concat([table, s_table], ignore_index=True), outputs_dir / "factor_table.parquet"
     )
-    _write_parquet(
+    write_parquet(
         pd.concat([ident, s_ident], ignore_index=True), outputs_dir / "identification.parquet"
     )
-    _write_parquet(pd.concat([cv, s_cv], ignore_index=True), outputs_dir / "factor_cv.parquet")
-    _write_parquet(validation, outputs_dir / "factor_validation.parquet")
-    _write_parquet(unit_scores, outputs_dir / "factor_validation_units.parquet")
-    _write_parquet(
+    write_parquet(pd.concat([cv, s_cv], ignore_index=True), outputs_dir / "factor_cv.parquet")
+    write_parquet(validation, outputs_dir / "factor_validation.parquet")
+    write_parquet(unit_scores, outputs_dir / "factor_validation_units.parquet")
+    write_parquet(
         tier_agreement(fits, s_fits, first=SENSITIVITY_FIRST),
         outputs_dir / "factor_tier_agreement.parquet",
     )
-    _write_parquet(movers, outputs_dir / "movers.parquet")
+    write_parquet(movers, outputs_dir / "movers.parquet")
     return {
         "tiers": TIERS_FACTORS_BOX,
         "sensitivity_tiers": TIERS_FACTORS_FULL,
@@ -765,7 +736,7 @@ def run_usage(
         # Only training rows are handed to the fit: a held-out row never reaches it.
         train_frame = frame[frame["season"].isin(train)].reset_index(drop=True)
         timings: dict[str, float] = {}
-        with _timed(timings, "fit"):
+        with timed(timings, "fit"):
             curve = fit_usage_curve(train_frame, train=train, seed=seed, n_boot=B, k=k)
         curve = dataclasses.replace(
             curve, git_commit=commit, wall_seconds=timings["fit"], tiers=tuple(TIERS_USAGE)
@@ -774,7 +745,7 @@ def run_usage(
         curves[name] = curve
         summary["curves"][name] = {"train_seasons": [train[0], train[-1]]}
     validation = validate_usage_curve(curves["usage_curve"], frame, [(TRAIN_LAST, TARGETS[0])])
-    _write_parquet(validation, outputs_dir / "usage_validation.parquet")
+    write_parquet(validation, outputs_dir / "usage_validation.parquet")
     summary["validation_pair"] = [TRAIN_LAST, TARGETS[0]]
     summary["wall_seconds"] = round(time.perf_counter() - start, 2)
     return summary
@@ -787,7 +758,7 @@ def _rapm_model_json(
     fit: RapmFit, *, B: int, tiers: Sequence[str], commit: str, wall: float
 ) -> dict[str, Any]:
     return {
-        **_model_meta(seed=fit.seed, B=B, train=fit.seasons, tiers=tiers, commit=commit, wall=wall),
+        **model_meta(seed=fit.seed, B=B, train=fit.seasons, tiers=tiers, commit=commit, wall=wall),
         "lam": fit.lam,
         "lam_at_edge": fit.lam_at_edge,
         "lam_edge": _lam_edge(fit.lam, fit.cv_table, fit.lam_at_edge),
@@ -948,14 +919,14 @@ def run_rapm(
             f"{prior_path} does not exist, so their skipped games are unknown; "
             "rerun with --rebuild-stints"
         )
-    _write_parquet(pd.DataFrame(checks), outputs_dir / "stint_checks.parquet")
+    write_parquet(pd.DataFrame(checks), outputs_dir / "stint_checks.parquet")
     skipped_table = (
         pd.concat(skipped, ignore_index=True)
         if skipped
         else pd.DataFrame({"season": [], "reason": [], "n_games": []})
     )
-    _write_parquet(skipped_table, outputs_dir / "stint_skipped.parquet")
-    _write_parquet(
+    write_parquet(skipped_table, outputs_dir / "stint_skipped.parquet")
+    write_parquet(
         pd.DataFrame(listed_rows, columns=["season", "game_id", "evidence", "status"]),
         outputs_dir / "stint_unavailable.parquet",
     )
@@ -984,28 +955,28 @@ def run_rapm(
     draw_failed: dict[str, dict[str, int]] = {}
     for season, frame in sorted(training.items()):
         timings: dict[str, float] = {}
-        with _timed(timings, "fit"):
+        with timed(timings, "fit"):
             fit = fit_rapm(frame, seed=seed)
             bounds = bootstrap_rapm(frame, fit, B=B, seed=seed)
         merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
         draw_failed[season] = draw_failures(merged, B)
-        _write_parquet(merged, outputs_dir / f"rapm_{season}.parquet")
-        _write_json(
+        write_parquet(merged, outputs_dir / f"rapm_{season}.parquet")
+        write_json(
             models_dir / f"rapm_{season}.json",
             _rapm_model_json(fit, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
         )
     if training:
         pooled_stints = pd.concat([training[s] for s in sorted(training)], ignore_index=True)
         timings = {}
-        with _timed(timings, "fit"):
+        with timed(timings, "fit"):
             pooled = fit_rapm(pooled_stints, seed=seed)
             bounds = bootstrap_rapm(pooled_stints, pooled, B=B, seed=seed)
         merged_pooled = pooled.table.merge(
             bounds, on="player_id", how="left", validate="one_to_one"
         )
         draw_failed["pooled"] = draw_failures(merged_pooled, B)
-        _write_parquet(merged_pooled, outputs_dir / "rapm_pooled.parquet")
-        _write_json(
+        write_parquet(merged_pooled, outputs_dir / "rapm_pooled.parquet")
+        write_json(
             models_dir / "rapm_pooled.json",
             _rapm_model_json(pooled, B=B, tiers=TIERS_RAPM, commit=commit, wall=timings["fit"]),
         )
@@ -1014,7 +985,7 @@ def run_rapm(
         if held in stints:
             prev = team_prev_net(con, TRAIN_LAST, coef)
             validation = validate_rapm(pooled, stints[held], prev)
-            _write_parquet(validation, outputs_dir / "rapm_validation.parquet")
+            write_parquet(validation, outputs_dir / "rapm_validation.parquet")
             summary["validation"] = {"season": held, "previous_net_season": TRAIN_LAST}
     summary["draw_failures"] = draw_failed
     summary["wall_seconds"] = round(time.perf_counter() - start, 2)
@@ -1470,10 +1441,6 @@ def cv_sentence(diag: pd.DataFrame) -> str:
 # ------------------------------------------------------------------ report: sections
 
 
-def _read(out: Path, name: str) -> pd.DataFrame:
-    return pd.read_parquet(out / name)
-
-
 def _fit_table(per_stat: Mapping[str, Mapping[str, Any]], diag: pd.DataFrame) -> str:
     by_stat = diag.set_index("stat")
     rows = []
@@ -1610,12 +1577,12 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
         return "## 1. System factors (box)\n\nNot run in this invocation."
     f = s["parts"]["factors"]
     val, table, ident = (
-        _read(out, "factor_validation.parquet"),
-        _read(out, "factor_table.parquet"),
-        _read(out, "identification.parquet"),
+        read_table(out, "factor_validation.parquet"),
+        read_table(out, "factor_table.parquet"),
+        read_table(out, "identification.parquet"),
     )
-    agree = _read(out, "factor_tier_agreement.parquet")
-    diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'box'"))
+    agree = read_table(out, "factor_tier_agreement.parquet")
+    diag = cv_diagnostics(read_table(out, "factor_cv.parquet").query("system_tier == 'box'"))
     v = f["validation"]
     edge = lam_edge_sentence(f["per_stat"])
     movers = v["mover_counts"]
@@ -1628,7 +1595,7 @@ def _factors_section(s: Mapping[str, Any], out: Path) -> str:
     parts = [
         "## 1. System factors (box)",
         factor_verdict(val),
-        gain_source_sentence(_read(out, "factor_validation_units.parquet")),
+        gain_source_sentence(read_table(out, "factor_validation_units.parquet")),
         rmse_sentence(val),
         target_verdict_line(val),
         f"Tiers: {', '.join(f['tiers'])}. Training seasons {f['train_seasons'][0]} to "
@@ -1682,9 +1649,12 @@ def _sensitivity_section(s: Mapping[str, Any], out: Path) -> str:
     if "factors" not in s["parts"]:
         return f"{head}\n\nNot run in this invocation."
     f = s["parts"]["factors"]
-    table, ident = _read(out, "factor_table.parquet"), _read(out, "identification.parquet")
-    agree = _read(out, "factor_tier_agreement.parquet")
-    diag = cv_diagnostics(_read(out, "factor_cv.parquet").query("system_tier == 'full'"))
+    table, ident = (
+        read_table(out, "factor_table.parquet"),
+        read_table(out, "identification.parquet"),
+    )
+    agree = read_table(out, "factor_tier_agreement.parquet")
+    diag = cv_diagnostics(read_table(out, "factor_cv.parquet").query("system_tier == 'full'"))
     return "\n\n".join(
         [
             head,
@@ -1773,7 +1743,7 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
         [lab, a, b]
         for lab, a, b in zip(labels, _curve_column(curve), _curve_column(sens), strict=True)
     ]
-    val = {r["model"]: r for r in _read(out, "usage_validation.parquet").to_dict("records")}
+    val = {r["model"]: r for r in read_table(out, "usage_validation.parquet").to_dict("records")}
     diff = val["difference"]
     names = {"usage_curve": "usage curve", "carry_over": "carry over"}
     val_rows = [
@@ -1792,7 +1762,7 @@ def _usage_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     return "\n\n".join(
         [
             head,
-            usage_verdict(_read(out, "usage_validation.parquet")),
+            usage_verdict(read_table(out, "usage_validation.parquet")),
             f"Tiers: {', '.join(u['tiers'])}. k (free-throw trips per FTA, fitted on play-by-play "
             f"{u['k_seasons'][0]} to {u['k_seasons'][1]}) = {fmt(u['k'], '.4f')}; B = {u['B']}.",
             f"Headline: basis **{curve.basis}** (CV argmin). Slope at the anchor usage "
@@ -1870,10 +1840,10 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
     if "rapm" not in s["parts"]:
         return f"{head}\n\nNot run in this invocation."
     r = s["parts"]["rapm"]
-    checks = _read(out, "stint_checks.parquet")
-    skipped = _read(out, "stint_skipped.parquet")
-    listed = _read(out, "stint_unavailable.parquet")
-    val = _read(out, "rapm_validation.parquet") if r["validation"] != _PENDING else None
+    checks = read_table(out, "stint_checks.parquet")
+    skipped = read_table(out, "stint_skipped.parquet")
+    listed = read_table(out, "stint_unavailable.parquet")
+    val = read_table(out, "rapm_validation.parquet") if r["validation"] != _PENDING else None
     pending, partial = r["pending_seasons"], r["partial_seasons"]
     usable = [c for c in r["seasons"] if c not in pending and c not in partial]
     partial_text = ", ".join(f"{k} ({n}/{N} games)" for k, (n, N) in partial.items()) or "none"
@@ -1912,7 +1882,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             )
         )
     if r["pooled"] is not None:
-        pooled = _read(out, "rapm_pooled.parquet")
+        pooled = read_table(out, "rapm_pooled.parquet")
         meta = json.loads((models / "rapm_pooled.json").read_text())
         level_rows = [[ss, fmt(meta["level"][ss]), fmt(meta["home"][ss])] for ss in meta["level"]]
         parts += [
@@ -1948,7 +1918,7 @@ def _rapm_section(s: Mapping[str, Any], out: Path, models: Path) -> str:
             f"{failed['n_below_B']} of {failed['n_players']} players have fewer than "
             f"B = {meta['B']} bootstrap draws and "
             f"{_plural(failed['n_zero'], 'has', 'have')} none.\n\n"
-            + _top_bottom(_read(out, f"rapm_{season}.parquet"), True)
+            + _top_bottom(read_table(out, f"rapm_{season}.parquet"), True)
         )
     check_rows = [
         [
@@ -2120,14 +2090,6 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
 # ------------------------------------------------------------------ CLI
 
 
-def _csv(raw: str, allowed: Sequence[str], flag: str, parser: argparse.ArgumentParser) -> list[str]:
-    items = [x.strip() for x in raw.split(",") if x.strip()]
-    bad = [x for x in items if x not in allowed]
-    if bad or not items:
-        parser.error(f"{flag} must be a non-empty subset of {list(allowed)}")
-    return items
-
-
 def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[str]) -> None:
     """Run the named parts and merge their summaries into ``phase3_summary.json``."""
     unavailable = load_rotation_unavailable(args.rotation_unavailable)  # fail before any fit
@@ -2161,10 +2123,10 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 axis_source=args.axis_source,
                 **common,
             )
-            _write_json(summary_path, summary)
+            write_json(summary_path, summary)
         if "usage" in parts:
             summary["parts"]["usage"] = stamp | run_usage(con, B=args.B_usage, **common)
-            _write_json(summary_path, summary)
+            write_json(summary_path, summary)
         if "rapm" in parts:
             summary["parts"]["rapm"] = stamp | run_rapm(
                 con,
@@ -2175,7 +2137,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str], stats: Sequence[st
                 unavailable=unavailable,
                 **common,
             )
-            _write_json(summary_path, summary)
+            write_json(summary_path, summary)
     finally:
         con.close()
 
@@ -2214,8 +2176,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--B-rapm", type=int, default=100)
     parser.add_argument("--B-usage", type=int, default=200)
     args = parser.parse_args(argv)
-    parts = _csv(args.parts, PARTS, "--parts", parser)
-    stats = _csv(args.stats, COUNT_STATS, "--stats", parser)
+    parts = parse_subset(args.parts, PARTS, "--parts", parser)
+    stats = parse_subset(args.stats, COUNT_STATS, "--stats", parser)
     if not args.report_only:
         run_parts(args, parts, stats)
     text = render_report(args.outputs_dir, args.models_dir)
