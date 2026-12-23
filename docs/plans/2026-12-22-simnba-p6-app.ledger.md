@@ -276,3 +276,5 @@ Task T23: browser tests part 1 done (14e08cf..be29c68): states, links, actions; 
 Decision: T25 is merged before T23 (not plan order), because T25 corrects lib/state/url.ts, which a T23 test checks — cost if wrong: none, the gate runs after each merge
 Decision: no jsdom or testing-library: presses are proven in the browser tests — cost if wrong: slower feedback for board changes
 Finding: links carry whole tenths of a minute; the real export (658 of 658) and every change keep whole tenths, so a link gives the same numbers; only the sample teams did not
+Task T25: fix round 3 done (4cde6b4..196fa41): links keep real teams, true words; builder reports 825 unit and 615 browser tests passed; Jordan 1995-96 in 2023-24 drawn from real files equals outputs/era_regression/example.parquet to one decimal (field goal, 3-point and free throw attempts, assists with ranges, compared by the orchestrator); Opus re-review 3 dispatched
+Decision: the strip keeps its second label row (18px): neighbouring seasons collide at every width — cost if wrong: a little empty space
