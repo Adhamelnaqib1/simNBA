@@ -287,3 +287,6 @@ Task T24: fix round 1 complete (a706dc0..032137f): builder reports 822 unit and 
 Decision: a late simulator answer is shown dimmed under the names of the teams that played, not hidden — cost if wrong: a visitor sees an old result a moment longer, clearly marked
 Decision: the "late answer" rule of the Trade lab is held by lib/results/useAnswer, which has its own tests; the page test stays although no page break can fail it
 Note: the usage limit stopped all four agents (T5, T23, T24 review, T25); nothing lost; the unreviewed diffs hold nothing odd (no network, no skipped tests, only listed files); all four resumed after the user's "Go again"
+Task T25: round 4 (Opus) complete (196fa41..ea856ea): 826 unit, 623 browser tests passed, 0 failed; scoped re-review dispatched
+Decision: when a new team's answer is really longer than the old one, System fit's page may grow by those lines (8% of team changes, at most about 150px); no blank lines are kept in every row — cost if wrong: a small jump when the numbers arrive
+Decision: an open player picker keeps the list it opened with — cost if wrong: the short list shows one opening later
