@@ -250,3 +250,6 @@ Task T24: built (1db643c..b78da97), builder reports 797 unit and 584 browser tes
 Correction: orchestrator check of the pull on held-out data recomputed from saved rows: z -0.49 net, +0.53 ortg (first noted as +0.63), +0.42 drtg; all ties, nothing changes
 Task T5: third export (74595f3, ff6b55e, e1bab74): 50 statements, the two centred team rows right again, no score changed on the 46 older rows, the held-out pull comparison added from saved rows (z -0.49, tie); 2086 Python tests passed (builder); Opus review dispatched
 Task T23: built (947360c..f52dcd4), builder reports 790 unit and 550 browser tests passed; orchestrator look: matches the mockup, three small points (empty box in the page head, range said twice, Remove button); Opus review dispatched
+Task T24: Opus review 1: changes needed (2 critical, 11 important, minors). Critical: the old simulator result shown under the new teams' names; links with one player in two places open empty
+Decision: `TradeState.minutes` is an ordered list of settings, turned into minutes by one shared function in lib/state that page and engine both use — cost if wrong: page and engine show different minutes
+Decision: the simulator says "the lineups are sampled from their minutes" without a reason; the brief's reason was not always true
