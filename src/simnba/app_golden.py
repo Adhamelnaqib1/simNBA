@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -30,15 +31,7 @@ import pandas as pd
 from scipy import optimize, special, stats
 
 from simnba.config import SEED
-from simnba.era_translate import (
-    IntervalModel,
-    Reference,
-    build_refs,
-    era_distance,
-    fit_noise_model,
-    rates,
-    translate_hypothetical,
-)
+from simnba.era_regression import ENV, NUISANCE, EraRegression, LeagueState
 from simnba.projection import project_teams
 from simnba.simulator import GRID_MARGIN, simulate_games, tilt, usage_adjustment
 from simnba.three_point import translate_interval
@@ -173,36 +166,61 @@ SIMULATE_SIMS = 20_000
 
 ERA_SEASONS: tuple[str, ...] = ("1995-96", "2005-06", "2015-16", "2023-24")
 ERA_STATS: tuple[str, ...] = ("pts", "dreb")
-ERA_PLAYERS = 40
-ERA_TRAIN_IDS: tuple[int, ...] = tuple(range(1, 31))
-ERA_MODEL_TERMS: dict[str, dict[str, float]] = {
-    "pts": {
-        "const": 0.25,
-        "distance": 0.5,
-        "inv_minutes": 0.01,
-        "rank_sq": 0.05,
-        "intercept": 1.5,
-    },  # fmt: skip
-    "dreb": {
-        "const": 0.36,
-        "distance": 0.4,
-        "inv_minutes": 0.02,
-        "rank_sq": 0.04,
-        "intercept": -0.8,
-    },  # fmt: skip
+# Synthetic league states: one row per season in ERA_SEASONS, in ENV order (pace, ortg, fg3_pct,
+# fg3a_share), and the per-36 league mean of each stat. Invented values, not league data.
+ERA_ENV_TABLE: tuple[tuple[float, ...], ...] = (
+    (96.0, 108.0, 0.340, 0.20),
+    (93.5, 109.5, 0.350, 0.30),
+    (95.0, 111.0, 0.360, 0.38),
+    (100.0, 115.0, 0.370, 0.42),
+)
+ERA_MEAN_TABLE: dict[str, tuple[float, ...]] = {
+    "pts": (17.0, 16.0, 15.0, 13.5),
+    "dreb": (7.2, 6.9, 6.4, 6.0),
 }
-# (label, stat-independent case, source, target, player id, minutes, member)
-ERA_CASES: tuple[tuple[str, str, str, int, float, bool], ...] = (
-    ("member, tiny source minutes", "1995-96", "2015-16", 1, 0.0, True),
-    ("member, large source minutes", "2005-06", "2023-24", 2, 0.0, True),
-    ("member, tie with a twin", "2015-16", "2005-06", 3, 0.0, True),
-    ("member, the twin", "2015-16", "2005-06", 4, 0.0, True),
-    ("member, top of season", "2005-06", "1995-96", 5, 0.0, True),
-    ("member, bottom of season", "2015-16", "2023-24", 6, 0.0, True),
-    ("member, middle", "2023-24", "2015-16", 12, 0.0, True),
-    ("outsider, tiny minutes", "1995-96", "2023-24", 35, 30.0, False),
-    ("outsider, large minutes", "2023-24", "1995-96", 36, 2500.0, False),
-    ("outsider, tie with a member", "2015-16", "2023-24", 37, 1000.0, False),
+ERA_ENV_SD: tuple[float, ...] = (4.0, 3.0, 0.03, 0.10)
+ERA_MEAN_SD: dict[str, float] = {"pts": 1.5, "dreb": 0.4}
+# Synthetic fits: pts has no environment terms (lambda = inf); dreb has nonzero ones.
+ERA_MODEL_SPECS: dict[str, dict[str, Any]] = {
+    "pts": {
+        "shift": 1.02,
+        "stretch": 0.90,
+        "env": (0.0, 0.0, 0.0, 0.0),
+        "env_rel": (0.0, 0.0, 0.0, 0.0),
+        "lam": math.inf,
+        "intercept": 0.3,
+        "slope": 0.86,
+        "var": {"const": 0.1, "distance": 1.0, "inv_minutes": 0.1, "rank_sq": 0.001},
+    },
+    "dreb": {
+        "shift": 1.07,
+        "stretch": 0.93,
+        "env": (0.30, -0.20, 0.15, 0.10),
+        "env_rel": (0.05, 0.02, -0.03, 0.04),
+        "lam": 1.0,
+        "intercept": -0.2,
+        "slope": 0.90,
+        "var": {"const": 0.02, "distance": 0.3, "inv_minutes": 0.05, "rank_sq": 0.002},
+    },
+}
+ERA_Q_LO = -1.7
+ERA_Q_HI = 1.9
+# (label, source, target, rate as a share of the source league mean, minutes). Every case runs
+# for both stats, so the file holds two translations per row.
+ERA_CASE_SPECS: tuple[tuple[str, str, str, float, float], ...] = (
+    ("ordinary, forward", "1995-96", "2015-16", 1.1, 1200.0),
+    ("ordinary, backward", "2015-16", "1995-96", 0.9, 1200.0),
+    ("rate 0", "2005-06", "2023-24", 0.0, 900.0),
+    ("point floored at 0", "1995-96", "2023-24", 0.01, 1000.0),
+    ("tiny minutes", "2015-16", "1995-96", 1.0, 30.0),
+    ("3,000 minutes", "2023-24", "2005-06", 1.0, 3000.0),
+    ("same season to itself", "2015-16", "2015-16", 1.0, 800.0),
+    ("low end floored at 0", "2005-06", "2023-24", 0.1, 40.0),
+    ("end clipped to the point", "2023-24", "2023-24", 1.0, 3000.0),
+    ("forward, large change", "1995-96", "2023-24", 1.2, 2000.0),
+    ("backward, large change", "2023-24", "1995-96", 1.2, 2000.0),
+    ("backward, middle", "2015-16", "2005-06", 0.8, 500.0),
+    ("forward, small rate", "1995-96", "2023-24", 0.3, 150.0),
 )
 # The three-point cases: (median, lo, hi, source, target, drift variance). Drift is 0 when the
 # era distance is 0, which the first case covers.
@@ -853,135 +871,99 @@ def build_simulate(matchups: Sequence[int] | None, sims: int) -> dict[str, Any]:
 # ---------------------------------------------------------------- era translation
 
 
-def _era_box() -> tuple[pd.DataFrame, FloatArray]:
-    """Synthetic box rows for four seasons and 40 players, with the planted special cases."""
-    rng = _rng(6)
-    rows: list[dict[str, Any]] = []
-    for season in ERA_SEASONS:
-        for pid in range(1, ERA_PLAYERS + 1):
-            minutes = float(rng.uniform(400.0, 2400.0))
-            rows.append(
-                {
-                    "season": season,
-                    "player_id": pid,
-                    "min_pts": minutes,
-                    "min_dreb": minutes,
-                    "pts": max(0.5, float(rng.normal(15.0, 4.0))) * minutes / 36.0,
-                    "dreb": max(0.5, float(rng.normal(6.0, 2.0))) * minutes / 36.0,
-                }
-            )
-    box = pd.DataFrame(rows)
-    specials = {
-        ("1995-96", 1): (30.0, 22.0, 12.0),  # tiny source minutes, high rate
-        ("2005-06", 2): (2500.0, 14.0, 6.0),  # large source minutes
-        ("2015-16", 3): (900.0, 16.0, 7.0),  # tie with player 4
-        ("2015-16", 4): (900.0, 16.0, 7.0),
-        ("2005-06", 5): (1200.0, 40.0, 14.0),  # top of season
-        ("2015-16", 6): (1500.0, 0.5, 0.5),  # bottom of season
-        ("1995-96", 35): (30.0, 9.0, 4.0),  # outsider, tiny minutes
-        ("2023-24", 36): (2500.0, 17.0, 8.0),  # outsider, large minutes
-    }
-    for (season, pid), (minutes, pts_rate, dreb_rate) in specials.items():
-        _set_row(box, season, pid, minutes, pts_rate, dreb_rate)
-    # Outsider 37 copies member 10's row in 2015-16: a tie between a member and an outsider.
-    cols = ["min_pts", "min_dreb", "pts", "dreb"]
-    twin = box.loc[(box["season"] == "2015-16") & (box["player_id"] == 10), cols].to_numpy()
-    box.loc[(box["season"] == "2015-16") & (box["player_id"] == 37), cols] = twin
-    z = rng.normal(0.0, 1.0, (len(ERA_SEASONS), 3))
-    return box, z
-
-
-def _set_row(
-    box: pd.DataFrame, season: str, pid: int, minutes: float, pts_rate: float, dreb_rate: float
-) -> None:
-    mask = (box["season"] == season) & (box["player_id"] == pid)
-    box.loc[mask, "min_pts"] = minutes
-    box.loc[mask, "min_dreb"] = minutes
-    box.loc[mask, "pts"] = pts_rate * minutes / 36.0
-    box.loc[mask, "dreb"] = dreb_rate * minutes / 36.0
-
-
-def _interval_model(stat: str) -> IntervalModel:
-    terms = ERA_MODEL_TERMS[stat]
-    return IntervalModel(
+def _era_model(stat: str) -> EraRegression:
+    """A synthetic fit of ``stat`` with the learned terms of ``ERA_MODEL_SPECS``."""
+    spec = ERA_MODEL_SPECS[stat]
+    return EraRegression(
         stat=stat,
-        coef={k: v for k, v in terms.items() if k != "intercept"},
-        intercept=terms["intercept"],
-        slope=0.85,
-        q_lo=-1.7,
-        q_hi=1.9,
+        shift=spec["shift"],
+        stretch=spec["stretch"],
+        env_coef=dict(zip(ENV, spec["env"], strict=True)),
+        env_rel_coef=dict(zip(ENV, spec["env_rel"], strict=True)),
+        nuisance=dict.fromkeys(NUISANCE, 0.0),
+        lam=spec["lam"],
+        env_mean=dict(zip(ENV, _env_mean(), strict=True)),
+        env_sd=dict(zip(ENV, ERA_ENV_SD, strict=True)),
+        mean_sd=ERA_MEAN_SD[stat],
+        intercept=spec["intercept"],
+        slope=spec["slope"],
+        var_coef=dict(spec["var"]),
+        q_lo=ERA_Q_LO,
+        q_hi=ERA_Q_HI,
         n_pairs=0,
         n_cross=0,
-        mean_e=0.0,
-        rho=0.0,
+        n_players=0,
+        seed=SEED,
     )
 
 
-def build_era() -> dict[str, Any]:
-    """Season references, noise, interval models, distances, and translations of 20 cases."""
-    box, z_values = _era_box()
-    z = pd.DataFrame(z_values, index=list(ERA_SEASONS))
-    distance = {s: {t: era_distance(z, s, [t]) for t in ERA_SEASONS} for s in ERA_SEASONS}
-    refs: dict[str, dict[str, Reference]] = {}
-    rate_frames: dict[str, pd.DataFrame] = {}
-    references: dict[str, Any] = {}
-    noise: dict[str, Any] = {}
-    models: dict[str, Any] = {}
-    for stat in ERA_STATS:
-        r = rates(box, stat)
-        rate_frames[stat] = r
-        refs[stat] = build_refs(r, ERA_TRAIN_IDS)
-        members = r[r["player_id"].isin(ERA_TRAIN_IDS)]
-        references[stat] = {}
-        noise[stat] = {}
-        for season in ERA_SEASONS:
-            rows = members[members["season"] == season]
-            references[stat][season] = {
-                "ids": rows["player_id"].astype(int).tolist(),
-                "values": rows["rate"].tolist(),
-                "weights": rows["weight"].tolist(),
-            }
-            fit = fit_noise_model(refs[stat][season])
-            noise[stat][season] = {"mean": fit.mean, "tau2": fit.tau2, "s2": fit.s2}
-        models[stat] = _interval_model_record(stat)
+def _env_mean() -> list[float]:
+    """The average environment over the synthetic seasons, in ENV order."""
+    return [sum(row[j] for row in ERA_ENV_TABLE) / len(ERA_ENV_TABLE) for j in range(len(ENV))]
 
+
+def _league_state(stat: str, season: str) -> LeagueState:
+    """The synthetic league of ``stat`` in ``season``."""
+    i = ERA_SEASONS.index(season)
+    return LeagueState(
+        mean=ERA_MEAN_TABLE[stat][i],
+        env=dict(zip(ENV, ERA_ENV_TABLE[i], strict=True)),
+    )
+
+
+def _era_distance(model: EraRegression, source: LeagueState, target: LeagueState) -> float:
+    """The league distance ``era_regression`` uses: the RMS of four environment and one mean change.
+
+    The environment changes are standardised by the model's sds, and the mean change by its mean
+    sd. The golden tests check this against the stored distance of every case.
+    """
+    dz = [(target.env[k] - source.env[k]) / model.env_sd[k] for k in ENV]
+    d = (target.mean - source.mean) / model.mean_sd
+    return math.sqrt((sum(x * x for x in dz) + d * d) / (len(ENV) + 1))
+
+
+def _era_model_record(model: EraRegression) -> dict[str, Any]:
+    """An ``EraModel`` in the contract's shape (camelCase, ENV order, no fit-only fields)."""
+    return {
+        "shift": model.shift,
+        "stretch": model.stretch,
+        "env": [model.env_coef[k] for k in ENV],
+        "envRel": [model.env_rel_coef[k] for k in ENV],
+        "envSd": [model.env_sd[k] for k in ENV],
+        "meanSd": model.mean_sd,
+        "intercept": model.intercept,
+        "slope": model.slope,
+        "variance": {
+            "const": model.var_coef["const"],
+            "distance": model.var_coef["distance"],
+            "invMinutes": model.var_coef["inv_minutes"],
+            "pointSq": model.var_coef["rank_sq"],
+        },
+        "qLo": model.q_lo,
+        "qHi": model.q_hi,
+    }
+
+
+def build_era() -> dict[str, Any]:
+    """Synthetic era models and league states, and the case translations of ``EraRegression``."""
+    models = {stat: _era_model(stat) for stat in ERA_STATS}
     cases = []
     for stat in ERA_STATS:
-        r = rate_frames[stat]
-        for label, source, target, pid, template, member in ERA_CASES:
-            own = r[(r["season"] == source) & (r["player_id"] == pid)]
-            rate = float(own["rate"].iloc[0])
-            # A member uses his own row's minutes; the template minutes are for outsiders.
-            minutes = float(own["weight"].iloc[0]) if member else template
-            ref = refs[stat][source]
-            if member:
-                midrank = float(ref.member_midrank(np.array([rate]))[0])
-            else:
-                midrank = float(ref.outsider_midrank(np.array([rate]), np.array([minutes]))[0])
-            point, lo, hi = translate_hypothetical(
-                rate,
-                minutes,
-                source,
-                [target],
-                refs[stat],
-                refs[stat][target],
-                _interval_model(stat),
-                z,
-                member=member,
-            )
+        model = models[stat]
+        for label, source, target, share, minutes in ERA_CASE_SPECS:
+            src = _league_state(stat, source)
+            tgt = _league_state(stat, target)
+            rate = share * src.mean
+            point, lo, hi = model.predict(rate, minutes, src, tgt)
             cases.append(
                 {
                     "label": label,
                     "stat": stat,
                     "source": source,
                     "target": target,
-                    "playerId": pid,
                     "rate": rate,
                     "minutes": minutes,
-                    "member": member,
-                    "distance": distance[source][target],
-                    "midrank": midrank,
-                    "z": float(special.ndtri(midrank)),
+                    "distance": _era_distance(model, src, tgt),
                     "point": point,
                     "lo": lo,
                     "hi": hi,
@@ -990,30 +972,15 @@ def build_era() -> dict[str, Any]:
     return {
         "_about": _about(
             "era.json",
-            "era translation: references, noise, interval models, distances and 20 translated "
-            "cases from the Python functions",
+            "era translation: synthetic EraRegression models and league states, and "
+            "translations through EraRegression.predict",
         ),
         "seasons": list(ERA_SEASONS),
         "stats": list(ERA_STATS),
-        "references": references,
-        "noise": noise,
-        "models": models,
-        "distance": [[distance[s][t] for t in ERA_SEASONS] for s in ERA_SEASONS],
+        "models": {stat: _era_model_record(models[stat]) for stat in ERA_STATS},
+        "means": {stat: list(ERA_MEAN_TABLE[stat]) for stat in ERA_STATS},
+        "env": [list(row) for row in ERA_ENV_TABLE],
         "cases": cases,
-    }
-
-
-def _interval_model_record(stat: str) -> dict[str, float]:
-    terms = ERA_MODEL_TERMS[stat]
-    return {
-        "const": terms["const"],
-        "distance": terms["distance"],
-        "invMinutes": terms["inv_minutes"],
-        "rankSq": terms["rank_sq"],
-        "intercept": terms["intercept"],
-        "slope": 0.85,
-        "qLo": -1.7,
-        "qHi": 1.9,
     }
 
 

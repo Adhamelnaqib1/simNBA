@@ -154,11 +154,15 @@ def test_fixture_data_is_internally_consistent() -> None:
 
     index = json.loads((FIXTURE_DIR / "eras" / "index.json").read_text())
     n_seasons = len(index["seasons"])
-    assert len(index["distance"]) == n_seasons
-    assert all(len(row) == n_seasons for row in index["distance"])
+    assert len(index["three"]["distance"]) == n_seasons
+    assert all(len(row) == n_seasons for row in index["three"]["distance"])
+    assert len(index["env"]) == n_seasons and all(len(row) == 4 for row in index["env"])
+    for stat, means in index["means"].items():
+        assert len(means) == n_seasons, stat
     for season in index["seasons"]:
         era = json.loads((FIXTURE_DIR / "eras" / f"{season}.json").read_text())
-        assert len(era["ids"]) == len(era["names"]) == len(era["train"]) == 40
+        assert len(era["ids"]) == len(era["names"]) == 40
+        assert "train" not in era
         for stat, column in era["total"].items():
             assert len(column) == 40, (season, stat)
 
@@ -349,15 +353,47 @@ def test_player_ranges_are_net_ratings_against_an_average_player() -> None:
         assert abs(row["net"]["hi"] - hi) < 1e-6, row["id"]
 
 
-def test_member_cases_use_the_players_own_row_minutes() -> None:
+def test_era_pts_has_no_environment_terms() -> None:
     era = _committed("era.json")
+    pts = era["models"]["pts"]
+    assert pts["env"] == [0.0, 0.0, 0.0, 0.0]
+    assert pts["envRel"] == [0.0, 0.0, 0.0, 0.0]
+    assert any(v != 0.0 for v in era["models"]["dreb"]["env"])
+
+
+def test_era_cases_span_the_regression_edges() -> None:
+    cases = _committed("era.json")["cases"]
+    assert len(cases) >= 24
+    assert any(c["rate"] == 0 and c["point"] == 0 for c in cases)
+    assert any(c["rate"] > 0 and c["point"] == 0 for c in cases)
+    assert any(c["lo"] == 0 and c["point"] > 0 for c in cases)
+    assert any(c["lo"] == c["point"] > 0 or c["hi"] == c["point"] for c in cases)
+    assert any(c["minutes"] == 30 for c in cases)
+    assert any(c["minutes"] == 3000 for c in cases)
+    assert any(c["source"] == c["target"] and c["point"] == c["rate"] for c in cases)
+    assert any(c["source"] < c["target"] for c in cases)
+    assert any(c["source"] > c["target"] for c in cases)
+
+
+def test_era_cases_stay_inside_their_bounds() -> None:
+    for case in _committed("era.json")["cases"]:
+        assert 0.0 <= case["lo"] <= case["point"] <= case["hi"], case["label"]
+
+
+def test_era_distance_is_the_regression_distance() -> None:
+    era = _committed("era.json")
+    seasons = era["seasons"]
+    env = dict(zip(seasons, era["env"], strict=True))
     for case in era["cases"]:
-        if not case["member"]:
-            continue
-        ref = era["references"][case["stat"]][case["source"]]
-        row = ref["ids"].index(case["playerId"])
-        assert ref["weights"][row] == case["minutes"], case["label"]
-        assert ref["values"][row] == case["rate"], case["label"]
+        model = era["models"][case["stat"]]
+        means = era["means"][case["stat"]]
+        s, t = seasons.index(case["source"]), seasons.index(case["target"])
+        dz = (np.array(env[case["target"]]) - np.array(env[case["source"]])) / np.array(
+            model["envSd"]
+        )
+        d = (means[t] - means[s]) / model["meanSd"]
+        expected = float(np.sqrt((np.sum(dz**2) + d**2) / (len(dz) + 1)))
+        assert abs(case["distance"] - expected) < 1e-12, case["label"]
 
 
 def test_interval_models_have_distinct_non_zero_intercepts() -> None:
