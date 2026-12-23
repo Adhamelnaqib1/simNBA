@@ -738,6 +738,17 @@ test.describe("trade lab fixes", () => {
   });
 });
 
+test.describe("trade lab focus after Undo", () => {
+  test("an Undo that switches itself off moves focus to Clear trade", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^Quincy Aldous, `) }).click();
+    await page.getByRole("button", { name: `Put Quincy Aldous at the end of the lane to Northfield` }).click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Clear trade" })).toBeFocused();
+  });
+});
+
 test.describe("trade lab, extra incoming players", () => {
   test("a team that gets two players for one names the one who plays 0 minutes, in its own panel only", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1&ao=133&bo=101,102`);

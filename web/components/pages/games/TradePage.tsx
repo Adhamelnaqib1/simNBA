@@ -191,6 +191,23 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const answer = useAnswer(ask, key);
   const result = answer.status === "ready" ? answer.value : null;
 
+  // Undo removes its own button when nothing is left to undo, so the focus is moved to Clear trade.
+  // Clear trade is never disabled, so the page heading (not focusable in the frame) is never the target.
+  const pageRef = useRef<HTMLDivElement>(null);
+  const undoing = useRef(false);
+  useEffect(() => {
+    if (!undoing.current) return;
+    undoing.current = false;
+    if (history.past.length > 0) return;
+    const clear = Array.from(pageRef.current?.querySelectorAll("button") ?? []).find((b) => b.textContent === "Clear trade");
+    clear?.focus();
+  }, [history.past.length]);
+
+  function undo(): void {
+    undoing.current = true;
+    apply(undoTrade(history), "The last change is undone.");
+  }
+
   function apply(next: TradeHistory, message: string): void {
     setHistory(next);
     board.replace(next.now.layout, message);
@@ -291,11 +308,11 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   );
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <PageHead title={heading} note={NOTE_TEXT}>
         <div className={styles.actions}>
           <ShareButton />
-          <Button onPress={() => apply(undoTrade(history), "The last change is undone.")} isDisabled={history.past.length === 0}>
+          <Button onPress={undo} isDisabled={history.past.length === 0}>
             Undo
           </Button>
           <Button onPress={() => apply(clearTrade(history, loaded), "The trade is cleared.")}>Clear trade</Button>
