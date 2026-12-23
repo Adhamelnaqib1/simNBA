@@ -172,3 +172,9 @@ Task T7: review round 1 changes needed (guards and tests; maths right on 320 ind
 Task T28: review round 1 changes needed (tests, one comment; numbers right); fix running
 Decision: T18 also gets the three missing runner tests of app_range.py and one docstring — nobody else touches that file — cost if wrong: none
 Dispatched: T18
+Integration gate after T17: ruff, format, mypy clean; pytest 1923 passed, 24 skipped (three parts, 2:23)
+Task T28: complete (feat/simnba-p6-t28, e2896f7); scoped review approved, 25 of 25 loader breaks caught; merged
+Decision: three.distance is the Phase 5 season distance the 3-point drift was fitted on, not the regression's league distance — cost if wrong: 3-point ranges widen at the wrong pace
+Decision: co-author lines of Haiku implementers stay as they are — cost if wrong: none
+Task T7: fix round 1 done (6617d62, 2210080), scoped review running
+Dispatched: T6, T8
