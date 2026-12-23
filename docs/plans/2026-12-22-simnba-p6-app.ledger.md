@@ -299,3 +299,7 @@ Decision: T12 to T14 re-cut. The pages already ask one Engine, so connecting is 
 Task T12: dispatched (branch feat/simnba-p6-t12), brief-t12
 Task T12: built (f935b5b..ffbb229): 878 unit tests passed; Jordan 1995-96 to 2023-24 equals Python in all 11 stats (4 decimals), Oklahoma City net 7.4018 against 7.4003; Opus review dispatched
 Answer to T12: empty `pages` and the tiers "tracking"/"play types" are right in the export; the loader change is on T5's branch; the real-export tests run on the untouched export after T5's merge
+Task T5: Opus review 3: all 50 texts true, no number changed; 1 missing test of run()'s provenance, coverage texts without "given who really played". Third failed review: escalated to an Opus implementer, brief-t5e
+Task T24: Opus review 2: changes needed: 1 critical (72 of 581 real players were traded and stand on two rosters, so 52 of 435 team pairs open with an empty court), 7 important, 8 minor; second failed review: fresh implementer, brief-t24g (part 1), part 2 after T5
+Decision: in Trade lab and Simulator a player on both teams counts only for the later one, by the last game played (new field Player.teams, contract version 3); "more minutes" would be wrong for 51 of 72; the last game agrees with the official final list for 67 of 67 — cost if wrong: one player on the other side, and the page names each
+Finding for the phase report: the 2025-26 lists hold everyone who played for a team in the season, also players who have left since
