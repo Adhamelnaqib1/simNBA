@@ -23,9 +23,10 @@ Elapsed time. Periods 1-4 last 720 s, each overtime 300 s:
 
 Rotation integrity (season runner only, :func:`build_season_stints`). A game is skipped, with the
 reason ``rotation spell runs backwards`` or ``rotation minutes do not add up``, when for either
-team a spell ends before it starts or the team's spells do not sum to exactly five players for
-the whole game (5 x the game length, 4 x 12 minutes plus 5 per overtime period played). Such
-rotations are broken source data. They are counted as skipped, never repaired.
+team a spell ends before it starts or the team's distinct spells (an exact repeat counts once) do
+not sum to exactly five players for the whole game (5 x the game length, 4 x 12 minutes plus 5 per
+overtime period played). Such rotations are broken source data. They are counted as skipped, never
+repaired.
 
 Rows are taken in ``action_id`` order, the order of the response. ``action_number`` is not
 chronological (in 2023-24 the clock runs backwards under it in 1,144 of 1,230 games, under
@@ -555,8 +556,11 @@ def _rotation_problem(home: pd.DataFrame, away: pd.DataFrame, pbp: pd.DataFrame)
     """Return why a game's rotation is broken, or None when both teams pass.
 
     A team's spells must run forward, and together they must cover exactly five players for the
-    whole game. Times are compared as integer tenths, as in :func:`_intervals`. There is no
-    tolerance: over the real 1996-97 games a sum is either exact or off by at least 177 tenths.
+    whole game. Times are compared as integer tenths, as in :func:`_intervals`. The sum is over
+    distinct (person, in, out) spells because the API sometimes lists a spell twice: in 2008-09
+    every Oklahoma City spell appears twice, differing only in its team name, so summing the rows
+    would double its minutes. There is no tolerance: over the real 1996-97 games the smallest
+    wrong sum is 2,650 tenths, and over the cached 2007-08 to 2025-26 seasons it is 177 (2017-18).
     """
     length = _game_length_tenths(pbp)
     for rotation in (home, away):
@@ -564,7 +568,10 @@ def _rotation_problem(home: pd.DataFrame, away: pd.DataFrame, pbp: pd.DataFrame)
         end = np.rint(rotation["out_time_real"].to_numpy("float64")).astype("int64")
         if (end < start).any():
             return ROTATION_RUNS_BACKWARDS
-        if int((end - start).sum()) != 5 * length:
+        spells = pd.DataFrame(
+            {"person_id": rotation["person_id"].to_numpy("int64"), "start": start, "end": end}
+        ).drop_duplicates()
+        if int((spells["end"] - spells["start"]).sum()) != 5 * length:
             return ROTATION_MINUTES_DO_NOT_ADD_UP
     return None
 
@@ -586,8 +593,7 @@ def build_season_stints(
     (season bound as a parameter). Returns ``(stints, skipped)``: ``stints`` has the
     :func:`build_stints` columns plus ``season``; ``skipped`` has ``game_id, reason`` for games
     with a missing input, broken rotation minutes (see the module docstring), malformed data or
-    no valid stint. Raises ValueError for a malformed
-    season or one with no rotation rows.
+    no valid stint. Raises ValueError for a malformed season or one with no rotation rows.
     """
     _validate_season(season)
     rot = ", ".join(_ROTATION_COLUMNS)
