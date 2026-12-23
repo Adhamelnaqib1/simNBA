@@ -1,0 +1,362 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+
+import { type BoardPlayer, Court, MagnetTable, Tray, applyMove, useBoard } from "@/components/board";
+import type { Move, Placement, Zone } from "@/components/board";
+import { BeforeAfter } from "@/components/charts/BeforeAfter";
+import { Answer, Columns, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
+import { samePlacement } from "@/components/pages/games/placement";
+import { changeSentence, unratedSentence } from "@/components/pages/games/words";
+import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
+import {
+  type TradeHistory,
+  type TradeLoaded,
+  chooseTeam,
+  clearTrade,
+  commitLayout,
+  minutesAfter,
+  resetMinutes,
+  setMinute,
+  startTrade,
+  undoTrade,
+} from "@/components/pages/games/tradeState";
+import sr from "@/components/ui/srOnly.module.css";
+import { Button } from "@/components/ui/Button";
+import { DroppedNote } from "@/components/ui/DroppedNote";
+import { MinutesSlider } from "@/components/ui/MinutesSlider";
+import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
+import { TeamPicker } from "@/components/ui/TeamPicker";
+import { TestNote } from "@/components/ui/TestNote";
+import { plain } from "@/components/ui/format";
+import type { PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { PageSource } from "@/lib/results/source";
+import type { TradeAnswer } from "@/lib/results/types";
+import { useAnswer } from "@/lib/results/useAnswer";
+import { decodeTrade, encodeTrade, type KnownIds, type TradeState } from "@/lib/state/url";
+import { type LinkState, useLinkState } from "@/lib/state/useLinkState";
+
+import styles from "./TradePage.module.css";
+
+const IDLE_TEXT = "Choose two teams, then tap the players to trade.";
+const LANE_EMPTY_TEXT = "Tap or drag a player into the middle.";
+const NOTE_TEXT = "Salaries and trade rules are not checked.";
+const OTHER_SIDE_TEXT = "already on the other side";
+const SYSTEM_FIT_TEXT = "System fit is not counted, because it did not improve the predictions.";
+const LANE: Record<TradeSide, string> = { a: "to-b", b: "to-a" };
+
+interface Loaded extends TradeLoaded {
+  readonly teams: TeamsFile;
+  readonly players: PlayersFile;
+}
+
+function boardPlayers(players: PlayersFile): BoardPlayer[] {
+  return players.players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, rated: p.draw !== null }));
+}
+
+/** Where a player stands on the boards, or null when he is nowhere on them. */
+function locate(placement: Placement, playerId: number): string | null {
+  for (const [zone, list] of Object.entries(placement)) {
+    if (list.includes(playerId)) return zone;
+  }
+  return null;
+}
+
+/** "2 to Boston, 1 to Oklahoma City": the lane in words, for the summary a phone keeps in view. */
+function laneSummary(trade: TradeState, aName: string, bName: string): string {
+  const toB = trade.aOut.length;
+  const toA = trade.bOut.length;
+  if (toB === 0 && toA === 0) return "Nobody in the lane yet";
+  const parts: string[] = [];
+  if (toB > 0) parts.push(`${toB} to ${bName}`);
+  if (toA > 0) parts.push(`${toA} to ${aName}`);
+  return parts.join(", ");
+}
+
+/** The shared scale of every rating either team shows, so the two teams read on one ruler. */
+function sharedDomain(answer: TradeAnswer): [number, number] {
+  const values = [answer.a, answer.b].flatMap((side) =>
+    [side.before, side.after].flatMap((r) => [r.net, r.ortg, r.drtg].flatMap((e) => [e.lo, e.hi])),
+  );
+  const lo = Math.floor(Math.min(...values)) - 1;
+  const hi = Math.ceil(Math.max(...values)) + 1;
+  return [lo, hi];
+}
+
+interface TeamResultProps {
+  readonly name: string;
+  readonly side: TradeSide;
+  readonly answer: TradeAnswer["a"];
+  readonly domain: [number, number];
+  readonly nameOf: (id: number) => string;
+}
+
+/** One team after the trade: its net change in words, and its ratings before and after on the shared scale. */
+function TeamResult({ name, side, answer, domain, nameOf }: TeamResultProps) {
+  const tone = side === "a" ? "accent" : "other";
+  const unrated = unratedSentence(answer.unrated.map(nameOf));
+  const format = (x: number) => plain(x, 1);
+  return (
+    <>
+      <h2 className={styles.teamName}>{`${name} after the trade`}</h2>
+      <p className={styles.change}>{changeSentence(answer.change.net)}</p>
+      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={domain} format={format} tone={tone} />
+      <BeforeAfter label="Offence" before={answer.before.ortg} after={answer.after.ortg} domain={domain} format={format} tone={tone} />
+      <BeforeAfter label="Defence" before={answer.before.drtg} after={answer.after.drtg} domain={domain} format={format} tone={tone} />
+      {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
+    </>
+  );
+}
+
+interface BoardProps {
+  readonly loaded: Loaded;
+  readonly source: PageSource;
+  readonly link: LinkState<TradeState>;
+}
+
+/** The lab once its files are loaded. Remounted when the address changes from outside. */
+function TradeBoard({ loaded, source, link }: BoardProps) {
+  const [history, setHistory] = useState<TradeHistory>(() => startTrade(link.initial, loaded));
+  const { trade, layout } = history.now;
+  const [picking, setPicking] = useState<TradeSide | null>(null);
+  const [sending, setSending] = useState<TradeSide | null>(null);
+  const [minutesOpen, setMinutesOpen] = useState<TradeSide | null>(null);
+
+  const cityOf = (id: number | null): string => loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  const aName = cityOf(trade.a) || "First team";
+  const bName = cityOf(trade.b) || "Second team";
+  const bothChosen = trade.a !== null && trade.b !== null;
+  const nameMap = useMemo(() => new Map(loaded.players.players.map((p) => [p.id, p.name] as const)), [loaded]);
+  const nameOf = (id: number): string => nameMap.get(id) ?? `Player ${id}`;
+  const zones = useMemo(() => tradeZones(aName, bName), [aName, bName]);
+  const players = useMemo(() => boardPlayers(loaded.players), [loaded]);
+  const board = useBoard(zones, layout, players);
+  const [aZone, aBench, toB, toA, bZone, bBench] = zones;
+
+  // The address follows the trade; the link writes it after a short quiet time.
+  const { write } = link;
+  useEffect(() => {
+    write(trade);
+  }, [write, trade]);
+
+  // A move on the boards is the page's change: the lane says who left. Changed during the draw, as on
+  // the simulator, so the board and the page never disagree on screen.
+  if (!samePlacement(board.placement, layout)) {
+    setHistory(commitLayout(history, board.placement, loaded));
+  }
+
+  const key = bothChosen ? `${aName}|${encodeTrade(trade)}` : "";
+  const ask = bothChosen ? (signal: AbortSignal) => source.engine.trade(trade, signal) : null;
+  const answer = useAnswer(ask, key);
+  const result = answer.status === "ready" ? answer.value : null;
+
+  function apply(next: TradeHistory, message: string): void {
+    setHistory(next);
+    board.replace(next.now.layout, message);
+  }
+
+  function changeTeam(side: TradeSide, teamId: number): void {
+    apply(chooseTeam(history, side, teamId, loaded), `The ${side === "a" ? "first" : "second"} team is now ${cityOf(teamId)}.`);
+  }
+
+  function sendPlayer(side: TradeSide, playerId: number): void {
+    const from = locate(layout, playerId);
+    if (from === null) return;
+    const lane = LANE[side];
+    const move: Move = {
+      playerId,
+      from: { zone: from, index: Math.max(0, (layout[from] ?? []).indexOf(playerId)) },
+      to: { zone: lane, index: (layout[lane] ?? []).length },
+    };
+    if (tradeRule(move, null) !== null) return;
+    const placed = applyMove(zones, layout, move);
+    if (!placed.ok) return;
+    apply(commitLayout(history, placed.placement, loaded), `${nameOf(playerId)} is in the lane.`);
+  }
+
+  const teamPlayers = (side: TradeSide): PickerPlayer[] => {
+    const teamId = side === "a" ? trade.a : trade.b;
+    const home = side === "a" ? aZone : bZone;
+    const bench = side === "a" ? aBench : bBench;
+    const atHome = [...(layout[home.id] ?? []), ...(layout[bench.id] ?? [])];
+    const team = loaded.teams.teams.find((t) => t.id === teamId);
+    return (team?.roster ?? [])
+      .filter((s) => atHome.includes(s.playerId))
+      .map((s) => ({ id: s.playerId, name: nameOf(s.playerId), detail: loaded.players.players.find((p) => p.id === s.playerId)?.pos ?? "no position" }));
+  };
+
+  const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
+  const summary = laneSummary(trade, aName, bName);
+  const sides: { side: TradeSide; name: string; floor: Zone; bench: Zone }[] = [
+    { side: "a", name: aName, floor: aZone, bench: aBench },
+    { side: "b", name: bName, floor: bZone, bench: bBench },
+  ];
+
+  return (
+    <>
+      <PageHead title={heading} note={NOTE_TEXT}>
+        <div className={styles.actions}>
+          <ShareButton />
+          <Button onPress={() => apply(undoTrade(history), "The last change is undone.")} isDisabled={history.past.length === 0}>
+            Undo
+          </Button>
+          <Button onPress={() => apply(clearTrade(history, loaded), "The trade is cleared.")}>Clear trade</Button>
+        </div>
+      </PageHead>
+      <DroppedNote
+        items={link.dropped.map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
+      />
+      <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards">
+        <div className={styles.boards}>
+          {sides.map(({ side, name, floor, bench }) => (
+            <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
+              <div className={styles.head}>
+                <h2 className={styles.name}>{name}</h2>
+                <div className={styles.change}>
+                  <Button onPress={() => setPicking(side)}>{(side === "a" ? trade.a : trade.b) === null ? "Choose team" : "Change team"}</Button>
+                </div>
+              </div>
+              {(side === "a" ? trade.a : trade.b) === null ? null : (
+                <>
+                  <Court zone={floor} />
+                  <Tray zone={bench} emptyText="Nobody on the bench" />
+                  <div className={styles.quietRow}>
+                    <Button onPress={() => setSending(side)}>Send a player</Button>
+                    <Button onPress={() => setMinutesOpen(minutesOpen === side ? null : side)}>Change minutes</Button>
+                  </div>
+                </>
+              )}
+            </section>
+          ))}
+          <div className={styles.lane}>
+            <p className={styles.summary} aria-hidden="true">{summary}</p>
+            <Tray zone={toB} emptyText={bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT} showLabel />
+            <Tray zone={toA} emptyText={bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT} showLabel />
+          </div>
+        </div>
+      </MagnetTable>
+      {picking === null ? null : (
+        <TeamPicker
+          heading={`Choose the ${picking === "a" ? "first" : "second"} team`}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setPicking(null);
+          }}
+          teams={loaded.teams.teams.map((t) => ({
+            id: t.id,
+            city: t.city,
+            name: t.name,
+            abbr: t.abbr,
+            ...(t.id === (picking === "a" ? trade.b : trade.a) ? { disabledReason: OTHER_SIDE_TEXT } : {}),
+          }))}
+          current={(picking === "a" ? trade.a : trade.b) ?? undefined}
+          onPick={(id) => changeTeam(picking, id)}
+        />
+      )}
+      {sending === null ? null : (
+        <PlayerPicker
+          heading={`Send a player from ${sending === "a" ? aName : bName}`}
+          players={teamPlayers(sending)}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setSending(null);
+          }}
+          onPick={(id) => sendPlayer(sending, id)}
+        />
+      )}
+      {minutesOpen === null || (minutesOpen === "a" ? trade.a : trade.b) === null ? null : (
+        <section className={styles.minutes} aria-label={`Minutes after the trade, ${minutesOpen === "a" ? aName : bName}`}>
+          <Button onPress={() => setHistory(resetMinutes(history))}>Reset minutes</Button>
+          {minutesAfter(loaded, trade, minutesOpen).map((slot) => (
+            <MinutesSlider
+              key={slot.playerId}
+              playerName={nameOf(slot.playerId)}
+              minutes={slot.minutes}
+              onChange={(value) => setHistory(setMinute(history, slot.playerId, value))}
+            />
+          ))}
+        </section>
+      )}
+      <p role="status" className={sr.srOnly}>
+        {result === null ? "" : `${aName}: ${changeSentence(result.a.change.net)} ${bName}: ${changeSentence(result.b.change.net)}`}
+      </p>
+      <Answer
+        state={answer}
+        nameOf={nameOf}
+        idle={bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT}
+        minHeight={240}
+        canKeep={() => false}
+      >
+        {(value) => <ResultPanels answer={value} aName={aName} bName={bName} nameOf={nameOf} />}
+      </Answer>
+      {result === null ? null : <TestNote tiers={result.a.tiers} />}
+      <p className={styles.quiet}>
+        {SYSTEM_FIT_TEXT} <Link href="/fit/">See System fit</Link>
+      </p>
+    </>
+  );
+}
+
+interface ResultPanelsProps {
+  readonly answer: TradeAnswer;
+  readonly aName: string;
+  readonly bName: string;
+  readonly nameOf: (id: number) => string;
+}
+
+/** The two teams' results, side by side, on one shared scale. */
+function ResultPanels({ answer, aName, bName, nameOf }: ResultPanelsProps) {
+  const domain = sharedDomain(answer);
+  return (
+    <Columns>
+      <Panel label={`${aName} after the trade`}>
+        <TeamResult name={aName} side="a" answer={answer.a} domain={domain} nameOf={nameOf} />
+      </Panel>
+      <Panel label={`${bName} after the trade`}>
+        <TeamResult name={bName} side="b" answer={answer.b} domain={domain} nameOf={nameOf} />
+      </Panel>
+    </Columns>
+  );
+}
+
+interface ToolProps {
+  readonly loaded: Loaded;
+  readonly source: PageSource;
+}
+
+/** Reads the address, then shows the lab; a change from outside (Back, Forward) remounts it. */
+function TradeTool({ loaded, source }: ToolProps) {
+  const known = useMemo<KnownIds>(
+    () => ({
+      players: new Set(loaded.players.players.map((p) => p.id)),
+      eraPlayers: new Set<number>(),
+      teams: new Set(loaded.teams.teams.map((t) => t.id)),
+      seasons: new Set<string>(),
+    }),
+    [loaded],
+  );
+  const link = useLinkState(decodeTrade, encodeTrade, known);
+  return <TradeBoard key={link.epoch} loaded={loaded} source={source} link={link} />;
+}
+
+export interface TradePageProps {
+  readonly source: PageSource;
+}
+
+/** The trade lab: two teams, a lane between them, and what the trade does to each. */
+export function TradePage({ source }: TradePageProps) {
+  const load = useMemo(
+    () =>
+      async (): Promise<Loaded> => {
+        const [teams, players] = await Promise.all([source.data.loadTeams(), source.data.loadPlayers()]);
+        return { teams, players };
+      },
+    [source],
+  );
+  return (
+    <WithData load={load} loadKey="trade" minHeight={480}>
+      {(loaded) => <TradeTool loaded={loaded} source={source} />}
+    </WithData>
+  );
+}
