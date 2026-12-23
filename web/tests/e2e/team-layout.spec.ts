@@ -118,6 +118,53 @@ async function waitForChange(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
 
+/** Presses Tab until the target has focus. Fails after `limit` presses rather than walking on forever. */
+async function tabTo(page: Page, target: Locator, limit = 80): Promise<void> {
+  const focused = () => target.evaluate((el) => el === document.activeElement);
+  for (let i = 0; i < limit; i++) {
+    if (await focused()) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error("the target never took focus by Tab");
+}
+
+test.describe("keyboard only, from the top to the result", () => {
+  test("team builder: open minutes, move one by keyboard, take it back, and the rating is there", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await tabTo(page, buttonNamed(page, "Change minutes"));
+    await page.keyboard.press("Enter");
+    const thumb = page.getByRole("slider", { name: /^Minutes for / }).first();
+    await tabTo(page, thumb);
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+    await tabTo(page, buttonNamed(page, "Undo"));
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Took back the last change.").first()).toBeVisible();
+    await expect(page.getByText("Projected net rating, points per 100 possessions")).toBeVisible();
+  });
+
+  test("player swap: pick who goes out and who comes in, and keep it, all by keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(SWAP);
+    await waitForChange(page);
+    await tabTo(page, page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first());
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Going out")).toBeVisible();
+    await tabTo(page, page.getByRole("button", { name: /^Coming in/ }));
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await tabTo(page, dialog.getByRole("option").filter({ hasNotText: "already on this team" }).first());
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
+    await tabTo(page, buttonNamed(page, "Keep this swap"));
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("is on the team now.")).toBeVisible();
+  });
+});
+
 test.describe("the status line under Undo", () => {
   test("reserves one line, so the note below Undo sits close to it", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 850 });
