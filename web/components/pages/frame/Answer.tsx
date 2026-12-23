@@ -49,20 +49,32 @@ function useSettled(on: boolean, ms: number): boolean {
   return on && elapsed;
 }
 
+/** What the panel has seen: the last ready value, the new answers counted so far, and a gap. */
+interface Seen<T> {
+  readonly value: T | undefined;
+  readonly count: number;
+  /** A problem or a failure came since the last ready value: the next good answer is news. */
+  readonly gap: boolean;
+}
+
 /**
- * How many ready answers this panel has shown that are new since the first one. The first answer
- * does not count: the reader has not seen anything change yet.
+ * How many new ready answers this panel has shown. The first answer on a page does not count: the
+ * reader has not seen anything change yet. After a problem or a failure the next good answer does
+ * count, even when it equals the answer before, because the reader has just heard that it failed.
  */
 function useNewAnswerCount<T>(state: AnswerState<T>): number {
-  const [seen, setSeen] = useState<{ value: T; count: number } | null>(null);
-  if (state.status !== "ready") return seen?.count ?? 0;
-  if (seen === null || seen.value !== state.value) {
-    // Our own state, set while drawing: React draws again at once with the new value.
-    const count = seen === null ? 0 : seen.count + 1;
-    setSeen({ value: state.value, count });
+  const [seen, setSeen] = useState<Seen<T> | null>(null);
+  if (state.status === "problem" || state.status === "failed") {
+    if (seen === null) setSeen({ value: undefined, count: 0, gap: true });
+    else if (!seen.gap) setSeen({ ...seen, gap: true });
     return seen?.count ?? 0;
   }
-  return seen.count;
+  if (state.status !== "ready") return seen?.count ?? 0;
+  if (seen !== null && !seen.gap && seen.value === state.value) return seen.count;
+  // Our own state, set while drawing: React draws again at once with the new value.
+  const count = seen === null ? 0 : seen.count + 1;
+  setSeen({ value: state.value, count, gap: false });
+  return seen?.count ?? 0;
 }
 
 /** The count once it has stayed the same for `ms`, so a burst of new answers is said once. */
