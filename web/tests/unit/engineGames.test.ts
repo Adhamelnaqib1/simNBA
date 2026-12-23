@@ -15,7 +15,16 @@ import {
   type Draws,
   createDataLoaders,
 } from "@/lib/data/load";
-import type { League, Meta, PlayersFile, SimFile, Slot, TeamsFile, UnitsFile } from "@/lib/data/types";
+import type {
+  League,
+  Meta,
+  PlayersFile,
+  SimFile,
+  Slot,
+  Tier,
+  TeamsFile,
+  UnitsFile,
+} from "@/lib/data/types";
 import { type RatingTable, changeBetween, projectTeam } from "@/lib/model/project";
 import type { Outcome, Problem, Ratings, SimAnswer, TradeAnswer } from "@/lib/results/types";
 import type { SimInput } from "@/lib/model/simulate";
@@ -33,6 +42,8 @@ const REAL_DIR = process.env.SIMNBA_SITE_DATA;
 /** Options of the fake network: replaced files, a gate every request waits for. */
 interface FixtureOptions {
   readonly dir?: string;
+  /** Receives the name of every file asked for, in order. */
+  readonly requests?: string[];
   readonly files?: Readonly<Record<string, unknown>>;
   readonly gate?: Promise<void>;
 }
@@ -42,6 +53,7 @@ function fixtureData(options: FixtureOptions = {}): DataLoaders {
   const io: DataIo = {
     fetch: async (url: string): Promise<Response> => {
       const file = url.startsWith(DATA_BASE) ? url.slice(DATA_BASE.length) : url;
+      options.requests?.push(file);
       if (options.gate !== undefined) await options.gate;
       const replaced = options.files?.[file];
       if (replaced !== undefined) {
@@ -100,6 +112,14 @@ async function trade(state: TradeState, options: FixtureOptions = {}): Promise<O
   return engine.trade(state, new AbortController().signal);
 }
 
+/** The fixture meta with other tiers for the projection and the simulator. */
+function metaWithTiers(projection: Tier[], simulator: Tier[]): Meta {
+  const meta: Meta = structuredClone(META);
+  meta.provenance.projection.tiers = projection;
+  meta.provenance.simulator.tiers = simulator;
+  return meta;
+}
+
 describe("the trade answer", () => {
   it("is incomplete while a team is not chosen", async () => {
     expectProblem(await trade(tradeState({ a: null, aOut: [101] })), { kind: "incomplete" });
@@ -110,20 +130,8 @@ describe("the trade answer", () => {
     expectProblem(await trade(tradeState({})), { kind: "incomplete" });
   });
 
-  it("works out an equal trade like any other, with the team's own players", async () => {
-    // Team 1 against itself: both sides keep every player, 101 leaves team a and cannot join
-    // team b again, so team b's roster and projection do not change.
-    const state = tradeState({ b: 1, aOut: [101] });
-    const outcome = valueOf(await trade(state));
-    const pair = pairRosters(TEAMS, PLAYERS.players, 1, 1);
-    const afterA = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "a");
-    expect(afterA.map((slot) => slot.playerId)).not.toContain(101);
-    expect(outcome.a.after).toEqual(projectTeam(afterA, await directTable(fixtureData()), LEAGUE));
-    // Team b's players are unchanged, but replaceSlots settles minutes to tenths, so the change is
-    // a rounding amount (-0.006 here) and not exactly 0.
-    for (const rating of [outcome.b.change.net, outcome.b.change.ortg, outcome.b.change.drtg]) {
-      expect(Math.abs(rating.point)).toBeLessThan(0.05);
-    }
+  it("is incomplete for a trade of a team with itself", async () => {
+    expectProblem(await trade(tradeState({ b: 1, aOut: [101] })), { kind: "incomplete" });
   });
 
   it("names a player listed twice before a player who is not on his roster", async () => {
@@ -201,13 +209,45 @@ describe("the trade answer", () => {
     });
   });
 
-  it("names an unknown team as a team with too few players, on its side", async () => {
-    // Team 999 is not in teams.json, so its roster is empty; 101 leaves team a and joins it.
+  it("names an unknown team as a team with no players, before the trade is worked out", async () => {
+    // Team 999 is not in teams.json, so its roster is empty before the trade.
     expectProblem(await trade(tradeState({ b: 999, aOut: [101] })), {
       kind: "too_few_players",
-      count: 1,
+      count: 0,
       side: "b",
     });
+  });
+
+  it("names an unknown team that would receive five players, and does not throw", async () => {
+    expectProblem(await trade(tradeState({ b: 999, aOut: [101, 102, 103, 104, 105] })), {
+      kind: "too_few_players",
+      count: 0,
+      side: "b",
+    });
+  });
+
+  it("accepts a hand-set minute of exactly 0", async () => {
+    const outcome = await trade(
+      tradeState({ aOut: [101], bOut: [112], minutes: [{ playerId: 102, minutes: 0 }] }),
+    );
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("accepts a hand-set minute of exactly 48", async () => {
+    const outcome = await trade(
+      tradeState({ aOut: [101], bOut: [112], minutes: [{ playerId: 102, minutes: 48 }] }),
+    );
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("gives the trade's tiers from the projection entry of meta.json", async () => {
+    const answer = valueOf(
+      await trade(tradeState({ aOut: [101], bOut: [112] }), {
+        files: { "meta.json": metaWithTiers(["pbp"], ["box"]) },
+      }),
+    );
+    expect(answer.a.tiers).toEqual(["pbp"]);
+    expect(answer.b.tiers).toEqual(["pbp"]);
   });
 
   it("gives the answer that the lib/state and lib/model calls give, side for side", async () => {
@@ -266,10 +306,12 @@ describe("the trade answer", () => {
   it("is refused at once after an abort, without loading anything", async () => {
     const controller = new AbortController();
     controller.abort();
-    const engine = createGamesEngine(fixtureData(), unusedRun);
+    const requests: string[] = [];
+    const engine = createGamesEngine(fixtureData({ requests }), unusedRun);
     await expect(engine.trade(tradeState({ aOut: [101] }), controller.signal)).rejects.toMatchObject({
       name: "AbortError",
     });
+    expect(requests).toEqual([]);
   });
 
   it("rejects with an AbortError while the files are still loading, and never answers", async () => {
@@ -538,13 +580,15 @@ describe("the simulator run", () => {
 });
 
 describe("the simulator abort", () => {
-  it("rejects with an AbortError before anything is loaded", async () => {
+  it("rejects with an AbortError before anything is loaded, and asks for no file", async () => {
     const controller = new AbortController();
     controller.abort();
-    const engine = createGamesEngine(fixtureData(), recordingRun([]));
+    const requests: string[] = [];
+    const engine = createGamesEngine(fixtureData({ requests }), recordingRun([]));
     await expect(engine.simulate(simState(), controller.signal)).rejects.toMatchObject({
       name: "AbortError",
     });
+    expect(requests).toEqual([]);
   });
 
   it("rejects with an AbortError while the files are still loading", async () => {
@@ -593,11 +637,18 @@ function expectFiniteRatings(ratings: Ratings): void {
 describe.skipIf(REAL_DIR === undefined)("the real export", () => {
   const data = (): DataLoaders => fixtureData({ dir: `${REAL_DIR}/` });
 
-  it("trades the first starter of every pair of teams, with finite numbers and 240 minutes", async () => {
+  it("checks the minutes of all 435 first-starter trades, and asks the engine for the shared and a ring", async () => {
     const loaders = data();
     const engine = createGamesEngine(loaders, unusedRun);
     const teams = await loaders.loadTeams();
     const players = (await loaders.loadPlayers()).players;
+    // A ring of one pair per team (each with the next) covers every team without asking for all 435.
+    const pairKey = (x: number, y: number): string => [x, y].sort((p, q) => p - q).join("-");
+    const count = teams.teams.length;
+    const ring = new Set(
+      teams.teams.map((team, index) => pairKey(team.id, teams.teams[(index + 1) % count]?.id ?? 0)),
+    );
+    const covered = new Set<number>();
     let pairs = 0;
     for (const [index, first] of teams.teams.entries()) {
       for (const second of teams.teams.slice(index + 1)) {
@@ -611,22 +662,24 @@ describe.skipIf(REAL_DIR === undefined)("the real export", () => {
           aOut: [starterA.playerId],
           bOut: [starterB.playerId],
         });
+        const afterA = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "a");
+        const afterB = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "b");
+        expect(totalMinutes(afterA)).toBeCloseTo(240, 1);
+        expect(totalMinutes(afterB)).toBeCloseTo(240, 1);
+        pairs += 1;
+        if (pair.shared.length === 0 && !ring.has(pairKey(first.id, second.id))) continue;
         const answer = valueOf(await engine.trade(state, new AbortController().signal));
         for (const side of [answer.a, answer.b]) {
           expectFiniteRatings(side.before);
           expectFiniteRatings(side.after);
           expectFiniteRatings(side.change);
         }
-        const afterA = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "a");
-        const afterB = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "b");
-        expect(totalMinutes(afterA)).toBeCloseTo(240, 1);
-        expect(totalMinutes(afterB)).toBeCloseTo(240, 1);
-        pairs += 1;
+        covered.add(first.id).add(second.id);
       }
     }
     expect(pairs).toBe(435);
-    // Each trade projects both teams over every draw: about 20 s for the 435 pairs on this machine.
-  }, 120_000);
+    expect(covered.size).toBe(teams.teams.length);
+  }, 60_000);
 
   it("gives Oklahoma City more than half of its games at home against Washington", async () => {
     const loaders = data();
@@ -667,3 +720,67 @@ describe.skipIf(REAL_DIR === undefined)("the real export", () => {
 function rosterFrom(teams: TeamsFile, teamId: number): Slot[] {
   return (teams.teams.find((team) => team.id === teamId)?.roster ?? []).map((slot) => ({ ...slot }));
 }
+
+/** The home roster with its first player's minutes moved by `delta`. */
+function homeShifted(delta: number): Slot[] {
+  const home = rosterOf(1);
+  const first = home[0];
+  if (first === undefined) throw new Error("the fixture roster is empty");
+  first.minutes += delta;
+  return home;
+}
+
+describe("the simulator's exact total", () => {
+  it("names a home total 0.04 off 240 as a minutes total on the home side", async () => {
+    expect(await simulate(simState({ home: sideOf(1, homeShifted(0.04)) }))).toMatchObject({
+      ok: false,
+      problem: { kind: "minutes_total", side: "home", total: expect.closeTo(240.04, 9) },
+    });
+  });
+
+  it("names a home total 0.001 off 240 the same way", async () => {
+    expect(await simulate(simState({ home: sideOf(1, homeShifted(0.001)) }))).toMatchObject({
+      ok: false,
+      problem: { kind: "minutes_total", side: "home" },
+    });
+  });
+
+  it("runs a roster of tenths that adds to 240.0 in floating point", async () => {
+    const home = homeShifted(0.3);
+    const second = home[1];
+    if (second === undefined) throw new Error("the fixture roster is too short");
+    second.minutes -= 0.3;
+    expect((await simulate(simState({ home: sideOf(1, home) }))).ok).toBe(true);
+  });
+});
+
+describe("the simulator's run and unrated list", () => {
+  it("hands the run the signal of the question", async () => {
+    const controller = new AbortController();
+    const run = vi.fn((input: SimInput, signal: AbortSignal) => {
+      void signal;
+      return recordingRun([])(input);
+    });
+    await createGamesEngine(fixtureData(), run).simulate(simState(), controller.signal);
+    expect(run.mock.calls[0]?.[1]).toBe(controller.signal);
+  });
+
+  it("gives the simulator's tiers from the simulator entry of meta.json", async () => {
+    const answer = valueOf(
+      await simulate(simState(), { files: { "meta.json": metaWithTiers(["pbp"], ["box"]) } }),
+    );
+    expect(answer.tiers).toEqual(["box"]);
+  });
+
+  it("does not name a player with no minutes as unrated", async () => {
+    // Player 108 has no rating; his minutes move to 110 (9.23 to 27.69), so he plays none and is left out.
+    const home = rosterOf(1);
+    const unrated = home.find((slot) => slot.playerId === 108);
+    const giver = home.find((slot) => slot.playerId === 110);
+    if (unrated === undefined || giver === undefined) throw new Error("fixture roster is missing");
+    giver.minutes += unrated.minutes;
+    unrated.minutes = 0;
+    const answer = valueOf(await simulate(simState({ home: sideOf(1, home) })));
+    expect(answer.unrated).toEqual([119]);
+  });
+});
