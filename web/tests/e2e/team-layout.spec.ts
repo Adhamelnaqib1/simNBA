@@ -205,6 +205,8 @@ test.describe("keyboard only, from the top to the result", () => {
     await tabTo(page, buttonNamed(page, "Keep this swap"));
     await page.keyboard.press("Enter");
     await expect(page.getByText("is on the team now.")).toBeVisible();
+    const said = (await page.getByText("is on the team now.").textContent()) ?? "";
+    await expect(magnetNamed(teamBoard(page), said.replace(" is on the team now.", ""))).toHaveCount(1);
   });
 });
 
