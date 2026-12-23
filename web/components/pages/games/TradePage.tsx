@@ -146,8 +146,11 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
     setHistory(commitLayout(history, board.placement, loaded));
   }
 
-  const key = bothChosen ? `${aName}|${encodeTrade(trade)}` : "";
-  const ask = bothChosen ? (signal: AbortSignal) => source.engine.trade(trade, signal) : null;
+  // Nobody is in the lane yet, so there is no trade to answer: the page waits and says what to do.
+  const inLane = trade.aOut.length + trade.bOut.length > 0;
+  const asking = bothChosen && inLane;
+  const key = asking ? `${aName}|${encodeTrade(trade)}` : "";
+  const ask = asking ? (signal: AbortSignal) => source.engine.trade(trade, signal) : null;
   const answer = useAnswer(ask, key);
   const result = answer.status === "ready" ? answer.value : null;
 
@@ -207,7 +210,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <DroppedNote
         items={link.dropped.map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
       />
-      <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards">
+      <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
           {sides.map(({ side, name, floor, bench }) => (
             <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
