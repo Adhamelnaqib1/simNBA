@@ -313,9 +313,18 @@ describe("problemSentence", () => {
     ).toBe("No player can play more than 48 minutes, so lower Ana Lopez from 52 to 48 or less.");
   });
 
-  it("says a team needs five players and how many it has", () => {
-    expect(problemSentence({ kind: "too_few_players", count: 3 }, nameOf)).toBe(
-      "A team needs five players, and this one has 3, so add players until it has five.",
+  it("says a team needs five players with minutes and how many it has", () => {
+    expect(problemSentence({ kind: "too_few_players", count: 4 }, nameOf)).toBe(
+      "A team needs five players with minutes. This one has 4, so give another player minutes or add one.",
+    );
+  });
+
+  it("reads right with no player with minutes and with exactly one", () => {
+    expect(problemSentence({ kind: "too_few_players", count: 0 }, nameOf)).toBe(
+      "A team needs five players with minutes. This one has 0, so give another player minutes or add one.",
+    );
+    expect(problemSentence({ kind: "too_few_players", count: 1 }, nameOf)).toBe(
+      "A team needs five players with minutes. This one has 1, so give another player minutes or add one.",
     );
   });
 });
@@ -371,7 +380,9 @@ describe("problemSentence for every kind", () => {
   it("names the team in the team size sentence when the side and its name are given", () => {
     expect(
       problemSentence({ kind: "too_few_players", count: 4, side: "away" }, nameOf, sideName),
-    ).toBe("A team needs five players, and Miami has 4, so add players until it has five.");
+    ).toBe(
+      "A team needs five players with minutes. Miami has 4, so give another player minutes or add one.",
+    );
   });
 
   it("leaves the side out of a player's minutes sentence", () => {
@@ -1104,7 +1115,8 @@ describe("Answer status line", () => {
 
   it("writes a problem sentence once, in the only live region", () => {
     const markup = draw({ status: "problem", problem });
-    const sentence = "A team needs five players, and this one has 3, so add players until it has five.";
+    const sentence =
+      "A team needs five players with minutes. This one has 3, so give another player minutes or add one.";
     expect(markup.split(sentence)).toHaveLength(2);
     expect(markup.split('role="status"')).toHaveLength(2);
   });

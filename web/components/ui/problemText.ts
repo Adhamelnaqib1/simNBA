@@ -36,10 +36,11 @@ export function problemSentence(
       }
       return `No player can play more than 48 minutes, so lower ${nameOf(problem.playerId)} from ${minutesText(problem.minutes)} to 48 or less.`;
     case "too_few_players":
+      // Counted are the players with minutes: a player with none cannot fill a place in the five.
       if (problem.side !== undefined && sideName !== undefined) {
-        return `A team needs five players, and ${sideName(problem.side)} has ${problem.count}, so add players until it has five.`;
+        return `A team needs five players with minutes. ${sideName(problem.side)} has ${problem.count}, so give another player minutes or add one.`;
       }
-      return `A team needs five players, and this one has ${problem.count}, so add players until it has five.`;
+      return `A team needs five players with minutes. This one has ${problem.count}, so give another player minutes or add one.`;
     case "duplicate_player": {
       const name = nameOf(problem.playerId);
       return `${name} is on both sides, so take ${name} off one of them.`;
