@@ -41,6 +41,7 @@ import styles from "./TradePage.module.css";
 
 const IDLE_TEXT = "Choose two teams, then tap the players to trade.";
 const LANE_EMPTY_TEXT = "Tap or drag a player into the middle.";
+const NO_TEAMS_TEXT = "Choose both teams first.";
 const NOTE_TEXT = "Salaries and trade rules are not checked.";
 const OTHER_SIDE_TEXT = "already on the other side";
 const SYSTEM_FIT_TEXT = "System fit is not counted, because it did not improve the predictions.";
@@ -190,6 +191,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   };
 
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
+  const laneText = bothChosen ? LANE_EMPTY_TEXT : NO_TEAMS_TEXT;
   const summary = laneSummary(trade, aName, bName);
   const sides: { side: TradeSide; name: string; floor: Zone; bench: Zone }[] = [
     { side: "a", name: aName, floor: aZone, bench: aBench },
@@ -234,8 +236,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
           ))}
           <div className={styles.lane}>
             <p className={styles.summary} aria-hidden="true">{summary}</p>
-            <Tray zone={toB} emptyText={bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT} showLabel />
-            <Tray zone={toA} emptyText={bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT} showLabel />
+            <Tray zone={toB} emptyText={laneText} showLabel />
+            <Tray zone={toA} emptyText={laneText} showLabel />
           </div>
         </div>
       </MagnetTable>
