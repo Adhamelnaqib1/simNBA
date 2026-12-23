@@ -14,6 +14,13 @@ export interface LoadStateProps {
   readonly onRetry?: () => void;
   /** Keeps the height of what this stands in for, so the page does not jump. */
   readonly minHeight?: number;
+  /** No box, border or background: for a panel that already draws its own frame. */
+  readonly plain?: boolean;
+  /**
+   * Whether this is a live status region. A page that announces the same words in its own status
+   * line passes false, so the words are not spoken twice.
+   */
+  readonly live?: boolean;
 }
 
 const TITLES: Record<LoadStateKind, string> = {
@@ -29,15 +36,26 @@ const TITLES: Record<LoadStateKind, string> = {
  * LoadState mounted while its state changes: do not unmount and mount it again, or the
  * announcement is lost.
  */
-export function LoadState({ state, title, text, onRetry, minHeight }: LoadStateProps) {
+export function LoadState({
+  state,
+  title,
+  text,
+  onRetry,
+  minHeight,
+  plain = false,
+  live = true,
+}: LoadStateProps) {
   const isError = state === "error";
+  const liveProps: { role?: "status"; "aria-live"?: "assertive" | "polite" } = live
+    ? { role: "status", "aria-live": isError ? "assertive" : "polite" }
+    : {};
   return (
     <div
-      className={styles.box}
+      className={plain ? `${styles.box} ${styles.plain}` : styles.box}
       style={minHeight === undefined ? undefined : { minHeight: `${minHeight}px` }}
-      role="status"
-      aria-live={isError ? "assertive" : "polite"}
       data-state={state}
+      data-plain={plain ? "true" : undefined}
+      {...liveProps}
     >
       <p className={styles.title}>{title ?? TITLES[state]}</p>
       <p className={styles.text}>{text}</p>

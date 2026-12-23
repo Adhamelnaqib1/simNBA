@@ -2,8 +2,9 @@
 
 import { type ReactNode, useEffect, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
 import { LoadState } from "@/components/ui/LoadState";
-import { ProblemNote } from "@/components/ui/ProblemNote";
+import { problemSentence } from "@/components/ui/problemText";
 import sr from "@/components/ui/srOnly.module.css";
 import type { Side } from "@/lib/results/types";
 import type { AnswerState } from "@/lib/results/useAnswer";
@@ -12,6 +13,8 @@ import styles from "./Answer.module.css";
 
 /** A fast answer never shows the working state: it would only flash. */
 const WAIT_MS = 150;
+
+const FAILED_TEXT = "The numbers could not be worked out.";
 
 export interface AnswerProps<T> {
   readonly state: AnswerState<T>;
@@ -56,8 +59,10 @@ function useAnnouncement<T>(state: AnswerState<T>): boolean {
 }
 
 /**
- * Draws one answer in every state a question can end in. Its live region is always in place, so
- * the words "Numbers updated" and "Working out the new numbers" are announced when they change.
+ * Draws one answer in every state a question can end in. The tree has the same shape in every
+ * state: the answer's body, then one status line, then Retry on a failure. Only the body's class
+ * and `aria-busy` change, so focus inside an answer survives a new question. The status line is
+ * the only live region, so each piece of text is announced once.
  */
 export function Answer<T>({
   state,
@@ -75,45 +80,57 @@ export function Answer<T>({
   const waitedLong = useSettled(state.status === "working" && old === null, WAIT_MS);
   const announce = useAnnouncement(state);
 
-  let body: ReactNode;
+  let body: ReactNode = null;
   if (state.status === "idle") {
     body = idle;
+  } else if (state.status === "working" && old !== null) {
+    body = children(old.value);
   } else if (state.status === "working") {
-    if (old !== null) {
-      body = (
-        <div className={styles.dim} aria-busy="true">
-          {children(old.value)}
-        </div>
-      );
-    } else {
-      body = waitedLong ? (
-        <LoadState state="loading" text="The new numbers are on their way." />
-      ) : null;
-    }
-  } else if (state.status === "problem") {
-    body = <ProblemNote problem={state.problem} nameOf={nameOf} sideName={sideName} />;
-  } else if (state.status === "failed") {
-    body = (
+    body = waitedLong ? (
       <LoadState
-        state="error"
-        text="The numbers could not be worked out."
-        onRetry={state.retry}
+        state="loading"
+        text="The new numbers are on their way."
+        plain
+        live={false}
       />
-    );
-  } else {
+    ) : null;
+  } else if (state.status === "ready") {
     body = children(state.value);
   }
+  const kept = state.status === "working" && old !== null;
 
-  let liveText = "";
-  if (state.status === "working" && old !== null) liveText = "Working out the new numbers";
-  if (announce) liveText = "Numbers updated";
+  // Visible words for a problem or a failure, spoken words for an update; never both for one event.
+  let text = "";
+  let visible = false;
+  if (state.status === "problem") {
+    text = problemSentence(state.problem, nameOf, sideName);
+    visible = true;
+  } else if (state.status === "failed") {
+    text = FAILED_TEXT;
+    visible = true;
+  } else if (kept) {
+    text = "Working out the new numbers";
+  } else if (announce) {
+    text = "Numbers updated";
+  }
 
   return (
     <div className={styles.frame} style={{ minHeight: `${minHeight}px` }}>
-      {body}
-      <p role="status" className={sr.srOnly}>
-        {liveText}
+      <div
+        className={kept ? styles.dim : undefined}
+        aria-busy={kept ? "true" : undefined}
+        data-answer-body="true"
+      >
+        {body}
+      </div>
+      <p role="status" className={visible ? styles.status : sr.srOnly}>
+        {text}
       </p>
+      {state.status === "failed" ? (
+        <Button variant="main" onPress={state.retry}>
+          Retry
+        </Button>
+      ) : null}
     </div>
   );
 }
