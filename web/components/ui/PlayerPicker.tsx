@@ -14,7 +14,7 @@ import styles from "./PlayerPicker.module.css";
 /** Most matches drawn at once. The rest are counted, so a short search is always quick. */
 export const SHOWN_MATCHES = 60;
 
-/** A player as the picker lists him. A page can tell two players of one name apart by `detail`. */
+/** A player as the picker lists them. A page can tell two players of one name apart by `detail`. */
 export interface PickerPlayer {
   readonly id: number;
   readonly name: string;

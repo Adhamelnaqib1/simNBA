@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -287,6 +290,27 @@ describe("words", () => {
     expect(tierWords(["box", "shot zones", "tracking", "play types"])).toBe(
       "box scores, shot zones, player tracking and play types",
     );
+  });
+});
+
+describe("player words in the shared parts", () => {
+  // Text a reader sees and comments a developer reads: a player is "they", never he or she.
+  const folders = ["components/ui", "components/pages/frame", "app/parts/ui", "app/parts/frame"];
+  const pronoun = /\b(he|him|his|she|her|hers|himself|herself)\b/i;
+
+  it("never uses a pronoun for a player in the source of these folders", () => {
+    const webDir = fileURLToPath(new URL("../..", import.meta.url));
+    const offenders: string[] = [];
+    for (const folder of folders) {
+      for (const name of readdirSync(join(webDir, folder), { recursive: true }) as string[]) {
+        if (!/\.tsx?$/.test(name) || /\.test\./.test(name)) continue;
+        const lines = readFileSync(join(webDir, folder, name), "utf8").split("\n");
+        lines.forEach((line, index) => {
+          if (pronoun.test(line)) offenders.push(`${folder}/${name}:${index + 1}`);
+        });
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });
 

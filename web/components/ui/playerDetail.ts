@@ -1,7 +1,7 @@
 import type { Player } from "@/lib/data/types";
 
 /**
- * The detail line for a player in a list: his position, and "no rating" when he has none. Kept
+ * The detail line for a player in a list: the position, and "no rating" when there is none. Kept
  * out of the client components so a server page can call it.
  */
 export function playerDetail(player: Player): string {
