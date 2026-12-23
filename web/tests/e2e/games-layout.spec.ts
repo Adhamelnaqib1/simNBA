@@ -637,6 +637,10 @@ test.describe("trade lab fixes", () => {
     const summary = page.getByText("1 to Northfield");
     await expect(summary).toBeVisible();
     expect(await summary.evaluate((el) => getComputedStyle(el).position)).toBe("sticky");
+    // Scrolled 150px past where the summary sits, it must still be on screen, not scrolled away.
+    const naturalTop = await summary.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    await page.evaluate((y) => window.scrollTo(0, y + 150), naturalTop);
+    await expect(summary).toBeInViewport();
     const tray = page.getByRole("list", { name: "To Northfield" });
     expect(await tray.evaluate((el) => getComputedStyle(el).position)).not.toBe("sticky");
   });
@@ -691,13 +695,16 @@ test.describe("trade lab fixes", () => {
     }
   });
 
-  test("a change to the same two teams keeps the old result on the page", async ({ page }) => {
-    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
-    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+  test("a change to the same two teams keeps the old result on the page while the new one is worked out", async ({ page }) => {
+    // The slow case answers after 600 ms, so the check below happens while the new answer is pending.
+    await page.goto(`${TRADE}?case=slow&a=4&b=1&ao=133`);
+    const old = page.getByRole("region", { name: "Halvard after the trade", exact: true });
+    await expect(old).toBeVisible();
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
     await page.getByRole("slider").first().focus();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Working out the new numbers" })).toHaveCount(1);
+    await expect(old).toBeVisible();
   });
 
   test("a failed trade on a phone leaves only the normal section gap under Retry", async ({ page }) => {
