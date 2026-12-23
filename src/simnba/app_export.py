@@ -263,7 +263,7 @@ def team_names(con: duckdb.DuckDBPyConnection, season: str) -> pd.DataFrame:
     """One row per team of a season from the game logs: team_id, abbr and full name."""
     frame = con.execute(
         "SELECT DISTINCT team_id, team_abbreviation AS abbr, team_name AS name "
-        "FROM raw_leaguegamelog__t WHERE season = ?",
+        "FROM raw_leaguegamelog__t WHERE season = ? ORDER BY team_id",
         [season],
     ).df()
     if frame["team_id"].duplicated().any():
@@ -354,7 +354,8 @@ def latest_usage(con: duckdb.DuckDBPyConnection, curve_k: float) -> pd.DataFrame
     marks = ", ".join("?" for _ in seasons)
     tov = con.execute(
         "SELECT season, player_id, CAST(tov AS DOUBLE) AS tov "
-        f"FROM raw_leaguedashplayerstats__base WHERE season IN ({marks})",
+        f"FROM raw_leaguedashplayerstats__base WHERE season IN ({marks}) "
+        "ORDER BY season, player_id",
         seasons,
     ).df()
     use = usage_inputs(frame, tov, curve_k)

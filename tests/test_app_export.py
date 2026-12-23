@@ -1002,3 +1002,26 @@ def test_export_imports_only_public_names_from_simnba() -> None:
         if alias.name.startswith("_")
     ]
     assert private == []
+
+
+def test_team_names_come_back_in_team_id_order_whatever_the_insert_order() -> None:
+    """DISTINCT has no order of its own; the export writes these rows, so they must be sorted."""
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t "
+        "(season VARCHAR, team_id BIGINT, team_abbreviation VARCHAR, team_name VARCHAR)"
+    )
+    teams = [
+        (30, "CHA", "Charlotte Hornets"),
+        (20, "ATL", "Atlanta Hawks"),
+        (10, "BOS", "Boston Celtics"),
+    ]
+    for team_id, abbr, name in teams:
+        for _ in range(2):  # duplicate game-log rows per team, as the real tier has
+            con.execute(
+                "INSERT INTO raw_leaguegamelog__t VALUES (?, ?, ?, ?)",
+                [LATEST, team_id, abbr, name],
+            )
+    names = ex.team_names(con, LATEST)
+    assert names["team_id"].tolist() == [10, 20, 30]
+    con.close()
