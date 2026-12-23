@@ -101,9 +101,9 @@ export function shrinkErrorSentence(
     case "beats":
       return `${start}, so it helped there.`;
     case "loses":
-      return `${start}, so it hurt there.`;
+      return `${start}, so it hurt there. ${RULE_SET_FIRST}`;
     case "ties":
-      return `${start}. A gap that small can be luck.`;
+      return `${start}. A gap that small can be luck. ${RULE_SET_FIRST}`;
     case null:
       return `${start}.`;
   }
@@ -188,6 +188,9 @@ function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
+/** Said once after each tie or loss in the pull sentences: the rule was fixed before the score. */
+const RULE_SET_FIRST = "The rule was set before we saw that score.";
+
 /**
  * One sentence on the pull in the simulator's test, worded by its verdict and with both scores.
  * Null when the test is not in the file. The rule was set before the score, which the sentence says.
@@ -197,8 +200,8 @@ export function shrinkSimulatorSentence(test: TestResult | null | undefined): st
   const [withIt, without] = scorePair(test.modelScore, test.baselineScore);
   const scores = `${withIt} with it, ${without} without, lower is better.`;
   if (test.verdict === "ties") {
-    return `In the simulator it made no clear difference on the test games: ${scores} A gap that small can be luck.`;
+    return `In the simulator it made no clear difference on the test games: ${scores} A gap that small can be luck. ${RULE_SET_FIRST}`;
   }
   const lead = test.verdict === "beats" ? "It made the simulator better" : "It made the simulator worse";
-  return `${lead} on the test games: ${scores} The rule was set before we saw that score.`;
+  return `${lead} on the test games: ${scores} ${RULE_SET_FIRST}`;
 }
