@@ -426,6 +426,42 @@ test.describe("team builder, focus after Add player", () => {
   });
 });
 
+/** Focuses one picker option and presses Enter on it. */
+async function pickOption(page: Page, option: Locator): Promise<void> {
+  await option.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+}
+
+test.describe("while an answer is worked out, and unrated players", () => {
+  test("the players table is dimmed while the new team's answer is worked out, and not after", async ({ page }) => {
+    await page.goto(`${TEAM}?case=slow`);
+    await waitForRating(page);
+    // The table's own wrapper carries the dim class (the class name ends in minutesTable).
+    const wrapper = page.locator('[class*="_minutesTable"]');
+    await buttonNamed(page, "Change team").click();
+    await page.getByRole("dialog").getByRole("option").nth(1).click();
+    // The answer takes 600 ms in this case, so the table is dimmed while the next check runs.
+    await expect(wrapper).toHaveCSS("opacity", "0.55");
+    await waitForRating(page);
+    await expect(wrapper).toHaveCSS("opacity", "1");
+  });
+
+  test("an unrated player coming in shows a dashed disc, and a rated one a solid disc", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await teamBoard(page).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    const coming = page.getByRole("button", { name: /^Coming in/ });
+    await coming.click();
+    // A mouse press on an unrated option does not pick it in this build, so the keyboard picks it.
+    await pickOption(page, page.getByRole("dialog").getByRole("option").filter({ hasText: "no rating" }).filter({ hasNotText: "already on this team" }).first());
+    await expect(coming.locator("xpath=./span[1]")).toHaveCSS("border-top-style", "dashed");
+    await coming.click();
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "no rating" }).filter({ hasNotText: "already on this team" }).first().click();
+    await expect(coming.locator("xpath=./span[1]")).toHaveCSS("border-top-style", "solid");
+  });
+});
+
 test.describe("minutes slider without a drag end", () => {
   test("changes with no drag end are one undo step, and Undo takes them all back", async ({ page }) => {
     await page.goto(TEAM);
