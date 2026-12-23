@@ -1,6 +1,6 @@
 {
-  "source": "Python outputs, not the TypeScript engine. Oklahoma City: simnba.projection.project_teams on the 2025-26 on-court shares of the main folder (data/processed) and the app's ratings (RAPM x shrink factor, draws), league.json of the export. Michael Jordan (893): outputs/era_regression/example.parquet, reg_point/reg_lo/reg_hi, all eleven ERA_STATS.",
-  "command": "PYTHONPATH=/Users/a/simNBA-worktrees/p6-t5/src /Users/a/simNBA-worktrees/p6-t5/.venv/bin/python -I /private/tmp/claude-501/s/820018765447/scratchpad/t12/write_golden.py",
+  "source": "Python outputs, not the TypeScript engine. Oklahoma City: simnba.projection.project_teams on the 2025-26 on-court shares of the main folder and the app's ratings (RAPM times the shrink factor, draws), with the league of the export. Michael Jordan (893): outputs/era_regression/example.parquet, reg_point, reg_lo and reg_hi, all eleven ERA_STATS.",
+  "command": "uv run python web/tests/golden/make_engine_real.py --main <main> --app <app> --export <export> --out web/tests/golden/engine_real.json",
   "oklahomaCity": {
     "teamId": 1610612760,
     "net": 7.400264371762873,
