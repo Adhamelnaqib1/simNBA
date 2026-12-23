@@ -178,3 +178,7 @@ Decision: three.distance is the Phase 5 season distance the 3-point drift was fi
 Decision: co-author lines of Haiku implementers stay as they are — cost if wrong: none
 Task T7: fix round 1 done (6617d62, 2210080), scoped review running
 Dispatched: T6, T8
+Task T7: complete (feat/simnba-p6-t7, 2210080); scoped review approved, 320 independent cases within 4.9e-12, all planted breaks caught; merged
+Task T9: review round 1 changes needed (NaN ratings give a confident wrong answer; worker leak; test gaps; maths unbiased over 160,000 games per match-up); fix running
+Task T27: implementer done (8026da1..51341c4); review running
+Decision: T9 gets the feature branch merged in, connects the worker to ./usage and moves MAX_MINUTES and TEAM_MINUTES to web/lib/data/limits.ts (re-exported by load.ts) — importing load.ts pulls the whole loader into a bundle — cost if wrong: none
