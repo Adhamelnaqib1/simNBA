@@ -290,3 +290,4 @@ Note: the usage limit stopped all four agents (T5, T23, T24 review, T25); nothin
 Task T25: round 4 (Opus) complete (196fa41..ea856ea): 826 unit, 623 browser tests passed, 0 failed; scoped re-review dispatched
 Decision: when a new team's answer is really longer than the old one, System fit's page may grow by those lines (8% of team changes, at most about 150px); no blank lines are kept in every row — cost if wrong: a small jump when the numbers arrive
 Decision: an open player picker keeps the list it opened with — cost if wrong: the short list shows one opening later
+Task T25: complete (branch feat/simnba-p6-t25, commits 7630e3d..ea856ea, review approved | 3 minor parked for T26)
