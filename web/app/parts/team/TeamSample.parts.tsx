@@ -3,7 +3,7 @@
 import { SampleBanner } from "@/components/pages/frame";
 import { TeamPage } from "@/components/pages/team/TeamPage";
 import type { PageSource } from "@/lib/results/source";
-import { sampleSource } from "@/tests/fixtures/sampleSource";
+import { sampleTeams } from "./wholeTenths.parts";
 
 import { longRosterSource } from "./longRoster.parts";
 import { failFirstTeam, useCase, withTeamProblem } from "./sourceCases.parts";
@@ -17,12 +17,12 @@ const CASES = ["quick", "slow", "failed", "loading", "firstFails", "problem", "r
 type Case = (typeof CASES)[number];
 
 const SOURCES: Record<Case, PageSource> = {
-  quick: sampleSource(),
-  slow: sampleSource({ delayMs: 600 }),
-  failed: failFirstTeam(sampleSource()),
-  loading: sampleSource({ dataDelayMs: 1500 }),
-  firstFails: sampleSource({ dataFails: true }),
-  problem: withTeamProblem(sampleSource()),
+  quick: sampleTeams(),
+  slow: sampleTeams({ delayMs: 600 }),
+  failed: failFirstTeam(sampleTeams()),
+  loading: sampleTeams({ dataDelayMs: 1500 }),
+  firstFails: sampleTeams({ dataFails: true }),
+  problem: withTeamProblem(sampleTeams()),
   roster20: longRosterSource(20),
   roster33: longRosterSource(33),
 };

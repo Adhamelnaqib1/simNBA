@@ -40,23 +40,23 @@ function render(hint: string): string {
 }
 
 describe("ChoiceBoard", () => {
-  it("names the board for screen readers", () => {
+  it("renders the board named for screen readers", () => {
     expect(render("Tap to take out.")).toContain('role="group" aria-label="Who goes out"');
   });
 
-  it("says what a press does in the hint it was given, not the drag hint", () => {
+  it("renders the hint it is given, not the drag hint", () => {
     const markup = render("Tap to take out.");
     expect(markup).toContain("Tap to take out.");
     expect(markup).not.toContain("Tap to pick up.");
   });
 
-  it("draws every player on the table with the full name in the spoken label", () => {
+  it("renders every player with the full name in the spoken label", () => {
     const markup = render("Tap to take out.");
     expect(markup).toContain("Ada Lee, position G, on the top. Tap to take out.");
     expect(markup).toContain("Ben Cole, position F, no rating, on the bench. Tap to take out.");
   });
 
-  it("shows empty places as places a press can fill, never as dragged", () => {
+  it("renders empty places as places to fill, never as dragged", () => {
     const markup = render("Tap to take out.");
     expect(markup).toContain("Left wing, empty");
     expect(markup).not.toContain("data-drop");

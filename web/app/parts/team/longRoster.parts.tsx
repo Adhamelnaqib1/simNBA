@@ -5,7 +5,7 @@
 
 import type { PlayersFile, Slot, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
-import { sampleSource } from "@/tests/fixtures/sampleSource";
+import { sampleTeams } from "./wholeTenths.parts";
 
 export const LONG_NAME = "Giannis Antetokounmpo";
 
@@ -30,7 +30,7 @@ function grow(teams: TeamsFile, players: PlayersFile, size: number): { teams: Te
 
 /** A sample source in which every team has `size` players on its roster and in the player list. */
 export function longRosterSource(size: number): PageSource {
-  const base = sampleSource();
+  const base = sampleTeams();
   const grownFiles = async () => grow(await base.data.loadTeams(), await base.data.loadPlayers(), size);
   const fixtureOnly = async <S extends { readonly slots: readonly Slot[] }>(state: S): Promise<S> => {
     const known = new Set((await base.data.loadPlayers()).players.map((p) => p.id));
