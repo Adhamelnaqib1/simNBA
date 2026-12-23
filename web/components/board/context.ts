@@ -12,6 +12,8 @@ export interface BoardContextValue {
   tags: ReadonlyMap<number, string>;
   /** Whether this table has more than one court, so places name their court. */
   multi: boolean;
+  /** What a press on a magnet does, said to a screen reader. */
+  hint: string;
   /** The player picked up by tap or key, or null. */
   picked: number | null;
   /** The press and drag state machine. The magnets only draw it. */

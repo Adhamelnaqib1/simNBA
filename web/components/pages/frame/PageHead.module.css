@@ -25,13 +25,42 @@
   gap: var(--space-2);
 }
 
+.quiet {
+  display: flex;
+  min-width: 0;
+}
+
+/* Only the buttons keep their words on one line; a sentence beside them may wrap. */
+.quiet button {
+  white-space: nowrap;
+}
+
+.main {
+  display: flex;
+  min-width: 0;
+}
+
 @media (max-width: 720px) {
   .pick {
     margin: 0;
     width: 100%;
   }
 
-  .pick > * {
-    flex: 1 1 0;
+  .main {
+    flex: 1 1 100%;
+  }
+
+  /* A quiet action alone on its row fills it; with others it shares the row. */
+  .quiet {
+    flex: 1 1 auto;
+  }
+
+  .main > *,
+  .quiet > * {
+    flex: 1 1 auto;
+  }
+
+  .main > * {
+    width: 100%;
   }
 }

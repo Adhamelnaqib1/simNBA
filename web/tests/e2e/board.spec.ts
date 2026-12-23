@@ -451,7 +451,7 @@ test.describe("touch", () => {
     const session = await page.context().newCDPSession(page);
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
     await expect.poll(() => page.locator("[data-drag-layer]").count()).toBe(1);
-    // Far to the left, further than a bench that slides would need, then back onto the disc before his.
+    // Far to the left, further than a bench that slides would need, then back onto the disc before that one.
     for (const point of [...along(start, { x: start.x - 120, y: start.y }, 12), ...along({ x: start.x - 120, y: start.y }, { x: brannock.x, y: start.y }, 4)]) {
       await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
     }
@@ -958,7 +958,7 @@ test.describe("a drag, and where the magnet is drawn", () => {
     const pell = await discOf(team, "Pell Ostrander");
     const offset = { x: grab.x - disc.x, y: grab.y - disc.y };
 
-    // The pointer is on Pell, but the disc is about 60px away from his: nothing happens.
+    // The pointer is on Pell, but the disc is about 60px away from Pell's: nothing happens.
     await page.mouse.move(grab.x, grab.y);
     await page.mouse.down();
     await page.mouse.move(grab.x + 12, grab.y, { steps: 2 });
@@ -967,7 +967,7 @@ test.describe("a drag, and where the magnet is drawn", () => {
     await expect(magnet(team, "Thaddeus Montgomery-Okonkwo-Lindqvist III")).toHaveAccessibleName(/on the bench/);
     await expect(magnet(team, "Pell Ostrander")).toHaveAccessibleName(/on the right wing/);
 
-    // The pointer is about 60px from Pell, but the disc is on him: they change places.
+    // The pointer is about 60px from Pell, but the disc is on Pell: they change places.
     const far = { x: pell.x + offset.x, y: pell.y + offset.y };
     await page.mouse.move(grab.x, grab.y);
     await page.mouse.down();
@@ -1030,13 +1030,13 @@ test.describe("the page's own rules and messages", () => {
     await expect(magnet(group(page, TRADE), "Ty Harlow")).toHaveAccessibleName(/on the trade lane/);
   });
 
-  test("a picked bench player stays picked when somebody before him leaves the bench", async ({ page }) => {
+  test("a picked bench player stays picked when somebody before that player leaves the bench", async ({ page }) => {
     await page.goto(PAGE);
     const board = group(page, EMPTY);
     await magnet(board, "Ty Harlow").click();
     await expect(magnet(board, "Ty Harlow")).toHaveAttribute("aria-pressed", "true");
-    // Ben is before Ty on the bench; dragging him to the court is somebody else's move. While Ty is
-    // picked, Ben's name is the drop label, so he is found by the name he contains.
+    // Ben is before Ty on the bench; dragging Ben to the court is somebody else's move. While Ty is
+    // picked, Ben's name is the drop label, so the bench finds Ben by that name.
     await dragWithMouse(page, board, board.getByRole("button", { name: /Ben Harlow/ }), board.getByRole("button", { name: /right corner/ }));
     await expect(board.getByRole("status")).toHaveText("Ben Harlow moved to the right corner.");
     await expect(magnet(board, "Ty Harlow")).toHaveAttribute("aria-pressed", "true");
@@ -1128,7 +1128,7 @@ test.describe("the page's own rules and messages", () => {
     await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the right corner/);
   });
 
-  test("after the bench turned under a drag, the player can be dropped where he was before", async ({ page }) => {
+  test("after the bench turned under a drag, the player can be dropped where they were before", async ({ page }) => {
     await page.goto(PAGE);
     const board = group(page, EMPTY);
     await board.scrollIntoViewIfNeeded();
@@ -1459,12 +1459,12 @@ async function edgeOf(disc: Locator): Promise<{ border: string; outline: string;
 }
 
 test.describe("the magnet's look", () => {
-  test("an unrated player's disc shows his position in a dashed disc, and no rating is said on the court", async ({
+  test("an unrated player's disc shows the position in a dashed disc, and no rating is said on the court", async ({
     page,
   }) => {
     await page.goto(PAGE);
     const team = group(page, TEAM);
-    // Sami Kowal is unrated. He is put on the floor in place of Dario, so the court shows him.
+    // Sami Kowal is unrated. Sami Kowal is put on the floor in place of Dario, so the court shows that disc.
     await magnet(team, "Sami Kowal").click();
     await team.getByRole("button", { name: "Put Sami Kowal on the top, in place of Dario Velasquez" }).click();
     const sami = magnet(team, "Sami Kowal");
@@ -1536,7 +1536,7 @@ test.describe("the magnet's look", () => {
     const teamCase = section(page, TEAM);
     await teamCase.getByLabel("Player to add").selectOption({ label: "Shai Gilgeous-Alexander" });
     await teamCase.getByRole("button", { name: "Add to bench" }).click();
-    // Tap him to pick him up, then tap the top place, where Dario is: he goes there.
+    // Tap the player to pick them up, then tap the top place, where Dario is: they go there.
     await magnet(team, "Shai Gilgeous-Alexander").click();
     await team.getByRole("button", { name: /^Put Shai Gilgeous-Alexander on the top/ }).click();
     await expect(magnet(team, "Shai Gilgeous-Alexander")).toHaveAccessibleName(/on the top/);
@@ -1587,7 +1587,7 @@ test.describe("the magnet's look", () => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(PAGE);
     const team = group(page, TEAM);
-    // Pietro Vandenberghe-Ruiz is on the bench. He goes to the top, in place of Dario.
+    // Pietro Vandenberghe-Ruiz is on the bench. That player goes to the top, in place of Dario.
     await magnet(team, "Pietro Vandenberghe-Ruiz").click();
     await team.getByRole("button", { name: "Put Pietro Vandenberghe-Ruiz on the top, in place of Dario Velasquez" }).click();
     const tag = magnet(team, "Pietro Vandenberghe-Ruiz").locator("[data-tag]");

@@ -10,7 +10,6 @@ import { placePhrase } from "./spots";
 import type { TagSide } from "./spots";
 import type { BoardPlayer, Place, Zone } from "./types";
 
-const TAP_HINT = "Tap to pick up.";
 const PICKED_HINT = "Tap a place to move here, or tap again to put back.";
 
 interface Props {
@@ -19,6 +18,23 @@ interface Props {
   index: number;
   /** Which side a court name hangs from. */
   align?: TagSide;
+}
+
+/**
+ * Brings a focused magnet fully into view inside its tray, a row that scrolls sideways. Only what
+ * is needed scrolls: "nearest" keeps the page from jumping, and reduced motion makes it instant.
+ */
+function revealInTray(element: HTMLElement): void {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce ? "instant" : "smooth" });
+}
+
+/**
+ * Only a keyboard focus brings a magnet into view. A press focuses it too, and a tray that moved
+ * under the finger would move the very magnet being pressed.
+ */
+function revealOnKeyboardFocus(element: HTMLElement): void {
+  if (element.matches(":focus-visible")) revealInTray(element);
 }
 
 /**
@@ -39,7 +55,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
     ? magnetLabel(player, `on ${phrase}`, PICKED_HINT)
     : mover
       ? dropLabel(zone, index, ctx.multi, mover.name, player.name)
-      : magnetLabel(player, `on ${phrase}`, TAP_HINT);
+      : magnetLabel(player, `on ${phrase}`, ctx.hint);
 
   return (
     <button
@@ -53,6 +69,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
       onPointerUp={ctx.release}
       onPointerCancel={ctx.cancel}
       onLostPointerCapture={ctx.cancel}
+      onFocus={tray ? (event) => revealOnKeyboardFocus(event.currentTarget) : undefined}
     >
       {/* The name a screen reader says. The visible letters and tag are hidden from it: the visible
           text is not a substring of the full name, so an aria-label would not match what is seen. */}
