@@ -1932,15 +1932,16 @@ async function pageStep(bench: Locator): Promise<number> {
 }
 
 /**
- * True when the bench's players reach past its visible width plus `extra`, measured from the players
- * and the bench's own padding, not from the scroll. `extra` is the gutter's width when it is shown.
+ * True when the bench's players and its landing place reach past its visible width plus `extra`,
+ * measured from the items and the bench's own padding, not from the scroll. `extra` is the gutter's
+ * width when it is shown. The landing place always has its room, so it counts.
  */
 async function benchScrolls(bench: Locator, extra = 0): Promise<boolean> {
   return bench.evaluate(
     (el, more) => {
       const end = Math.max(
         0,
-        ...[...el.querySelectorAll<HTMLElement>(":scope > li:not([data-end])")].map((li) => li.offsetLeft + li.offsetWidth),
+        ...[...el.querySelectorAll<HTMLElement>(":scope > li")].map((li) => li.offsetLeft + li.offsetWidth),
       );
       return end + parseFloat(getComputedStyle(el).paddingRight) > el.clientWidth + more;
     },
@@ -2302,7 +2303,7 @@ test.describe("dropping still works with the button there", () => {
 
 test.describe("text at 200 percent", () => {
   for (const width of [390, 1360]) {
-    test(`at ${width} px nothing overlaps, the page does not scroll sideways, and a name is cut only while the bench scrolls`, async ({
+    test(`at ${width} px nothing overlaps, the page does not scroll sideways, and a name is cut only while the bench cuts or scrolls`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2332,7 +2333,8 @@ test.describe("text at 200 percent", () => {
       const namesCut = await bench.evaluate((el) =>
         [...el.querySelectorAll<HTMLElement>("[data-tag]")].some((t) => t.scrollWidth > t.clientWidth),
       );
-      expect(namesCut && !scrolls, "a name is cut only while the bench scrolls").toBe(false);
+      const cutOrScrolls = (await bench.getAttribute("data-layout")) !== "plain";
+      expect(namesCut && !cutOrScrolls, "a name is cut only while the bench cuts or scrolls").toBe(false);
     });
   }
 });
