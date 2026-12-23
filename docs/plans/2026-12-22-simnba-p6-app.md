@@ -299,10 +299,20 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 - **Tests:** `npm --prefix web run e2e -- ui`
 - **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** dataviz, hallmark, unslop
 
+### T27 — Shared frame of the tool pages
+- **Files:** `web/components/pages/frame`, `web/lib/state/minutes.ts`, `web/lib/state/useLinkState.ts`, `web/lib/results/source.ts`, `web/tests/fixtures/sampleSource.ts`, `web/app/parts/frame`, `web/app/parts/page.parts.tsx`, `web/tests/unit/minutes.test.ts`, `web/tests/unit/linkState.test.ts`, `web/tests/e2e/frame.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22
+- **Acceptance criteria:**
+  - [ ] One page source (files and engine), link state with Back and Forward, minutes that always add to 240.0, page head, panel, answer states, copy link
+  - [ ] No model number is calculated; no new package
+- **Tests:** `npm --prefix web test -- minutes linkState`; `npm --prefix web run e2e -- frame`
+- **Model:** haiku. **Reviewer:** `reviewer` (public interface). **Skills:** typescript-pro, vercel:react-best-practices
+
 ### T23 — Layout: Team builder and Player swap
 - **Files:** `web/components/pages/team`, `web/app/page.tsx`, `web/app/swap`, `web/app/parts/team`, `web/app/parts/swap`, `web/tests/e2e/team-layout.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T10, T11, T22
+- **Depends on:** T10, T11, T22, T27
 - **Acceptance criteria:**
   - [ ] Both screens match the design table and the mockup, with sample numbers under `/parts/`; minutes keep 240 and the user sees whose minutes moved
   - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
@@ -312,7 +322,7 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 ### T24 — Layout: Simulator and Trade lab
 - **Files:** `web/components/pages/games`, `web/app/simulator`, `web/app/trade`, `web/app/parts/simulator`, `web/app/parts/trade`, `web/tests/e2e/games-layout.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T10, T11, T22
+- **Depends on:** T10, T11, T22, T27
 - **Acceptance criteria:**
   - [ ] Both screens match the design table, with sample numbers under `/parts/`; Trade lab says salaries are not checked
   - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
@@ -322,7 +332,7 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 ### T25 — Layout: Era machine, System fit, How it was tested
 - **Files:** `web/components/pages/eras`, `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/app/parts/eras`, `web/app/parts/fit`, `web/app/parts/tested`, `web/tests/e2e/eras-layout.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T10, T11, T22
+- **Depends on:** T10, T11, T22, T27
 - **Acceptance criteria:**
   - [ ] The three screens match the design table, with sample numbers under `/parts/`; System fit opens with its verdict
   - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
@@ -408,10 +418,11 @@ Tasks on hold (see "UI first") are skipped until the formulas are done; the UI t
 | 4 | T8 Model: era translation, 3-point, system fit, T9 Model: simulator and worker | W3 |
 | 5 | T5 Export: teams, ratings, statements, T22 Results interface and test pages | W4 |
 | 6 | T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes, T15 Full export run and output check | W5 |
-| 7 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested | W6 |
-| 8 | T26 UI audit before the numbers | W7 |
-| 9 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W8 |
-| 10 | T16 Finish pass, docs, commands | W9 |
+| 7 | T27 Shared frame of the tool pages | W6 |
+| 8 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested | W7 |
+| 9 | T26 UI audit before the numbers | W8 |
+| 10 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W9 |
+| 11 | T16 Finish pass, docs, commands | W10 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.
