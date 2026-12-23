@@ -14,7 +14,15 @@ import {
   swapAllowed,
 } from "@/components/pages/eras/eraLogic";
 import { fitDomain, fitLead, fitVerdict, fitValue, rangeReading } from "@/components/pages/eras/fitLogic";
-import { countSentence, tallies } from "@/components/pages/eras/testedLogic";
+import {
+  coverageWords,
+  countSentence,
+  groupByTool,
+  shrinkErrorSentence,
+  shrinkSimulatorSentence,
+  tallies,
+  verdictWord,
+} from "@/components/pages/eras/testedLogic";
 import type { EraIndex, EraPlayer, TestResult } from "@/lib/data/types";
 
 const SEASONS = ["1995-96", "2010-11", "2023-24"];
@@ -225,6 +233,53 @@ describe("system fit shared scale", () => {
   it("keeps a visible scale when every factor is exactly no change", () => {
     const [low, high] = fitDomain([{ factor: { point: 1, lo: 1, hi: 1 } }]);
     expect(high - low).toBeGreaterThan(0);
+  });
+});
+
+describe("testing page wording", () => {
+  it("writes each verdict in a word", () => {
+    expect(verdictWord("beats")).toBe("Beats");
+    expect(verdictWord("ties")).toBe("Ties");
+    expect(verdictWord("loses")).toBe("Loses");
+  });
+
+  it("says when a range held less often than it should", () => {
+    expect(coverageWords(0.62, 0.95)).toBe("Fewer than it should.");
+    expect(coverageWords(0.97, 0.95)).toBe("As it should, or more.");
+  });
+
+  it("groups the results by the first tool page they show, in the order of the file", () => {
+    const groups = groupByTool([
+      test({ key: "a", pages: ["team", "swap"], stat: null }),
+      test({ key: "b", pages: ["eras"] }),
+      test({ key: "c", pages: ["team"], stat: null }),
+    ]);
+    expect(groups.map((g) => g.tool)).toEqual(["team", "eras"]);
+    expect(groups[0]?.tests.map((t) => t.key)).toEqual(["a", "c"]);
+  });
+
+  it("says the error went from one value to another, and never that held-out teams improved unless it did", () => {
+    expect(shrinkErrorSentence({ before: 4.1, after: 3.9 })).toBe(
+      "In the test seasons the error went from 4.1 to 3.9.",
+    );
+    expect(shrinkErrorSentence({ before: 3.9, after: 4.1 })).toBe(
+      "In the test seasons it did not help: the error went from 3.9 to 4.1.",
+    );
+    expect(shrinkErrorSentence({ before: 4.1, after: 4.1 })).toBe(
+      "In the test seasons the error stayed at 4.1.",
+    );
+  });
+
+  it("words the simulator's pull by the verdict and gives both scores", () => {
+    const shrink = (verdict: "beats" | "ties" | "loses") =>
+      test({ key: "simulator-shrink", pages: ["simulator"], verdict, modelScore: 0.224, baselineScore: 0.234 });
+    expect(shrinkSimulatorSentence(shrink("ties"))).toBe(
+      "In the simulator it made no clear difference on the test games: 0.224 with it, 0.234 without, lower is better. The rule was set before we saw that score.",
+    );
+    expect(shrinkSimulatorSentence(shrink("loses"))).toBe(
+      "It made the simulator slightly worse on the test games: 0.224 with it, 0.234 without, lower is better. The rule was set before we saw that score.",
+    );
+    expect(shrinkSimulatorSentence(null)).toBeNull();
   });
 });
 

@@ -1,0 +1,138 @@
+/* Layout only. Colours, sizes and spacing come from the tokens. The prose is kept to 68 characters a line. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  max-width: 68ch;
+}
+
+.page section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  scroll-margin-top: var(--space-8);
+}
+
+.page h2 {
+  font-size: var(--size-section);
+  font-weight: 600;
+}
+
+.page h3 {
+  font-size: var(--size-body);
+  font-weight: 600;
+}
+
+.lead {
+  font-size: var(--size-lead);
+  color: var(--ink-2);
+}
+
+.group {
+  gap: var(--space-2);
+}
+
+.scroll {
+  width: 100%;
+  max-width: none;
+  overflow-x: auto;
+}
+
+/* Tables take the full width of the page column, so the reader does not read the table in a narrow box. */
+.table {
+  width: 100%;
+  max-width: 100ch;
+  border-collapse: collapse;
+  font-size: var(--size-small);
+}
+
+.caption {
+  text-align: start;
+  padding-bottom: var(--space-2);
+  color: var(--ink-2);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table th {
+  font-weight: 600;
+}
+
+.num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.table td .num,
+.table th .num {
+  display: block;
+}
+
+.strong {
+  display: block;
+  font-weight: 600;
+}
+
+.small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+
+/* On a phone each row becomes a short block, with its column names in front of each value. */
+@media (max-width: 720px) {
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table tr {
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .table td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    border-bottom: 0;
+    padding-block: var(--space-1);
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: var(--ink-2);
+  }
+
+  .table td .num,
+  .table td .small {
+    text-align: end;
+  }
+}

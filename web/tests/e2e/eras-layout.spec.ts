@@ -29,6 +29,14 @@ async function serveFixtures(page: Page): Promise<void> {
   });
 }
 
+async function chooseDarioAndTeam(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Dario");
+  await page.getByRole("option", { name: "Dario Velasquez" }).click();
+  await page.getByRole("button", { name: /^Team/ }).click();
+  await page.getByRole("option").first().click();
+}
+
 async function chooseMarlo(page: Page): Promise<void> {
   await page.getByRole("button", { name: /^Player/ }).click();
   await page.getByRole("searchbox", { name: "Search players" }).fill("Marlo");
@@ -77,18 +85,39 @@ test("a broken link opens with what is valid and says what was dropped", async (
   await expect(page.getByText("The season he played in is not in the data")).toBeVisible();
 });
 
-test("the era page has no sideways scroll at any width", async ({ page }) => {
-  await page.goto(ERAS);
-  await chooseMarlo(page);
-  for (const width of WIDTHS) {
-    await page.setViewportSize({ width, height: 800 });
-    // The strip measures its width after the resize (ResizeObserver), so the check waits for that.
-    await expect
-      .poll(() => page.evaluate(() => document.body.scrollWidth <= window.innerWidth))
-      .toBe(true);
-    await expectNoSidewaysScroll(page);
+const PAGES = [
+  { name: "the era page", path: ERAS, ready: chooseMarlo },
+  { name: "the system fit page", path: FIT, ready: chooseDarioAndTeam },
+  { name: "the testing page", path: TESTED, ready: async () => undefined },
+] as const;
+
+for (const target of PAGES) {
+  test(`${target.name} has no sideways scroll at any width`, async ({ page }) => {
+    await page.goto(target.path);
+    await target.ready(page);
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 800 });
+      // The strip measures its width after the resize (ResizeObserver), so the check waits for that.
+      await expect
+        .poll(() => page.evaluate(() => document.body.scrollWidth <= window.innerWidth))
+        .toBe(true);
+      await expectNoSidewaysScroll(page);
+    }
+  });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [390, 1360] as const) {
+      test(`${target.name} has no axe violations at ${width}px, ${colorScheme}`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme });
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(target.path);
+        await target.ready(page);
+        const results = await new AxeBuilder({ page }).analyze();
+        expect(results.violations).toEqual([]);
+      });
+    }
   }
-});
+}
 
 test("the real era page shows the not connected message and no figure", async ({ page }) => {
   await serveFixtures(page);
