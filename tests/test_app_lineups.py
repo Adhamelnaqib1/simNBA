@@ -4,6 +4,7 @@ Synthetic data only: no files, no network. The real comparison is run by the run
 """
 
 import argparse
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,16 +16,25 @@ import pytest
 from simnba import app_lineups
 from simnba.app_lineups import (
     SIMULATION_NOISE_NOTE,
+    SeasonRatings,
     _check_settings,
     _with_usage,
+    baseline_scores,
     check_against_saved_sim,
+    comparison_verdict,
+    load_factor,
+    margin_coverage,
     missing_usage_share,
     run_comparison,
+    run_scaled_comparison,
     sample_fives,
     sampled_lineup_table,
+    scaled_season_ratings,
     score_comparison,
+    simulate_scaled,
     verdict,
 )
+from simnba.phase4 import fill_draws, games_from_stints
 from simnba.simulator import lineup_table, simulate_games, usage_adjustment
 from simnba.usage_curve import UsageCurve
 
@@ -339,12 +349,11 @@ def test_missing_usage_share_is_possession_weighted_and_offence_only() -> None:
     assert missing_usage_share(lineups, usage) == pytest.approx(0.25)
 
 
-def test_simulation_noise_note_is_the_reviewed_text() -> None:
-    assert SIMULATION_NOISE_NOTE == (
-        "Shuffling the row order of the real lineup table, which changes nothing real, moves "
-        "the Brier score by -0.00002 to +0.00021 (three shuffles, review of T3). The gap of "
-        "sampled lineups is of the same size."
-    )
+def test_simulation_noise_note_states_no_measured_numbers() -> None:
+    # The note used to quote shuffle numbers that no run measured; it now states only what holds.
+    assert "0.0000" not in SIMULATION_NOISE_NOTE
+    assert "shuffl" not in SIMULATION_NOISE_NOTE
+    assert "seed" in SIMULATION_NOISE_NOTE
 
 
 # ---------------------------------------------------------------- scoring (pure)
@@ -499,3 +508,272 @@ def test_gap_that_cannot_be_absorbed_raises() -> None:
     # holding two points, so the sampler refuses rather than repeat a player.
     with pytest.raises(ValueError, match="rounding gap"):
         sample_fives(np.full(5, 1.0 - 1e-10), 10, np.random.default_rng(0))
+
+
+# ---------------------------------------------------------------- scaled ratings (--range)
+
+HELD_SEASONS = ("2024-25",)
+
+
+def _scaling_inp(draws_nan: bool = False) -> SimpleNamespace:
+    """Two teams of five, point ratings of +1 and -1, and draws equal to the point (or NaN)."""
+    players = list(range(1, 11))
+    o_point = np.array([1.0] * 5 + [-1.0] * 5)
+    d_point = np.array([0.5] * 5 + [-0.5] * 5)
+    table = pd.DataFrame(
+        {"player_id": players, "o_rapm": o_point, "d_rapm": d_point, "net_rapm": o_point + d_point}
+    )
+    draws_o = np.tile(o_point, (4, 1))
+    draws_d = np.tile(d_point, (4, 1))
+    if draws_nan:
+        draws_o[:, 2] = np.nan
+    return SimpleNamespace(
+        fit=SimpleNamespace(table=table),
+        draws_o=draws_o,
+        draws_d=draws_d,
+        level=0.5,
+        home=1.2,
+        heldout=list(HELD_SEASONS),
+        lam=10.0,
+        train=pd.DataFrame({"game_id": ["g1", "g2"]}),
+        players=players,
+        pi=PI,
+    )
+
+
+def _scaling_shares() -> pd.DataFrame:
+    rows = []
+    for team, ids in ((1, range(1, 6)), (2, range(6, 11))):
+        for pid in ids:
+            rows.append((HELD_SEASONS[0], team, pid, 1.0, 1.0, 100.0, 100.0))
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "season",
+            "team_id",
+            "player_id",
+            "share_o",
+            "share_d",
+            "team_poss_o",
+            "team_poss_d",
+        ],
+    )
+
+
+def _point_margins(ratings: SeasonRatings, shares: pd.DataFrame, players: list[int]) -> np.ndarray:
+    """Team margins at the first draw, written out by hand: level + offence - defence."""
+    col = {p: j for j, p in enumerate(players)}
+    margins = []
+    for _, team in shares.groupby("team_id", sort=True):
+        o = sum(r.share_o * ratings.o_draws[0, col[r.player_id]] for r in team.itertuples())
+        d = sum(r.share_d * ratings.d_draws[0, col[r.player_id]] for r in team.itertuples())
+        margins.append(ratings.level + o - d)
+    return np.asarray(margins)
+
+
+def test_factor_one_gives_the_unscaled_ratings_bit_for_bit() -> None:
+    inp = _scaling_inp(draws_nan=True)
+    scaled = scaled_season_ratings(inp, _scaling_shares(), 1.0)[HELD_SEASONS[0]]
+    point_o = inp.fit.table["o_rapm"].to_numpy(dtype="float64")
+    point_d = inp.fit.table["d_rapm"].to_numpy(dtype="float64")
+    assert np.array_equal(scaled.o_draws, fill_draws(inp.draws_o, point_o))
+    assert np.array_equal(scaled.d_draws, fill_draws(inp.draws_d, point_d))
+    assert scaled.level == inp.level
+    assert scaled.home == inp.home
+
+
+def test_factor_one_simulation_equals_the_unscaled_simulation_bit_for_bit() -> None:
+    stints = _held_stints()
+    games = games_from_stints(stints)
+    lineups = lineup_table(stints)
+    lineups["u_adj"] = 0.0
+    inp = _scaling_inp()
+    inp.ratings = {HELD_SEASONS[0]: pd.DataFrame({"team_id": [1, 2], "poss_o": [96.0, 96.0],
+                                                  "games": [1.0, 1.0]})}  # fmt: skip
+    args = SimpleNamespace(n_sims=50, seed=42)
+    unscaled = app_lineups._simulate(inp, lineups, games, args)  # type: ignore[arg-type]
+    ratings = scaled_season_ratings(inp, _scaling_shares(), 1.0)
+    scaled = simulate_scaled(inp, lineups, games, args, ratings)  # type: ignore[arg-type]
+    assert np.array_equal(scaled["p_home"].to_numpy(), unscaled["p_home"].to_numpy())
+    assert np.array_equal(scaled["margin_mean"].to_numpy(), unscaled["margin_mean"].to_numpy())
+    assert np.array_equal(scaled["margin_lo"].to_numpy(), unscaled["margin_lo"].to_numpy())
+
+
+def test_scaling_is_applied_once_and_halves_the_point_margin_spread() -> None:
+    inp = _scaling_inp()
+    shares = _scaling_shares()
+    base = _point_margins(
+        scaled_season_ratings(inp, shares, 1.0)[HELD_SEASONS[0]], shares, inp.players
+    )
+    half = _point_margins(
+        scaled_season_ratings(inp, shares, 0.5)[HELD_SEASONS[0]], shares, inp.players
+    )
+    assert np.allclose(half - half.mean(), 0.5 * (base - base.mean()), rtol=0, atol=1e-12)
+    assert np.ptp(base) > 0  # the planted spread is real, so the halving is not vacuous
+
+
+def test_a_factor_learned_on_a_held_out_season_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "range.json"
+    path.write_text(json.dumps({
+        "criterion_met": True, "shrink": {"factor": 0.7},
+        "seasons": {"learning": ["2023-24", "2024-25"], "heldout": ["2025-26"]},
+    }))  # fmt: skip
+    with pytest.raises(ValueError, match="held-out"):
+        load_factor(path)
+
+
+def test_a_range_without_a_met_criterion_or_a_shrink_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "range.json"
+    path.write_text(json.dumps({"criterion_met": False, "status": "stopped"}))
+    with pytest.raises(ValueError, match="no learned shrink"):
+        load_factor(path)
+
+
+def test_a_training_factor_is_read_from_range_json(tmp_path: Path) -> None:
+    path = tmp_path / "range.json"
+    path.write_text(json.dumps({
+        "criterion_met": True, "shrink": {"factor": 0.72},
+        "seasons": {"learning": ["2007-08", "2023-24"], "heldout": ["2024-25", "2025-26"]},
+    }))  # fmt: skip
+    assert load_factor(path) == 0.72
+
+
+def test_margin_coverage_counts_realised_margins_inside_their_intervals_inclusive() -> None:
+    frame = pd.DataFrame(
+        {
+            "margin": [1.0, 5.0, -3.0, 10.0],
+            "actual_margin_lo": [0.0, 6.0, -4.0, 10.0],
+            "actual_margin_hi": [2.0, 8.0, -2.0, 10.0],
+        }
+    )
+    got = margin_coverage(frame, "actual")
+    assert (got.hits, got.n) == (3, 4)  # the 5 misses its [6, 8]; the 10 sits on the bound
+
+
+def test_comparison_verdict_is_a_tie_below_one_point_nine_six_either_way() -> None:
+    assert comparison_verdict(1.95) == "tie"
+    assert comparison_verdict(-1.95) == "tie"
+    assert comparison_verdict(1.96) == "worse"
+    assert comparison_verdict(-1.96) == "better"
+    with pytest.raises(ValueError, match="finite"):
+        comparison_verdict(float("nan"))
+
+
+def test_baseline_scores_are_candidate_minus_reference_with_the_clustered_z() -> None:
+    frame = pd.DataFrame(
+        {
+            "season": ["2024-25"] * 4,
+            "game_id": ["1", "2", "3", "4"],
+            "home_team_id": [1, 1, 2, 2],
+            "home_win": [1.0, 0.0, 1.0, 0.0],
+            "actual": [0.9, 0.2, 0.6, 0.4],
+            "r1": [0.5, 0.5, 0.5, 0.5],
+        }
+    )
+    out = baseline_scores(frame, ["r1"])
+    row = out[(out["predictor"] == "actual") & (out["season"] == "both")].iloc[0]
+    d = (frame["actual"] - frame["home_win"]) ** 2 - (frame["r1"] - frame["home_win"]) ** 2
+    assert row["brier_diff"] == pytest.approx(float(d.mean()), rel=1e-12)
+    assert row["z_clustered"] == pytest.approx(row["brier_diff"] / row["se_team"], rel=1e-12)
+    assert row["verdict"] == comparison_verdict(row["z_clustered"])
+    assert out.loc[out["predictor"] == "r1", "verdict"].isna().all()  # the reference has no test
+
+
+def test_run_comparison_sends_each_table_to_its_own_probability_column(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stints = _held_stints()
+    inp = SimpleNamespace(held=stints, heldout=["2024-25"], train_seasons=["2007-08"])
+    usage = pd.DataFrame({"player_id": range(1, 11), "usg": 0.24, "a": 0.9})
+    monkeypatch.setattr(app_lineups, "_usage", lambda con, curve: usage)
+    monkeypatch.setattr(app_lineups.UsageCurve, "load", lambda path: _curve())
+    monkeypatch.setattr(app_lineups, "git_commit", lambda: "test-commit")
+    actual_weight = int(lineup_table(stints)["weight"].sum())
+
+    def fake_simulate(
+        _inp: object, lineups: pd.DataFrame, games: pd.DataFrame, _args: object
+    ) -> pd.DataFrame:
+        # actual rows carry the real weight total; the sampled table has 50 draws per team-side
+        is_actual = int(lineups["weight"].sum()) == actual_weight
+        p = 0.6 if is_actual else 0.4
+        return pd.DataFrame(
+            {"game_id": games["game_id"].to_numpy(), "p_home": p, "margin_mean": 1.0,
+             "margin_lo": -10.0, "margin_hi": 10.0}
+        )  # fmt: skip
+
+    monkeypatch.setattr(app_lineups, "_simulate", fake_simulate)
+    saved_dir = tmp_path / "phase4"
+    saved_dir.mkdir()
+    pd.DataFrame({"game_id": ["1", "2"], "sim": [0.6, 0.6]}).to_parquet(
+        saved_dir / "sim_games.parquet", index=False
+    )
+    args = argparse.Namespace(
+        phase3_models_dir=tmp_path, phase4_outputs_dir=saved_dir, outputs_dir=tmp_path / "out",
+        n_lineups=50, n_sims=10, B=5, seed=42,
+    )  # fmt: skip
+
+    run_comparison(inp, None, args)  # type: ignore[arg-type]
+
+    games = pd.read_parquet(tmp_path / "out" / "games.parquet")
+    assert (games["actual"] == 0.6).all()  # the actual table went to the actual column
+    assert (games["sampled"] == 0.4).all()  # the sampled table went to the sampled column
+
+
+def test_run_scaled_comparison_passes_each_table_with_the_scaled_ratings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stints = _held_stints()
+    inp = SimpleNamespace(held=stints, heldout=["2024-25"], train_seasons=["2007-08"])
+    usage = pd.DataFrame({"player_id": range(1, 11), "usg": 0.24, "a": 0.9})
+    monkeypatch.setattr(app_lineups, "_usage", lambda con, curve: usage)
+    monkeypatch.setattr(app_lineups.UsageCurve, "load", lambda path: _curve())
+    monkeypatch.setattr(app_lineups, "git_commit", lambda: "test-commit")
+    sentinel = {HELD_SEASONS[0]: "scaled-ratings-sentinel"}
+    monkeypatch.setattr(app_lineups, "scaled_season_ratings", lambda i, s, f: sentinel)
+    actual_weight = int(lineup_table(stints)["weight"].sum())
+
+    def probs(lineups: pd.DataFrame) -> float:
+        # the actual table and the sampled one get different probabilities, so their gap has a SE
+        return 0.6 if int(lineups["weight"].sum()) == actual_weight else 0.4
+
+    def fake_unscaled(_inp: object, lineups: pd.DataFrame, games: pd.DataFrame, _a: object
+                      ) -> pd.DataFrame:  # fmt: skip
+        return _flat_sim(games, p=probs(lineups))
+
+    monkeypatch.setattr(app_lineups, "_simulate", fake_unscaled)
+
+    seen: list[tuple[int, object]] = []
+
+    def fake_scaled(
+        _inp: object, lineups: pd.DataFrame, games: pd.DataFrame, _a: object, ratings: object
+    ) -> pd.DataFrame:
+        seen.append((int(lineups["weight"].sum()), ratings))
+        return _flat_sim(games, p=0.55 if len(seen) == 1 else 0.45)  # fmt: skip
+
+    monkeypatch.setattr(app_lineups, "simulate_scaled", fake_scaled)
+    saved_dir = tmp_path / "phase4"
+    saved_dir.mkdir()
+    saved = pd.DataFrame(
+        {"game_id": ["1", "2"], "sim": [0.6, 0.6], "r1": [0.5, 0.5], "r2": [0.5, 0.5]}
+    )
+    saved.to_parquet(saved_dir / "sim_games.parquet", index=False)
+    args = argparse.Namespace(
+        phase3_models_dir=tmp_path, phase4_outputs_dir=saved_dir, outputs_dir=tmp_path / "out",
+        processed_dir=tmp_path, n_lineups=50, n_sims=10, B=5, seed=42,
+    )  # fmt: skip
+
+    run_scaled_comparison(inp, None, args, 0.5, tmp_path / "range.json")  # type: ignore[arg-type]
+
+    assert [ratings for _, ratings in seen] == [sentinel, sentinel]  # both tables, same ratings
+    actual_weight, sampled_weight = seen[0][0], seen[1][0]
+    assert actual_weight == int(lineup_table(stints)["weight"].sum())
+    assert sampled_weight == 50 * 4  # 50 draws for each of two teams and two sides
+    scaled = pd.read_parquet(tmp_path / "out" / "scaled" / "games.parquet")
+    assert (scaled["actual"] == 0.55).all() and (scaled["sampled"] == 0.45).all()
+
+
+def _flat_sim(games: pd.DataFrame, p: float = 0.6) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"game_id": games["game_id"].to_numpy(), "p_home": p, "margin_mean": 1.0,
+         "margin_lo": -10.0, "margin_hi": 10.0}
+    )  # fmt: skip

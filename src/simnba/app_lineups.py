@@ -16,7 +16,9 @@ usage curve come from the box and play-by-play tiers.
 
 import argparse
 import json
-from collections.abc import Sequence
+import os
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -26,6 +28,14 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from simnba.app_model import AppRatings
+from simnba.app_range import (
+    Coverage,
+    append_heldout_log,
+    coverage,
+    require_learning_seasons,
+    scale_ratings,
+)
 from simnba.config import (
     DUCKDB_PATH,
     PROCESSED_DIR,
@@ -51,6 +61,17 @@ from simnba.usage_curve import UsageCurve, usage_frame
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
 
+
+@dataclass(frozen=True)
+class SeasonRatings:
+    """One held-out season's simulator inputs after the shrink: draws, level and home term."""
+
+    o_draws: FloatArray
+    d_draws: FloatArray
+    level: float
+    home: float
+
+
 N_LINEUPS = 20_000  # five-man draws per team-season-side
 N_SIMS = 2_000  # the Phase 4 simulation count
 B_DRAWS = 100  # the Phase 4 RAPM bootstrap count
@@ -75,10 +96,11 @@ _PLAYER_COLS = ("p1", "p2", "p3", "p4", "p5")
 _MARGIN_SD_Z = 3.92  # a 95% interval spans 2 * 1.96 SDs
 _SOURCES = ("actual", "sampled")
 SIMULATION_NOISE_NOTE = (
-    "Shuffling the row order of the real lineup table, which changes nothing real, moves "
-    "the Brier score by -0.00002 to +0.00021 (three shuffles, review of T3). The gap of "
-    "sampled lineups is of the same size."
+    "Each game draws from its own stream seeded by the run seed, so a run repeats exactly for "
+    "its seed. This run does not measure how far the Brier score moves with the seed alone."
 )
+SCALED_DIR = "scaled"  # the scaled run writes here, under the outputs directory
+HELDOUT_RUNS = "heldout_runs.jsonl"  # one line per scaled run, appended before its simulations
 
 
 # ---------------------------------------------------------------- sampler
@@ -125,11 +147,11 @@ def sample_fives(shares: FloatArray, n: int, rng: np.random.Generator) -> IntArr
     pos_star = np.argmax(order == star, axis=1)
     cum = np.cumsum(ps, axis=1) + gap * (np.arange(m)[None, :] >= pos_star[:, None])
     cum = np.maximum.accumulate(cum, axis=1)  # guards monotone bounds against float ties
-    last_positive = m - 1 - np.argmax((ps > 0)[:, ::-1], axis=1)
+    # The last player with a positive share: a point past the final bound (float rounding at the
+    # top of [0, 5)) goes there, never to a zero-share player.
+    last_positive = np.where(ps > 0, np.arange(m), 0).max(axis=1)
     u = np.minimum(rng.random(n), _U_MAX)
     points = u[:, None] + np.arange(5, dtype=np.float64)[None, :]
-    # A point past the final bound (float rounding at the top of [0, 5)) goes to the last player
-    # with a positive share, never to a zero-share player.
     slot = np.minimum((cum[:, None, :] <= points[:, :, None]).sum(axis=2), last_positive[:, None])
     fives = np.sort(np.take_along_axis(order, slot, axis=1), axis=1)
     if (np.diff(fives, axis=1) == 0).any():
@@ -392,29 +414,54 @@ def missing_usage_share(lineups: pd.DataFrame, usage: pd.DataFrame) -> float:
     return float(offence.loc[~known, "weight"].sum()) / total
 
 
-def run_comparison(
-    inp: _Inputs, con: duckdb.DuckDBPyConnection, args: argparse.Namespace
-) -> dict[str, Any]:
-    """Score the actual and sampled lineup tables on the held-out games and write the outputs."""
-    start = datetime.now(UTC)
+@dataclass(frozen=True)
+class _Tables:
+    """Everything the comparison needs before any simulation: games, shares, and both tables."""
+
+    games: pd.DataFrame
+    shares: pd.DataFrame
+    actual: pd.DataFrame
+    sampled: pd.DataFrame
+    usage: pd.DataFrame
+    n_missing_actual: int
+    n_missing_sampled: int
+
+
+def _tables(con: duckdb.DuckDBPyConnection, inp: _Inputs, args: argparse.Namespace) -> _Tables:
     curve = UsageCurve.load(args.phase3_models_dir / "usage_curve.json")
     usage = _usage(con, curve)
     actual, n_missing_actual = _with_usage(lineup_table(inp.held), usage, curve)
-    sampled_raw = sampled_lineup_table(oncourt_shares(inp.held), n=args.n_lineups, seed=args.seed)
+    shares = oncourt_shares(inp.held)
+    sampled_raw = sampled_lineup_table(shares, n=args.n_lineups, seed=args.seed)
     sampled, n_missing_sampled = _with_usage(sampled_raw, usage, curve)
+    return _Tables(
+        games=games_from_stints(inp.held),
+        shares=shares,
+        actual=actual,
+        sampled=sampled,
+        usage=usage,
+        n_missing_actual=n_missing_actual,
+        n_missing_sampled=n_missing_sampled,
+    )
 
-    games = games_from_stints(inp.held)
-    sim_actual = _simulate(inp, actual, games, args)
-    sim_sampled = _simulate(inp, sampled, games, args)
 
+def _saved_matched(
+    args: argparse.Namespace, games: pd.DataFrame, cols: Sequence[str]
+) -> pd.DataFrame:
+    """Phase 4's saved columns for each held-out game, in ``games`` order; a missing game raises."""
     saved = pd.read_parquet(args.phase4_outputs_dir / "sim_games.parquet")
     matched = games[["game_id"]].merge(
-        saved[["game_id", "sim"]], on="game_id", how="left", validate="one_to_one"
+        saved[["game_id", *cols]], on="game_id", how="left", validate="one_to_one"
     )
-    if matched["sim"].isna().any():
+    if matched[list(cols)].isna().any().any():
         raise ValueError("a held-out game has no row in Phase 4's sim_games.parquet")
-    proof = check_against_saved_sim(sim_actual["p_home"].to_numpy(), matched["sim"].to_numpy())
+    return matched
 
+
+def _sim_frame(
+    games: pd.DataFrame, sim_actual: pd.DataFrame, sim_sampled: pd.DataFrame
+) -> pd.DataFrame:
+    """One row per held-out game with both lineup sources' probabilities and margins."""
     frame = games[
         ["game_id", "season", "home_team_id", "away_team_id", "home_win", "margin"]
     ].reset_index(drop=True)
@@ -424,12 +471,37 @@ def run_comparison(
         frame[f"{source}_margin_mean"] = sims["margin_mean"].to_numpy()
         frame[f"{source}_margin_lo"] = sims["margin_lo"].to_numpy()
         frame[f"{source}_margin_hi"] = sims["margin_hi"].to_numpy()
-    scores, stats = score_comparison(frame)
+    return frame
 
-    summary: dict[str, Any] = {
-        **stats,
+
+def _unscaled_frame(
+    inp: _Inputs, tables: _Tables, args: argparse.Namespace
+) -> tuple[pd.DataFrame, float]:
+    """The Phase 4 ratings: the frame of both lineup sources, and the proof gap against Phase 4."""
+    sim_actual = _simulate(inp, tables.actual, tables.games, args)
+    sim_sampled = _simulate(inp, tables.sampled, tables.games, args)
+    saved = _saved_matched(args, tables.games, ["sim"])
+    proof = check_against_saved_sim(sim_actual["p_home"].to_numpy(), saved["sim"].to_numpy())
+    return _sim_frame(tables.games, sim_actual, sim_sampled), proof
+
+
+def _missing_usage_summary(tables: _Tables) -> dict[str, Any]:
+    return {
+        "lineups_missing_usage": {
+            "actual": tables.n_missing_actual,
+            "sampled": tables.n_missing_sampled,
+        },
+        "missing_usage_possession_share": {
+            "actual": missing_usage_share(tables.actual, tables.usage),
+            "sampled": missing_usage_share(tables.sampled, tables.usage),
+        },
+    }
+
+
+def _common_summary(inp: _Inputs, args: argparse.Namespace, n_games: int) -> dict[str, Any]:
+    return {
         "rule": RULE,
-        "n_games": len(frame),
+        "n_games": n_games,
         "seed": args.seed,
         "n_lineups": args.n_lineups,
         "n_sims": args.n_sims,
@@ -437,14 +509,24 @@ def run_comparison(
         "tiers": TIERS,
         "train_seasons": inp.train_seasons,
         "heldout_seasons": inp.heldout,
-        "lineups_missing_usage": {"actual": n_missing_actual, "sampled": n_missing_sampled},
-        "missing_usage_possession_share": {
-            "actual": missing_usage_share(actual, usage),
-            "sampled": missing_usage_share(sampled, usage),
-        },
-        "proof_difference": proof,
         "simulation_noise_note": SIMULATION_NOISE_NOTE,
         "git_commit": git_commit(),
+    }
+
+
+def run_comparison(
+    inp: _Inputs, con: duckdb.DuckDBPyConnection, args: argparse.Namespace
+) -> dict[str, Any]:
+    """Score the actual and sampled lineup tables on the held-out games and write the outputs."""
+    start = datetime.now(UTC)
+    tables = _tables(con, inp, args)
+    frame, proof = _unscaled_frame(inp, tables, args)
+    scores, stats = score_comparison(frame)
+    summary: dict[str, Any] = {
+        **stats,
+        **_common_summary(inp, args, len(frame)),
+        **_missing_usage_summary(tables),
+        "proof_difference": proof,
         "wall_seconds": (datetime.now(UTC) - start).total_seconds(),
     }
     out = args.outputs_dir
@@ -452,6 +534,244 @@ def run_comparison(
     frame.to_parquet(out / "games.parquet", index=False)
     scores.to_parquet(out / "scores.parquet", index=False)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    return summary
+
+
+# ---------------------------------------------------------------- runner: scaled ratings (--range)
+
+
+def load_factor(path: Path) -> float:
+    """The learned shrink factor (M8) from range.json, refused unless it was learned on training.
+
+    The factor is only valid if range.json says the criterion was met and names the seasons it
+    learned from; a held-out season among them would mean the factor had seen the test.
+    """
+    doc = json.loads(path.read_text())
+    shrink = doc.get("shrink")
+    if doc.get("criterion_met") is not True or not isinstance(shrink, dict):
+        raise ValueError(f"{path} has no learned shrink (criterion not met, or not yet written)")
+    learning = doc.get("seasons", {}).get("learning")
+    if not learning:
+        raise ValueError(f"{path} does not name the seasons the shrink was learned on")
+    require_learning_seasons(learning)
+    factor = float(shrink["factor"])
+    if not (np.isfinite(factor) and factor > 0):
+        raise ValueError(f"shrink factor in {path} must be positive and finite, got {factor}")
+    return factor
+
+
+def scaled_season_ratings(
+    inp: _Inputs, shares: pd.DataFrame, factor: float
+) -> dict[str, SeasonRatings]:
+    """Each held-out season's draws, level and home after ``scale_ratings`` (M8), applied once.
+
+    The ratings are the Phase 4 pooled fit. NaN draws take the point estimate first, as the
+    unscaled simulation does, so factor 1 gives exactly the unscaled inputs. The league means
+    are possession weighted within a season, so scale_ratings runs once per season on its shares.
+    """
+    table = inp.fit.table
+    app = AppRatings(
+        table=table,
+        level={s: inp.level for s in inp.heldout},
+        home={s: inp.home for s in inp.heldout},
+        draws_o=fill_draws(inp.draws_o, table["o_rapm"].to_numpy(dtype="float64")),
+        draws_d=fill_draws(inp.draws_d, table["d_rapm"].to_numpy(dtype="float64")),
+        seasons=tuple(inp.heldout),
+        lam=inp.lam,
+        seed=SEED,
+        n_games=int(inp.train["game_id"].nunique()),
+    )
+    out: dict[str, SeasonRatings] = {}
+    for season in inp.heldout:
+        scaled = scale_ratings(app, season, shares[shares["season"] == season], factor)
+        out[season] = SeasonRatings(scaled.draws_o, scaled.draws_d, scaled.level, scaled.home)
+    return out
+
+
+def simulate_scaled(
+    inp: _Inputs,
+    lineups: pd.DataFrame,
+    games: pd.DataFrame,
+    args: argparse.Namespace,
+    ratings: Mapping[str, SeasonRatings],
+) -> pd.DataFrame:
+    """Simulate each held-out season with its own scaled ratings, rows in the order of ``games``.
+
+    Each game has its own seeded stream, so a season-by-season call gives every game the result
+    the pooled call gives it with the same ratings.
+    """
+    pace = pace_map({s: inp.ratings[s] for s in inp.heldout})
+    parts = []
+    for season in inp.heldout:
+        r = ratings[season]
+        g = games[games["season"].astype(str) == season]
+        lu = lineups[lineups["season"].astype(str) == season]
+        if g.empty:
+            continue
+        parts.append(
+            simulate_games(
+                g, lu, r.o_draws, r.d_draws, inp.players, r.level, r.home, inp.pi, pace,
+                n_sims=args.n_sims, seed=args.seed, use_usage=True,
+            )
+        )  # fmt: skip
+    if not parts:
+        raise ValueError("no held-out games to simulate")
+    out = pd.concat(parts, ignore_index=True).set_index("game_id")
+    return out.reindex(games["game_id"].to_numpy()).reset_index()
+
+
+def margin_coverage(frame: pd.DataFrame, source: str) -> Coverage:
+    """Share of realised margins inside the source's 95% simulated margin interval (inclusive)."""
+    return coverage(
+        frame["margin"].to_numpy(dtype="float64"),
+        frame[f"{source}_margin_lo"].to_numpy(dtype="float64"),
+        frame[f"{source}_margin_hi"].to_numpy(dtype="float64"),
+    )
+
+
+def comparison_verdict(z: float) -> str:
+    """Candidate against reference on the clustered z: worse or better at |z| >= 1.96, else tie."""
+    if not np.isfinite(z):
+        raise ValueError(f"z must be finite, got {z!r}")
+    if z >= Z_CUTOFF:
+        return "worse"
+    if z <= -Z_CUTOFF:
+        return "better"
+    return "tie"
+
+
+def with_clustered_z(scores: pd.DataFrame) -> pd.DataFrame:
+    """Add z_clustered (brier_diff over the home-team clustered SE) and the verdict to each row.
+
+    The reference row of each group has no difference, so its z and verdict stay empty.
+    """
+    out = scores.copy()
+    has_test = out["se_team"].notna()
+    out["z_clustered"] = np.where(has_test, out["brier_diff"] / out["se_team"], np.nan)
+    out["verdict"] = [comparison_verdict(z) if ok else None for z, ok in zip(
+        out["z_clustered"], has_test, strict=True)]  # fmt: skip
+    return out
+
+
+def baseline_scores(frame: pd.DataFrame, references: Sequence[str]) -> pd.DataFrame:
+    """The scaled model (``actual`` column) against each reference, per season and pooled.
+
+    Each block is score_probs with that reference, so brier_diff is actual minus the reference:
+    positive means the reference is better. The reference rows are kept for their own Brier.
+    """
+    blocks = []
+    for ref in references:
+        block = score_probs(frame, ["actual", ref], reference=ref)
+        blocks.append(block.assign(reference=ref))
+    return with_clustered_z(pd.concat(blocks, ignore_index=True))
+
+
+def _season_rows(scores: pd.DataFrame, reference: str) -> dict[str, Any]:
+    """Per season and pooled: the scaled model against one reference, as plain numbers."""
+    block = scores[scores["reference"] == reference]
+    cand = block[block["predictor"] == "actual"].set_index("season")
+    ref = block[block["predictor"] == reference].set_index("season")
+    out: dict[str, Any] = {}
+    for season in cand.index:
+        c, r = cand.loc[season], ref.loc[season]
+        out[str(season)] = {
+            "scaled_brier": float(c["brier"]),
+            "reference_brier": float(r["brier"]),
+            "scaled_log_loss": float(c["log_loss"]),
+            "reference_log_loss": float(r["log_loss"]),
+            "difference": float(c["brier_diff"]),
+            "se_clustered": float(c["se_team"]),
+            "z_clustered": float(c["z_clustered"]),
+            "verdict": str(c["verdict"]),
+            "n": int(c["n"]),
+        }
+    return out
+
+
+def _coverage_by_season(frame: pd.DataFrame, source: str) -> dict[str, Any]:
+    out = {"both": margin_coverage(frame, source).to_dict()}
+    for season, rows in frame.groupby("season", sort=True):
+        out[str(season)] = margin_coverage(rows, source).to_dict()
+    return out
+
+
+def _record_run(out: Path, args: argparse.Namespace, factor: float) -> None:
+    """Append this run to the held-out log before any simulation, as app_range does."""
+    arguments = {k: str(v) if isinstance(v, Path) else v for k, v in sorted(vars(args).items())}
+    record = {
+        "time": datetime.now(UTC).isoformat(timespec="seconds"),
+        "commit": git_commit(),
+        "factor": factor,
+        "arguments": arguments,
+    }
+    append_heldout_log(out / HELDOUT_RUNS, record)
+
+
+def _write_atomic(path: Path, write: Callable[[Path], object]) -> None:
+    """Write through a temporary name, then move into place, so no part file is left behind."""
+    tmp = path.with_name(path.name + ".tmp")
+    write(tmp)
+    os.replace(tmp, path)
+
+
+def run_scaled_comparison(
+    inp: _Inputs,
+    con: duckdb.DuckDBPyConnection,
+    args: argparse.Namespace,
+    factor: float,
+    range_path: Path,
+) -> dict[str, Any]:
+    """Score the lineup sources with the scaled ratings, against Phase 4's baselines and the
+    unscaled run, and write them to ``<outputs-dir>/scaled``. The unscaled files are untouched."""
+    start = datetime.now(UTC)
+    out = args.outputs_dir / SCALED_DIR
+    out.mkdir(parents=True, exist_ok=True)
+    _record_run(out, args, factor)
+    tables = _tables(con, inp, args)
+    unscaled, proof = _unscaled_frame(inp, tables, args)
+    ratings = scaled_season_ratings(inp, tables.shares, factor)
+    sim_actual = simulate_scaled(inp, tables.actual, tables.games, args, ratings)
+    sim_sampled = simulate_scaled(inp, tables.sampled, tables.games, args, ratings)
+    frame = _sim_frame(tables.games, sim_actual, sim_sampled)
+    frame["unscaled"] = unscaled["actual"].to_numpy()
+    for stat in ("mean", "lo", "hi"):
+        frame[f"unscaled_margin_{stat}"] = unscaled[f"actual_margin_{stat}"].to_numpy()
+    saved = _saved_matched(args, tables.games, ["r1", "r2"])
+    frame["r1"] = saved["r1"].to_numpy()
+    frame["r2"] = saved["r2"].to_numpy()
+
+    refs = ("r1", "r2", "unscaled")
+    lineup_scores, sampled_stats = score_comparison(frame)
+    scores = pd.concat(
+        [with_clustered_z(lineup_scores.assign(reference="actual")),
+         baseline_scores(frame, refs)],
+        ignore_index=True,
+    )  # fmt: skip
+    _, unscaled_stats = score_comparison(unscaled)
+    summary: dict[str, Any] = {
+        "factor": factor,
+        "range": str(range_path),
+        "sampled_check": sampled_stats,
+        "unscaled_sampled_check": unscaled_stats,
+        "baselines": {ref: _season_rows(scores, ref) for ref in refs},
+        "coverage": {
+            "scaled_actual": _coverage_by_season(frame, "actual"),
+            "scaled_sampled": _coverage_by_season(frame, "sampled"),
+            "unscaled_actual": _coverage_by_season(frame, "unscaled"),
+        },
+        "proof_difference_unscaled": proof,
+        **_common_summary(inp, args, len(frame)),
+        **_missing_usage_summary(tables),
+        "wall_seconds": (datetime.now(UTC) - start).total_seconds(),
+    }
+    _write_atomic(out / "games.parquet", lambda p: frame.to_parquet(p, index=False))
+    _write_atomic(out / "scores.parquet", lambda p: scores.to_parquet(p, index=False))
+    _write_atomic(
+        out / "summary.json",
+        lambda p: p.write_text(
+            json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        ),
+    )
     return summary
 
 
@@ -471,6 +791,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--n-sims", type=int, default=N_SIMS)
     p.add_argument("--B", type=int, default=B_DRAWS)
     p.add_argument("--seed", type=int, default=SEED)
+    p.add_argument(
+        "--range",
+        type=Path,
+        default=None,
+        help="range.json with the learned shrink; scores the scaled ratings into outputs/scaled",
+    )
     return p
 
 
@@ -482,7 +808,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     inp = _Inputs(args)
     con = duckdb.connect(str(args.db), read_only=True)
     try:
-        summary = run_comparison(inp, con, args)
+        if args.range is None:
+            summary = run_comparison(inp, con, args)
+        else:
+            summary = run_scaled_comparison(inp, con, args, load_factor(args.range), args.range)
     finally:
         con.close()
     print(json.dumps(summary, indent=2, sort_keys=True))
