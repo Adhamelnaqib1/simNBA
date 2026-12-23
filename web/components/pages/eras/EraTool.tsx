@@ -13,6 +13,7 @@ import {
   eraCaption,
   headNote,
   headTitle,
+  pickerDetails,
   playerSpan,
   seasonHelp,
   seasonsEndSentence,
@@ -97,10 +98,11 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     update({ ...state, from: state.to, to: state.from });
   }
 
+  const details = pickerDetails(players.players, index.seasons);
   const pickerPlayers: PickerPlayer[] = players.players.map((p) => ({
     id: p.id,
     name: p.name,
-    detail: playerSpan(p, index),
+    detail: details.get(p.id) ?? playerSpan(p, index),
   }));
   const playedSeasons = (player?.seasons ?? []).map((i) => seasons[i] ?? "").reverse();
   const help = [seasonHelp(seasons), seasonsEndSentence(index, files.meta.latestSeason)]
