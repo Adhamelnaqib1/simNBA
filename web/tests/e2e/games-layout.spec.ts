@@ -176,3 +176,85 @@ test.describe("simulator page on the site", () => {
     await expect(page.locator("main").getByText(/\d+%/)).toHaveCount(0);
   });
 });
+
+const TRADE = "/parts/trade/";
+const AWAY_PLAYER = "Put Pia Lindqvist on the bench of Northfield";
+
+test.describe("trade lab", () => {
+  test("opens with nobody chosen and says the first thing to do", async ({ page }) => {
+    await page.goto(TRADE);
+    await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
+    await expect(page.getByText("Choose two teams, then tap the players to trade.").first()).toBeVisible();
+    await expect(page.getByText("Salaries and trade rules are not checked.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  });
+
+  test("choosing two teams names the trade and invites a tap into the middle", async ({ page }) => {
+    await page.goto(TRADE);
+    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
+    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard and Northfield trade" })).toBeVisible();
+    await expect(page.getByText("Tap or drag a player into the middle.").first()).toBeVisible();
+  });
+
+  test("sending a player puts him in the lane and shows both teams after the trade", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
+    await expect(page.getByText("1 to Northfield")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard after the trade" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Northfield after the trade" })).toBeVisible();
+  });
+
+  test("a player may not go to the other team's bench", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
+    await page.getByRole("button", { name: new RegExp(`^${AWAY_PLAYER}`) }).first().click();
+    // The board's refusal is said in its live status line, which is visually hidden.
+    await expect(page.getByRole("status").filter({ hasText: "Send players to the lane tray of the other team." })).toHaveCount(1);
+  });
+
+  test("undo steps back through the trade", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    await expect(page.getByText("1 to Northfield")).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText("Nobody in the lane yet")).toBeVisible();
+  });
+
+  test("the minutes sliders open for one team after the trade", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
+    await expect(page.getByRole("slider", { name: /Minutes for/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reset minutes" })).toBeVisible();
+  });
+
+  test("a broken link opens with what is valid and names what was left out", async ({ page }) => {
+    await page.goto(`${TRADE}?a=999999&b=1`);
+    const note = page.getByRole("region", { name: "Left out of the shared link" });
+    await expect(note.getByText("The team is not in the data, so it was left out.")).toBeVisible();
+  });
+
+  test("the site's trade lab says the numbers are not connected, and shows no figure", async ({ page }) => {
+    await serveFixtureData(page);
+    await page.goto("/trade/?a=4&b=1&ao=133");
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard and Northfield trade" })).toBeVisible();
+    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
+    await expect(page.getByRole("region", { name: /after the trade/ })).toHaveCount(0);
+    await expect(page.locator("main").getByText(/\d+%/)).toHaveCount(0);
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`trade lab has no accessibility violations in ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+      await expect(page.getByRole("region", { name: "Halvard after the trade" })).toBeVisible();
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations).toEqual([]);
+    });
+  }
+});
