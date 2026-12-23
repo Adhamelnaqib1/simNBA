@@ -99,14 +99,15 @@ test.describe("team builder, sample numbers", () => {
     }
   }
 
-  test("every control is at least 40 pixels high, and 44 on a phone", async ({ page }) => {
+  test("every control is at least 40 pixels high, and 44 on a phone", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(TEAM);
     await waitForRating(page);
     const heights = await page
       .getByRole("button")
       .evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height));
-    for (const height of heights) expect(height).toBeGreaterThanOrEqual(40);
+    const minimum = testInfo.project.name === "phone" ? 44 : 40;
+    for (const height of heights) expect(height).toBeGreaterThanOrEqual(minimum);
   });
 });
 
@@ -170,6 +171,21 @@ test.describe("keyboard only, from the top to the result", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByText("Took back the last change.").first()).toBeVisible();
     await expect(page.getByText("Projected net rating, points per 100 possessions")).toBeVisible();
+  });
+
+  test("team builder: remove two players in a row by keyboard, and the list is one shorter each time", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await tabTo(page, buttonNamed(page, "Change minutes"));
+    await page.keyboard.press("Enter");
+    const rows = page.getByRole("list", { name: "Players on the team" }).getByRole("listitem");
+    const start = await rows.count();
+    for (const left of [start - 1, start - 2]) {
+      await tabTo(page, page.getByRole("button", { name: /^Remove / }).first());
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(left);
+    }
   });
 
   test("player swap: pick who goes out and who comes in, and keep it, all by keyboard", async ({ page }) => {
@@ -852,4 +868,54 @@ test.describe("player swap, actions", () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe("/");
     expect(new URL(page.url()).searchParams.get("t")).toBe(team);
   });
+});
+
+/** Both tool pages with their route, and how each one says it has loaded. */
+const LAYOUT_PAGES = [
+  { name: "team builder", route: TEAM, ready: waitForRating },
+  { name: "player swap", route: SWAP, ready: waitForPanel },
+] as const;
+
+test.describe("layout, both pages", () => {
+  for (const { name, route, ready } of LAYOUT_PAGES) {
+    for (const query of ["", "?case=roster33"]) {
+      test(`${name}${query}: no sideways scroll at 320, 768, 1024 and 1920px`, async ({ page }) => {
+        for (const width of [320, 768, 1024, 1920]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.goto(`${route}${query}`);
+          await ready(page);
+          await expectNoSidewaysScroll(page);
+        }
+      });
+    }
+
+    for (const scheme of ["light", "dark"] as const) {
+      for (const width of [390, 1360]) {
+        test(`${name}: no axe violations, ${scheme} at ${width}px`, async ({ page }) => {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme: scheme });
+          await page.goto(route);
+          await ready(page);
+          const results = await new AxeBuilder({ page }).analyze();
+          expect(results.violations).toEqual([]);
+        });
+      }
+    }
+
+    test(`${name}: the head's last button ends at the head's right edge, at 390 and 1360px`, async ({ page }) => {
+      for (const width of [390, 1360]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(route);
+        await ready(page);
+        const head = page.locator("header").filter({ has: buttonNamed(page, "Change team") });
+        const edges = await head.first().evaluate((head) => {
+          const padding = parseFloat(getComputedStyle(head).paddingRight);
+          const buttons = [...head.querySelectorAll("button")].map((b) => b.getBoundingClientRect().right);
+          return { inner: head.getBoundingClientRect().right - padding, last: Math.max(...buttons), count: buttons.length };
+        });
+        expect(edges.count, "the head has buttons").toBeGreaterThan(0);
+        expect(Math.abs(edges.last - edges.inner), `the last button at ${width}px`).toBeLessThanOrEqual(1);
+      }
+    });
+  }
 });
