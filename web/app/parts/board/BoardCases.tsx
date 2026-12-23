@@ -36,7 +36,7 @@ const AWAY: Zone = { id: "away", kind: "spots", label: "Boston", phrase: "Boston
 const TEAM_ZONES = [FLOOR, BENCH] as const;
 const TRADE_ZONES = [HOME, LANE, AWAY] as const;
 
-// One player is injured: the page refuses to move him onto the floor, and says why.
+// One player is injured: the page refuses to move the player onto the floor, and says why.
 const INJURED_ID = 107;
 const refuseInjured: MoveGuard = (move) =>
   move.playerId === INJURED_ID && move.to.zone === FLOOR.id
@@ -202,10 +202,10 @@ function TradeCase() {
   );
 }
 
-// One player is resting on the swap board: nobody may change places with him.
+// One player is resting on the swap board: nobody may change places with the player.
 const RESTING_ID = 104;
 const refuseResting: MoveGuard = (_move, occupant) =>
-  occupant === RESTING_ID ? "Ben Harlow is resting, so nobody changes places with him." : null;
+  occupant === RESTING_ID ? "Ben Harlow is resting, so nobody changes places with the player." : null;
 
 function SwapCase() {
   const start: Placement = { floor: [101, 102, 103, 104, null], bench: [105, 106] };

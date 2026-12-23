@@ -206,7 +206,7 @@ describe("releases and cancels", () => {
     expect(run(IDLE, [{ type: "escape" }])).toEqual({ state: IDLE, outcome: { kind: "none" } });
   });
 
-  it("when the player is gone, a press or a drag of his ends and a drag is cancelled", () => {
+  it("when the player is gone, a press or a drag of the player ends and a drag is cancelled", () => {
     const dragging = run(pressedMouse(), [{ type: "move", pointerId: 1, point: { x: 150, y: 260 }, buttons: 1 }]).state;
     expect(run(dragging, [{ type: "playerGone", playerId: 7 }])).toEqual({
       state: IDLE,
