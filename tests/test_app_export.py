@@ -454,3 +454,38 @@ def test_latest_usage_reads_through_the_latest_season_and_names_its_season(
     assert by.loc[1, "usg"] == pytest.approx(0.25)
     assert by.loc[2, "season"] == "2024-25"
     assert list(use.columns) == ["player_id", "season", "usg", "shot"]
+
+
+def test_shrink_count_is_distinct_training_team_seasons_not_backtest_rows() -> None:
+    # The shrink is learned from 25 origin-target pairs of 30 teams (750 rows), but those rows are
+    # 13 distinct target seasons of 30 teams: 390 team-seasons, which is what the site reports.
+    assert ex.shrink_team_seasons(teams=30) == 390
+    range_doc = {
+        "shrink": {"factor": 0.72, "lo": 0.65, "hi": 0.80, "n": 750, "teams": 30},
+        "heldout_validation": {
+            "before": [_net_row("model", 4.42, 60)],
+            "after": [_net_row("model", 4.51, 60)],
+        },
+    }
+    assert ex.shrink_block(range_doc)["n"] == 390
+
+
+def _net_row(predictor: str, rmse: float, n: int) -> dict[str, object]:
+    return {"predictor": predictor, "rating": "net", "target_season": "both", "rmse": rmse, "n": n}
+
+
+def test_era_training_seasons_start_where_the_environment_is_complete() -> None:
+    # 1979-80 has no league pace, so the regression never used it: the provenance starts 1980-81.
+    full = {"pace": 100.0, "ortg": 105.0, "fg3_pct": 0.25, "fg3a_share": 0.02}
+    empty = {"pace": None, "ortg": None, "fg3_pct": 0.28, "fg3a_share": 0.03}
+    doc = {
+        "train_seasons": ["1979-80", "1980-81", "1981-82"],
+        "league_env": {"1979-80": empty, "1980-81": full, "1981-82": full},
+        "tiers": ["box"],
+        "seed": 42,
+        "git_commit": "abc",
+    }
+    assert ex.fitted_seasons(doc) == ["1980-81", "1981-82"]
+    assert ex.provenance_entry({**doc, "train_seasons": ex.fitted_seasons(doc)})[
+        "trainSeasons"
+    ] == ["1980-81", "1981-82"]

@@ -28,7 +28,16 @@ import pandas as pd
 from simnba.app_export_eras import FIT_TIER, FileRow, Output, require_input, write_outputs
 from simnba.app_lineups import SIMULATION_NOISE_NOTE
 from simnba.app_model import AppRatings, read_stints, season_range
-from simnba.app_range import Z95, ScaledRatings, scale_ratings
+from simnba.app_range import (
+    LAST_LEARNING,
+    ORIGIN_FIRST,
+    ORIGIN_LAST,
+    Z95,
+    ScaledRatings,
+    _targets,
+    scale_ratings,
+)
+from simnba.era_regression import ENV as ERA_ENV
 from simnba.phase4 import NOMINAL_COVERAGE, SIM_LABELS, pace_map, usage_inputs
 from simnba.projection import oncourt_shares, team_ratings
 from simnba.simulator import MAX_OVERTIMES, OVERTIME_MINUTES, REGULATION_MINUTES, lineup_table
@@ -925,6 +934,16 @@ def coverage_block(
     }
 
 
+def shrink_team_seasons(teams: int) -> int:
+    """Distinct team-seasons behind the learned shrink: the target seasons of every back-test
+    origin (13 seasons, 2011-12 to 2023-24) times the teams. The back-test has 25 origin-target
+    pairs, so its 750 rows count each team-season once per origin that predicts it."""
+    targets = {
+        t for o in season_range(ORIGIN_FIRST, ORIGIN_LAST) for t in _targets(o, LAST_LEARNING)
+    }
+    return len(targets) * teams
+
+
 def shrink_block(range_doc: Mapping[str, Any]) -> dict[str, Any]:
     """meta.shrink: the learned factor, its interval and the held-out net errors without and with
     it (root mean square, both held-out seasons, from the saved accuracy table)."""
@@ -936,13 +955,23 @@ def shrink_block(range_doc: Mapping[str, Any]) -> dict[str, Any]:
         "factor": as_float(shrink["factor"]),
         "lo": as_float(shrink["lo"]),
         "hi": as_float(shrink["hi"]),
-        "n": as_int(shrink["n"]),
+        "n": shrink_team_seasons(as_int(shrink["teams"])),
         "heldout": {
             "before": as_float(before["rmse"]),
             "after": as_float(after["rmse"]),
             "n": as_int(after["n"]),
         },
     }
+
+
+def fitted_seasons(doc: Mapping[str, Any]) -> list[str]:
+    """The saved training seasons that have a complete league environment, which is the set the
+    era regression really used (a season without pace is never used, whatever the list says)."""
+    env = doc["league_env"]
+    seasons = [s for s in doc["train_seasons"] if all(env[s].get(k) is not None for k in ERA_ENV)]
+    if not seasons:
+        raise ValueError("the era regression has no season with a complete league environment")
+    return seasons
 
 
 def provenance_entry(doc: Mapping[str, Any]) -> dict[str, Any]:
@@ -1032,7 +1061,7 @@ def meta_payload(
         "provenance": {
             "projection": provenance_entry(projection_doc),
             "simulator": provenance_entry(sim_doc),
-            "era": provenance_entry(era_doc),
+            "era": provenance_entry({**era_doc, "train_seasons": fitted_seasons(era_doc)}),
             "fit": provenance_entry(factors_doc),
         },
     }
