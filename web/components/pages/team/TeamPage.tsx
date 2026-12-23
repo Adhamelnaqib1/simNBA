@@ -305,16 +305,18 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
             <Court zone={FLOOR} />
             <Tray zone={BENCH} emptyText="Nobody on the bench" />
           </MagnetTable>
-          <div className={styles.controls}>
-            <Button isDisabled={log.past.length === 0} onPress={undo}>
-              Undo
-            </Button>
-            <Button isDisabled={isUntouched} onPress={reset}>
-              Reset team
-            </Button>
-            {log.past.length === 0 ? <span className={styles.hint}>Nothing to take back yet.</span> : null}
+          <div className={styles.actions}>
+            <div className={styles.controls}>
+              <Button isDisabled={log.past.length === 0} onPress={undo}>
+                Undo
+              </Button>
+              <Button isDisabled={isUntouched} onPress={reset}>
+                Reset team
+              </Button>
+              {log.past.length === 0 ? <span className={styles.hint}>Nothing to take back yet.</span> : null}
+            </div>
+            <p className={styles.message}>{current.note.message}</p>
           </div>
-          <p className={styles.message}>{current.note.message}</p>
           <p className={styles.note}>
             Minutes decide the rating. Trading places with a magnet trades minutes too.
           </p>

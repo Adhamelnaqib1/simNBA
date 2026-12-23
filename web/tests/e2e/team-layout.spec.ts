@@ -118,6 +118,20 @@ async function waitForChange(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
 
+test.describe("the status line under Undo", () => {
+  test("reserves one line, so the note below Undo sits close to it", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const undo = await buttonNamed(page, "Undo").boundingBox();
+    const note = await page.getByText("Minutes decide the rating.").boundingBox();
+    expect(undo && note).toBeTruthy();
+    if (undo === null || note === null) return;
+    // The status is one line (about 23px) between two gaps of 8 and 12px.
+    expect(note.y - (undo.y + undo.height), "one line for the status, and no more").toBeLessThanOrEqual(44);
+  });
+});
+
 test.describe("spacing between the tool and its note", () => {
   test("the test note sits a section below the players table, not against it", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 850 });
@@ -145,7 +159,7 @@ test.describe("page head on a phone", () => {
     expect(change.y, "the quiet buttons share a row").toBeCloseTo(copy.y, 0);
     expect(main.y, "the main button starts below the quiet row").toBeGreaterThanOrEqual(change.y + change.height - 0.5);
     expect(main.width, "the main button takes the full width").toBeGreaterThan(280);
-    expect(change.height, "one line each").toBeLessThanOrEqual(48);
+    expect(change.height, "one line each").toBeLessThanOrEqual(40);
     await expectNoSidewaysScroll(page);
   });
 });
