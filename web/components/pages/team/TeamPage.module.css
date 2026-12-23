@@ -197,3 +197,8 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* While a new answer is worked out, the table shows the last one dimmed, like the panel beside it. */
+.dim {
+  opacity: 0.55;
+}

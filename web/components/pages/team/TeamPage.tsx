@@ -102,10 +102,15 @@ function toTeamState(state: RosterState): TeamState {
   return { team: state.team, slots: [...state.slots], floor: floorIds(state) };
 }
 
-/** The answer to show: the ready one, or the last one still on screen while a new one is worked out. */
-function answerValue(state: AnswerState<TeamAnswer>): TeamAnswer | null {
+/**
+ * The answer to show: the ready one, or the last one still on screen while a new one is worked out,
+ * but only when that one was for this same team. Another team's numbers are never kept on screen.
+ */
+function answerValue(state: AnswerState<TeamAnswer>, team: number): TeamAnswer | null {
   if (state.status === "ready") return state.value;
-  if (state.status === "working") return state.previous?.value ?? null;
+  if (state.status === "working" && state.previous !== null && state.previous.key.startsWith(`${team}|`)) {
+    return state.previous.value;
+  }
   return null;
 }
 
@@ -264,7 +269,8 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
     (signal) => source.engine.team(teamState, signal),
     `${current.team}|${encodeTeam(teamState)}`,
   );
-  const shown = answerValue(answer);
+  const shown = answerValue(answer, current.team);
+  const notConnected = answer.status === "problem" && answer.problem.kind === "not_connected";
   const pickHeading =
     picking !== null && picking.spot !== null ? "Put a player on this place" : "Add a player to the bench";
   const onTeam = new Set(current.slots.map((s) => s.playerId));
@@ -349,6 +355,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
         index={index}
         answer={shown}
         working={answer.status === "working"}
+        notConnected={notConnected}
         editing={editing}
         onToggle={() => setEditing((on) => !on)}
         onMinutes={setMinutes}
