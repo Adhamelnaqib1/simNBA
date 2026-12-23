@@ -578,7 +578,7 @@ test.describe("minutes sliders, one undo step per change", () => {
   }
 
   async function dragBy(page: Page, slider: Locator, x: number): Promise<void> {
-    const thumb = await centreOf(slider, "the minutes slider");
+    const thumb = await centreOf(thumbOf(slider), "the minutes slider's thumb");
     await mouseDrag(page, thumb, { x: thumb.x + x, y: thumb.y });
   }
 
@@ -987,6 +987,14 @@ async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: nu
 }
 
 /** The centre of a box that is drawn, or a failure that names what has no box. */
+/**
+ * The slider's thumb, the element a mouse presses. Its hidden input is inside it, and a press on the
+ * input's own box is not a press on the thumb.
+ */
+function thumbOf(slider: Locator): Locator {
+  return slider.locator("xpath=ancestor::*[contains(@class,'thumb')][1]");
+}
+
 async function centreOf(locator: Locator, what: string): Promise<{ x: number; y: number }> {
   const box = await locator.boundingBox();
   if (box === null) throw new Error(`${what} has no box`);
@@ -1065,7 +1073,8 @@ test.describe("team builder, actions", () => {
     const slider = page.getByRole("slider", { name: /^Minutes for / }).first();
     const step = Number(await slider.getAttribute("step"));
     const before = Number(await slider.inputValue());
-    const thumb = await centreOf(slider, "the minutes slider");
+    await expect(thumbOf(slider)).toHaveClass(/thumb/);
+    const thumb = await centreOf(thumbOf(slider), "the minutes slider's thumb");
     await mouseDrag(page, thumb, { x: thumb.x + 200, y: thumb.y });
     expect(Number(await slider.inputValue()) - before).toBeGreaterThanOrEqual(10 * step);
     await expect(page.getByText("Everyone else shares the difference, so the team stays at 240.")).toBeVisible();
