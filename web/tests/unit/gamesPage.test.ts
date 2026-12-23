@@ -19,7 +19,18 @@ import {
   withTeam,
   type SimLoaded,
 } from "@/components/pages/games/simState";
-import type { SimState } from "@/lib/state/url";
+import type { SimState, TradeState } from "@/lib/state/url";
+import { tradeRule } from "@/components/pages/games/tradeBoard";
+import {
+  chooseTeam,
+  clearTrade,
+  commitLayout,
+  minutesAfter,
+  setMinute,
+  startTrade,
+  undoTrade,
+  type TradeLoaded,
+} from "@/components/pages/games/tradeState";
 
 const fieldFile = field as FieldFile;
 const teamsFile = teams as TeamsFile;
@@ -252,5 +263,88 @@ describe("withTeam and swapSides", () => {
     expect(page.state.home.team).toBe(northfield);
     expect(page.state.away.team).toBe(halvard);
     expect(page.placement["away-floor"]).toEqual(start.page.placement["home-floor"]);
+  });
+});
+
+const tradeLoaded: TradeLoaded = { teams: teamsFile, players: players as PlayersFile };
+const move = (playerId: number, from: string, to: string) => ({
+  playerId,
+  from: { zone: from, index: 0 },
+  to: { zone: to, index: 0 },
+});
+const blankTrade: TradeState = { a: null, b: null, aOut: [], bOut: [], minutes: [] };
+
+describe("tradeRule", () => {
+  it("sends a player of one team only to the other team's lane tray", () => {
+    expect(tradeRule(move(1, "a-floor", "to-b"), null)).toBeNull();
+    expect(tradeRule(move(1, "a-floor", "to-a"), null)).not.toBeNull();
+    expect(tradeRule(move(1, "a-floor", "a-floor"), null)).not.toBeNull();
+    expect(tradeRule(move(2, "b-bench", "to-a"), null)).toBeNull();
+    expect(tradeRule(move(2, "b-bench", "to-b"), null)).not.toBeNull();
+  });
+
+  it("brings a lane player back home, to the bench or an empty place only", () => {
+    expect(tradeRule(move(1, "to-b", "a-bench"), null)).toBeNull();
+    expect(tradeRule(move(1, "to-b", "a-floor"), null)).toBeNull();
+    expect(tradeRule(move(1, "to-b", "a-floor"), 9)).not.toBeNull();
+    expect(tradeRule(move(1, "to-b", "b-bench"), null)).not.toBeNull();
+    expect(tradeRule(move(3, "to-a", "b-floor"), null)).toBeNull();
+    expect(tradeRule(move(3, "to-a", "a-bench"), null)).not.toBeNull();
+  });
+});
+
+describe("trade history", () => {
+  it("starts with nobody chosen and a layout with no players", () => {
+    const h = startTrade(blankTrade, tradeLoaded);
+    expect(h.now.trade.a).toBeNull();
+    expect(h.now.layout["a-floor"]).toEqual([null, null, null, null, null]);
+  });
+
+  it("choosing both teams gives each a roster on its board", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+    expect(h2.now.trade.b).toBe(1);
+    expect(h2.now.layout["b-floor"]?.filter((id) => id !== null)).toHaveLength(5);
+    expect(h2.now.layout["b-bench"]).toHaveLength(6);
+  });
+
+  it("a move to the lane sends the player, and undo brings the state back", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+    const first = h2.now.layout["a-floor"]?.[0];
+    if (first === null || first === undefined) throw new Error("no starter");
+    const next = {
+      ...h2.now.layout,
+      "a-floor": [null, ...(h2.now.layout["a-floor"] ?? []).slice(1)],
+      "to-b": [first],
+    };
+    const h3 = commitLayout(h2, next, tradeLoaded);
+    expect(h3.now.trade.aOut).toEqual([first]);
+    expect(undoTrade(h3).now.trade.aOut).toEqual([]);
+  });
+
+  it("clear trade empties the lane and the minutes, keeping the teams", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+    const cleared = clearTrade(setMinute(h2, 5, 30), tradeLoaded);
+    expect(cleared.now.trade.minutes).toEqual([]);
+    expect(cleared.now.trade.a).toBe(4);
+  });
+});
+
+describe("minutesAfter", () => {
+  it("gives an incoming player the minutes the outgoing one gave up", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+    const aRoster = teamsFile.teams.find((t) => t.id === 4)?.roster ?? [];
+    const bRoster = teamsFile.teams.find((t) => t.id === 1)?.roster ?? [];
+    const out = aRoster[0];
+    const incoming = bRoster[bRoster.length - 1];
+    if (out === undefined || incoming === undefined) throw new Error("no roster");
+    const trade: TradeState = { ...h2.now.trade, aOut: [out.playerId], bOut: [incoming.playerId] };
+    const after = minutesAfter(tradeLoaded, trade, "a");
+    const took = after.find((s) => s.playerId === incoming.playerId);
+    expect(took?.minutes).toBeCloseTo(out.minutes, 1);
+    expect(after.find((s) => s.playerId === out.playerId)).toBeUndefined();
   });
 });

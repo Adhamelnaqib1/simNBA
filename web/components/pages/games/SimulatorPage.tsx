@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { type BoardPlayer, type Placement, Court, MagnetTable, Tray, useBoard } from "@/components/board";
+import { type BoardPlayer, Court, MagnetTable, Tray, useBoard } from "@/components/board";
 import { Answer, Columns, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
 import { type FirstVisit, firstVisitTeams } from "@/components/pages/games/firstVisit";
+import { samePlacement } from "@/components/pages/games/placement";
 import { type SimSide, simRule, simZones } from "@/components/pages/games/simBoard";
 import {
   type SimLoaded,
@@ -51,15 +52,6 @@ function subjectOf(state: SimState): string {
 
 function boardPlayers(players: PlayersFile): BoardPlayer[] {
   return players.players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, rated: p.draw !== null }));
-}
-
-function samePlacement(a: Placement, b: Placement): boolean {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((k) => {
-    const x = a[k] ?? [];
-    const y = b[k] ?? [];
-    return x.length === y.length && x.every((id, i) => id === y[i]);
-  });
 }
 
 /** The line that says two players changed places and so swapped minutes, or nothing. */

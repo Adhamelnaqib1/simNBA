@@ -1,0 +1,177 @@
+import type { Placement } from "@/components/board";
+import { samePlacement } from "@/components/pages/games/placement";
+import { orderByPosition } from "@/components/pages/games/lineup";
+import type { TradeSide } from "@/components/pages/games/tradeBoard";
+import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { replaceSlots, setMinutes } from "@/lib/state/minutes";
+import type { TradeState } from "@/lib/state/url";
+
+/** The files the trade lab needs besides its own state. */
+export interface TradeLoaded {
+  readonly teams: TeamsFile;
+  readonly players: PlayersFile;
+}
+
+/** The trade and the boards' placement. The placement is the page's record of where each player stands. */
+export interface TradeView {
+  readonly trade: TradeState;
+  readonly layout: Placement;
+}
+
+/** Every state the page has been in, with the current one. Undo steps back through `past`. */
+export interface TradeHistory {
+  readonly past: readonly TradeView[];
+  readonly now: TradeView;
+}
+
+const EMPTY_FLOOR: (number | null)[] = [null, null, null, null, null];
+
+function teamOf(loaded: TradeLoaded, id: number | null): Team | undefined {
+  return id === null ? undefined : loaded.teams.teams.find((t) => t.id === id);
+}
+
+function positionsOf(loaded: TradeLoaded): Map<number, Position | null> {
+  return new Map(loaded.players.players.map((p) => [p.id, p.pos] as const));
+}
+
+/** One team's board: its players who are at home, the five with the most minutes on the floor. */
+function boardOf(
+  team: Team | undefined,
+  out: readonly number[],
+  positions: ReadonlyMap<number, Position | null>,
+): { floor: (number | null)[]; bench: number[] } {
+  if (team === undefined) return { floor: [...EMPTY_FLOOR], bench: [] };
+  const home = team.roster
+    .filter((s) => !out.includes(s.playerId))
+    .sort((a, b) => b.minutes - a.minutes);
+  const floor = orderByPosition(
+    home.slice(0, 5).map((s) => ({ id: s.playerId, pos: positions.get(s.playerId) ?? null })),
+  );
+  return { floor, bench: home.slice(5).map((s) => s.playerId) };
+}
+
+/** The placement a trade starts from: each team's players at home, and the lane holding the outgoing players. */
+export function layoutFor(trade: TradeState, loaded: TradeLoaded): Placement {
+  const positions = positionsOf(loaded);
+  const a = boardOf(teamOf(loaded, trade.a), trade.aOut, positions);
+  const b = boardOf(teamOf(loaded, trade.b), trade.bOut, positions);
+  return {
+    "a-floor": a.floor,
+    "a-bench": a.bench,
+    "to-b": [...trade.aOut],
+    "to-a": [...trade.bOut],
+    "b-floor": b.floor,
+    "b-bench": b.bench,
+  };
+}
+
+/** The players on each team after the trade: its own, less those who left, plus those who came. */
+function rostersAfter(loaded: TradeLoaded, trade: TradeState): Set<number> {
+  const a = teamOf(loaded, trade.a)?.roster.map((s) => s.playerId) ?? [];
+  const b = teamOf(loaded, trade.b)?.roster.map((s) => s.playerId) ?? [];
+  const onA = [...a.filter((id) => !trade.aOut.includes(id)), ...trade.bOut];
+  const onB = [...b.filter((id) => !trade.bOut.includes(id)), ...trade.aOut];
+  return new Set([...onA, ...onB]);
+}
+
+/** Manual minutes only for players who are still on a team; the others are forgotten. */
+function pruned(loaded: TradeLoaded, trade: TradeState): TradeState {
+  const on = rostersAfter(loaded, trade);
+  return { ...trade, minutes: trade.minutes.filter((s) => on.has(s.playerId)) };
+}
+
+function sameView(a: TradeView, b: TradeView): boolean {
+  return (
+    samePlacement(a.layout, b.layout) &&
+    JSON.stringify(a.trade) === JSON.stringify(b.trade)
+  );
+}
+
+function pushed(history: TradeHistory, view: TradeView): TradeHistory {
+  if (sameView(history.now, view)) return history;
+  return { past: [...history.past, history.now], now: view };
+}
+
+/** Where the lab opens: the link's trade, with the boards laid out from it. */
+export function startTrade(decoded: TradeState, loaded: TradeLoaded): TradeHistory {
+  const trade = pruned(loaded, decoded);
+  return { past: [], now: { trade, layout: layoutFor(trade, loaded) } };
+}
+
+/** Chooses a team for one side. A new team starts a new trade, so the outgoing players and the minutes go. */
+export function chooseTeam(
+  history: TradeHistory,
+  side: TradeSide,
+  teamId: number,
+  loaded: TradeLoaded,
+): TradeHistory {
+  const trade: TradeState = {
+    a: side === "a" ? teamId : history.now.trade.a,
+    b: side === "b" ? teamId : history.now.trade.b,
+    aOut: [],
+    bOut: [],
+    minutes: [],
+  };
+  return pushed(history, { trade, layout: layoutFor(trade, loaded) });
+}
+
+/**
+ * Records the boards' placement after a move: the lane trays say who leaves each team. Manual minutes
+ * for players who are no longer on a team are dropped.
+ */
+export function commitLayout(history: TradeHistory, layout: Placement, loaded: TradeLoaded): TradeHistory {
+  const trade = pruned(loaded, {
+    ...history.now.trade,
+    aOut: (layout["to-b"] ?? []).filter((id): id is number => id !== null),
+    bOut: (layout["to-a"] ?? []).filter((id): id is number => id !== null),
+  });
+  return pushed(history, { trade, layout });
+}
+
+/** Steps back to the state before the last change. Nothing happens before the first change. */
+export function undoTrade(history: TradeHistory): TradeHistory {
+  const previous = history.past[history.past.length - 1];
+  if (previous === undefined) return history;
+  return { past: history.past.slice(0, -1), now: previous };
+}
+
+/** Empties the lane and the manual minutes. The teams stay. */
+export function clearTrade(history: TradeHistory, loaded: TradeLoaded): TradeHistory {
+  const trade: TradeState = { ...history.now.trade, aOut: [], bOut: [], minutes: [] };
+  return pushed(history, { trade, layout: layoutFor(trade, loaded) });
+}
+
+/** Sets one player's minutes by hand. Tenths are kept, so a slider never makes a fraction the engine cannot hold. */
+export function setMinute(history: TradeHistory, playerId: number, minutes: number): TradeHistory {
+  const tenths = Math.round(minutes * 10) / 10;
+  const rest = history.now.trade.minutes.filter((s) => s.playerId !== playerId);
+  const trade = { ...history.now.trade, minutes: [...rest, { playerId, minutes: tenths }] };
+  return pushed(history, { trade, layout: history.now.layout });
+}
+
+/** Clears every manual minute. */
+export function resetMinutes(history: TradeHistory): TradeHistory {
+  const trade = { ...history.now.trade, minutes: [] };
+  return pushed(history, { trade, layout: history.now.layout });
+}
+
+/**
+ * One team's minutes after the trade: incoming players take the minutes the outgoing ones gave up, in
+ * order, and then each manual minute the user set is applied. Only the sum of the team is fixed.
+ */
+export function minutesAfter(loaded: TradeLoaded, trade: TradeState, side: TradeSide): Slot[] {
+  const team = teamOf(loaded, side === "a" ? trade.a : trade.b);
+  if (team === undefined) return [];
+  const outgoing = side === "a" ? trade.aOut : trade.bOut;
+  const incoming = side === "a" ? trade.bOut : trade.aOut;
+  const onTeam = new Set(team.roster.map((s) => s.playerId));
+  const leaving = outgoing.filter((id) => onTeam.has(id));
+  const joining = incoming.filter((id) => !onTeam.has(id));
+  let slots = replaceSlots(team.roster, leaving, joining).slots;
+  for (const manual of trade.minutes) {
+    if (slots.some((s) => s.playerId === manual.playerId)) {
+      slots = setMinutes(slots, manual.playerId, manual.minutes).slots;
+    }
+  }
+  return slots;
+}
