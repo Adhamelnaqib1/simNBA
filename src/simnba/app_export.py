@@ -190,7 +190,7 @@ def checked_statement(
     """
     z_out = z_sign * z
     model_better = model < baseline if lower_is_better else model > baseline
-    if abs(z_out) >= TIE_Z and (z_out > 0) != model_better:
+    if z_out != 0.0 and (z_out > 0) != model_better:
         raise ValueError(f"{label}: the z sign disagrees with the two scores")
     expected = verdict_for(z_out)
     if verdict != expected:

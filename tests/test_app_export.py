@@ -699,6 +699,7 @@ def _team_range_doc() -> dict[str, Any]:
         ("model", "drtg_c"): 2.7,
         ("B1", "drtg_c"): 3.0,
     }
+    # A saved z is positive when the model's miss is smaller; the fixture follows its own scores.
     after = [
         {
             "predictor": pred,
@@ -706,7 +707,7 @@ def _team_range_doc() -> dict[str, Any]:
             "target_season": "both",
             "rmse": rmse,
             "n": 60,
-            "z": 1.0,
+            "z": 1.0 if values[("model", rating)] < rmse else -1.0,
         }
         for (pred, rating), rmse in values.items()
     ]
@@ -973,3 +974,16 @@ def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> 
         "as first published"
     )
     assert block["netBefore"]["held"] == 37
+
+
+def test_sign_is_checked_for_every_nonzero_z_even_inside_the_tie_band() -> None:
+    """A small z inside the tie band still has a sign, and it must agree with the two scores."""
+    with pytest.raises(ValueError, match="z sign disagrees"):
+        ex.checked_statement(
+            model=0.30,
+            baseline=0.20,
+            z=0.5,
+            verdict="ties",
+            lower_is_better=True,
+            label="tie-band-sign",
+        )
