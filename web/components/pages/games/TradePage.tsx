@@ -100,7 +100,7 @@ function TeamResult({ name, side, answer, domain, nameOf }: TeamResultProps) {
   return (
     <>
       <h2 className={styles.teamName}>{`${name} after the trade`}</h2>
-      <p className={styles.change}>{changeSentence(answer.change.net)}</p>
+      <p className={styles.verdict}>{changeSentence(answer.change.net)}</p>
       <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={domain} format={format} tone={tone} />
       <BeforeAfter label="Offence" before={answer.before.ortg} after={answer.after.ortg} domain={domain} format={format} tone={tone} />
       <BeforeAfter label="Defence" before={answer.before.drtg} after={answer.after.drtg} domain={domain} format={format} tone={tone} />
