@@ -487,7 +487,6 @@ test.describe("fifteen players on the site", () => {
   });
 });
 
-
 const WIDTHS = [320, 768, 1024, 1920];
 const GIANNIS = "Giannis Antetokounmpo";
 const RETRY = "Retry";
@@ -666,4 +665,98 @@ test.describe("trade lab fixes", () => {
     await page.goBack();
     await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
   });
+});
+
+test.describe("trade lab moves", () => {
+  const ALDOUS = "Quincy Aldous";
+  const SLIDER = `Minutes for ${ALDOUS}`;
+  const LANE_TO_B = "To Northfield";
+  const SEND_TO_LANE = `Put ${ALDOUS} at the end of the lane to Northfield`;
+  const BACK_HOME = `Put ${ALDOUS} at the end of the bench of Halvard`;
+
+  test("a player tapped into the lane goes back home when tapped into the bench", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
+    await page.getByRole("button", { name: SEND_TO_LANE }).click();
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toBeVisible();
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
+    await page.getByRole("button", { name: BACK_HOME }).click();
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Halvard bench" }).getByText(ALDOUS)).toBeVisible();
+  });
+
+  test("the same trip works from the keyboard alone, starting from the focused player", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    const player = page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) });
+    await player.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: SEND_TO_LANE }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toBeVisible();
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: BACK_HOME }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toHaveCount(0);
+  });
+
+  test("two players sent to one team both sit in its lane", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
+    await page.getByRole("button", { name: SEND_TO_LANE }).click();
+    await page.getByRole("button", { name: /Doyle, / }).click();
+    await page.getByRole("button", { name: /^Put .*Doyle at the end of the lane to Northfield$/ }).click();
+    const lane = page.getByRole("list", { name: LANE_TO_B });
+    await expect(lane.getByText(ALDOUS)).toBeVisible();
+    await expect(lane.getByText("Frankie Doyle")).toBeVisible();
+  });
+
+  test("one real mouse drag sends a player into the lane", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1`);
+    const from = await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).boundingBox();
+    const to = await page.getByRole("list", { name: LANE_TO_B }).boundingBox();
+    if (from === null || to === null) throw new Error("drag points not found");
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toBeVisible();
+  });
+
+  test("Clear trade empties the lane and keeps the two teams", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toBeVisible();
+    await page.getByRole("button", { name: "Clear trade" }).click();
+    await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard and Northfield trade" })).toBeVisible();
+  });
+
+
+  test("a player's minutes after coming back home are the engine's again, read from the page", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
+    const home = Number(await page.getByRole("slider", { name: SLIDER }).getAttribute("aria-valuenow"));
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
+    await page.getByRole("button", { name: SEND_TO_LANE }).click();
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    const slider = page.getByRole("slider", { name: SLIDER });
+    await slider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
+    await page.getByRole("button", { name: BACK_HOME }).click();
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
+    expect(Number(await page.getByRole("slider", { name: SLIDER }).getAttribute("aria-valuenow"))).toBe(home);
+  });
+
+  test("a late answer for a trade the page has left is not shown", async ({ page }) => {
+    await page.goto(`${TRADE}?case=slow&a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
+    await page.getByRole("button", { name: SEND_TO_LANE }).click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await page.waitForTimeout(1200);
+    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toHaveCount(0);
+  });
+
 });
