@@ -20,6 +20,8 @@ export function staysWhole(cell: ReactNode, numeric: boolean): boolean {
 /**
  * True when a name has a part too long for a phone's column, which may then break inside. The parts
  * of a name end at spaces and hyphens. Anything but plain text may break, as its length is unknown.
+ * A player's name belongs in the row header (a `rowHeader` column), the only cell this applies to.
+ * A name in a plain cell gets no such rule, so it breaks only where the browser allows.
  */
 export function mayBreakInside(name: ReactNode): boolean {
   if (typeof name !== "string") return true;
