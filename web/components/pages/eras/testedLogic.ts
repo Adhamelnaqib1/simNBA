@@ -66,15 +66,23 @@ export function groupByTool(tests: readonly TestResult[]): ToolGroup[] {
   return ordered.map(([tool, list]) => ({ tool, tests: list }));
 }
 
-/** Two scores in the fewest decimals (at least 2) that tell them apart, so 0.0034 never reads as 0.00. */
+/** Decimals that show two significant figures of a score, at least 2 and at most 6. */
+function scoreDecimals(x: number): number {
+  if (x === 0) return 2;
+  const figures = -Math.floor(Math.log10(Math.abs(x))) + 1;
+  return Math.min(6, Math.max(2, figures));
+}
+
+/**
+ * Two scores with enough decimals to tell them apart: two significant figures at least, so a
+ * small rate never reads as 0.00, and one more decimal while the two still look equal.
+ */
 export function scorePair(model: number, baseline: number): [string, string] {
-  if (model === baseline) return [plain(model, 2), plain(baseline, 2)];
-  for (let digits = 2; digits <= 6; digits += 1) {
-    const shownModel = plain(model, digits);
-    const shownBaseline = plain(baseline, digits);
-    if (shownModel !== shownBaseline) return [shownModel, shownBaseline];
+  let digits = Math.max(scoreDecimals(model), scoreDecimals(baseline));
+  while (digits < 6 && plain(model, digits) === plain(baseline, digits) && model !== baseline) {
+    digits += 1;
   }
-  return [plain(model, 6), plain(baseline, 6)];
+  return [plain(model, digits), plain(baseline, digits)];
 }
 
 /**
@@ -134,12 +142,22 @@ export function splitEraTests(tests: readonly TestResult[]): {
   return { cells, rest };
 }
 
-/** The line above the era grid: its metric, cases and seasons, in words, from the tests in it. */
+/** The seasons a test covers, as "1995-96 to 2023-24", or null when the file names no season. */
+function seasonSpan(heldout: string): string | null {
+  const seasons = heldout.match(/\d{4}-\d{2}/g) ?? [];
+  const first = seasons[0];
+  const last = seasons[seasons.length - 1];
+  if (first === undefined || last === undefined) return null;
+  return first === last ? first : `${first} to ${last}`;
+}
+
+/** The line above the era grid: its metrics, cases and seasons, in words, from the tests in it. */
 export function gridCaption(tests: readonly TestResult[]): string {
-  const metrics = unique(tests.map((t) => t.metric)).join(" and ");
+  const metrics = unique(tests.map((t) => t.metric)).join("; ");
   const cases = unique(tests.map((t) => count(t.n))).join(" and ");
-  const seasons = unique(tests.map((t) => t.heldout)).join(" and ");
-  return `${metrics}, ${cases} cases, ${seasons}.`;
+  const spans = unique(tests.map((t) => seasonSpan(t.heldout)).filter((s): s is string => s !== null));
+  const parts = [metrics, `${cases} cases`, ...spans];
+  return `${parts.join(", ")}.`;
 }
 
 function unique(values: readonly string[]): string[] {

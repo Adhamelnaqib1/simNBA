@@ -445,6 +445,7 @@ describe("testing page wording", () => {
 
   it("writes a pair of scores with enough decimals to tell them apart", () => {
     expect(scorePair(0.0034, 0.0031)).toEqual(["0.0034", "0.0031"]);
+    expect(scorePair(0.0041, 0.0052)).toEqual(["0.0041", "0.0052"]);
     expect(scorePair(4.1, 3.6)).toEqual(["4.10", "3.60"]);
     expect(scorePair(0.5, 0.5)).toEqual(["0.50", "0.50"]);
   });
@@ -473,6 +474,12 @@ describe("testing page wording", () => {
         test({ key: "b", metric: "Mean squared error", n: 300, heldout: "1995-96 to 2023-24" }),
       ]),
     ).toBe("Mean squared error, 300 cases, 1995-96 to 2023-24.");
+  });
+
+  it("leaves out a season span the file does not give as seasons, rather than print its wording", () => {
+    expect(
+      gridCaption([test({ metric: "Mean squared error", n: 300, heldout: "Phase 5 held-out players" })]),
+    ).toBe("Mean squared error, 300 cases.");
   });
 
   it("words the simulator's pull by the verdict and gives both scores", () => {

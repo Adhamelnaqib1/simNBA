@@ -191,7 +191,7 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
               <tr key={key}>
                 <th scope="row">{COVERAGE_WORDS[key]}</th>
                 <Cell label="Held" numeric>
-                  {item.held} of {count(item.n)}
+                  {count(item.held)} of {count(item.n)}
                 </Cell>
                 <Cell label="Share" numeric>
                   {percent(item.coverage, 0)}

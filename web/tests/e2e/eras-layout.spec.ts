@@ -343,3 +343,18 @@ test("the era choice buttons are at least 44 pixels high on a phone", async ({ p
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
   }
 });
+
+test("the testing page puts each era score in its own stat row and baseline column", async ({ page }) => {
+  await page.goto(TESTED);
+  const grid = page.getByRole("table", { name: "Era machine comparisons, one row per stat" });
+  const row = grid.getByRole("row", { name: /3-point attempts/ });
+  await expect(row.getByRole("cell", { name: /Loses/ }).first()).toContainText("4.10 against 3.60");
+  await expect(row.getByRole("cell", { name: /Ties|Beats/ })).toHaveCount(0);
+});
+
+test("the testing page draws the System fit loss as a row, with its verdict in words", async ({ page }) => {
+  await page.goto(TESTED);
+  const table = page.getByRole("table", { name: "Comparisons for System fit" });
+  const row = table.getByRole("row", { name: /Per-100 stats of players in another team/ });
+  await expect(row.getByRole("cell", { name: "Loses" })).toBeVisible();
+});
