@@ -51,6 +51,7 @@ from simnba.projection import (
     team_ratings,
     validate_projection,
 )
+from simnba.report_util import git_commit
 
 FloatArray = npt.NDArray[np.float64]
 
