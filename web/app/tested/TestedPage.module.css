@@ -19,6 +19,11 @@
   margin-top: var(--space-4);
 }
 
+.page h1,
+.page h2 {
+  text-wrap: balance;
+}
+
 .page h2 {
   font-size: var(--size-section);
   font-weight: 600;

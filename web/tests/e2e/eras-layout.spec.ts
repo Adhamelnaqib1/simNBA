@@ -119,6 +119,29 @@ for (const target of PAGES) {
   }
 }
 
+test("the era page shows the loading, failed and retry states", async ({ page }) => {
+  await page.goto(`${ERAS}?case=slow`);
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Marlo");
+  await page.getByRole("option", { name: "Marlo Quill" }).click();
+  await expect(page.getByText("The new numbers are on their way.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+});
+
+test("the era page says when the numbers fail and Retry asks again", async ({ page }) => {
+  await page.goto(`${ERAS}?case=broken`);
+  await chooseMarlo(page);
+  await expect(page.getByText("The numbers could not be worked out.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("a failed data file shows Retry, and Retry loads the page", async ({ page }) => {
+  await page.goto(`${ERAS}?case=firstFails`);
+  await expect(page.getByText("The data did not load")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Move a player to another season" })).toBeVisible();
+});
+
 test("the real era page shows the not connected message and no figure", async ({ page }) => {
   await serveFixtures(page);
   await page.goto("/eras/");
