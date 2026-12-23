@@ -254,7 +254,10 @@ describe("searchNames", () => {
     expect(searchNames(players, "zzz")).toEqual([]);
   });
 
-  it("stays under 50 ms a key press with 3,000 players", () => {
+  it("costs less than one pass that normalises every name, with 3,000 players", () => {
+    // A clock limit fails on a busy computer, so the search is timed against a pass over the same
+    // names that every search must make, measured in the same run. Measured here the search runs
+    // at 0.1 to 0.5 of that pass; a search ten times slower would run at 1 to 5 times it.
     const random = seeded(42);
     const syllables = ["ka", "to", "mi", "re", "sen", "ba", "lo", "dra", "ín", "ñu"];
     const pick = (): string => syllables[Math.floor(random() * syllables.length)] ?? "ka";
@@ -262,11 +265,26 @@ describe("searchNames", () => {
       id,
       name: `${pick()}${pick()} ${pick()}${pick()}-${pick()}`,
     }));
+    const pass = (): unknown =>
+      many.map((player) =>
+        player.name.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().split(/[\s-]+/),
+      );
+    // The fastest of many runs is the cost of the work; other load only adds time to a run.
+    const fastest = (work: () => unknown): number => {
+      work();
+      return Math.min(
+        ...Array.from({ length: 15 }, () => {
+          const started = performance.now();
+          work();
+          return performance.now() - started;
+        }),
+      );
+    };
     const keys = ["k", "ka", "kat", "katom", "katom ba", "ka ba", "ñu", "ñu ka"];
+    const baseline = fastest(pass);
     for (const key of keys) {
-      const started = performance.now();
-      searchNames(many, key);
-      expect(performance.now() - started, key).toBeLessThan(50);
+      const ratio = fastest(() => searchNames(many, key)) / baseline;
+      expect(ratio, key).toBeLessThan(1);
     }
   });
 });
