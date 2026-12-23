@@ -234,6 +234,26 @@ describe("the trade answer", () => {
     });
   });
 
+  it("names a trade whose team a totals 232 after the trade, not 240", async () => {
+    // Teams 1 and 2 have five players at 48 minutes each. Team 1 loses 101 and takes 112 (48
+    // minutes), and 102 is cut to 40, so 40 + 48 * 3 + 48 = 232 and the total is named for a.
+    const files = { "teams.json": teamsWithFiveAt48(TEAMS, [1, 2]) };
+    expectProblem(
+      await trade(
+        tradeState({
+          aOut: [101],
+          bOut: [112],
+          minutes: [
+            { playerId: 102, minutes: 40 },
+            { playerId: 113, minutes: 30 },
+          ],
+        }),
+        { files },
+      ),
+      { kind: "minutes_total", total: 232, side: "a" },
+    );
+  });
+
   it("accepts a hand-set minute of exactly 0", async () => {
     const outcome = await trade(
       tradeState({ aOut: [101], bOut: [112], minutes: [{ playerId: 102, minutes: 0 }] }),
@@ -730,6 +750,18 @@ function rosterFrom(teams: TeamsFile, teamId: number): Slot[] {
 }
 
 /** The home roster with its first player's minutes moved by `delta`. */
+/** teams.json with the named teams cut to their first five players at 48 minutes each. */
+function teamsWithFiveAt48(file: TeamsFile, teamIds: readonly number[]): TeamsFile {
+  return {
+    ...file,
+    teams: file.teams.map((team) =>
+      teamIds.includes(team.id)
+        ? { ...team, roster: team.roster.slice(0, 5).map((slot) => ({ ...slot, minutes: 48 })) }
+        : team,
+    ),
+  };
+}
+
 function homeShifted(delta: number): Slot[] {
   return rosterShifted(1, delta);
 }
