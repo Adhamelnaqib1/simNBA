@@ -235,3 +235,4 @@ Task T23: first build done (947360c..c010de8); orchestrator look: 13 points sent
 Task T24: steps (a) and (b) done (1db643c..c6dba82); orchestrator look: 15 points sent back as step (c) (lane in the middle, one scale per measure, histogram in words)
 Decision: shared-part fixes planned for T26 are done now by the page tasks that need them: T23 owns components/board, MinutesSlider, PageHead.module.css, data.spec.ts, board.spec.ts; T24 owns BeforeAfter, MarginHistogram, ui.spec.ts. Disjoint, so still parallel — cost if wrong: a merge conflict, seen at the merge
 Finding: data.spec.ts failed on T23's branch because the front page now loads data itself; the test changes page, not its checks
+Task T24: step (c) partly done (b68a788, 3d51315, 1a7798b), first implementer's context full; a fresh implementer takes over with brief-t24c
