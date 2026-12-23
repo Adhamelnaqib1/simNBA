@@ -1144,7 +1144,7 @@ test.describe("a player on both teams", () => {
     await expect(page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: /, empty$/ })).toHaveCount(0);
   });
 
-  test("the simulator keeps each shared player with his later team when the sides are swapped", async ({ page }) => {
+  test("the simulator keeps each shared player with the later team when the sides are swapped", async ({ page }) => {
     await page.goto(`${SIMULATOR}?${SHARED_CASE}`);
     await page.getByRole("button", { name: "Swap home and away" }).click();
     await expect(page.getByRole("region", { name: "Northfield, home" }).getByText(QUINCY).first()).toBeVisible();

@@ -687,7 +687,7 @@ describe("win shares on the simulator", () => {
 });
 
 
-/** Halvard (4) lists his first player, who also played for Northfield (1) last: he counts for Northfield. */
+/** The first player of Halvard (4), who played for Northfield (1) last and so counts for Northfield. */
 const halvardTeam = teamsFile.teams.find((t) => t.id === 4);
 const shared = halvardTeam?.roster[0]?.playerId ?? -1;
 const sharedTeams: TeamsFile = {
@@ -705,7 +705,7 @@ const name = sharedPlayers.players.find((p) => p.id === shared)?.name ?? "";
 
 describe("a player on both teams of a trade", () => {
 
-  it("stands the player with the team he played for last only, and says so when a link sends him", () => {
+  it("stands the player with the later team only, and says so when a link sends the player", () => {
     const start = startTrade({ ...blankTrade, a: 4, b: 1, aOut: [shared] }, sharedLoaded);
     expect(start.history.now.trade.aOut).not.toContain(shared);
     expect(start.dropped.map((d) => d.text)).toContain(
@@ -740,7 +740,7 @@ describe("the shared-player line", () => {
   const nameOf = (id: number): string => names.get(id) ?? `Player ${id}`;
   const labelOf = (id: number): string => (id === 1 ? "Washington" : "Utah");
 
-  it("names the one player and the team he counts for", () => {
+  it("names the one player and the team that counts the player", () => {
     expect(sharedSentence([{ playerId: 1, keptBy: 1 }], "2025-26", nameOf, labelOf)).toBe(
       "Trae Young played for both teams in 2025-26 and counts for Washington here, the later one.",
     );
@@ -778,13 +778,13 @@ describe("a player on both teams of the simulator", () => {
   const otherTeam = teamsFile.teams.find((t) => t.id !== 1 && t.id !== 4)?.id ?? -1;
   const rosterIds = (slots: readonly Slot[]): number[] => slots.map((s) => s.playerId);
 
-  it("gives the player to the later team only, and leaves him off the earlier team's roster", () => {
+  it("gives the player to the later team only, and leaves the earlier team's roster without the player", () => {
     const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
     expect(rosterIds(start.page.state.home.slots)).not.toContain(shared);
     expect(rosterIds(start.page.state.away.slots)).toContain(shared);
   });
 
-  it("drops a link's shared player from the earlier team and says which team he counts for", () => {
+  it("drops a link's shared player from the earlier team and says which team counts the player", () => {
     const linkedHome: Slot[] = [{ playerId: shared, minutes: 12 }, ...(teamsFile.teams.find((t) => t.id === 4)?.roster ?? []).slice(1)];
     const start = startSim({ ...blank, home: { team: 4, slots: linkedHome }, away: { team: 1, slots: [{ playerId: shared, minutes: 12 }] } }, sharedLoaded, null);
     expect(rosterIds(start.page.state.home.slots)).not.toContain(shared);
@@ -799,7 +799,7 @@ describe("a player on both teams of the simulator", () => {
     expect(page.placement["home-bench"]?.includes(shared) || page.placement["home-floor"]?.includes(shared)).toBe(true);
   });
 
-  it("keeps the player with his team when the sides are swapped", () => {
+  it("keeps the player with the later team when the sides are swapped", () => {
     const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
     const swapped = swapSides(start.page);
     expect(rosterIds(swapped.state.home.slots)).toContain(shared);

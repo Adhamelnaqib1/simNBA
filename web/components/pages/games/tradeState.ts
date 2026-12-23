@@ -144,7 +144,7 @@ function playerNameOf(loaded: TradeLoaded, id: number): string {
 /**
  * The players a link sends from one team. Only players on that team's roster may go, and only when
  * both teams are chosen; the rest are listed as left out, each with a sentence of its own. A player
- * who counts for the other team of the pair is named with the team he counts for.
+ * who counts for the other team of the pair is named with that team.
  */
 function sentFrom(
   loaded: TradeLoaded,

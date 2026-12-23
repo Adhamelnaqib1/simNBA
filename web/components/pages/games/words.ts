@@ -90,7 +90,7 @@ export function pageNames(a: TeamPlace | null, b: TeamPlace | null): readonly [s
 
 /**
  * The line under a page's heads when players are shared: each one counts for the later team only.
- * Names keep the roster order of the first team; one player gets a sentence of his own.
+ * Names keep the roster order of the first team; one player gets a sentence alone.
  */
 export function sharedSentence(
   shared: readonly SharedPlayer[],
@@ -114,7 +114,7 @@ export function sharedSentence(
   );
 }
 
-/** A link sends a player who counts for the other team of the pair; the sentence says where he counts. */
+/** A link sends a player who counts for the other team of the pair; the sentence says which one. */
 export function sharedLinkSentence(name: string, keptLabel: string): string {
   return `${name} now counts for ${keptLabel}, so that part of the link was left out.`;
 }

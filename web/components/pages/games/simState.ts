@@ -122,7 +122,7 @@ function linkedSideFor(teamId: number | null, linked: SideState): SideState {
 
 /**
  * The sentences for the link's players that a shared player takes off a side: each one says the team
- * he counts for. Both sides are in the link's order, so the home side's sentences come first.
+ * the player counts for. Both sides are in the link's order, so the home side's sentences come first.
  */
 function sharedDrops(
   loaded: SimLoaded,

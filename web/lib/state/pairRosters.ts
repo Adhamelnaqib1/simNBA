@@ -1,12 +1,12 @@
 /**
  * The rosters of two teams for one trade or simulation. A player who played for both teams in the
- * latest season stands only with the team he played for last (`Player.teams`, latest last). He
- * leaves the other roster, and that roster's other players take his minutes (see `removeSlot`).
+ * latest season stands only with the later of the two (`Player.teams`, latest last). The player
+ * leaves the other roster, whose other players take the minutes (see `removeSlot`).
  */
 import type { Player, Slot, TeamsFile } from "@/lib/data/types";
 import { removeSlot } from "@/lib/state/minutes";
 
-/** A player on both rosters, and the team that keeps him. */
+/** A player on both rosters, and the team that keeps the player. */
 export interface SharedPlayer {
   readonly playerId: number;
   readonly keptBy: number;
@@ -22,8 +22,8 @@ export interface PairRosters {
 /**
  * Both rosters of the pair `first` and `second`, with each shared player on one of them only.
  * A roster with nobody to drop is returned as it is in `teams.json`, the same object.
- * Throws a RangeError when a shared player is missing from `players` or his teams do not include
- * both teams: that is a broken export, not something to guess at.
+ * Throws a RangeError when a shared player is missing from `players` or has teams that do not
+ * include both: that is a broken export, not something to guess at.
  */
 export function pairRosters(
   teams: TeamsFile,
@@ -68,7 +68,7 @@ function keeperOf(
   const inSecond = teams.lastIndexOf(second);
   if (inFirst < 0 || inSecond < 0) {
     throw new RangeError(
-      `Player ${playerId} is on the rosters of teams ${first} and ${second}, but his teams are [${teams.join(", ")}].`,
+      `Player ${playerId} is on the rosters of teams ${first} and ${second}, but the player's teams are [${teams.join(", ")}].`,
     );
   }
   return inFirst > inSecond ? first : second;

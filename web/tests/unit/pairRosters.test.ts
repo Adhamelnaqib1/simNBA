@@ -1,6 +1,6 @@
 /**
- * The rosters of a pair of teams, with a player who played for both counted only for the team he
- * played for last. The real-export block reads the site folder named by SIMNBA_SITE_DATA.
+ * The rosters of a pair of teams, with a player who played for both counted only for the later
+ * team. The real-export block reads the site folder named by SIMNBA_SITE_DATA.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -65,7 +65,7 @@ describe("pairRosters", () => {
     expect(pair.second).toBe(second.roster);
   });
 
-  it("drops a shared player from the team he played for first, and keeps 240.0", () => {
+  it("drops a shared player from the earlier team, and keeps 240.0", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
     const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
@@ -119,7 +119,7 @@ describe("pairRosters", () => {
     for (const slot of pair.first) expect(slot.minutes).toBeLessThanOrEqual(48);
   });
 
-  it("keeps a player with the team he played for last when the pair lists him first", () => {
+  it("keeps a player with the later team when the pair lists that team first", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
     const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
@@ -138,7 +138,9 @@ describe("pairRosters", () => {
     const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
     const players = [player(10, [3])];
 
-    expect(() => pairRosters(teams, players, 1, 2)).toThrow(RangeError);
+    const pair = () => pairRosters(teams, players, 1, 2);
+    expect(pair).toThrow(RangeError);
+    expect(pair).toThrow("Player 10 is on the rosters of teams 1 and 2, but the player's teams are [3].");
   });
 });
 
