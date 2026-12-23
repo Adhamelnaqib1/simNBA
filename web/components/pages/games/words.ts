@@ -24,6 +24,11 @@ function endWords(x: number): string {
   return x > 0 ? `${shown} better` : `${shown} worse`;
 }
 
+/** Closes a sentence. A name such as "Tim Hardaway Jr." at its end already has the full stop. */
+function closed(sentence: string): string {
+  return sentence.endsWith(".") ? sentence : `${sentence}.`;
+}
+
 /**
  * A change in net rating as one plain sentence: the size and its direction in words, then the
  * likely range. The sign is never the only clue, and a minus is never shown as a hyphen.
@@ -45,7 +50,7 @@ export function unratedSentence(names: readonly string[]): string | null {
   const named = names.slice(0, NAMED_LIMIT);
   const more = names.length - named.length;
   const items = more > 0 ? [...named, `${more} more`] : [...named];
-  return `No rating yet, counted as 0: ${joinWords(items)}.`;
+  return closed(`No rating yet, counted as 0: ${joinWords(items)}`);
 }
 
 /**
@@ -104,7 +109,9 @@ export function sharedSentence(
     groups.set(s.keptBy, [...(groups.get(s.keptBy) ?? []), nameOf(s.playerId)]);
   }
   const lists = [...groups].map(([teamId, names]) => `${labelOf(teamId)} has ${joinWords(names)}`);
-  return `${shared.length} players played for both teams in ${season}. Each counts only for the later one: ${lists.join("; ")}.`;
+  return closed(
+    `${shared.length} players played for both teams in ${season}. Each counts only for the later one: ${lists.join("; ")}`,
+  );
 }
 
 /** A link sends a player who counts for the other team of the pair; the sentence says where he counts. */

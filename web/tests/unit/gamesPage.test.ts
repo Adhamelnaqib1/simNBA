@@ -236,6 +236,12 @@ describe("wording", () => {
     );
   });
 
+  it("ends with one full stop when the last name ends with its own", () => {
+    expect(unratedSentence(["Ron Holland", "Gary Payton Jr."])).toBe(
+      "No rating yet, counted as 0: Ron Holland and Gary Payton Jr.",
+    );
+  });
+
   it("says which incoming players have 0 minutes, one name or several", () => {
     expect(zeroMinutesSentence([])).toBeNull();
     expect(zeroMinutesSentence(["Alperen Sengun"])).toBe(
@@ -749,6 +755,17 @@ describe("the shared-player line", () => {
     ];
     expect(sharedSentence(shared, "2025-26", nameOf, labelOf)).toBe(
       "4 players played for both teams in 2025-26. Each counts only for the later one: Utah has A, B and C; Washington has Trae Young.",
+    );
+  });
+
+  it("ends with one full stop when the last name ends with its own", () => {
+    const juniors = (id: number): string => (id === 2 ? "Tim Hardaway Jr." : nameOf(id));
+    const pair = [
+      { playerId: 3, keptBy: 2 },
+      { playerId: 2, keptBy: 2 },
+    ];
+    expect(sharedSentence(pair, "2025-26", juniors, labelOf)).toBe(
+      "2 players played for both teams in 2025-26. Each counts only for the later one: Utah has B and Tim Hardaway Jr.",
     );
   });
 
