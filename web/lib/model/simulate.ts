@@ -298,7 +298,7 @@ function cdfAt(table: PointsTable, mu: number, k: number): number {
   );
 }
 
-/** The interpolated CDF of points at mean `mu` for the distribution `pi`: P(< 1) .. P(< 5). */
+/** The interpolated CDF of points at mean `mu` for the distribution `pi`: P(< 1) .. P(< 4). */
 export function pointsCdf(pi: Pi, mu: number): number[] {
   const table = pointsTable(pi);
   return Array.from({ length: MAX_POINTS }, (_, k) => cdfAt(table, mu, k));
@@ -323,8 +323,23 @@ export function wilsonInterval(share: number, games: number): Estimate {
   return { point: share, lo: Math.max(0, centre - half), hi: Math.min(1, centre + half) };
 }
 
+/**
+ * Possessions each team plays in regulation, and in each overtime. Regulation is the mean of the
+ * two paces, rounded half up; overtime scales that by the overtime length and is at least one.
+ */
+export function possessionCounts(
+  paceHome: number,
+  paceAway: number,
+  regulationMinutes: number,
+  overtimeMinutes: number,
+): { regulation: number; overtime: number } {
+  const regulation = roundHalfUp((paceHome + paceAway) / 2);
+  const overtime = Math.max(1, roundHalfUp((regulation * overtimeMinutes) / regulationMinutes));
+  return { regulation, overtime };
+}
+
 /** Numpy's default (linear) percentile of an ascending array. */
-function percentile(sorted: ArrayLike<number>, q: number): number {
+export function percentile(sorted: ArrayLike<number>, q: number): number {
   const pos = ((sorted.length - 1) * q) / 100;
   const lo = Math.floor(pos);
   const hi = Math.min(lo + 1, sorted.length - 1);
@@ -645,10 +660,11 @@ export function simulate(
     awayStream,
     gameStream,
   };
-  const possessions = roundHalfUp((input.home.pace + input.away.pace) / 2);
-  const overtime = Math.max(
-    1,
-    roundHalfUp((possessions * input.sim.overtimeMinutes) / input.sim.regulationMinutes),
+  const { regulation: possessions, overtime } = possessionCounts(
+    input.home.pace,
+    input.away.pace,
+    input.sim.regulationMinutes,
+    input.sim.overtimeMinutes,
   );
   const margins = new Float64Array(games);
   for (let i = 0; i < games; i += 1) {

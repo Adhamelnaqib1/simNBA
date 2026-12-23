@@ -10,6 +10,8 @@ import {
 } from "@/lib/model/simulateClient";
 import {
   fivesSource,
+  percentile,
+  possessionCounts,
   pointsCdf,
   sampleLineups,
   simulate,
@@ -272,7 +274,95 @@ function twoTeams(homeRating: number, awayRating: number, games?: number): SimIn
 
 const NO_USAGE = (): number => 0;
 
+describe("possession counts", () => {
+  it("rounds the regulation count half up and takes overtime from it", () => {
+    expect(possessionCounts(100, 100, 48, 5)).toEqual({ regulation: 100, overtime: 10 });
+    expect(possessionCounts(101, 100, 48, 5)).toEqual({ regulation: 101, overtime: 11 });
+  });
+
+  it("rounds the overtime count half up: 24 possessions give 2.5, so 3", () => {
+    expect(possessionCounts(24, 24, 48, 5)).toEqual({ regulation: 24, overtime: 3 });
+  });
+
+  it("plays at least one possession of overtime", () => {
+    expect(possessionCounts(1, 1, 48, 5)).toEqual({ regulation: 1, overtime: 1 });
+  });
+
+  it("uses the overtime length, not the regulation length, for overtime", () => {
+    expect(possessionCounts(100, 100, 48, 5).overtime).toBeLessThan(
+      possessionCounts(100, 100, 48, 5).regulation / 5,
+    );
+  });
+});
+
+describe("percentile", () => {
+  // Values as numpy.percentile([1, 2, 3, 4, 10], q) with its default linear interpolation.
+  const sample = [1, 2, 3, 4, 10];
+
+  it("gives numpy's 2.5th percentile, 1.1", () => {
+    expect(percentile(sample, 2.5)).toBeCloseTo(1.1, 12);
+  });
+
+  it("gives numpy's 97.5th percentile, 9.4", () => {
+    expect(percentile(sample, 97.5)).toBeCloseTo(9.4, 12);
+  });
+
+  it("gives numpy's median, 3", () => {
+    expect(percentile(sample, 50)).toBeCloseTo(3, 12);
+  });
+});
+
 describe("simulate", () => {
+  it("counts an unrated player as a zero rating, exactly", () => {
+    const input = twoTeams(6, 0, 300);
+    const column = new Map([...input.ratings.column].filter(([pid]) => pid !== 3));
+    const unrated = { ...input, ratings: { ...input.ratings, column } };
+    const zeroed = {
+      ...input,
+      ratings: {
+        ...input.ratings,
+        o: input.ratings.o.map((row, i) => (i === 2 ? new Float64Array(row.length) : row)),
+      },
+    };
+    expect(simulate(unrated, NO_USAGE)).toEqual(simulate(zeroed, NO_USAGE));
+  });
+
+  it("labels each side's lineup source with that side", () => {
+    const base = twoTeams(20, 0, 200);
+    const sampledHome: SimSide = {
+      slots: [1, 2, 3, 4, 5].map((playerId) => ({ playerId, minutes: 48 })),
+      pace: 100,
+      units: null,
+    };
+    const sampledAway: SimSide = {
+      slots: [6, 7, 8, 9, 10].map((playerId) => ({ playerId, minutes: 48 })),
+      pace: 100,
+      units: null,
+    };
+    const hs = simulate({ ...base, home: sampledHome }, NO_USAGE);
+    expect(hs.lineups).toEqual({ home: "sampled", away: "real" });
+    expect(hs.margin.point).toBeGreaterThan(0);
+    const as = simulate({ ...base, away: sampledAway }, NO_USAGE);
+    expect(as.lineups).toEqual({ home: "real", away: "sampled" });
+  });
+
+  it("plays more than one overtime when the game is still level", () => {
+    const base = twoTeams(0, 0, 3000);
+    const fast = {
+      ...base,
+      home: { ...base.home, pace: 4 },
+      away: { ...base.away, pace: 4 },
+    };
+    const levelAfter = (maxOvertimes: number): number => {
+      const answer = simulate({ ...fast, sim: { ...SIM_FILE, maxOvertimes } }, NO_USAGE);
+      return answer.margins.find((m) => m.margin === 0)?.games ?? 0;
+    };
+    const oneOvertime = levelAfter(1);
+    const twentyOvertimes = levelAfter(20);
+    expect(oneOvertime).toBeGreaterThan(0);
+    expect(twentyOvertimes).toBeLessThan(oneOvertime / 10);
+  });
+
   it("gives the stronger team the higher win chance", () => {
     const answer = simulate(twoTeams(20, 0, 1000), NO_USAGE);
     expect(answer.homeWins.point).toBeGreaterThan(0.95);
@@ -290,14 +380,10 @@ describe("simulate", () => {
   it("mirrors the margin when home and away are swapped with home = 0", () => {
     const n = 2000;
     const base = { ...twoTeams(6, 0, n), league: { level: 113, home: 0 } };
+    // Only home and away change places; the ratings of each player stay as they are.
     const swapped = { ...base, home: base.away, away: base.home };
-    const ratings = {
-      o: base.ratings.d,
-      d: base.ratings.o,
-      column: base.ratings.column,
-    };
     const forward = simulate(base, NO_USAGE);
-    const backward = simulate({ ...swapped, ratings }, NO_USAGE);
+    const backward = simulate(swapped, NO_USAGE);
     const se = (forward.margin.hi - forward.margin.lo) / 3.92 / Math.sqrt(n);
     const seBack = (backward.margin.hi - backward.margin.lo) / 3.92 / Math.sqrt(n);
     const combined = Math.sqrt(se * se + seBack * seBack);
@@ -448,6 +534,35 @@ describe("golden match-ups", () => {
     coef: simGolden.curve.coef,
   };
   const GAMES = 2000;
+  // Largest gap, in points, between our 2.5th and 97.5th percentiles and golden's over the 50
+  // match-ups at 2,000 games was 2 points when this bound was set. The bound is 3 points.
+  const MARGIN_QUANTILE_TOLERANCE = 3;
+
+  it("matches each golden margin percentile within the stated tolerance", () => {
+    let worst = 0;
+    simGolden.matchups.forEach((m: GoldenMatchup, i) => {
+      const answer = simulate(
+        {
+          home: sideOf(sides, m.homeTeamId),
+          away: sideOf(sides, m.awayTeamId),
+          ratings,
+          league: { level: simGolden.level, home: simGolden.home },
+          sim,
+          usage: new Map(),
+          curve,
+          seed: 42 + i,
+          games: GAMES,
+        },
+        uAdjust,
+      );
+      worst = Math.max(
+        worst,
+        Math.abs(answer.margin.lo - m.expected.marginLo),
+        Math.abs(answer.margin.hi - m.expected.marginHi),
+      );
+    });
+    expect(worst).toBeLessThan(MARGIN_QUANTILE_TOLERANCE);
+  }, 20_000);
 
   it("matches each golden win chance and margin within 4 combined Monte Carlo SEs", () => {
     const failures: string[] = [];
