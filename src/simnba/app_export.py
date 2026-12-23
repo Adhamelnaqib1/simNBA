@@ -725,7 +725,10 @@ def era_statements(era: pd.DataFrame) -> list[dict[str, Any]]:
                     pages=["eras"],
                     stat=str(row.stat),
                     model="Era translation from league averages",
-                    target=f"{STAT_NAMES[str(row.stat)]} per 36 minutes, test players",
+                    target=(
+                        f"{STAT_NAMES[str(row.stat)]} per 36 minutes in a later era; pairs of "
+                        f"seasons of {as_int(row.n_players)} test players"
+                    ),
                     baseline=baseline,
                     metric="Typical miss per 36 minutes (RMSE), lower is better",
                     model_score=as_float(row.rmse_regression),
@@ -761,7 +764,10 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
                 pages=["eras"],
                 stat="fg3_pct",
                 model="3-point percentage estimate, using free-throw percentage as a clue",
-                target="3-point percentage of players, test player pairs",
+                target=(
+                    "3-point percentage of players in a later era; pairs of seasons of "
+                    f"{as_int(three['n_players'])} test players"
+                ),
                 baseline=baseline,
                 metric="Squared error of 3-point percentage (MSE), lower is better",
                 model_score=as_float(three["mse_model"]),

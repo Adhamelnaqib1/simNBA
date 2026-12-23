@@ -838,6 +838,7 @@ def test_three_carry_over_names_the_players_own_earlier_era_percentage() -> None
             "mse_ablation": 0.011,
             "z_ablation": 0.5,
             "n_pairs": 261,
+            "n_players": 240,
         }
     )
     rows = {r["key"]: r for r in ex.three_statements(three)}
@@ -860,4 +861,46 @@ def test_system_fit_target_names_who_was_tested_and_counts_the_saved_players() -
         assert row["target"] == (
             "Per-possession stats of players who changed team or head coach: player, team and "
             "stat rates of 123 players"
+        )
+
+
+def _era_frame(n_players: int) -> pd.DataFrame:
+    """One era row shaped as outputs/era_regression/summary.parquet, where the model beats all."""
+    row: dict[str, object] = {
+        "stat": "fga",
+        "n": 6444,
+        "n_players": n_players,
+        "rmse_regression": 2.0,
+        "rmse_rank": 3.0,
+        "rmse_pace": 2.5,
+        "rmse_raw": 3.5,
+    }
+    for tag in ("rank", "pace", "raw"):
+        row[f"z_{tag}"] = 2.5
+        row[f"verdict_{tag}"] = "beats"
+    return pd.DataFrame([row])
+
+
+def test_era_target_says_later_era_and_counts_the_saved_test_players() -> None:
+    rows = ex.era_statements(_era_frame(123))
+    assert rows[0]["target"] == (
+        "Field-goal attempts per 36 minutes in a later era; pairs of seasons of 123 test players"
+    )
+
+
+def test_three_target_says_later_era_and_counts_the_saved_test_players() -> None:
+    three = pd.Series(
+        {
+            "mse_model": 0.002,
+            "mse_b1": 0.010,
+            "z_b1": 6.2,
+            "mse_ablation": 0.0027,
+            "z_ablation": 0.8,
+            "n_pairs": 5781,
+            "n_players": 240,
+        }
+    )
+    for row in ex.three_statements(three):
+        assert row["target"] == (
+            "3-point percentage of players in a later era; pairs of seasons of 240 test players"
         )
