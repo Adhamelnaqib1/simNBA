@@ -13,6 +13,11 @@ const buttonNamed = (page: Page, name: string) => page.getByRole("button", { nam
 /** The page title: the team's city and season. The fixture teams are made up, so only the shape is checked. */
 const titleHeading = (page: Page) => page.getByRole("heading", { level: 1, name: /, 2025-26$/ });
 
+/** The figures in a text, as a list: a change of team name alone is not a change of figures. */
+function numbersIn(text: string | null): string[] {
+  return text?.match(/[+\u2212-]?\d+(?:\.\d+)?/g) ?? [];
+}
+
 /** Waits until the team answer is drawn: its hero figure's label is on the page. */
 async function waitForRating(page: Page): Promise<void> {
   await expect(page.getByText("Projected net rating, points per 100 possessions")).toBeVisible();
@@ -685,9 +690,12 @@ test.describe("team builder, actions", () => {
     await buttonNamed(page, "Change team").click();
     await page.getByRole("dialog").getByRole("option").nth(1).click();
     await expect(title).not.toHaveText(oldTitle ?? "");
-    // The answer for the new team takes 600 ms in this case, so the old one must be gone by now.
-    expect(await hero.textContent()).not.toBe(oldHero);
+    // The answer for the new team takes 600 ms in this case, so the old figures must be gone by now.
+    // Only the figures are compared: the hero also names the team, so its text always changes.
+    expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
+    // Once the new team's answer is in, its figures are its own, not the old team's under a new name.
     await waitForRating(page);
+    expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
   });
 
   test("add a player, then remove one, on a 20 player team", async ({ page }) => {
