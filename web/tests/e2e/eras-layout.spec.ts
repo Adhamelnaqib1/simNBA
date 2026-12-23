@@ -276,3 +276,70 @@ test("the testing page's numbers and their headers sit at the end of their colum
     await expect(cell).toHaveCSS("text-align", "end");
   }
 });
+
+test("a shared link opens ready, with its numbers and its own caption", async ({ page }) => {
+  await page.goto(`${ERAS}?p=1001&from=2023-24&to=2010-11`);
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2010-11" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toHaveAccessibleName(
+    "Marlo Quill in 2023-24, moved to 2010-11",
+  );
+});
+
+test("Swap seasons swaps the season played and the season to move to", async ({ page }) => {
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  const strip = page.getByRole("listbox", { name: "Season to move to" });
+  await strip.getByRole("option", { name: "1995-96, played, move to" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("button", { name: "Swap seasons" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Season played.*2010-11/ })).toBeVisible();
+});
+
+test("the era page keeps the old caption until the new numbers come, and then says its own seasons", async ({
+  page,
+}) => {
+  await page.goto(`${ERAS}?case=slow`);
+  await chooseMarlo(page);
+  const table = page.getByRole("region", { name: "Era result" }).getByRole("table");
+  await expect(table).toHaveAccessibleName("Marlo Quill in 2023-24, moved to 1995-96", { timeout: 5000 });
+  const strip = page.getByRole("listbox", { name: "Season to move to" });
+  await strip.getByRole("option", { name: "1995-96, played, move to" }).focus();
+  await page.keyboard.press("ArrowRight");
+  // While the slow answer is on its way, the caption never names the season it has not shown.
+  await expect(table).not.toHaveAccessibleName("Marlo Quill in 2023-24, moved to 2010-11");
+  await expect(table).toHaveAccessibleName("Marlo Quill in 2023-24, moved to 2010-11", { timeout: 5000 });
+});
+
+test("the System fit page shows no old numbers under another team's name while the new ones load", async ({
+  page,
+}) => {
+  await page.goto(`${FIT}?case=slow`);
+  await chooseDarioAndTeam(page);
+  await expect(page.getByRole("table", { name: "On offence" })).toBeVisible({ timeout: 5000 });
+  await page.getByRole("button", { name: /^Team/ }).click();
+  await page.getByRole("option").nth(1).click();
+  await expect(page.getByRole("table", { name: "On offence" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "On offence" })).toBeVisible({ timeout: 5000 });
+});
+
+test("the era choices can be reached and used from the keyboard alone", async ({ page }) => {
+  await page.goto(ERAS);
+  await page.getByRole("button", { name: /^Player/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Marlo Quill");
+  await page.getByRole("option", { name: "Marlo Quill 1995-96 to 2023-24" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
+  await page.getByRole("listbox", { name: "Season to move to" }).focus();
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toBeVisible();
+});
+
+test("the era choice buttons are at least 44 pixels high on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(ERAS);
+  for (const name of [/^Player/, /^Season played/, /^Move to/]) {
+    const box = await page.getByRole("button", { name }).boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
+});
