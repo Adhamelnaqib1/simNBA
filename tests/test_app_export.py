@@ -904,3 +904,42 @@ def test_three_target_says_later_era_and_counts_the_saved_test_players() -> None
         assert row["target"] == (
             "3-point percentage of players in a later era; pairs of seasons of 240 test players"
         )
+
+
+def test_rating_only_simulator_baseline_names_the_season_before_net_ratings() -> None:
+    """phase4 prev_net_diff compares the two teams' net ratings of the season before, so the
+    baseline text must say that and not 'the two ratings alone'."""
+    summary = {
+        "baselines": {
+            "r1": {
+                "both": {
+                    "scaled_brier": 0.20,
+                    "reference_brier": 0.22,
+                    "z_two_team": -2.5,
+                    "verdict_two_team": "beats",
+                    "n": 1000,
+                }
+            },
+            "r2": {
+                "both": {
+                    "scaled_brier": 0.20,
+                    "reference_brier": 0.21,
+                    "z_two_team": -1.0,
+                    "verdict_two_team": "ties",
+                    "n": 1000,
+                }
+            },
+        }
+    }
+    rows = {r["key"]: r for r in ex.simulator_statements(summary)}
+    assert rows["simulator-rating-only"]["baseline"] == (
+        "Win chance from both teams' net ratings of the season before"
+    )
+
+
+def test_team_rows_do_not_claim_the_error_allowance_changes_the_miss() -> None:
+    """The fitted error allowance widens the range; it does not change the miss the rows score."""
+    rows = ex.team_statements(_team_range_doc())
+    assert len(rows) == 6
+    for row in rows:
+        assert "error allowance" not in row["model"]

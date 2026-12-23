@@ -541,7 +541,7 @@ STAT_NAMES = {
     "pts": "Points",
 }
 SIM_BASELINES = {
-    "r1": "Win chance from the two ratings alone",
+    "r1": "Win chance from both teams' net ratings of the season before",
     "r2": "Points spread from the ratings with ordinary game luck",
 }
 
@@ -695,7 +695,7 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
                 key=key,
                 pages=PAGES_TEAM,
                 stat=None,
-                model="Team ratings, pulled toward the average, with the fitted error allowance",
+                model="Team ratings, pulled toward the average",
                 target=target,
                 baseline=baseline,
                 metric="Typical miss in points per 100 possessions (RMSE), lower is better",
