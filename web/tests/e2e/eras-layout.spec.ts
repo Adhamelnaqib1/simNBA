@@ -184,6 +184,7 @@ test("the testing page counts its results and names the Era machine", async ({ p
   await page.goto(TESTED);
   await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
   await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("On 2,454 test games that did as well as real lineups")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Era machine" })).toBeVisible();
 });
 

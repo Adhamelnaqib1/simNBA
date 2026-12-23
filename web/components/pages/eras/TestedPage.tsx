@@ -10,6 +10,7 @@ import {
   gridCaption,
   groupByTool,
   learnedPullSentence,
+  lineupSentence,
   scorePair,
   shrinkErrorSentence,
   shrinkSimulatorSentence,
@@ -23,7 +24,7 @@ import {
 import { count, percent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
 import { tierWords } from "@/components/ui/words";
-import type { Coverage, Meta, TestResult } from "@/lib/data/types";
+import type { Coverage, Meta, SimFile, TestResult } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 
 import styles from "@/components/pages/eras/TestedPage.module.css";
@@ -197,17 +198,23 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
 }
 
 /**
- * One group of results: the Era machine's grid and its leftovers, or a plain table. A note, when
- * given, sits directly under the group's table.
+ * One group of results: the Era machine's grid and its leftovers, or a plain table. Notes, when
+ * given, sit directly under the group's table, in order.
  */
-function TestGroup({ group, note }: { readonly group: ToolGroup; readonly note?: string }) {
+function TestGroup({
+  group,
+  notes,
+}: {
+  readonly group: ToolGroup;
+  readonly notes?: readonly string[];
+}) {
   const name = groupTitle(group);
   if (group.tool !== "eras") {
     return (
       <section aria-label={name} className={styles.group}>
         <h3>{name}</h3>
         <ResultTable tests={group.tests} name={name} />
-        {note === undefined ? null : <p>{note}</p>}
+        {notes?.map((text) => <p key={text}>{text}</p>)}
       </section>
     );
   }
@@ -227,7 +234,7 @@ function TestGroup({ group, note }: { readonly group: ToolGroup; readonly note?:
 }
 
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
-function TestedBody({ meta }: { readonly meta: Meta }) {
+function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lineup: string }) {
   const counts = tallies(meta.tests);
   const groups: ToolGroup[] = groupByTool(meta.tests);
   // The range sentence looks at the net rating alone: the other measures would always trigger it.
@@ -255,10 +262,15 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
           <TestGroup
             key={group.tool ?? "shown-only-here"}
             group={group}
-            note={group.tool === "simulator" ? usageSentence : undefined}
+            notes={group.tool === "simulator" ? [usageSentence, lineup] : undefined}
           />
         ))}
-        {hasSimulator ? null : <p>{usageSentence}</p>}
+        {hasSimulator ? null : (
+          <>
+            <p>{usageSentence}</p>
+            <p>{lineup}</p>
+          </>
+        )}
       </section>
 
       <section id="coverage" aria-labelledby="coverage-title">
@@ -331,15 +343,19 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
   );
 }
 
-async function loadMetaFile(source: PageSource): Promise<Meta> {
-  return source.data.loadMeta();
+/** The two files the testing page reads: meta.json for the results, sim.json for the lineup check. */
+async function loadTestedFiles(source: PageSource): Promise<{ meta: Meta; sim: SimFile }> {
+  const [meta, sim] = await Promise.all([source.data.loadMeta(), source.data.loadSim()]);
+  return { meta, sim };
 }
 
-/** The testing page. It reads only meta.json, so it has no engine and no address to keep. */
+/** The testing page. It reads two files and no engine, so it has no address to keep. */
 export function TestedPage({ source }: { readonly source: PageSource }) {
   return (
-    <WithData load={() => loadMetaFile(source)} loadKey="tested" minHeight={480}>
-      {(meta) => <TestedBody meta={meta} />}
+    <WithData load={() => loadTestedFiles(source)} loadKey="tested" minHeight={480}>
+      {(files) => (
+        <TestedBody meta={files.meta} lineup={lineupSentence(files.sim.lineupCheck)} />
+      )}
     </WithData>
   );
 }
