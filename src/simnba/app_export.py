@@ -847,23 +847,30 @@ def usage_statement(usage: pd.DataFrame, pair: Sequence[str]) -> dict[str, Any]:
     )
 
 
-def fit_statements(factors: pd.DataFrame, seasons: Sequence[str]) -> list[dict[str, Any]]:
+def fit_statements(
+    factors: pd.DataFrame, seasons: Sequence[str], train_last: str
+) -> list[dict[str, Any]]:
     """System fit (style terms) against last season's rates and against pace-adjusted rates,
     pooled over the eleven stats and both held-out seasons. Scores are the pooled mean Poisson
     deviance of the counts (phase3 factor_validation); the saved dev_diff_vs_model is baseline
-    minus model, so positive z = model better."""
+    minus model, so positive z = model better.
+
+    The baselines are the rates of ``train_last`` (the last saved training season) for both
+    held-out seasons: factor_validation takes every mover's previous season from that one season,
+    so the text names it rather than "last season".
+    """
     heldout = heldout_text(seasons)
     pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
     by = pooled.set_index("predictor")
     specs = (
         ("system-fit-style", "ablation", "The same model without team style"),
-        ("system-fit-last-season", "B1", "Last season's rates carried over"),
-        ("system-fit-pace", "B2", "Last season's rates with a pace adjustment"),
+        ("system-fit-last-season", "B1", f"The {train_last} rates carried over"),
+        ("system-fit-pace", "B2", f"The {train_last} rates with a pace adjustment"),
     )
     players = as_int(by.loc["model", "n_players"])
     target = (
-        "Per-possession stats of players who changed team or head coach: player, team and stat "
-        f"rates of {players} players"
+        f"Per-possession stats of players who changed team or head coach since {train_last}: "
+        f"player, team and stat rates of {players} players"
     )
     out = []
     for key, predictor, baseline in specs:
@@ -1244,6 +1251,14 @@ def provenance_entry(doc: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def last_train_season(factors_doc: Mapping[str, Any]) -> str:
+    """The last training season of the saved system-factor fit; its rates are the baselines."""
+    seasons = factors_doc["train_seasons"]
+    if not seasons:
+        raise ValueError("the saved factor fit names no training seasons")
+    return str(seasons[-1])
+
+
 def build_tests(
     range_doc: Mapping[str, Any],
     summary: Mapping[str, Any],
@@ -1254,6 +1269,7 @@ def build_tests(
     scaled_rows: pd.DataFrame,
     unscaled_rows: pd.DataFrame,
     pair: Sequence[str],
+    train_last: str,
 ) -> list[dict[str, Any]]:
     """Every test statement the site shows, each checked. Keys are fixed; pages say where it shows.
 
@@ -1265,7 +1281,7 @@ def build_tests(
         *era_statements(era),
         *three_statements(three),
         usage_statement(usage, pair),
-        *fit_statements(factors, range_doc["seasons"]["heldout"]),
+        *fit_statements(factors, range_doc["seasons"]["heldout"], train_last),
         *shrink_statements(range_doc, summary),
         shrink_heldout_statement(scaled_rows, unscaled_rows, range_doc),
         *simulator_statements(summary, heldout_text(range_doc["seasons"]["heldout"])),
@@ -1558,6 +1574,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         scaled_rows,
         unscaled_rows,
         phase3["parts"]["usage"]["validation_pair"],
+        last_train_season(phase3["parts"]["factors"]),
     )
     meta = meta_payload(
         range_doc=range_doc,

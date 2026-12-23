@@ -592,7 +592,7 @@ def _fit_frame() -> pd.DataFrame:
 
 
 def test_fit_rows_put_the_loss_of_team_style_first_with_its_saved_scores() -> None:
-    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS)
+    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS, "2023-24")
     first = fit[0]
     assert first["key"] == "system-fit-style"
     assert first["pages"] == ["fit"]
@@ -863,7 +863,7 @@ def test_three_carry_over_names_the_players_own_earlier_era_percentage() -> None
 
 
 def test_system_fit_metric_is_the_poisson_deviance_not_a_squared_deviation() -> None:
-    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS)
+    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS, "2023-24")
     for row in fit:
         assert row["metric"] == "Average miss score for counts (Poisson deviance), lower is better"
 
@@ -871,11 +871,11 @@ def test_system_fit_metric_is_the_poisson_deviance_not_a_squared_deviation() -> 
 def test_system_fit_target_names_who_was_tested_and_counts_the_saved_players() -> None:
     """The target names the tested players and their count is the saved n_players (123 here,
     not the real 347), so the text cannot drift from the data."""
-    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS)
+    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS, "2023-24")
     for row in fit:
         assert row["target"] == (
-            "Per-possession stats of players who changed team or head coach: player, team and "
-            "stat rates of 123 players"
+            "Per-possession stats of players who changed team or head coach since 2023-24: player, "
+            "team and stat rates of 123 players"
         )
 
 
@@ -1085,8 +1085,18 @@ def test_held_out_text_is_read_from_the_saved_seasons_not_typed() -> None:
 
 
 def test_fit_held_out_text_comes_from_the_seasons_given() -> None:
-    rows = ex.fit_statements(_fit_frame(), ["2030-31", "2031-32"])
+    rows = ex.fit_statements(_fit_frame(), ["2030-31", "2031-32"], "2029-30")
     assert {r["heldout"] for r in rows} == {"Test seasons 2030-31 and 2031-32"}
+
+
+def test_system_fit_baselines_name_the_train_season_they_were_saved_with() -> None:
+    """The baseline rates are the last training season's (factor_validation prev_y), so the
+    season in the text is the one the caller passes in, never a constant."""
+    rows = {s["key"]: s for s in ex.fit_statements(_fit_frame(), HELD_SEASONS, "2019-20")}
+    assert rows["system-fit-last-season"]["baseline"] == "The 2019-20 rates carried over"
+    assert rows["system-fit-pace"]["baseline"] == "The 2019-20 rates with a pace adjustment"
+    for key in ("system-fit-style", "system-fit-last-season", "system-fit-pace"):
+        assert "since 2019-20:" in rows[key]["target"]
 
 
 def test_usage_test_season_and_comparison_come_from_the_saved_pair() -> None:
@@ -1512,8 +1522,8 @@ BASELINE_TEXT = {
     "three-carry-over": "The player's own percentage from an earlier era, unchanged",
     "three-no-prior": "Same model without free throws",
     "system-fit-style": "The same model without team style",
-    "system-fit-last-season": "Last season's rates carried over",
-    "system-fit-pace": "Last season's rates with a pace adjustment",
+    "system-fit-last-season": "The 2023-24 rates carried over",
+    "system-fit-pace": "The 2023-24 rates with a pace adjustment",
 }
 ERA_BASELINE_TEXT = {"rank": "Rank matching", "pace": "Pace adjustment", "raw": "No change"}
 
@@ -2070,7 +2080,9 @@ def _fit_pooled() -> pd.DataFrame:
 
 
 def test_fit_rows_each_read_their_own_predictor_score_and_text() -> None:
-    rows = {s["key"]: s for s in ex.fit_statements(_fit_pooled(), ["2024-25", "2025-26"])}
+    rows = {
+        s["key"]: s for s in ex.fit_statements(_fit_pooled(), ["2024-25", "2025-26"], "2023-24")
+    }
     style = rows["system-fit-style"]
     assert style["baseline"] == "The same model without team style"
     assert style["baselineScore"] == pytest.approx(1.5)
@@ -2078,6 +2090,6 @@ def test_fit_rows_each_read_their_own_predictor_score_and_text() -> None:
     assert last["baselineScore"] == pytest.approx(1.2)
     assert last["z"] == pytest.approx(2.0)
     pace = rows["system-fit-pace"]
-    assert pace["baseline"] == "Last season's rates with a pace adjustment"
+    assert pace["baseline"] == "The 2023-24 rates with a pace adjustment"
     assert pace["baselineScore"] == pytest.approx(1.1)
     assert pace["z"] == pytest.approx(1.0)
