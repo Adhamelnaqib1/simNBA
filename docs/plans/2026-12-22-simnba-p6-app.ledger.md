@@ -210,3 +210,5 @@ Task T18: review round 1 changes needed; all scores and the scaling confirmed by
 Finding T18 review: with both teams in the cluster the simulator TIES the rating-only baseline (z -1.46, was -2.24) and TIES the unshrunk ratings (z +1.70, was +2.55). This also weakens the "better than rating-only" claim published in Phase 4
 Decision: the site uses the two-team verdicts and keeps the home-team ones in the file — the stricter one is the honest one, both were computed on the same scored games — cost if wrong: a real advantage is called a tie
 Note for the reader (from the review): in 2024-25 and 2025-26 real margins moved about 0.90 points per projected point (SE about 0.15), not the 0.72 of the training seasons. Not used to choose a new factor
+Task T27: fix round 1 done (2125262..0c48f07), 54 frame browser tests; scoped review running
+Finding: web/tests/e2e/data.spec.ts still expected contract version 1; the gate after T28 had no browser tests, so it was missed. Fixed on the T27 branch; from now on every merge that changes web/ gets the browser tests
