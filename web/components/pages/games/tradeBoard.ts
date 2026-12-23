@@ -38,8 +38,8 @@ function homeOf(zoneId: string): TradeSide | null {
 }
 
 /**
- * Whether a move is allowed. A player leaves his team only for the lane tray of the other team, and
- * comes back only to his own team's bench or to an empty place on its court. Everything else is
+ * Whether a move is allowed. A player leaves the team only for the lane tray of the other team, and
+ * comes back only to the bench of that team or to an empty place on its court. Everything else is
  * refused with the reason. `occupant` is the player in the place the move goes to, or null.
  */
 export function tradeRule(move: Move, occupant: number | null): string | null {

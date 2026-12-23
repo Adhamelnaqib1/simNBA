@@ -27,7 +27,7 @@ function sideOf(zoneId: string): SimSide | null {
 }
 
 /**
- * Whether a move is allowed on the simulator's boards. A player stays on his own team, so the only
+ * Whether a move is allowed on the simulator's boards. A player stays on one team, so the only
  * refusal is a move across the two sides; everything else (a bench player onto the floor, a
  * starter to the bench, moves to or from an empty place) is allowed, as on the team builder.
  */

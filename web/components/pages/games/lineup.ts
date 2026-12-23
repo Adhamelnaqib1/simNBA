@@ -1,6 +1,6 @@
 import type { Position } from "@/lib/data/types";
 
-/** A player as the placement needs him: an id and a position, null when the position is unknown. */
+/** A player as the placement needs one: an id and a position, null when the position is unknown. */
 export interface PositionedPlayer {
   readonly id: number;
   readonly pos: Position | null;
@@ -26,7 +26,7 @@ function preferenceOf(pos: Position | null): readonly number[] {
 }
 
 /**
- * Places up to five players on the court. Each takes the first free place of his position, in the
+ * Places up to five players on the court. Each takes the first free place for the player's position, in the
  * order the players are given (the order of minutes). A place no one takes is null.
  */
 export function orderByPosition(players: readonly PositionedPlayer[]): (number | null)[] {
