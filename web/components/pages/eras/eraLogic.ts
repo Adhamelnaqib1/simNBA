@@ -244,6 +244,23 @@ export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"
     .map((t) => `Less accurate than ${t.baseline.toLowerCase()} in our tests`);
 }
 
+/** The 3-point rate is the model's estimate, evened out for few shots, never the recorded rate. */
+export const ESTIMATE_MARK = "Both are estimates, evened out for few shots";
+export const TOP_END_MARK = "The top end is above every real season";
+
+/** The marks under a row's stat name, in the order the page shows them. */
+export function rowMarks(
+  stat: EraStat | "fg3_pct",
+  tests: readonly TestResult[],
+  aboveReal: boolean,
+): string[] {
+  return [
+    ...(stat === "fg3_pct" ? [ESTIMATE_MARK] : []),
+    ...marksFor(tests, stat),
+    ...(aboveReal ? [TOP_END_MARK] : []),
+  ];
+}
+
 /** The heading: the player in the season he is moved to, once both are chosen. */
 export function headTitle(name: string | null, from: string | null, to: string | null): string {
   if (name === null || from === null || to === null) return "Move a player to another season";

@@ -2,7 +2,7 @@
 
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { percent, plain } from "@/components/ui/format";
-import { STAT_ROWS, marksFor, rangeScale, statName } from "@/components/pages/eras/eraLogic";
+import { STAT_ROWS, rangeScale, rowMarks, statName } from "@/components/pages/eras/eraLogic";
 import styles from "@/components/pages/eras/EraResult.module.css";
 import type { EraStat, TestResult } from "@/lib/data/types";
 import type { EraAnswer } from "@/lib/results/types";
@@ -24,10 +24,7 @@ function formatFor(stat: EraStat | "fg3_pct"): (x: number) => string {
 /** One table row: the stat in words with its marks, the recorded and the moved value, the range. */
 function rowFor(row: Row, tests: readonly TestResult[]): RangeRow {
   const format = formatFor(row.stat);
-  const marks = [
-    ...marksFor(tests, row.stat),
-    ...(row.aboveReal ? ["The top end is above every real season"] : []),
-  ];
+  const marks = rowMarks(row.stat, tests, row.aboveReal);
   const scale = rangeScale(row.stat, row.then, row.translated?.hi ?? null);
   return {
     key: row.stat,

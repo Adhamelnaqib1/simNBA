@@ -10,7 +10,10 @@ import {
   placeEraLabels,
   defaultsFor,
   eraBands,
+  ESTIMATE_MARK,
+  TOP_END_MARK,
   marksFor,
+  rowMarks,
   chosenLabels,
   nextTarget,
   placeLabels,
@@ -277,6 +280,25 @@ describe("era table", () => {
     ];
     expect(marksFor(tests, "fg3a")).toEqual(["Less accurate than rank matching in our tests"]);
     expect(marksFor(tests, "stl")).toEqual([]);
+  });
+});
+
+describe("the 3-point percentage row says both numbers are estimates", () => {
+  it("marks the rate row always, and before the top-end mark when both apply", () => {
+    expect(rowMarks("fg3_pct", [], false)).toEqual([ESTIMATE_MARK]);
+    expect(rowMarks("fg3_pct", [], true)).toEqual([ESTIMATE_MARK, TOP_END_MARK]);
+  });
+
+  it("leaves the count rows unmarked when nothing else applies", () => {
+    expect(rowMarks("fg3a", [], false)).toEqual([]);
+  });
+
+  it("puts the losing comparison after the estimate mark on the rate row", () => {
+    const tests = [test({ key: "pct", stat: "fg3_pct", verdict: "loses" })];
+    expect(rowMarks("fg3_pct", tests, false)).toEqual([
+      ESTIMATE_MARK,
+      "Less accurate than rank matching in our tests",
+    ]);
   });
 });
 
