@@ -65,6 +65,26 @@ async function serveFixtureData(page: Page): Promise<void> {
 const playButton = (page: Page) => page.getByRole("button", { name: PLAY_NAME });
 const resultHeading = (page: Page, text: string) => page.getByRole("heading", { level: 2, name: text });
 
+/** No mark on a before-after figure shares any area with its numbers. Each figure's grid runs name, mark, numbers in threes. */
+async function expectNoMarkOverlap(page: Page): Promise<void> {
+  const overlaps = await page.evaluate(() => {
+    const found: string[] = [];
+    document.querySelectorAll("figure").forEach((figure) => {
+      const spans = Array.from(figure.querySelectorAll(":scope > span"));
+      for (let i = 0; i + 2 < spans.length; i += 3) {
+        const mark = spans[i + 1]?.getBoundingClientRect();
+        const ends = spans[i + 2]?.getBoundingClientRect();
+        if (mark === undefined || ends === undefined || ends.width === 0) continue;
+        const across = mark.left < ends.right - 0.5 && ends.left < mark.right - 0.5;
+        const down = mark.top < ends.bottom - 0.5 && ends.top < mark.bottom - 0.5;
+        if (across && down) found.push(`${spans[i + 1]?.textContent ?? ""} runs over its numbers`);
+      }
+    });
+    return found;
+      });
+  expect(overlaps).toEqual([]);
+}
+
 /** Presses Tab until the control has focus: how a keyboard reader gets there. Fails if it never does. */
 async function tabTo(page: Page, control: Locator): Promise<void> {
   for (let presses = 0; presses < 150; presses += 1) {
@@ -584,6 +604,20 @@ test.describe("games pages: width, states and long rosters", () => {
     });
   }
 
+  for (const width of [320, 390, 768, 1360]) {
+    test(`with a result at ${width}px, both pages scroll no sideways and no mark runs over its numbers, with 33 players too`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${TRADE}?case=roster33&a=4&b=1&ao=133`);
+      await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+      await expectNoSidewaysScroll(page);
+      await expectNoMarkOverlap(page);
+      await page.goto(`${SIMULATOR}?case=roster33`);
+      await playButton(page).click();
+      await expect(page.getByRole("heading", { level: 2, name: /wins$/ })).toBeVisible();
+      await expectNoSidewaysScroll(page);
+    });
+  }
+
   test("the simulator says the files are loading, then shows the page", async ({ page }) => {
     await page.goto(`${SIMULATOR}?case=loading`);
     await expect(page.getByText("Loading the data")).toBeVisible();
@@ -790,27 +824,11 @@ test.describe("trade lab reset is spoken", () => {
 
 test.describe("before and after marks on a narrow screen", () => {
   for (const width of [320, 359]) {
-    test(`no mark runs over its numbers with a result at ${width}px`, async ({ page }) => {
+      test(`no mark runs over its numbers with a result at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`${TRADE}?a=4&b=1&ao=133&bo=101,102`);
       await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
-      // Each figure's grid runs name, mark, numbers in threes: a mark and its numbers may not share any area.
-      const overlaps = await page.evaluate(() => {
-        const found: string[] = [];
-        document.querySelectorAll("figure").forEach((figure) => {
-          const spans = Array.from(figure.querySelectorAll(":scope > span"));
-          for (let i = 0; i + 2 < spans.length; i += 3) {
-            const mark = spans[i + 1]?.getBoundingClientRect();
-            const ends = spans[i + 2]?.getBoundingClientRect();
-            if (mark === undefined || ends === undefined || ends.width === 0) continue;
-            const across = mark.left < ends.right - 0.5 && ends.left < mark.right - 0.5;
-            const down = mark.top < ends.bottom - 0.5 && ends.top < mark.bottom - 0.5;
-            if (across && down) found.push(`${spans[i + 1]?.textContent ?? ""} runs over its numbers`);
-          }
-        });
-        return found;
-      });
-      expect(overlaps).toEqual([]);
+      await expectNoMarkOverlap(page);
     });
   }
 });
