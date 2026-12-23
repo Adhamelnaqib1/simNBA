@@ -2197,6 +2197,63 @@ test.describe("the state of a bench is set by widths alone", () => {
   });
 });
 
+/** A point in the gutter of a bench's well, level with its last disc: past the end of the list. */
+async function gutterPoint(bench: Locator): Promise<{ x: number; y: number }> {
+  const well = await bench.locator("xpath=..").boundingBox();
+  const disc = await bench.locator("[data-player] [data-disc]").last().boundingBox();
+  if (well === null || disc === null) throw new Error("the bench has no box");
+  return { x: well.x + well.width - 22, y: disc.y + disc.height / 2 };
+}
+
+test.describe("a magnet let go over the gutter lands on the bench", () => {
+  for (const width of [320, 390, 1360]) {
+    test(`at ${width} px a bench player let go in the gutter lands last, and so does a floor magnet`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAGE);
+      const full = group(page, "Full bench");
+      const bench = full.locator("[data-tray='bench']");
+      await full.scrollIntoViewIfNeeded();
+      await bench.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+      });
+      const before = await benchOrder(full);
+      const k = before.length - 2;
+      await dragWithMouse(page, full, bench.locator("[data-player]").nth(k), await gutterPoint(bench));
+      expect(await benchOrder(full)).toEqual([...before.slice(0, k), ...before.slice(k + 1), before[k]]);
+
+      const team = group(page, TEAM);
+      const teamBench = team.locator("[data-tray='bench']");
+      await team.scrollIntoViewIfNeeded();
+      const floor = team.locator("[data-court] [data-player]").first();
+      // The magnet's first text is its label, which starts with the name.
+      const floorName = ((await floor.textContent()) ?? "").split(",")[0] ?? "";
+      await teamBench.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+      });
+      await dragWithMouse(page, team, floor, await gutterPoint(teamBench));
+      await expect(teamBench.locator("[data-player]").last()).toHaveAccessibleName(
+        new RegExp(`^${escapeRe(floorName)},`),
+      );
+    });
+  }
+
+  test("at 390 px a finger let go in the gutter lands the bench player last", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    const bench = full.locator("[data-tray='bench']");
+    await full.scrollIntoViewIfNeeded();
+    await bench.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    const before = await benchOrder(full);
+    const k = before.length - 2;
+    const from = centre(await bench.locator("[data-player]").nth(k).boundingBox());
+    await holdAndDrag(page, from, [{ x: from.x + 20, y: from.y }, await gutterPoint(bench)]);
+    expect(await benchOrder(full)).toEqual([...before.slice(0, k), ...before.slice(k + 1), before[k]]);
+  });
+});
+
 test.describe("dropping still works with the button there", () => {
   test("a magnet dropped on the bench's end place joins the end, with the button in place", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });

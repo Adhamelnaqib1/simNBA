@@ -95,7 +95,9 @@ export function readTargets(root: HTMLElement): { spots: Slot[]; trays: TrayArea
   const trays: TrayArea[] = [];
   for (const el of root.querySelectorAll<HTMLElement>("[data-tray]")) {
     const zone = el.dataset.tray ?? "";
-    trays.push({ zone, rect: el.getBoundingClientRect(), discs: discs.get(zone) ?? [], end: ends.get(zone) ?? null });
+    // The well, not the list: a magnet let go over the gutter beside a scrolling list still lands on the tray.
+    const well = el.parentElement ?? el;
+    trays.push({ zone, rect: well.getBoundingClientRect(), discs: discs.get(zone) ?? [], end: ends.get(zone) ?? null });
   }
   return { spots, trays };
 }
