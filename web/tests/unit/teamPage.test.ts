@@ -329,9 +329,9 @@ describe("the player swap", () => {
 
   it("names the unrated players who are in the swap", () => {
     expect(unratedSentence([])).toBe(null);
-    expect(unratedSentence(["Luguentz Dort"])).toBe("Luguentz Dort has no rating yet and counts as 0.");
+    expect(unratedSentence(["Luguentz Dort"])).toBe("Luguentz Dort has no rating and counts as 0.");
     expect(unratedSentence(["Luguentz Dort", "Ajay Mitchell"])).toBe(
-      "Luguentz Dort and Ajay Mitchell have no rating yet and count as 0.",
+      "Luguentz Dort and Ajay Mitchell have no rating and count as 0.",
     );
   });
 

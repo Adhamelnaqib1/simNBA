@@ -231,15 +231,15 @@ describe("wording", () => {
 
   it("names up to five players with no rating, then how many more", () => {
     expect(unratedSentence([])).toBeNull();
-    expect(unratedSentence(["A", "B"])).toBe("No rating yet, counted as 0: A and B.");
+    expect(unratedSentence(["A", "B"])).toBe("No rating, counted as 0: A and B.");
     expect(unratedSentence(["A", "B", "C", "D", "E", "F", "G"])).toBe(
-      "No rating yet, counted as 0: A, B, C, D, E and 2 more.",
+      "No rating, counted as 0: A, B, C, D, E and 2 more.",
     );
   });
 
   it("ends with one full stop when the last name ends with its own", () => {
     expect(unratedSentence(["Ron Holland", "Gary Payton Jr."])).toBe(
-      "No rating yet, counted as 0: Ron Holland and Gary Payton Jr.",
+      "No rating, counted as 0: Ron Holland and Gary Payton Jr.",
     );
   });
 

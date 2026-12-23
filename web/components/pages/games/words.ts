@@ -50,7 +50,7 @@ export function unratedSentence(names: readonly string[]): string | null {
   const named = names.slice(0, NAMED_LIMIT);
   const more = names.length - named.length;
   const items = more > 0 ? [...named, `${more} more`] : [...named];
-  return closed(`No rating yet, counted as 0: ${joinWords(items)}`);
+  return closed(`No rating, counted as 0: ${joinWords(items)}`);
 }
 
 /**

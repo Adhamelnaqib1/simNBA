@@ -272,7 +272,7 @@ test.describe("simulator page, controls and states", () => {
     await page.goto(SIMULATOR);
     await playButton(page).click();
     await expect(resultHeading(page, "Halvard wins")).toBeVisible();
-    await expect(page.getByText("No rating yet, counted as 0: Tobin Greaves and Marek Solheim.")).toBeVisible();
+    await expect(page.getByText("No rating, counted as 0: Tobin Greaves and Marek Solheim.")).toBeVisible();
   });
 
   test("the keyboard alone gets from the top of the page to the result", async ({ page }) => {
