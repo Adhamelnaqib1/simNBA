@@ -196,3 +196,5 @@ Task T8: fix round 1 done (b5e2ce6..40f46d8), 27 of 27 breaks caught by the buil
 Task T6: review round 1 changes needed (tests only; all exported numbers confirmed: 210,188 cells, 19,108 three-point rows, every model field); fix running
 Decision: bootstrap draws in fit.json rounded to 8 decimals — 175 KB to about 83 KB gzip, largest change of a shown range 0.0000025 points over 384,120 ends — cost if wrong: none visible
 Note: 26 names are shared by different player ids, so pages must use ids
+Task T9: fresh implementer closed the three points (047bfcc, a0ce95f); it removed an empty commit of its own with git reset --soft, nothing lost; last scoped review running
+Parked for T12: usageOfFive returns null for a NaN usage paired with a null shot share (the loader refuses NaN first)
