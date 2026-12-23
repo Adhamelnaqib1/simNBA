@@ -1,5 +1,3 @@
-"use client";
-
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 
@@ -8,21 +6,19 @@ import { pickedName, unknownPlayer, useBoardContext } from "./context";
 import { cx } from "./cx";
 import { emptyPlaceLabel } from "./labels";
 import { Magnet } from "./Magnet";
-import { endPadding, farthestEnd, hasMoreAfter, needsScroll } from "./trayFit";
+import { endPadding, farthestEnd, hasMoreAfter, trayLayout, type TrayLayout } from "./trayFit";
 import type { Zone } from "./types";
 
-/**
- * True when the tray would scroll with every name whole and without the button beside it. The cut
- * is taken off for the reading and put back, so the answer does not depend on the cut it decides.
- * The button's width is added back to the list's width: the button must never make a tray scroll.
- */
-function wouldScroll(list: HTMLElement, includeEndPlace: boolean, buttonWidth: number): boolean {
-  const cutOn = list.hasAttribute("data-cut");
-  list.removeAttribute("data-cut");
-  const visible = list.clientWidth + buttonWidth;
-  const result = needsScroll(farthestEnd(list, includeEndPlace), endPadding(list), visible);
-  list.toggleAttribute("data-cut", cutOn);
-  return result;
+/** The tray's full width with its names whole, and with them cut. Each state is set in turn, then put back. */
+function measureWidths(list: HTMLElement): { whole: number; cut: number } {
+  const shown = list.getAttribute("data-layout");
+  const contentWidth = () => farthestEnd(list) + endPadding(list);
+  list.setAttribute("data-layout", "plain");
+  const whole = contentWidth();
+  list.setAttribute("data-layout", "cut");
+  const cut = contentWidth();
+  list.setAttribute("data-layout", shown ?? "plain");
+  return { whole, cut };
 }
 
 /** A press scrolls by the visible width less one disc. Reduced motion jumps instead of animating. */
@@ -31,12 +27,6 @@ function pressMore(list: HTMLElement): void {
   if (disc === null) return;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   list.scrollBy({ left: list.clientWidth - disc.offsetWidth, behavior: reduced ? "auto" : "smooth" });
-}
-
-/** A hidden button cannot keep focus, so a focus on it moves to the tray's last player first. */
-function leaveMore(list: HTMLElement, more: HTMLElement | null): void {
-  if (more === null || document.activeElement !== more) return;
-  Array.from(list.querySelectorAll<HTMLElement>("[data-player]")).at(-1)?.focus();
 }
 
 interface Props {
@@ -51,37 +41,35 @@ interface Props {
 export function Tray({ zone, emptyText, showLabel = false }: Props) {
   const ctx = useBoardContext();
   const list = ctx.placement[zone.id] ?? [];
-  const active = ctx.picked !== null || ctx.drag.kind !== "idle";
   const over = ctx.over;
   const mover = pickedName(ctx);
+  const wellRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  // While the tray scrolls, names are cut and a button sits in a gutter beside the list.
-  const [scrolls, setScrolls] = useState(false);
+  // Whole names, cut names, or cut names beside a button: set by the widths alone (see trayLayout).
+  const [layout, setLayout] = useState<TrayLayout>("plain");
   // The button is hidden (not removed) at the end, so the gutter does not jump.
   const [more, setMore] = useState(false);
 
   useLayoutEffect(() => {
+    const well = wellRef.current;
     const listEl = listRef.current;
-    if (listEl === null) return;
+    if (well === null || listEl === null) return;
     const measure = () => {
-      const shows = wouldScroll(listEl, active, moreRef.current?.offsetWidth ?? 0);
-      if (!shows) leaveMore(listEl, moreRef.current);
-      setScrolls(shows);
+      const { whole, cut } = measureWidths(listEl);
+      setLayout(trayLayout(well.clientWidth, whole, cut));
     };
     measure();
     const observer = new ResizeObserver(measure);
+    observer.observe(well);
     observer.observe(listEl);
     return () => observer.disconnect();
-  }, [ctx.placement, ctx.players, ctx.tags, active]);
+  }, [ctx.placement, ctx.players, ctx.tags]);
 
   useLayoutEffect(() => {
     const listEl = listRef.current;
-    if (listEl === null) return;
+    if (listEl === null || layout !== "scroll") return;
     const measure = () => {
-      const reaches = hasMoreAfter(farthestEnd(listEl, active), endPadding(listEl), listEl.scrollLeft, listEl.clientWidth);
-      if (!reaches) leaveMore(listEl, moreRef.current);
-      setMore(reaches);
+      setMore(hasMoreAfter(farthestEnd(listEl), endPadding(listEl), listEl.scrollLeft, listEl.clientWidth));
     };
     measure();
     listEl.addEventListener("scroll", measure, { passive: true });
@@ -91,18 +79,18 @@ export function Tray({ zone, emptyText, showLabel = false }: Props) {
       listEl.removeEventListener("scroll", measure);
       observer.disconnect();
     };
-  }, [ctx.placement, ctx.players, ctx.tags, active, scrolls]);
+  }, [layout, ctx.placement, ctx.players, ctx.tags]);
 
   return (
     <div className={styles.trayWrap}>
       <p className={showLabel ? styles.caption : styles.srOnly}>{zone.label}</p>
-      <div className={styles.trayBox}>
+      <div ref={wellRef} className={styles.trayBox}>
         <ul
           ref={listRef}
           className={styles.tray}
           aria-label={zone.label}
           data-tray={zone.id}
-          data-cut={scrolls ? "" : undefined}
+          data-layout={layout}
         >
           {list.length === 0 ? <li className={styles.emptyText}>{emptyText}</li> : null}
           {list.map((playerId, index) => {
@@ -133,18 +121,19 @@ export function Tray({ zone, emptyText, showLabel = false }: Props) {
           >
             <button
               type="button"
-              className={cx(styles.endSlot, !active && styles.endIdle)}
+              className={cx(styles.endSlot, ctx.picked === null && ctx.drag.kind === "idle" && styles.endIdle)}
               aria-label={emptyPlaceLabel(zone, list.length, ctx.multi, mover)}
               data-disc
               onClick={() => ctx.activatePlace({ zone: zone.id, index: list.length })}
             />
           </li>
         </ul>
-        {scrolls ? (
+        {layout === "scroll" ? (
           <Button
-            ref={moreRef}
             className={cx(styles.more, !more && styles.moreHidden)}
             aria-label={`Show more players on ${zone.label}`}
+            excludeFromTabOrder
+            preventFocusOnPress
             data-more=""
             onPress={() => {
               const listEl = listRef.current;

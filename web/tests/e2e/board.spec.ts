@@ -2073,6 +2073,130 @@ test.describe("a tray that scrolls has a button beside its players", () => {
   });
 });
 
+/** What a reader sees of every tray on the page: its state, box, each disc's x and each name. */
+interface TrayView {
+  layout: string[];
+  boxes: string[];
+  discs: string[];
+  names: string[];
+}
+
+async function trayView(page: Page): Promise<TrayView> {
+  return page.evaluate(() => {
+    const trays = [...document.querySelectorAll<HTMLElement>("[data-tray]")];
+    return {
+      layout: trays.map((t) => t.dataset.layout ?? ""),
+      boxes: trays.map((t) => {
+        const r = t.getBoundingClientRect();
+        // The top is in page coordinates: a drag may scroll the page to reach the board.
+        return [r.left, r.top + window.scrollY, r.width, r.height].map((v) => v.toFixed(1)).join(",");
+      }),
+      discs: trays.flatMap((t) =>
+        [...t.querySelectorAll<HTMLElement>("[data-player] [data-disc]")].map((d) => d.getBoundingClientRect().left.toFixed(1)),
+      ),
+      names: trays.flatMap((t) => [...t.querySelectorAll<HTMLElement>("[data-tag]")].map((n) => n.textContent ?? "")),
+    };
+  });
+}
+
+/** A plain or cut tray is never scrolled sideways: its content fits its visible width. */
+async function plainTraysFit(page: Page): Promise<boolean> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-tray]")]
+      .filter((t) => t.dataset.layout !== "scroll")
+      .every((t) => t.scrollWidth <= t.clientWidth),
+  );
+}
+
+/** Starts a drag from the first disc of a board, looks, presses Escape and looks again. */
+async function dragAndEscape(page: Page, scope: Locator): Promise<{ during: TrayView; after: TrayView }> {
+  await scope.scrollIntoViewIfNeeded();
+  const start = centre(await scope.locator("[data-player] [data-disc]").first().boundingBox());
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 3, start.y);
+  await page.mouse.move(start.x + 30, start.y + 5, { steps: 4 });
+  await settle(page);
+  await expect(scope.locator("[data-end] [data-disc]").first(), "a drag is under way").toHaveCSS("visibility", "visible");
+  const during = await trayView(page);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await settle(page);
+  return { during, after: await trayView(page) };
+}
+
+test.describe("the state of a bench is set by widths alone", () => {
+  const TEAM_PAGE = "/parts/team/";
+
+  test("before a pick, during a drag and after Escape the lists, discs and names are the same, at every width", async ({
+    page,
+  }) => {
+    for (const width of [320, 328, 390, 768, 920, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAGE);
+      await settle(page);
+      const before = await trayView(page);
+      const { during, after } = await dragAndEscape(page, group(page, TEAM));
+      expect(during, `during a drag at ${width} px`).toEqual(before);
+      expect(after, `after Escape at ${width} px`).toEqual(before);
+      expect(await plainTraysFit(page), `no sideways scroll in plain or cut at ${width} px`).toBe(true);
+    }
+  });
+
+  test("on the team page the bench keeps the same view as the roster is removed one by one", async ({
+    page,
+  }) => {
+    // Twenty removals at six widths, each with a drag: longer than the default 30 seconds.
+    test.setTimeout(300_000);
+    for (const width of [320, 328, 390, 768, 920, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${TEAM_PAGE}?case=roster20`);
+      await expect(page.getByText("Projected net rating, points per 100 possessions")).toBeVisible();
+      const bench = page.locator("[data-tray='bench']");
+      let left = 20;
+      while (left > 0) {
+        if ((await bench.locator("[data-player]").count()) > 0) {
+          const before = await trayView(page);
+          const { during, after } = await dragAndEscape(page, bench);
+          expect(during, `during a drag with ${left} on the team, at ${width} px`).toEqual(before);
+          expect(after, `after Escape with ${left} on the team, at ${width} px`).toEqual(before);
+        }
+        expect(await plainTraysFit(page), `no sideways scroll with ${left} on the team at ${width} px`).toBe(true);
+        // The minutes list covers the board while it is open, so it is opened for each removal only.
+        await page.getByRole("button", { name: "Change minutes" }).click();
+        const roster = page.getByRole("list", { name: "Players on the team" }).getByRole("listitem");
+        await expect(roster, "the roster to remove from").toHaveCount(left);
+        await page.getByRole("list", { name: "Players on the team" }).getByRole("button", { name: /^Remove / }).first().click();
+        left -= 1;
+        await expect(roster, `one player fewer at ${width} px`).toHaveCount(left);
+        await page.getByRole("button", { name: "Done" }).click();
+      }
+    }
+  });
+
+  test("as the full bench widens from 320 to 1400 px its state goes scroll, then cut, then plain, and never back", async ({
+    page,
+  }) => {
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    const bench = full.locator("[data-tray='bench']");
+    // One long name, so the names are cut at the narrow widths.
+    await bench.locator("[data-tag]").first().evaluate((el) => {
+      el.textContent = "Thaddeus Montgomery-Okonkwo-Lindqvist III";
+    });
+    const states: string[] = [];
+    for (let width = 320; width <= 1400; width += 4) {
+      await page.setViewportSize({ width, height: 900 });
+      await settle(page);
+      states.push(await bench.getAttribute("data-layout") ?? "");
+    }
+    expect(states[0], "the narrowest bench scrolls").toBe("scroll");
+    expect(states.at(-1), "the widest bench is plain").toBe("plain");
+    const changes = states.filter((s, i) => i === 0 || s !== states[i - 1]);
+    expect(changes, "the states in order, each once").toEqual(["scroll", "cut", "plain"]);
+  });
+});
+
 test.describe("dropping still works with the button there", () => {
   test("a magnet dropped on the bench's end place joins the end, with the button in place", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });

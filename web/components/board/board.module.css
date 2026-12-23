@@ -507,9 +507,10 @@
   visibility: hidden;
 }
 
-/* A name is cut with an ellipsis only while its tray scrolls (see Tray). Otherwise it takes the
-   width it needs, and the free space of the tray. */
-.tray[data-cut] .tag {
+/* A name is cut to 16 characters only when the tray cuts names or scrolls (see Tray). Otherwise it takes
+   the width it needs, and the free space of the tray. */
+.tray[data-layout="cut"] .tag,
+.tray[data-layout="scroll"] .tag {
   max-width: 16ch;
 }
 

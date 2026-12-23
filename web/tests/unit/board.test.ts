@@ -7,7 +7,7 @@ import { FIVE_SPOTS, tagSide } from "@/components/board/spots";
 import { addPlayer, applyMove } from "@/components/board/moves";
 import { startBoardChecked, stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
 import type { BoardState } from "@/components/board/history";
-import { hasMoreAfter, needsScroll } from "@/components/board/trayFit";
+import { hasMoreAfter, trayLayout } from "@/components/board/trayFit";
 import {
   emptyPlaceLabel,
   magnetLabel,
@@ -317,9 +317,20 @@ describe("tag names", () => {
     expect(labels.get(1)).toBe("Montgomery-Okonkwo-Lindqvist III");
   });
 
-  it("a tray needs to scroll only when its items reach past the visible width", () => {
-    expect(needsScroll(300, 12, 312)).toBe(false);
-    expect(needsScroll(301, 12, 312)).toBe(true);
+  it("a tray is plain while every name fits the room whole, the landing place included", () => {
+    expect(trayLayout(312, 312, 200)).toBe("plain");
+    expect(trayLayout(312, 313, 200)).toBe("cut");
+  });
+
+  it("a tray cuts its names while the cut names fit the room, and scrolls only past that", () => {
+    expect(trayLayout(312, 400, 312)).toBe("cut");
+    expect(trayLayout(312, 400, 313)).toBe("scroll");
+  });
+
+  it("a wider room takes the same tray from scroll to plain, and never back", () => {
+    expect(trayLayout(320, 500, 400)).toBe("scroll");
+    expect(trayLayout(400, 500, 400)).toBe("cut");
+    expect(trayLayout(500, 500, 400)).toBe("plain");
   });
 
   it("a tray shows more to the right until the last item is in view", () => {
