@@ -431,3 +431,49 @@ test.describe("team builder, engine failed", () => {
     await expect(retry).toHaveCount(0);
   });
 });
+
+test.describe("test page cases, both pages", () => {
+  const LONG_NAME = "Giannis Antetokounmpo";
+  const PROBLEM = "A team needs five players, and this one has 3, so add players until it has five.";
+
+  for (const size of [20, 33]) {
+    test(`team builder ?case=roster${size} lists ${size} players, one of them long-named`, async ({ page }) => {
+      await page.goto(`${TEAM}?case=roster${size}`);
+      await waitForRating(page);
+      await buttonNamed(page, "Change minutes").click();
+      const list = page.getByRole("list", { name: "Players on the team" });
+      await expect(list.getByRole("listitem")).toHaveCount(size);
+      await expect(list.getByText(LONG_NAME).first()).toBeVisible();
+    });
+
+    test(`player swap ?case=roster${size} puts ${size} players on the board`, async ({ page }) => {
+      await page.goto(`${SWAP}?case=roster${size}`);
+      await waitForChange(page);
+      await expect(page.getByRole("group", { name: "Team on the board" }).locator("[data-player]")).toHaveCount(size);
+    });
+  }
+
+  test("team builder ?case=problem names the problem in words", async ({ page }) => {
+    await page.goto(`${TEAM}?case=problem`);
+    await expect(page.getByText(PROBLEM)).toBeVisible();
+  });
+
+  test("player swap ?case=problem names the problem in words", async ({ page }) => {
+    await page.goto(`${SWAP}?case=problem`);
+    await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await page.getByRole("button", { name: /^Coming in/ }).click();
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await expect(page.getByText(PROBLEM)).toBeVisible();
+  });
+
+  test("player swap ?case=failed: Retry asks again, and the change comes", async ({ page }) => {
+    await page.goto(`${SWAP}?case=failed`);
+    await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await page.getByRole("button", { name: /^Coming in/ }).click();
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    const retry = buttonNamed(page, "Retry");
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
+  });
+});
