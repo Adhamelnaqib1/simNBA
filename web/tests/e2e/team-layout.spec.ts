@@ -114,9 +114,22 @@ test.describe("team builder, the real route", () => {
   });
 });
 
-/** Waits until the change in net rating is drawn from a finished question. */
-async function waitForChange(page: Page): Promise<void> {
+/** Waits until the change in net rating is drawn, whatever it shows. Use it only where nothing is asked. */
+async function waitForPanel(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
+}
+
+/**
+ * Runs `ask`, then waits for a NEW finished answer in the change in net rating: its text must differ
+ * from the text before `ask`, and the panel must not be busy. Fails when `ask` changes nothing, so a
+ * test cannot pass on the answer it already had.
+ */
+async function waitForChange(page: Page, ask: () => Promise<void>, timeout = 5000): Promise<void> {
+  const region = page.getByRole("region", { name: "Change in net rating" });
+  const before = (await region.textContent()) ?? "";
+  await ask();
+  await expect(region).not.toHaveText(before, { timeout });
+  await expect(region).not.toHaveAttribute("aria-busy", "true", { timeout });
 }
 
 /** Presses Tab until the target has focus. Fails after `limit` presses rather than walking on forever. */
@@ -149,7 +162,7 @@ test.describe("keyboard only, from the top to the result", () => {
   test("player swap: pick who goes out and who comes in, and keep it, all by keyboard", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 850 });
     await page.goto(SWAP);
-    await waitForChange(page);
+    await waitForPanel(page);
     await tabTo(page, page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first());
     await page.keyboard.press("Enter");
     await expect(page.getByText("Going out")).toBeVisible();
@@ -263,7 +276,7 @@ test.describe("player swap, sample numbers", () => {
 
   test("the court and bench are the team board: a tap takes a player out and shows that player in Going out", async ({ page }) => {
     await page.goto(SWAP);
-    await waitForChange(page);
+    await waitForPanel(page);
     const board = page.getByRole("group", { name: "Team on the board" });
     await expect(board.getByRole("button", { name: /Tap to take out\.$/ }).first()).toBeVisible();
     await board.getByRole("button", { name: /Tap to take out\.$/ }).first().click();
@@ -273,7 +286,7 @@ test.describe("player swap, sample numbers", () => {
 
   test("a swap: choose who goes out and who comes in, see the change, and keep it", async ({ page }) => {
     await page.goto(SWAP);
-    await waitForChange(page);
+    await waitForPanel(page);
     await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
     await page.getByRole("button", { name: /^Coming in/ }).click();
     const dialog = page.getByRole("dialog");
@@ -295,7 +308,7 @@ async function spokenName(magnet: Locator): Promise<string> {
 test.describe("player swap, focus and announcements", () => {
   test("a tap on a player who goes out moves focus to Coming in, and says who goes out", async ({ page }) => {
     await page.goto(SWAP);
-    await waitForChange(page);
+    await waitForPanel(page);
     const magnet = page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first();
     const name = await spokenName(magnet);
     await magnet.click();
@@ -305,7 +318,7 @@ test.describe("player swap, focus and announcements", () => {
 
   test("Keep this swap moves focus to the line that says who is on the team now", async ({ page }) => {
     await page.goto(SWAP);
-    await waitForChange(page);
+    await waitForPanel(page);
     await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
     await page.getByRole("button", { name: /^Coming in/ }).click();
     const dialog = page.getByRole("dialog");
@@ -432,6 +445,17 @@ test.describe("team builder, engine failed", () => {
   });
 });
 
+test.describe("waitForChange waits for a new answer", () => {
+  test("a click that asks nothing makes waitForChange fail, and a click that asks makes it pass", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(waitForChange(page, () => heading.click(), 1500)).rejects.toThrow();
+    await waitForChange(page, () => page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click());
+    await expect(page.getByText("Going out")).toBeVisible();
+  });
+});
+
 test.describe("test page cases, both pages", () => {
   const LONG_NAME = "Giannis Antetokounmpo";
   const PROBLEM = "A team needs five players, and this one has 3, so add players until it has five.";
@@ -448,7 +472,7 @@ test.describe("test page cases, both pages", () => {
 
     test(`player swap ?case=roster${size} puts ${size} players on the board`, async ({ page }) => {
       await page.goto(`${SWAP}?case=roster${size}`);
-      await waitForChange(page);
+      await waitForPanel(page);
       await expect(page.getByRole("group", { name: "Team on the board" }).locator("[data-player]")).toHaveCount(size);
     });
   }
