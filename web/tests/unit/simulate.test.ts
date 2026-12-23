@@ -327,6 +327,28 @@ describe("simulate", () => {
     expect(() => simulate({ ...twoTeams(0, 0, 10), seed: -1 }, NO_USAGE)).toThrow(RangeError);
   });
 
+  it("rejects a non-finite offence draw instead of returning a result", () => {
+    const input = twoTeams(5, 0, 10);
+    const o = input.ratings.o.map((row, i) => (i === 0 ? new Float64Array([NaN, 0, 0, 0]) : row));
+    expect(() => simulate({ ...input, ratings: { ...input.ratings, o } }, NO_USAGE)).toThrow(
+      RangeError,
+    );
+  });
+
+  it("rejects a non-finite defence draw instead of returning a result", () => {
+    const input = twoTeams(5, 0, 10);
+    const d = input.ratings.d.map((row, i) => (i === 7 ? new Float64Array([0, Infinity, 0, 0]) : row));
+    expect(() => simulate({ ...input, ratings: { ...input.ratings, d } }, NO_USAGE)).toThrow(
+      RangeError,
+    );
+  });
+
+  it("rejects a non-finite home term", () => {
+    expect(() =>
+      simulate({ ...twoTeams(0, 0, 10), league: { level: 113, home: NaN } }, NO_USAGE),
+    ).toThrow(RangeError);
+  });
+
   it("rejects a side with no lineup weight", () => {
     const input = twoTeams(0, 0, 10);
     const empty = { ...input.home, units: { ...input.home.units!, o: { fives: [], weights: [] } } };

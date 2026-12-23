@@ -420,8 +420,19 @@ function validateInput(input: SimInput, games: number): number {
   if (o.length === 0 || o.length !== d.length || draws < 1) {
     throw new RangeError("ratings need one offence and one defence array per player column");
   }
-  for (const row of [...o, ...d]) {
-    if (row.length !== draws) throw new RangeError("every rating array must hold one value per draw");
+  for (const [name, arrays] of [
+    ["offence", o],
+    ["defence", d],
+  ] as const) {
+    for (const row of arrays) {
+      if (row.length !== draws) {
+        throw new RangeError(`every ${name} rating array must hold one value per draw`);
+      }
+      // A NaN would pass through the sums as a missing point and print a result; refuse it.
+      if (row.some((value) => !Number.isFinite(value))) {
+        throw new RangeError(`${name} ratings must be finite in every draw`);
+      }
+    }
   }
   for (const [pid, col] of column) {
     if (!Number.isInteger(col) || col < 0 || col >= o.length) {
