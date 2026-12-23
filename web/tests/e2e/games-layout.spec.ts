@@ -237,7 +237,7 @@ test.describe("trade lab", () => {
   test("opens with nobody chosen and says the first thing to do", async ({ page }) => {
     await page.goto(TRADE);
     await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
-    await expect(page.getByText("Choose two teams, then tap the players to trade.").first()).toBeVisible();
+    await expect(page.getByText("Choose two teams, then tap a player.").first()).toBeVisible();
     await expect(page.getByText("Salaries and trade rules are not checked.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   });
@@ -350,7 +350,7 @@ test.describe("trade lab", () => {
 
   test("with nobody chosen the first thing to do sits at the top, over two empty courts, and the lane says one thing", async ({ page }) => {
     await page.goto(TRADE);
-    const idle = await page.getByText("Choose two teams, then tap the players to trade.").first().boundingBox();
+    const idle = await page.getByText("Choose two teams, then tap a player.").first().boundingBox();
     const first = await page.getByRole("region", { name: "First team players" }).boundingBox();
     expect(idle).not.toBeNull();
     expect(first).not.toBeNull();
@@ -593,8 +593,23 @@ test.describe("trade lab fixes", () => {
     expect(line?.height ?? 0).toBeGreaterThan(0);
   });
 
+  test("the hint is one line at 320px in every state, so the boards never move", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    const status = page.locator("p[data-lane]");
+    const oneLine = () =>
+      status.evaluate((el) => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1);
+    await page.goto(TRADE);
+    await expect(status).toBeVisible();
+    expect(await oneLine(), "nobody chosen").toBe(true);
+    await page.goto(`${TRADE}?a=4&b=1`);
+    expect(await oneLine(), "two teams, lane empty").toBe(true);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    expect(await oneLine(), "one player in the lane").toBe(true);
+  });
+
   test("the hint and the summary share one line, so the boards do not move when the first player is sent", async ({ page }) => {
-    for (const width of [390, 1360]) {
+    for (const width of [320, 390, 1360]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${TRADE}?a=4&b=1`);
       const before = await page.getByRole("region", { name: "Halvard players" }).boundingBox();

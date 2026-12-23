@@ -43,7 +43,7 @@ import { measureDomains, type MeasureDomains } from "./measureScale";
 
 import styles from "./TradePage.module.css";
 
-const IDLE_TEXT = "Choose two teams, then tap the players to trade.";
+const IDLE_TEXT = "Choose two teams, then tap a player.";
 const LANE_EMPTY_TEXT = "Tap or drag a player into the middle.";
 const NO_TEAMS_TEXT = "Choose both teams first.";
 const NOTE_TEXT = "Salaries and trade rules are not checked.";
