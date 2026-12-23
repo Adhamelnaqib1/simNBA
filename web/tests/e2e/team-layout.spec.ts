@@ -138,6 +138,31 @@ test.describe("team builder, the real route", () => {
 });
 
 /** Waits until the change in net rating is drawn, whatever it shows. Use it only where nothing is asked. */
+/** Records every text a live region (role status or aria-live) takes on, one entry per change. */
+const RECORD_LIVE = `(() => {
+  const log = [];
+  window.__live = log;
+  const seen = new WeakMap();
+  const scan = () => {
+    for (const el of document.querySelectorAll('[role="status"], [aria-live]')) {
+      const text = (el.textContent ?? "").trim();
+      if (text !== "" && seen.get(el) !== text) log.push(text);
+      seen.set(el, text);
+    }
+  };
+  new MutationObserver(scan).observe(document, { subtree: true, childList: true, characterData: true });
+})();`;
+
+/** The live texts the page has spoken so far, in order. */
+async function spokenLive(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { __live: string[] }).__live.filter((t) => t.startsWith("Numbers updated")));
+}
+
+/** How many update texts have been spoken so far. */
+async function spokenNumbers(page: Page): Promise<number> {
+  return (await spokenLive(page)).length;
+}
+
 async function waitForPanel(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
@@ -371,6 +396,20 @@ test.describe("player swap, focus and announcements", () => {
     await swapOneIn(page);
     await expect(page.getByText(RESULT).first()).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "Numbers updated." })).toHaveCount(1);
+  });
+
+  test("a good answer after a failure is said once, as Numbers updated", async ({ page }) => {
+    await page.addInitScript(RECORD_LIVE);
+    await page.goto(`${SWAP}?case=failed`);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText("The numbers could not be worked out.")).toBeVisible();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    // The shared answer says its update once the new answer has rested for a second.
+    await expect.poll(async () => spokenNumbers(page)).toBeGreaterThanOrEqual(1);
+    await page.waitForTimeout(1500);
+    expect(await spokenLive(page)).toEqual(["Numbers updated"]);
   });
 
   test("opening a shared link with a result does not announce Numbers updated.", async ({ page }) => {
