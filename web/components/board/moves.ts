@@ -47,9 +47,9 @@ function checkMove(zones: readonly Zone[], placement: Placement, move: Move): st
 /**
  * Applies one move. A spot to an empty spot moves the player. A taken spot swaps the two.
  * A tray takes the player at its index (no one is pushed off), so a spot player moved to the
- * tray leaves his spot empty. A tray player moved onto a taken spot swaps with that spot's player,
+ * tray leaves that spot empty. A tray player moved onto a taken spot swaps with that spot's player,
  * who takes the tray place the mover left. Moves inside one tray remove the player, then insert
- * him at the index, clamped to the end. Pure: the placement given is never changed.
+ * the player at the index, clamped to the end. Pure: the placement given is never changed.
  */
 export function applyMove(zones: readonly Zone[], placement: Placement, move: Move): MoveResult {
   const problem = checkMove(zones, placement, move);
@@ -62,7 +62,7 @@ export function applyMove(zones: readonly Zone[], placement: Placement, move: Mo
   if (!from || !to) return refuse(NOT_ON_BOARD);
   const next = copy(placement);
   takeOut(next, from, move.from);
-  // Once the player is taken out of a tray, the places after him move up one. A drop that means
+  // Once the player is taken out of a tray, the places after that player move up one. A drop that means
   // "before X" moving forward in the same tray must land one place earlier.
   const sameTray = from.kind === "tray" && from.id === to.id;
   const target = sameTray && move.to.index > move.from.index ? { ...move.to, index: move.to.index - 1 } : move.to;
@@ -70,7 +70,7 @@ export function applyMove(zones: readonly Zone[], placement: Placement, move: Mo
   return { ok: true, placement: next };
 }
 
-/** Removes the player from his place. A spot empties; a tray closes the gap. */
+/** Removes the player from that place. A spot empties; a tray closes the gap. */
 function takeOut(next: Record<string, (number | null)[]>, zone: Zone, place: Place): void {
   const list = next[zone.id];
   if (!list) return;
@@ -80,7 +80,7 @@ function takeOut(next: Record<string, (number | null)[]>, zone: Zone, place: Pla
 
 /**
  * Puts the player in the target place. A taken spot hands its player to the mover's origin:
- * the spot the mover left, or the tray place he left, so the swap keeps everyone on the board.
+ * the spot the mover left, or the tray place the mover left, so the swap keeps everyone on the board.
  */
 function putIn(
   next: Record<string, (number | null)[]>,

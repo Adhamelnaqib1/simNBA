@@ -16,8 +16,8 @@ export interface SwapCourt {
 
 /**
  * The five on the court. The five with the most minutes, except that a player going out who is not
- * among them stands in for the lowest of the five, so his place is always on the court. His place
- * is then an empty place, and the one he stands in for sits on the bench.
+ * among them stands in for the lowest of the five, so that player's place is always on the court. That place
+ * is then an empty place, and the one that player stands in for sits on the bench.
  */
 export function courtFive(
   slots: readonly Slot[],

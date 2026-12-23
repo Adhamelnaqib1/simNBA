@@ -78,7 +78,7 @@ export function openingTeam(files: TeamFiles, teamId: number | null): Team | und
   return (best === null ? undefined : index.teamById.get(best)) ?? files.teams.teams[0];
 }
 
-/** The minutes a player had on his own team in the file, or 0.0 when he has none there. */
+/** The minutes a player had on their own team in the file, or 0.0 when the file has none for that team. */
 export function ownMinutes(files: TeamFiles, playerId: number): number {
   for (const team of files.teams.teams) {
     const slot = team.roster.find((s) => s.playerId === playerId);

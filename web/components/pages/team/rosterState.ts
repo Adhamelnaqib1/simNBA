@@ -178,7 +178,7 @@ export function moveStep(state: RosterState, move: Move, nameOf: (id: number) =>
 
 /**
  * Adds a player with these minutes: to the floor at `spot` when given (an empty place), otherwise
- * to the bench. The others make room for him, so the team stays at 240.
+ * to the bench. The others make room for that player, so the team stays at 240.
  */
 export function addStep(
   state: RosterState,
@@ -216,7 +216,7 @@ export function addStep(
   };
 }
 
-/** Takes a player off the team; the others share his minutes, so the team stays at 240. */
+/** Takes a player off the team; the others share that player's minutes, so the team stays at 240. */
 export function removeStep(state: RosterState, playerId: number, name: string): RosterState {
   const change = removeSlot(state.slots, playerId);
   return {

@@ -218,7 +218,7 @@ describe("adding, removing and setting minutes", () => {
     expect(total(removed.slots)).toBeCloseTo(240, 6);
   });
 
-  it("removes a player and keeps the team at 240 by sharing his minutes", () => {
+  it("removes a player and keeps the team at 240 by sharing that player's minutes", () => {
     const state = removeStep(start(), 4, "Isaiah Hartenstein");
     expect(state.placement.floor).not.toContain(4);
     expect(state.slots.some((s) => s.playerId === 4)).toBe(false);
@@ -319,7 +319,7 @@ describe("the player swap", () => {
     expect(five.bench).toEqual([6, 7, 8]);
   });
 
-  it("lets the player going out stand in for the lowest of the five when he is not in it", () => {
+  it("lets the player going out stand in for the lowest of the five when that player is not in it", () => {
     const five = courtFive(SLOTS, 7, posOf);
     // The lowest of the top five, Chet Holmgren at 30, leaves the court for the bench.
     expect(five.bench).toContain(5);
@@ -349,11 +349,11 @@ describe("a swap link", () => {
     expect(checkSwapLink(1, 9, onTeam)).toEqual({ out: 1, incoming: 9 });
   });
 
-  it("drops the one coming in when he is already on the team", () => {
+  it("drops the one coming in when that player is already on the team", () => {
     expect(checkSwapLink(1, 2, onTeam)).toEqual({ out: 1, incoming: null });
   });
 
-  it("drops the one going out when he is not on the team", () => {
+  it("drops the one going out when that player is not on the team", () => {
     expect(checkSwapLink(9, 10, onTeam)).toEqual({ out: null, incoming: 10 });
   });
 

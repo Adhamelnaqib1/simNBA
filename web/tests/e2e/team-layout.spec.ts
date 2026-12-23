@@ -260,7 +260,7 @@ test.describe("player swap, sample numbers", () => {
     await expect(page.getByRole("button", { name: /^Coming in/ })).toBeVisible();
   });
 
-  test("the court and bench are the team board: a tap takes a player out and shows him in Going out", async ({ page }) => {
+  test("the court and bench are the team board: a tap takes a player out and shows that player in Going out", async ({ page }) => {
     await page.goto(SWAP);
     await waitForChange(page);
     const board = page.getByRole("group", { name: "Team on the board" });

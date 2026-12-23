@@ -328,7 +328,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   );
 }
 
-/** The minutes a player has on the roster, or null when he is not on it. */
+/** The minutes a player has on the roster, or null when that player is not on it. */
 function minutesOf(slots: readonly Slot[], playerId: number | null): number | null {
   return slots.find((s) => s.playerId === playerId)?.minutes ?? null;
 }

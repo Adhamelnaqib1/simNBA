@@ -81,7 +81,7 @@ export function positionText(pos: Position | null): PositionText {
 export const TAP_HINT = "Tap to pick up.";
 
 /**
- * The accessible name of a magnet: full name, position, where he is, no rating when that is so,
+ * The accessible name of a magnet: full name, position, where the player is, no rating when that is so,
  * then what a press does.
  */
 export function magnetLabel(
