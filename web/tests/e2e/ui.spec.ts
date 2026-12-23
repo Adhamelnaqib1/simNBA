@@ -54,6 +54,27 @@ test("focus goes into the dialog, Escape closes it, and focus returns to the but
   await expect(button).toBeFocused();
 });
 
+for (const width of [320, 390, 768, 1024, 1360]) {
+  test(`two side figures keep their numbers on one line at ${width}px, even when one label wraps`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const figures = page
+      .getByRole("heading", { name: "Two figures side by side" })
+      .locator("xpath=following-sibling::div[1]")
+      .locator('[data-size="side"]');
+    await expect(figures).toHaveCount(2);
+    const tops: number[] = [];
+    for (const figure of [figures.nth(0), figures.nth(1)]) {
+      const box = await figure.locator("p").nth(1).locator("span").first().boundingBox();
+      if (box === null) throw new Error("a figure number has no box");
+      tops.push(Math.round(box.y));
+    }
+    expect(Math.abs((tops[0] ?? 0) - (tops[1] ?? 0))).toBeLessThanOrEqual(1);
+  });
+}
+
 test("the player picker shows its note in one quiet line under the match count", async ({
   page,
 }) => {

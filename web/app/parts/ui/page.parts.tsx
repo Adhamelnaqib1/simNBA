@@ -224,6 +224,24 @@ export default async function UiPartsPage() {
       </section>
 
       <section className={styles.section}>
+        <h2>Two figures side by side</h2>
+        <div className={styles.pair}>
+          <BigFigure
+            label="Offence, points scored"
+            estimate={{ point: 112.4, lo: 109.1, hi: 115.7 }}
+            format={plain}
+            size="side"
+          />
+          <BigFigure
+            label="Defence, points allowed (fewer is better)"
+            estimate={{ point: 108.2, lo: 104.9, hi: 111.5 }}
+            format={plain}
+            size="side"
+          />
+        </div>
+      </section>
+
+      <section className={styles.section}>
         <h2>Margin histogram</h2>
         <BigFigure
           label="Average margin, sample"
