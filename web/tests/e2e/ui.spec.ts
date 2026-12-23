@@ -480,7 +480,7 @@ test("each kind of problem shows its sentence in a status note", async ({ page }
     "The minutes for Kestrels add up to 236 and must add up to 240: change them until they do.",
     "The minutes do not add up to a number, so set them again.",
     "The minutes for Mateo Ñúñez-Ruiz are not a number from 0 to 48, so set them again.",
-    "A team needs five players, and Lanterns has 4, so add players until it has five.",
+    "A team needs five players with minutes. Lanterns has 4, so give another player minutes or add one.",
     "Mateo Ñúñez-Ruiz is on both sides, so take Mateo Ñúñez-Ruiz off one of them.",
     "Unknown player is not in this data, so pick someone else.",
     "There is not enough data on Mateo Ñúñez-Ruiz for this, so pick someone else.",
