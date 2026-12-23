@@ -49,7 +49,7 @@ describe("minutesAfterTrade totals", () => {
     expect(totalOf(minutesAfterTrade(teamsFile, t, "a"))).toBe(240);
   });
 
-  it("puts an incoming player in the outgoing player's place on the team he joins", () => {
+  it("puts an incoming player in the outgoing player's place on the team the player joins", () => {
     const t = trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1] });
     const after = minutesAfterTrade(teamsFile, t, "a").map((s) => s.playerId);
     expect(after).toContain(b0);

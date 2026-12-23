@@ -433,7 +433,7 @@ describe("startTrade and the links it is given", () => {
     );
   });
 
-  it("a=4&b=1&ao=112 keeps Keanu Abara only when he is on Halvard", () => {
+  it("a=4&b=1&ao=112 keeps Keanu Abara only when Keanu Abara is on Halvard", () => {
     const start = open("a=4&b=1&ao=112");
     const onHalvard = rosterOf(4).includes(112);
     expect(start.history.now.trade.aOut).toEqual(onHalvard ? [112] : []);
@@ -456,7 +456,7 @@ describe("startTrade and the links it is given", () => {
 });
 
 describe("a hand-set minute follows its player to the other side", () => {
-  it("keeps the minute the player had when he is sent across the lane", () => {
+  it("keeps the minute the player had when that player is sent across the lane", () => {
     const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
     const first = h2.now.layout["a-floor"]?.[0];
