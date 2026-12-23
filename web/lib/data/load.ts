@@ -7,8 +7,9 @@ import {
   CONTRACT_VERSION,
   ERA_STATS,
   type Coverage,
+  ERA_ENV,
   type EraIndex,
-  type EraIntervalModel,
+  type EraModel,
   type EraPlayersFile,
   type EraSeason,
   type EraStat,
@@ -18,7 +19,6 @@ import {
   type FitStat,
   type League,
   type Meta,
-  type NoiseModel,
   type Player,
   type PlayersFile,
   type Position,
@@ -910,31 +910,85 @@ function byStat<T>(read: (stat: EraStat) => T): Record<EraStat, T> {
   } satisfies Record<EraStat, T>;
 }
 
-function readIntervalModel(r: Reader, value: unknown, path: string): EraIntervalModel {
+/** One stat's regression: every per-environment list has one value per ERA_ENV entry. */
+function readEraModel(r: Reader, value: unknown, path: string): EraModel {
   const o = r.obj(value, path);
   const num = (key: string): number => r.num(r.field(o, key, path), `${path}.${key}`);
-  const nonNeg = (key: string): number => r.nonNeg(r.field(o, key, path), `${path}.${key}`);
-  const model = {
-    const: nonNeg("const"),
-    distance: nonNeg("distance"),
-    invMinutes: nonNeg("invMinutes"),
-    rankSq: nonNeg("rankSq"),
+  const perEnv = (key: string, read: (v: unknown, p: string) => number): number[] =>
+    r
+      .list(r.field(o, key, path), `${path}.${key}`, ERA_ENV.length)
+      .map((v, i) => read(v, `${path}.${key}[${i}]`));
+  const varianceRaw = r.obj(r.field(o, "variance", path), `${path}.variance`);
+  const term = (key: string): number =>
+    r.nonNeg(r.field(varianceRaw, key, `${path}.variance`), `${path}.variance.${key}`);
+  const variance = {
+    const: term("const"),
+    distance: term("distance"),
+    invMinutes: term("invMinutes"),
+    pointSq: term("pointSq"),
+  };
+  if (Object.values(variance).every((v) => v === 0)) {
+    r.fail(`${path}.variance`, "at least one term above zero");
+  }
+  const qLo = num("qLo");
+  const qHi = num("qHi");
+  if (!(qLo < qHi)) r.fail(`${path}.qHi`, "above qLo");
+  return {
+    shift: num("shift"),
+    stretch: num("stretch"),
+    env: perEnv("env", (v, p) => r.num(v, p)),
+    envRel: perEnv("envRel", (v, p) => r.num(v, p)),
+    envSd: perEnv("envSd", (v, p) => r.positive(v, p)),
+    meanSd: r.positive(r.field(o, "meanSd", path), `${path}.meanSd`),
     intercept: num("intercept"),
     slope: num("slope"),
-    qLo: num("qLo"),
-    qHi: num("qHi"),
+    variance,
+    qLo,
+    qHi,
   };
-  if (!(model.qLo < 0 && model.qHi > 0)) r.fail(path, "quantiles on both sides of zero");
-  return model;
 }
 
-function readNoise(r: Reader, value: unknown, path: string): NoiseModel {
-  const o = r.obj(value, path);
-  return {
-    mean: r.num(r.field(o, "mean", path), `${path}.mean`),
-    tau2: r.nonNeg(r.field(o, "tau2", path), `${path}.tau2`),
-    s2: r.nonNeg(r.field(o, "s2", path), `${path}.s2`),
-  };
+/** The eras follow each other in season order, each starting the season after the last, and cover every season. */
+function readEras(r: Reader, value: unknown, seasons: string[]): EraIndex["eras"] {
+  const eras = r.list(value, "eras.eras").map((row, i) => {
+    const e = r.obj(row, `eras.eras[${i}]`);
+    return {
+      id: r.int(r.field(e, "id", `eras.eras[${i}]`), `eras.eras[${i}].id`),
+      first: r.str(r.field(e, "first", `eras.eras[${i}]`), `eras.eras[${i}].first`),
+      last: r.str(r.field(e, "last", `eras.eras[${i}]`), `eras.eras[${i}].last`),
+      label: r.str(r.field(e, "label", `eras.eras[${i}]`), `eras.eras[${i}].label`),
+    };
+  });
+  let next = 0;
+  eras.forEach((era, i) => {
+    const first = seasons.indexOf(era.first);
+    if (first !== next) {
+      r.fail(`eras.eras[${i}].first`, "the season right after the previous era's last");
+    }
+    const last = seasons.indexOf(era.last);
+    if (last < first) r.fail(`eras.eras[${i}].last`, "the same season as first or later");
+    next = last + 1;
+  });
+  if (next !== seasons.length) r.fail("eras.eras", "a list covering every season in order");
+  return eras;
+}
+
+/** The era distance matrix: n by n, symmetric, zero on the diagonal, and never negative. */
+function readDistance(r: Reader, value: unknown, n: number): number[][] {
+  const distance = r
+    .list(value, "eras.three.distance", n)
+    .map((row, i) => r.numbers(row, `eras.three.distance[${i}]`, n));
+  distance.forEach((row, s) => {
+    row.forEach((v, t) => {
+      const mirror = distance[t]?.[s];
+      if (mirror === undefined || Math.abs(v - mirror) > 1e-9) {
+        r.fail(`eras.three.distance[${s}][${t}]`, "symmetric");
+      }
+      if (v < 0) r.fail(`eras.three.distance[${s}][${t}]`, "zero or more");
+    });
+    if (Math.abs(row[s] ?? 1) > 1e-12) r.fail(`eras.three.distance[${s}][${s}]`, "zero");
+  });
+  return distance;
 }
 
 export function parseEraIndex(raw: unknown): EraIndex {
@@ -944,53 +998,24 @@ export function parseEraIndex(raw: unknown): EraIndex {
   if (seasons.length === 0) r.fail("eras.seasons", "at least one season");
   r.unique(seasons, "eras.seasons");
   const n = seasons.length;
-  const distance = r
-    .list(r.field(o, "distance", "eras"), "eras.distance", n)
-    .map((row, i) => r.numbers(row, `eras.distance[${i}]`, n));
-  distance.forEach((row, s) => {
-    row.forEach((value, t) => {
-      const mirror = distance[t]?.[s];
-      if (mirror === undefined || Math.abs(value - mirror) > 1e-9) {
-        r.fail(`eras.distance[${s}][${t}]`, "symmetric");
-      }
-      if (value < 0) r.fail(`eras.distance[${s}][${t}]`, "zero or more");
-    });
-    if (Math.abs(row[s] ?? 1) > 1e-12) r.fail(`eras.distance[${s}][${s}]`, "zero");
-  });
-  return buildEraIndex(r, o, seasons, distance, n);
-}
-
-function buildEraIndex(
-  r: Reader,
-  o: Obj,
-  seasons: string[],
-  distance: number[][],
-  n: number,
-): EraIndex {
   const modelsRaw = r.obj(r.field(o, "models", "eras"), "eras.models");
-  const noiseRaw = r.obj(r.field(o, "noise", "eras"), "eras.noise");
+  const meansRaw = r.obj(r.field(o, "means", "eras"), "eras.means");
   const maxRaw = r.obj(r.field(o, "actualMax", "eras"), "eras.actualMax");
   const threeRaw = r.obj(r.field(o, "three", "eras"), "eras.three");
   return {
     seasons,
-    eras: r.list(r.field(o, "eras", "eras"), "eras.eras").map((row, i) => {
-      const e = r.obj(row, `eras.eras[${i}]`);
-      return {
-        id: r.int(r.field(e, "id", `eras.eras[${i}]`), `eras.eras[${i}].id`),
-        first: r.str(r.field(e, "first", `eras.eras[${i}]`), `eras.eras[${i}].first`),
-        last: r.str(r.field(e, "last", `eras.eras[${i}]`), `eras.eras[${i}].last`),
-        label: r.str(r.field(e, "label", `eras.eras[${i}]`), `eras.eras[${i}].label`),
-      };
-    }),
-    distance,
+    eras: readEras(r, r.field(o, "eras", "eras"), seasons),
     models: byStat((stat) =>
-      readIntervalModel(r, r.field(modelsRaw, stat, "eras.models"), `eras.models.${stat}`),
+      readEraModel(r, r.field(modelsRaw, stat, "eras.models"), `eras.models.${stat}`),
     ),
-    noise: byStat((stat) =>
+    means: byStat((stat) =>
       r
-        .list(r.field(noiseRaw, stat, "eras.noise"), `eras.noise.${stat}`, n)
-        .map((v, i) => r.nullable(v, `eras.noise.${stat}[${i}]`, (x, p) => readNoise(r, x, p))),
+        .list(r.field(meansRaw, stat, "eras.means"), `eras.means.${stat}`, n)
+        .map((v, i) => r.positive(v, `eras.means.${stat}[${i}]`)),
     ),
+    env: r
+      .list(r.field(o, "env", "eras"), "eras.env", n)
+      .map((row, i) => r.numbers(row, `eras.env[${i}]`, ERA_ENV.length)),
     actualMax: byStat((stat) =>
       r
         .list(r.field(maxRaw, stat, "eras.actualMax"), `eras.actualMax.${stat}`, n)
@@ -1001,6 +1026,7 @@ function buildEraIndex(
         .list(r.field(threeRaw, "intercept", "eras.three"), "eras.three.intercept", n)
         .map((v, i) => r.nullable(v, `eras.three.intercept[${i}]`, (x, p) => r.num(x, p))),
       drift: r.nonNeg(r.field(threeRaw, "drift", "eras.three"), "eras.three.drift"),
+      distance: readDistance(r, r.field(threeRaw, "distance", "eras.three"), n),
     },
   };
 }
@@ -1052,9 +1078,6 @@ export function parseEraSeason(raw: unknown, season: string): EraSeason {
   const n = ids.length;
   r.unique(ids, "era.ids");
   const names = r.strings(r.field(o, "names", "era"), "era.names", n);
-  const train = r
-    .list(r.field(o, "train", "era"), "era.train", n)
-    .map((v, i) => r.bool(v, `era.train[${i}]`));
   const total = readStatColumns(r, r.field(o, "total", "era"), "era.total", n, (x, p) =>
     r.nonNeg(x, p),
   );
@@ -1078,7 +1101,7 @@ export function parseEraSeason(raw: unknown, season: string): EraSeason {
   const three = r
     .list(r.field(o, "three", "era"), "era.three", n)
     .map((v, i) => readThree(r, v, `era.three[${i}]`));
-  return { season, ids, names, train, total, minutes, three };
+  return { season, ids, names, total, minutes, three };
 }
 
 /** eras/players.json: ids unique and whole, season positions inside the index and ascending. */
