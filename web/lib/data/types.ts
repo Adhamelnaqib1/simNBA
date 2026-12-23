@@ -5,7 +5,7 @@
  * change to `CONTRACT_VERSION`, the exporters, the golden generator and the fixtures together.
  * A missing value is `null` or an absent key. It is never 0 and never a league average.
  */
-export const CONTRACT_VERSION = 2;
+export const CONTRACT_VERSION = 3;
 
 export type Tier = "pbp" | "rotation" | "box" | "shot zones" | "tracking" | "play types";
 export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
@@ -104,6 +104,12 @@ export interface Player {
   name: string;
   pos: Position | null;
   lastSeason: string;
+  /**
+   * Teams he played for in the latest season, by his last game for each, latest last; empty when he
+   * did not play in it. Every roster slot in teams.json has its team here. A team here can have no
+   * slot for him: his minutes a game there round to 0.0.
+   */
+  teams: number[];
   /** Column in draws.bin; null when the player has no rating. */
   draw: number | null;
   /** Points per 100 possessions added on offence and saved on defence (both: higher is better). */

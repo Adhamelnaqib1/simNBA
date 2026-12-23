@@ -85,6 +85,52 @@ describe("fixture files load through their guards", () => {
   });
 });
 
+describe("the teams a player played for in the latest season", () => {
+  /** players.json with one player's teams replaced. */
+  function withTeams(id: number, teams: number[]): string {
+    return edited("players.json", (r) => {
+      const player = arr(r.players).map(obj).find((p) => p.id === id);
+      if (!player) throw new Error(`the fixture has no player ${id}`);
+      player.teams = teams;
+    });
+  }
+
+  it("keeps the order of the file, latest last", async () => {
+    const text = withTeams(107, [3, 1]);
+    const loaders = createDataLoaders(fixtureIo({ "players.json": text }));
+    await loaders.loadTeams();
+    const { players } = await loaders.loadPlayers();
+    expect(players.find((p) => p.id === 107)?.teams).toEqual([3, 1]);
+  });
+
+  it("agrees with the rosters in the fixture data, a traded player included", async () => {
+    const loaders = createDataLoaders(fixtureIo());
+    const { players } = await loaders.loadPlayers();
+    const { teams } = await loaders.loadTeams();
+    expect(players.find((p) => p.id === 107)?.teams).toEqual([1, 3]);
+    for (const player of players) {
+      const rosters = teams.filter((t) => t.roster.some((s) => s.playerId === player.id));
+      expect([...player.teams].sort()).toEqual(rosters.map((t) => t.id).sort());
+    }
+  });
+
+  it("allows a team without a roster slot: his minutes there round to 0.0", async () => {
+    const loaders = createDataLoaders(fixtureIo({ "players.json": withTeams(112, [4, 2]) }));
+    expect((await loaders.loadTeams()).teams).toHaveLength(4);
+  });
+
+  it("allows an empty list for a player who did not play", async () => {
+    const text = edited("players.json", (r) => {
+      const extra = { id: 900, name: "Out All Year", pos: null, lastSeason: "2024-25", teams: [] };
+      const empty = { draw: null, o: null, d: null, poss: null, usg: null, shot: null };
+      arr(r.players).push({ ...extra, ...empty });
+    });
+    const loaders = createDataLoaders(fixtureIo({ "players.json": text }));
+    await loaders.loadTeams();
+    expect((await loaders.loadPlayers()).players.at(-1)?.teams).toEqual([]);
+  });
+});
+
 describe("each guard rejects a broken copy with the right kind", () => {
   it("rejects a missing key in meta", async () => {
     const meta = fixtureRecord("meta.json");
@@ -631,6 +677,54 @@ const guardCases: GuardCase[] = [
       obj(arr(r.teams)[0]).id = 1.5;
     }),
     load: (l) => l.loadTeams(),
+  },
+  // players.json: the teams of the latest season, checked with teams.json where they need it
+  {
+    name: "a player without a team list",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      delete obj(arr(r.players)[0]).teams;
+    }),
+    load: (l) => l.loadPlayers(),
+    message: "players.json: players[0].teams should be present.",
+  },
+  {
+    name: "a player team that is not a whole number",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).teams = ["1"];
+    }),
+    load: (l) => l.loadPlayers(),
+    message: "players.json: players[0].teams[0] should be a whole number.",
+  },
+  {
+    name: "a player with one team twice",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).teams = [1, 1];
+    }),
+    load: (l) => l.loadPlayers(),
+    message: "players.json: players[0].teams should be unique.",
+  },
+  {
+    name: "a player team that is not in teams.json",
+    file: "players.json",
+    override: edited("players.json", (r) => {
+      obj(arr(r.players)[0]).teams = [99, 1];
+    }),
+    load: (l) => l.loadTeams(),
+    message: "players.json: player 101 teams should be teams in teams.json (found 99).",
+  },
+  {
+    name: "a roster player whose team list leaves the team out",
+    file: "teams.json",
+    override: edited("teams.json", (r) => {
+      // Player 112 plays for team 2 only; the edit puts him in a slot of team 1.
+      obj(arr(obj(arr(r.teams)[0]).roster)[0]).playerId = 112;
+    }),
+    load: (l) => l.loadTeams(),
+    message:
+      "teams.json: teams.teams[0].roster[0].playerId should be a player who lists team 1 in players.json.",
   },
   // eras/players.json
   {

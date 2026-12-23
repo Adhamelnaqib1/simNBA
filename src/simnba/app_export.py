@@ -1,7 +1,7 @@
 """Export the team, rating, league, simulator and test-statement files the site reads.
 
 Writes ``players.json``, ``teams.json``, ``field.json``, ``league.json``, ``sim.json``,
-``units.json``, ``draws.bin`` and ``meta.json`` (contract version 2, web/lib/data/types.ts). Reads
+``units.json``, ``draws.bin`` and ``meta.json`` (contract version 3, web/lib/data/types.ts). Reads
 saved outputs only, read only; the learned shrink is applied once here, through
 ``app_range.scale_ratings``, and every number the site shows comes from a saved file.
 
@@ -62,7 +62,7 @@ def as_int(value: Any) -> int:
 
 
 # Contract version: web/lib/data/types.ts CONTRACT_VERSION. The site refuses any other value.
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 # The season the site projects and the held-out check is named for (user decision 2026-12-16).
 LATEST_SEASON = "2025-26"
 # One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.0005 points,
@@ -328,6 +328,30 @@ def last_on_court(processed: Path, seasons: Sequence[str]) -> dict[int, str]:
     return last
 
 
+def latest_teams(con: duckdb.DuckDBPyConnection, season: str) -> dict[int, list[int]]:
+    """The teams each player played for in ``season``, by his last game for each, latest last.
+
+    A game-log row is a game he was in, also at 0 minutes, which are rounded. A player without a
+    game in the season is absent. Two teams with one last date would leave the order a guess, so
+    that is an error.
+    """
+    rows = con.execute(
+        "SELECT player_id, team_id, MAX(CAST(game_date AS DATE)) AS last_game "
+        "FROM raw_leaguegamelog__p WHERE season = ? "
+        "GROUP BY player_id, team_id ORDER BY player_id, last_game",
+        [season],
+    ).fetchall()
+    teams: dict[int, list[int]] = {}
+    previous: tuple[int, object] | None = None
+    for pid, team_id, last_game in rows:
+        player = as_int(pid)
+        if previous == (player, last_game):
+            raise ValueError(f"player {player} has two teams with the last game on {last_game}")
+        previous = (player, last_game)
+        teams.setdefault(player, []).append(as_int(team_id))
+    return teams
+
+
 def log_names(con: duckdb.DuckDBPyConnection, season: str) -> dict[int, str]:
     """Each player's name in his latest game-log season up to ``season`` (fallback for names)."""
     rows = con.execute(
@@ -369,13 +393,15 @@ def player_records(
     names: Mapping[int, str],
     last_season: Mapping[int, str],
     usage: pd.DataFrame,
+    teams: Mapping[int, Sequence[int]],
 ) -> list[dict[str, Any]]:
     """players.json rows: drawn players in draw-column order, then the other rated rows and the
     2025-26 roster players without a rating, by id. ``drawn`` marks the players with possessions
     on both sides; the others are unrated. Names and positions come from the roster; a rated
     player with no roster row takes his name from the game logs. Usage is null where the player
-    has none (never 0). A roster player with no minutes in any season is left out and named in
-    the printed summary: Thomas Sorber (1642850) in 2025-26.
+    has none (never 0). ``teams`` is ``latest_teams``; a player who is not in it did not play in
+    the latest season and has an empty list. A roster player with no minutes in any season is
+    left out and named in the printed summary: Thomas Sorber (1642850) in 2025-26.
     """
     roster_by = {as_int(r.player_id): r for r in roster.itertuples(index=False)}
     usage_by = {as_int(r.player_id): r for r in usage.itertuples(index=False)}
@@ -400,6 +426,7 @@ def player_records(
             "name": name_of(pid),
             "pos": pos,
             "lastSeason": last_season[pid],
+            "teams": list(teams.get(pid, [])),
             "draw": draw,
             "o": o,
             "d": d,
@@ -430,6 +457,9 @@ def player_records(
                 unplayed.append(pid)
                 continue
             rows.append(record(pid, None, None, None, None))
+    absent = sorted(set(teams) - {as_int(row["id"]) for row in rows})
+    if absent:
+        raise ValueError(f"players {absent} have games in {LATEST_SEASON}, not in players.json")
     if unplayed:
         listed = ", ".join(f"{roster_by[pid].name} ({pid})" for pid in unplayed)
         print(f"roster players with no minutes left out of players.json: {listed}")
@@ -476,6 +506,41 @@ def team_records(
     if len(out) != len(team_info):
         raise ValueError(f"{len(out)} teams have shares, the season has {len(team_info)}")
     return sorted(out, key=lambda t: str(t["abbr"]))
+
+
+def check_player_teams(
+    players: Sequence[Mapping[str, Any]],
+    teams: Sequence[Mapping[str, Any]],
+    shares: pd.DataFrame,
+) -> None:
+    """Refuse player team lists (game logs) that disagree with the rosters (stints).
+
+    Every team of a player is in teams.json, and every roster slot has its team in the player's
+    list. The other way round a team may have no slot for him only when he has an on-court share
+    there: ``team_records`` leaves out a player whose minutes a game round to 0.0.
+    """
+    team_ids = {as_int(t["id"]) for t in teams}
+    slots = {(as_int(s["playerId"]), as_int(t["id"])) for t in teams for s in t["roster"]}
+    on_court = {
+        (as_int(pid), as_int(tid))
+        for pid, tid in zip(shares["player_id"], shares["team_id"], strict=True)
+    }
+    listed: set[tuple[int, int]] = set()
+    for player in players:
+        pid = as_int(player["id"])
+        for team_id in player["teams"]:
+            pair = (pid, as_int(team_id))
+            if pair in listed:
+                raise ValueError(f"player {pid} lists team {team_id} twice")
+            if pair[1] not in team_ids:
+                raise ValueError(f"player {pid} lists team {team_id}, which is not in teams.json")
+            if pair not in on_court:
+                raise ValueError(f"player {pid} lists team {team_id}, where he has no share")
+            listed.add(pair)
+    unlisted = sorted(slots - listed)
+    if unlisted:
+        pid, tid = unlisted[0]
+        raise ValueError(f"team {tid} has player {pid} on its roster, but not in his team list")
 
 
 def draws_bytes(scaled: ScaledRatings, drawn: npt.NDArray[np.bool_]) -> tuple[bytes, float]:
@@ -1593,9 +1658,12 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         # JamesOn Curry (201191) and any player with no possessions on a side: no draw column.
         drawn = ((table["poss_o"] > 0) & (table["poss_d"] > 0)).to_numpy()
         rated = rated_frame(table, scaled, drawn)
-        players = player_records(rated, roster, names, last, usage)
+        players = player_records(
+            rated, roster, names, last, usage, latest_teams(con, LATEST_SEASON)
+        )
         known = {as_int(p["id"]) for p in players}
         teams = team_records(team_info, shares, pace_by_team, known)
+        check_player_teams(players, teams, shares)
         team_ids = {as_int(t["id"]) for t in teams}
         field = field_seasons(con, processed, season_range(FIRST_FIELD_SEASON, LATEST_SEASON))
         units = units_payload(stints, LATEST_SEASON, known, team_ids)

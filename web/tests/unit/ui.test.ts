@@ -1015,6 +1015,7 @@ describe("playerDetail", () => {
     name: "Ana Lopez",
     pos: "G",
     lastSeason: "2025-26",
+    teams: [1],
     draw: 0,
     o: 1,
     d: 1,

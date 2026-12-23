@@ -1,4 +1,4 @@
-"""Tests for the team, rating, league, simulator and test-statement exporter (contract v2).
+"""Tests for the team, rating, league, simulator and test-statement exporter (contract v3).
 
 Every test builds small tables by hand, so each expected value can be worked out on paper. The
 real-data checks skip unless SIMNBA_MAIN and SIMNBA_APP name the input folders; they read the
@@ -255,8 +255,10 @@ def test_roster_player_without_rating_is_listed_unrated_and_rated_player_takes_l
     names = {1: "Log Name One", 3: "Log Name Three"}
     last = {1: "2025-26", 2: "2025-26"}
     usage = pd.DataFrame({"player_id": [1], "usg": [0.2], "shot": [float("nan")]})
-    players = ex.player_records(rated, roster, names, last, usage)
+    players = ex.player_records(rated, roster, names, last, usage, {1: [20, 10]})
     assert [p["id"] for p in players] == [1, 2]
+    # latest last, in the order given; a player with no game in the season has an empty list
+    assert [p["teams"] for p in players] == [[20, 10], []]
     assert players[0]["draw"] == 0 and players[0]["o"] == 0.5 and players[0]["poss"] == 900.0
     assert players[0]["usg"] == 0.2 and players[0]["shot"] is None  # missing stays null
     assert players[1]["draw"] is None and players[1]["o"] is None and players[1]["poss"] is None
@@ -1221,7 +1223,7 @@ def test_player_with_no_offensive_possessions_is_listed_unrated_and_not_drawn() 
     usage = pd.DataFrame({"player_id": [], "usg": [], "shot": []})
     names = {1: "A One", 2: "B Two", 3: "C Three"}
     last = {1: LATEST, 2: LATEST, 3: LATEST}
-    rows = {r["id"]: r for r in ex.player_records(rated, roster, names, last, usage)}
+    rows = {r["id"]: r for r in ex.player_records(rated, roster, names, last, usage, {})}
     assert rows[2]["draw"] is None
     assert rows[2]["o"] is None and rows[2]["d"] is None
     assert rows[2]["poss"] == pytest.approx(1.0)
@@ -1284,9 +1286,170 @@ def test_roster_player_with_no_minutes_is_left_out_and_named_in_the_summary(
         }
     )
     usage = pd.DataFrame({"player_id": [], "usg": [], "shot": []})
-    players = ex.player_records(rated, roster, {1: "Played Player"}, {1: LATEST}, usage)
+    players = ex.player_records(rated, roster, {1: "Played Player"}, {1: LATEST}, usage, {})
     assert [p["id"] for p in players] == [1]
     assert "Thomas Sorber (1642850)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- the teams of a traded player
+
+
+def _log_db(rows: list[tuple[int, int, str, str]]) -> duckdb.DuckDBPyConnection:
+    """An in-memory player game log: player_id, team_id, game_date, season."""
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__p "
+        "(player_id BIGINT, team_id BIGINT, game_date VARCHAR, season VARCHAR)"
+    )
+    con.executemany("INSERT INTO raw_leaguegamelog__p VALUES (?, ?, ?, ?)", rows)
+    return con
+
+
+def test_latest_teams_are_ordered_by_the_last_game_for_each_latest_last() -> None:
+    con = _log_db(
+        [
+            (7, 10, "2025-10-22", LATEST),
+            (7, 30, "2025-12-01", LATEST),
+            (7, 20, "2026-01-15", LATEST),
+            (7, 10, "2026-02-01", LATEST),  # back at his first team: its last game is the latest
+            (8, 30, "2026-04-01", LATEST),
+            (8, 20, "2025-04-01", "2024-25"),  # another season does not count
+            (9, 20, "2025-04-01", "2024-25"),  # no game in the latest season: absent
+        ]
+    )
+    try:
+        assert ex.latest_teams(con, LATEST) == {7: [30, 20, 10], 8: [30]}
+    finally:
+        con.close()
+
+
+def test_two_teams_with_the_same_last_game_date_are_refused() -> None:
+    """The order would be a guess, and the pages take the last entry as the player's team."""
+    con = _log_db([(7, 10, "2026-01-15", LATEST), (7, 20, "2026-01-15", LATEST)])
+    try:
+        with pytest.raises(ValueError, match="player 7 .*2026-01-15"):
+            ex.latest_teams(con, LATEST)
+    finally:
+        con.close()
+
+
+def test_a_player_in_the_game_log_but_not_in_players_json_is_refused() -> None:
+    rated = pd.DataFrame(
+        {"player_id": [1], "o": [0.5], "d": [-0.25], "poss": [900.0], "drawn": [True]}
+    )
+    roster = pd.DataFrame({"player_id": [], "name": [], "pos": [], "season": []})
+    usage = pd.DataFrame({"player_id": [], "usg": [], "shot": []})
+    with pytest.raises(ValueError, match="99"):
+        ex.player_records(rated, roster, {1: "A One"}, {1: LATEST}, usage, {1: [10], 99: [10]})
+
+
+def _team_check(
+    played: dict[int, list[int]], slots: dict[int, list[int]], shares: list[tuple[int, int]]
+) -> None:
+    """check_player_teams on small data: teams by player, players by team, (team, player) shares."""
+    ex.check_player_teams(
+        [{"id": pid, "teams": teams} for pid, teams in played.items()],
+        [
+            {"id": tid, "roster": [{"playerId": pid, "minutes": 1.0} for pid in pids]}
+            for tid, pids in slots.items()
+        ],
+        pd.DataFrame(shares, columns=["team_id", "player_id"]),
+    )
+
+
+def test_player_teams_that_agree_with_the_rosters_pass() -> None:
+    # Player 1 is on both rosters. Player 2 played for team 20 too, but his minutes there
+    # round to 0.0, so he has a share and no slot. Player 3 did not play.
+    _team_check(
+        {1: [10, 20], 2: [20, 10], 3: []},
+        {10: [1, 2], 20: [1]},
+        [(10, 1), (20, 1), (10, 2), (20, 2)],
+    )
+
+
+@pytest.mark.parametrize(
+    ("played", "slots", "message"),
+    [
+        ({1: [10, 99]}, {10: [1]}, "player 1 .*team 99.*not in teams.json"),
+        ({1: [10]}, {10: [1], 20: [1]}, "team 20 .*player 1"),
+        ({1: [10, 20]}, {10: [1], 20: []}, "player 1 .*team 20.*no share"),
+        ({1: [10, 10]}, {10: [1]}, "player 1 .*twice"),
+    ],
+)
+def test_player_teams_that_disagree_with_the_rosters_are_refused(
+    played: dict[int, list[int]], slots: dict[int, list[int]], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _team_check(played, slots, [(10, 1)])
+
+
+@real
+def test_real_player_teams_match_the_rosters_and_end_with_the_final_team_list(
+    real_export: Path,
+) -> None:
+    """Against the sources directly. The final team lists (commonteamroster) are another source
+    than the game logs, so the last entry must equal the list wherever the player still played
+    after joining it. Four players joined a team and never played for it."""
+    main, _ = _real_inputs()
+    players = {p["id"]: p for p in _json(real_export / "players.json")["players"]}
+    teams = {t["id"]: t for t in _json(real_export / "teams.json")["teams"]}
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        games = con.execute(
+            "SELECT player_id, team_id, game_date FROM raw_leaguegamelog__p "
+            "WHERE season = '2025-26'"
+        ).fetchall()
+        final = con.execute(
+            "SELECT player_id, team_id FROM raw_commonteamroster__commonteamroster "
+            "WHERE season = '2025-26'"
+        ).fetchall()
+    finally:
+        con.close()
+    last_game: dict[int, dict[int, str]] = {}
+    for pid, tid, date in games:
+        mine = last_game.setdefault(int(pid), {})
+        mine[int(tid)] = max(mine.get(int(tid), ""), str(date))
+    assert set(last_game) <= set(players)
+    for pid, player in players.items():
+        mine = last_game.get(pid, {})
+        assert player["teams"] == sorted(mine, key=lambda t: mine[t]), player["name"]
+
+    slots = {(s["playerId"], tid) for tid, t in teams.items() for s in t["roster"]}
+    listed = {(pid, tid) for pid, p in players.items() for tid in p["teams"]}
+    assert {tid for _, tid in listed} == set(teams)
+    assert slots <= listed
+    # Played there, but 48 times his share rounds to 0.0 minutes a game: no roster slot.
+    assert {(players[pid]["name"], teams[tid]["abbr"]) for pid, tid in listed - slots} == {
+        ("Charles Bassey", "PHI"),
+        ("Patrick Baldwin Jr.", "PHI"),
+        ("Darius Brown", "CLE"),
+    }
+
+    pairs = [(players[int(pid)], int(tid)) for pid, tid in final if int(pid) in last_game]
+    traded = [(p, tid) for p, tid in pairs if len(p["teams"]) > 1]
+    differ = {p["name"] for p, tid in pairs if p["teams"][-1] != tid}
+    print(
+        f"last team equals the final team list: {len(pairs) - len(differ)} of {len(pairs)}, "
+        f"traded players {sum(p['teams'][-1] == tid for p, tid in traded)} of {len(traded)}"
+    )
+    assert len(traded) == 67 and all(p["teams"][-1] == tid for p, tid in traded)
+    assert differ == {"Emanuel Miller", "D'Angelo Russell", "Anthony Davis", "Tosan Evbuomwan"}
+    for name in differ:
+        assert next(len(p["teams"]) for p, _ in pairs if p["name"] == name) == 1
+
+
+@real
+def test_real_run_refuses_team_lists_that_disagree_with_the_rosters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run() itself does the check, before it writes: here every team list comes back empty."""
+    main, app = _real_inputs()
+    monkeypatch.setattr(ex, "latest_teams", lambda con, season: {})
+    out = tmp_path / "out"
+    args = SimpleNamespace(db=main / "data" / "simnba.duckdb", main=main, app=app, out=out)
+    with pytest.raises(ValueError, match="not in his team list"):
+        ex.run(args)
+    assert not out.exists()
 
 
 # ---------------------------------------------------------------- real data, from the sources
