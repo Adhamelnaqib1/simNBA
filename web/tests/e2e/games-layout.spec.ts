@@ -738,6 +738,33 @@ test.describe("trade lab fixes", () => {
   });
 });
 
+test.describe("before and after marks on a narrow screen", () => {
+  for (const width of [320, 359]) {
+    test(`no mark runs over its numbers with a result at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`${TRADE}?a=4&b=1&ao=133&bo=101,102`);
+      await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+      // Each figure's grid runs name, mark, numbers in threes: a mark and its numbers may not share any area.
+      const overlaps = await page.evaluate(() => {
+        const found: string[] = [];
+        document.querySelectorAll("figure").forEach((figure) => {
+          const spans = Array.from(figure.querySelectorAll(":scope > span"));
+          for (let i = 0; i + 2 < spans.length; i += 3) {
+            const mark = spans[i + 1]?.getBoundingClientRect();
+            const ends = spans[i + 2]?.getBoundingClientRect();
+            if (mark === undefined || ends === undefined || ends.width === 0) continue;
+            const across = mark.left < ends.right - 0.5 && ends.left < mark.right - 0.5;
+            const down = mark.top < ends.bottom - 0.5 && ends.top < mark.bottom - 0.5;
+            if (across && down) found.push(`${spans[i + 1]?.textContent ?? ""} runs over its numbers`);
+          }
+        });
+        return found;
+      });
+      expect(overlaps).toEqual([]);
+    });
+  }
+});
+
 test.describe("trade lab focus after Undo", () => {
   test("an Undo that switches itself off moves focus to Clear trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
