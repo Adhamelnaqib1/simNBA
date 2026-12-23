@@ -347,9 +347,16 @@ test("the era choice buttons are at least 44 pixels high on a phone", async ({ p
 test("the testing page puts each era score in its own stat row and baseline column", async ({ page }) => {
   await page.goto(TESTED);
   const grid = page.getByRole("table", { name: "Era machine comparisons, one row per stat" });
-  const row = grid.getByRole("row", { name: /3-point attempts/ });
-  await expect(row.getByRole("cell", { name: /Loses/ }).first()).toContainText("4.10 against 3.60");
-  await expect(row.getByRole("cell", { name: /Ties|Beats/ })).toHaveCount(0);
+  const headers = await grid.getByRole("columnheader").allTextContents();
+  const cells = await grid.getByRole("row", { name: /3-point attempts/ }).getByRole("cell").allTextContents();
+  // The row header holds the stat, so the cell under header i is cells[i - 1]: each score must sit
+  // under its own baseline, not just somewhere in the row.
+  const under = (baseline: string): string => cells[headers.indexOf(baseline) - 1] ?? "";
+  expect(under("Rank matching")).toContain("Loses");
+  expect(under("Rank matching")).toContain("4.10 against 3.60");
+  for (const header of headers.slice(1).filter((h) => h !== "Rank matching")) {
+    expect(under(header)).not.toContain("Loses");
+  }
 });
 
 test("the testing page draws the System fit loss as a row, with its verdict in words", async ({ page }) => {
@@ -383,10 +390,10 @@ test("a choice sits in the address: Back brings it and its numbers back, and For
   const before = await page.evaluate(() => history.length);
   await chooseMarlo(page);
   await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
-  // One history entry for the whole page of choices: a choice replaces the address, it does not push.
-  expect(await page.evaluate(() => history.length)).toBe(before);
   // The address follows a choice a moment later, so the test waits for the choice to reach it.
   await expect(page).toHaveURL(/\?p=/);
+  // One history entry for the whole page of choices: a choice replaces the address, it does not push.
+  expect(await page.evaluate(() => history.length)).toBe(before);
   const choiceUrl = page.url();
   await page.goto(FIT);
   await page.goBack();
