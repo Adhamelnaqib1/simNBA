@@ -10,7 +10,6 @@ import { placePhrase } from "./spots";
 import type { TagSide } from "./spots";
 import type { BoardPlayer, Place, Zone } from "./types";
 
-const TAP_HINT = "Tap to pick up.";
 const PICKED_HINT = "Tap a place to move here, or tap again to put back.";
 
 interface Props {
@@ -39,7 +38,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
     ? magnetLabel(player, `on ${phrase}`, PICKED_HINT)
     : mover
       ? dropLabel(zone, index, ctx.multi, mover.name, player.name)
-      : magnetLabel(player, `on ${phrase}`, TAP_HINT);
+      : magnetLabel(player, `on ${phrase}`, ctx.hint);
 
   return (
     <button

@@ -11,7 +11,7 @@ import { dropPlace, readTargets } from "./dropTarget";
 import { HOLD_MS, IDLE, stepDrag } from "./dragState";
 import type { DragEvent, DragState, Point, PointerKind } from "./dragState";
 import { cx } from "./cx";
-import { tagLabels } from "./labels";
+import { TAP_HINT, tagLabels } from "./labels";
 import { MagnetFace, tagText } from "./MagnetFace";
 import { isMultiCourt } from "./spots";
 import type { Board } from "./useBoard";
@@ -342,6 +342,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     players: playersById,
     tags,
     multi,
+    hint: TAP_HINT,
     picked,
     drag,
     over,
