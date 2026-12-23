@@ -275,8 +275,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         >
           Change minutes
         </Button>
+        {bothChosen ? null : <p className={`${styles.quiet} ${styles.reason}`}>{NO_TEAMS_TEXT}</p>}
       </div>
-      {bothChosen ? null : <p className={styles.quiet}>{NO_TEAMS_TEXT}</p>}
       {minutesOpen === side && (side === "a" ? trade.a : trade.b) !== null ? minutesBlock(side, name) : null}
     </section>
   );

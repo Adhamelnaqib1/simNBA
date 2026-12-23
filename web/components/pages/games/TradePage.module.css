@@ -18,17 +18,22 @@
   align-items: start;
 }
 
-/* On a wide screen the two teams share four rows with the lane, so their courts, benches and
-   buttons line up across the page. A phone stacks each team as its own block. */
+/* On a wide screen the first team, the lane and the second team sit side by side. Each team is its
+   own column, so a team's minutes can open without moving the other team's buttons out of line:
+   the two teams have the same rows above their buttons. A phone stacks each team as its own block. */
 @media (min-width: 1100px) {
   .boards {
     grid-template-columns: minmax(0, 1fr) minmax(220px, 0.8fr) minmax(0, 1fr);
-    grid-template-rows: repeat(4, auto);
-    row-gap: var(--space-2);
   }
 
-  .team {
-    grid-row: 1 / span 4;
+  .first {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .second {
+    grid-column: 3;
+    grid-row: 1;
   }
 
   /* The summary is the lane's first line; once both teams are chosen the lane needs no summary. */
@@ -43,12 +48,8 @@
 
   .lane {
     grid-column: 2;
-    grid-row: 2 / span 3;
+    grid-row: 1;
     --board-tray-min: 160px;
-  }
-
-  .team {
-    grid-template-rows: subgrid;
   }
 }
 
@@ -87,7 +88,14 @@
 .quietRow {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
+}
+
+/* The reason a button is off, on its own line under the buttons. */
+.reason {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .lane {
