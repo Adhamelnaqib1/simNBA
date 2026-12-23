@@ -365,3 +365,7 @@ Decision: the simulator prints no running time on the page; the browser test kee
 Task T26b: Sonnet review 1 changes required (5 important: a pick makes the button appear and moves the bench; names cut though nothing scrolls; the gutter takes no drop; Tab never reaches the button; ring tests blind); fix round to a fresh implementer
 Decision: the bench has three fixed states, chosen from widths that do not change during a drag (players plus landing place, names whole or cut): plain, names cut, names cut with the button — nothing may move when a magnet is picked up — cost if wrong: the button shows on a bench that would just have fitted
 Decision: the bench's button is for pointer and voice; it is no Tab stop, because Tab already walks every player and scrolls the bench — cost if wrong: keyboard users have one control fewer, no player less
+Task T26c part 2: done except point 7 (b80c8a3..2d2cbf7), 1145 unit tests, 1122 browser tests; 3 stale expectations in games-layout.spec (T24 wrote them before T26a changed the wording and the 1,000 ms rule) go to T14b; Sonnet review running
+Decision: Trade lab keeps its own minutes row — sharing Team builder's row means taking it apart in both pages — cost if wrong: two rows that look slightly different
+Decision: System fit says "Only players with enough data are listed." once, on the page, not again in the picker — cost if wrong: the reader has to have read the page
+Decision: T14b works on a branch that joins feat/simnba-p6, T14 and T26c before their reviews are over — cost if wrong: late fixes are merged into it
