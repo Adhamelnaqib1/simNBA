@@ -16,30 +16,17 @@ import {
   splitEraTests,
   tallies,
   type ToolGroup,
+  groupTitle,
   usageMissingSentence,
   verdictWord,
 } from "@/components/pages/eras/testedLogic";
 import { count, percent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
 import { tierWords } from "@/components/ui/words";
-import type { Coverage, Meta, TestResult, ToolPage } from "@/lib/data/types";
+import type { Coverage, Meta, TestResult } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 
 import styles from "@/components/pages/eras/TestedPage.module.css";
-
-const TOOL_NAMES: Record<ToolPage, string> = {
-  team: "Team builder",
-  swap: "Player swap",
-  fit: "System fit",
-  eras: "Era machine",
-  simulator: "Simulator",
-  trade: "Trade lab",
-};
-
-/** The heading of a group of results. A result that shows on no tool page sits in the last group. */
-function groupName(tool: ToolPage | null): string {
-  return tool === null ? "Shown only here" : TOOL_NAMES[tool];
-}
 
 /** Words for each measure of the range check. The numbers come from the file. */
 const COVERAGE_WORDS: Record<keyof Meta["coverage"], string> = {
@@ -214,7 +201,7 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
  * given, sits directly under the group's table.
  */
 function TestGroup({ group, note }: { readonly group: ToolGroup; readonly note?: string }) {
-  const name = groupName(group.tool);
+  const name = groupTitle(group);
   if (group.tool !== "eras") {
     return (
       <section aria-label={name} className={styles.group}>

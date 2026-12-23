@@ -47,6 +47,33 @@ export interface ToolGroup {
   readonly tests: readonly TestResult[];
 }
 
+/** The names of the tool pages, as the page shows them. */
+const TOOL_NAMES: Record<ToolPage, string> = {
+  team: "Team builder",
+  swap: "Player swap",
+  fit: "System fit",
+  eras: "Era machine",
+  simulator: "Simulator",
+  trade: "Trade lab",
+};
+
+/** "A", "A and B" or "A, B and C", for names in order. */
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The heading of a group: every tool page its rows show, in the order they first appear, so a
+ * group led by the team builder also names the tools its rows show as well. Results shown on no
+ * tool page are titled as such.
+ */
+export function groupTitle(group: ToolGroup): string {
+  if (group.tool === null) return "Shown only here";
+  const pages = [...new Set(group.tests.flatMap((t) => t.pages))];
+  return joinNames(pages.map((page) => TOOL_NAMES[page]));
+}
+
 /**
  * Groups the results by the first tool page each one shows, in the order the groups first appear.
  * A result is never moved or put last: the order of the file is kept inside each group.

@@ -42,6 +42,7 @@ import {
   shrinkErrorSentence,
   shrinkSimulatorSentence,
   splitEraTests,
+  groupTitle,
   tallies,
   usageMissingSentence,
   verdictWord,
@@ -117,6 +118,24 @@ describe("era defaults", () => {
 
   it("gives one season, not a range from a season to itself, for a player with one season", () => {
     expect(playerSpan({ ...SHORT, seasons: [1] }, INDEX)).toBe("2010-11");
+  });
+});
+
+describe("a group of results is titled by the tools its rows show", () => {
+  it("names every tool the group's rows show, in the order they first appear", () => {
+    const groups = groupByTool([
+      test({ key: "a", pages: ["team", "swap", "trade"] }),
+      test({ key: "b", pages: ["team"] }),
+    ]);
+    expect(groups.map(groupTitle)).toEqual(["Team builder, Player swap and Trade lab"]);
+  });
+
+  it("names one tool alone, and the results shown nowhere else", () => {
+    const groups = groupByTool([
+      test({ key: "a", pages: ["eras"] }),
+      test({ key: "b", pages: [] }),
+    ]);
+    expect(groups.map(groupTitle)).toEqual(["Era machine", "Shown only here"]);
   });
 });
 
