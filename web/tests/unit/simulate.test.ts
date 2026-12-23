@@ -10,6 +10,7 @@ import {
 } from "@/lib/model/simulateClient";
 import {
   fivesSource,
+  pointsCdf,
   sampleLineups,
   simulate,
   tilt,
@@ -80,6 +81,23 @@ describe("seeded generator (xoshiro128**)", () => {
     expect(() => createRng(-1, 0)).toThrow(RangeError);
     expect(() => createRng(1.5, 0)).toThrow(RangeError);
     expect(() => createRng(2 ** 32, 0)).toThrow(RangeError);
+  });
+});
+
+describe("points CDF table", () => {
+  it("interpolates between grid rows to the exact tilted CDF within 1e-6 off the grid", () => {
+    for (const mu of [0.6, 1.1234567, 1.13, 2.71828, 3.2]) {
+      const exact = tilt(tiltGolden.pi, mu);
+      let acc = 0;
+      const cumulative = exact.slice(0, 4).map((p) => {
+        acc += p;
+        return acc;
+      });
+      const interpolated = pointsCdf(tiltGolden.pi as SimFile["pi"], mu);
+      cumulative.forEach((value, k) => {
+        expect(Math.abs((interpolated[k] ?? NaN) - value)).toBeLessThan(1e-6);
+      });
+    }
   });
 });
 

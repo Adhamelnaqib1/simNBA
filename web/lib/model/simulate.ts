@@ -282,18 +282,29 @@ function pickIndex(cum: Float64Array, u: number): number {
   return Math.min(lo, cum.length - 1);
 }
 
-/** Points on one possession with mean `mu` (in points), from the interpolated tilted CDF. */
-function possessionPoints(table: PointsTable, mu: number, u: number): number {
+/** P(fewer than k + 1 points) at mean `mu`, linearly interpolated between grid rows. */
+function cdfAt(table: PointsTable, mu: number, k: number): number {
   const clipped = Math.min(Math.max(mu, table.muMin), table.muMin + table.step * (N_GRID - 1));
   const x = (clipped - table.muMin) / table.step;
   const i = Math.min(Math.floor(x), N_GRID - 2);
   const w = x - i;
+  return (
+    (table.cdf[i * MAX_POINTS + k] ?? 0) * (1 - w) +
+    (table.cdf[(i + 1) * MAX_POINTS + k] ?? 0) * w
+  );
+}
+
+/** The interpolated CDF of points at mean `mu` for the distribution `pi`: P(< 1) .. P(< 5). */
+export function pointsCdf(pi: Pi, mu: number): number[] {
+  const table = pointsTable(pi);
+  return Array.from({ length: MAX_POINTS }, (_, k) => cdfAt(table, mu, k));
+}
+
+/** Points on one possession with mean `mu` (in points): u counts the CDF levels it clears. */
+function possessionPoints(table: PointsTable, mu: number, u: number): number {
   let points = 0;
   for (let k = 0; k < MAX_POINTS; k += 1) {
-    const cdf =
-      (table.cdf[i * MAX_POINTS + k] ?? 0) * (1 - w) +
-      (table.cdf[(i + 1) * MAX_POINTS + k] ?? 0) * w;
-    if (u >= cdf) points += 1;
+    if (u >= cdfAt(table, mu, k)) points += 1;
   }
   return points;
 }
