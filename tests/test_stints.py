@@ -542,6 +542,82 @@ def test_fixture_possessions_match_a_hand_count_including_period_ends() -> None:
     assert credited == {1: (0, 1), 2: (0, 1), 3: (1, 0), 4: (1, 0), 5: (0, 1)}
 
 
+# ---------------------------------------------------------- rotation integrity (season runner)
+
+SEASON = "1996-97"
+REGULATION = 4 * 7200  # tenths of a second, the four 12-minute periods
+OVERTIME = 3000  # one 5-minute overtime
+RUNS_BACKWARDS = "rotation spell runs backwards"
+MINUTES_DO_NOT_ADD_UP = "rotation minutes do not add up"
+
+
+def _season_store(
+    home: list[tuple[int, int, int]], away: list[tuple[int, int, int]], last_period: int
+) -> duckdb.DuckDBPyConnection:
+    """In-memory store with one 1996-97 game: rotation spells (offset, in, out) and a PBP row."""
+    pbp = Pbp().add(200, HOME, "Made Shot", pts=2, period=last_period).frame()
+    frames = (
+        ("raw_gamerotation__hometeam", _rotation(HOME, 10, home)),
+        ("raw_gamerotation__awayteam", _rotation(AWAY, 20, away)),
+        ("raw_playbyplayv3__playbyplay", pbp),
+    )
+    con = duckdb.connect(":memory:")
+    for name, frame in frames:
+        con.register("_f", frame.assign(season=SEASON))
+        con.execute(f"CREATE TABLE {name} AS SELECT * FROM _f")
+    return con
+
+
+def _five_full(length: int) -> list[tuple[int, int, int]]:
+    """Five players on court for the whole game: 5 x ``length`` tenths in total."""
+    return [(p, 0, length) for p in range(5)]
+
+
+@pytest.mark.parametrize(
+    ("last_period", "length", "reason"),
+    [
+        (1, REGULATION, None),  # a game is four periods long whatever its last PBP period
+        (5, REGULATION + OVERTIME, None),  # one overtime: 4 x 7200 + 3000 tenths
+        (5, REGULATION, MINUTES_DO_NOT_ADD_UP),  # regulation length in a game that went to overtime
+        (1, REGULATION - 1, MINUTES_DO_NOT_ADD_UP),  # one tenth short is not tolerated
+    ],
+)
+def test_season_checks_rotation_minutes_against_the_game_length(
+    last_period: int, length: int, reason: str | None
+) -> None:
+    con = _season_store(_five_full(length), _five_full(length), last_period)
+    stints, skipped = build_season_stints(con, SEASON)
+    if reason is None:
+        assert skipped.empty
+        assert len(stints) == 1
+    else:
+        assert stints.empty
+        assert skipped["reason"].tolist() == [reason]
+
+
+def test_season_skips_a_rotation_spell_that_runs_backwards() -> None:
+    spells = [*_five_full(REGULATION)[:4], (4, 5000, 3000)]
+    con = _season_store(spells, _five_full(REGULATION), last_period=1)
+    stints, skipped = build_season_stints(con, SEASON)
+    assert stints.empty
+    assert skipped["reason"].tolist() == [RUNS_BACKWARDS]
+
+
+def test_season_accepts_zero_length_rotation_spells() -> None:
+    spells = [*_five_full(REGULATION), (5, 3600, 3600)]  # a player who never was on court
+    con = _season_store(spells, _five_full(REGULATION), last_period=1)
+    stints, skipped = build_season_stints(con, SEASON)
+    assert skipped.empty
+    assert len(stints) == 1
+
+
+def test_build_stints_keeps_its_contract_for_a_rotation_that_does_not_add_up() -> None:
+    # The integrity rule belongs to the season runner; one game still builds from its inputs.
+    home, away = _rotation(HOME, 10, _five_full(7199)), _rotation(AWAY, 20, _five_full(7200))
+    st = build_stints(home, away, Pbp().add(200, HOME, "Made Shot", pts=2).frame())
+    assert len(st) == 1
+
+
 # ---------------------------------------------------------------- storage and season runner
 
 
