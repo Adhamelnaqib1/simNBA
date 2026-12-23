@@ -182,3 +182,5 @@ Task T7: complete (feat/simnba-p6-t7, 2210080); scoped review approved, 320 inde
 Task T9: review round 1 changes needed (NaN ratings give a confident wrong answer; worker leak; test gaps; maths unbiased over 160,000 games per match-up); fix running
 Task T27: implementer done (8026da1..51341c4); review running
 Decision: T9 gets the feature branch merged in, connects the worker to ./usage and moves MAX_MINUTES and TEAM_MINUTES to web/lib/data/limits.ts (re-exported by load.ts) — importing load.ts pulls the whole loader into a bundle — cost if wrong: none
+Gate after T7: website typecheck, lint clean, 555 unit tests passed, 5 skipped
+Task T8: implementer done (ca1c678..0ed8872), 61 tests, golden within 5e-16; review running (the fit part has no golden file, the reviewer computes it independently)
