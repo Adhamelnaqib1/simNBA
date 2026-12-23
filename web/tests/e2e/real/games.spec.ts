@@ -6,19 +6,21 @@ import { REAL_DATA_SKIP, expectCleanText, realEngine, realFile, signed, watchPag
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 
-const TEAMS = JSON.parse(realFile("teams.json")) as TeamsFile;
-const PLAYERS = JSON.parse(realFile("players.json")) as PlayersFile;
+// The export is read inside the functions, not at module load: with no export, the specs must
+// still load and list, and then skip (REAL_DATA_SKIP), instead of failing the whole run.
 
 /** The id of a team in the 2025-26 export, by its abbreviation. */
 function teamId(abbr: string): number {
-  const team = TEAMS.teams.find((t) => t.abbr === abbr);
+  const teams = JSON.parse(realFile("teams.json")) as TeamsFile;
+  const team = teams.teams.find((t) => t.abbr === abbr);
   if (team === undefined) throw new Error(`no team ${abbr} in the real export`);
   return team.id;
 }
 
 /** The id of a player in the real export, by his full name. */
 function playerId(name: string): number {
-  const player = PLAYERS.players.find((p) => p.name === name);
+  const players = JSON.parse(realFile("players.json")) as PlayersFile;
+  const player = players.players.find((p) => p.name === name);
   if (player === undefined) throw new Error(`no player ${name} in the real export`);
   return player.id;
 }

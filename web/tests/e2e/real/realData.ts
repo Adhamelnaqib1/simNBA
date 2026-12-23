@@ -13,6 +13,8 @@ export const REAL_DATA_DIR = fileURLToPath(new URL("../../../public/data/", impo
 export const REAL_DATA_SKIP: string | null = existsSync(`${REAL_DATA_DIR}meta.json`)
   ? null
   : `skipped: ${REAL_DATA_DIR}meta.json is missing, so there is no real export to test against.`;
+// The list reporter does not show a skip reason, so the one line that says why is printed here.
+if (REAL_DATA_SKIP !== null) console.log(REAL_DATA_SKIP);
 
 /** One file of the real export, read as text. */
 export function realFile(name: string): string {
