@@ -6,7 +6,13 @@
  */
 import type { DataLoaders } from "@/lib/data/load";
 import type { League, Player, Slot } from "@/lib/data/types";
-import { checkNotAborted, incomplete, ratingTableOf, untilAborted } from "@/lib/engine/shared";
+import {
+  checkNotAborted,
+  incomplete,
+  ratingTableOf,
+  unratedCandidates,
+  untilAborted,
+} from "@/lib/engine/shared";
 import {
   type RatingTable,
   changeBetween,
@@ -111,18 +117,6 @@ function swapProblem(
     return { kind: "duplicate_player", playerId: incoming };
   }
   return null;
-}
-
-/**
- * Players with minutes in either roster, once each: the before roster's players in its order, then
- * the players who join, so the incoming player comes last.
- */
-function unratedCandidates(before: readonly Slot[], after: readonly Slot[]): number[] {
-  const minutesBefore = new Map(before.map((slot) => [slot.playerId, slot.minutes]));
-  const minutesAfter = new Map(after.map((slot) => [slot.playerId, slot.minutes]));
-  const joining = after.map((slot) => slot.playerId).filter((id) => !minutesBefore.has(id));
-  const ids = [...before.map((slot) => slot.playerId), ...joining];
-  return ids.filter((id) => (minutesBefore.get(id) ?? 0) > 0 || (minutesAfter.get(id) ?? 0) > 0);
 }
 
 function changeAnswer(before: readonly Slot[], after: readonly Slot[], inputs: Inputs): ChangeAnswer {
