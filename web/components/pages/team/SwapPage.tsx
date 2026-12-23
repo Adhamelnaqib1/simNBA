@@ -145,6 +145,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   const comingIn = useRef<HTMLButtonElement>(null);
   const statusLine = useRef<HTMLParagraphElement>(null);
   const focusResultAfterKeep = useRef(false);
+  // The first result is spoken once, and only when the visitor's pick led to it: Answer does not
+  // announce a first answer, and a shared link opens with its result already chosen.
+  const pickedIncoming = useRef(false);
+  const firstResultSeen = useRef(false);
   const team = index.teamById.get(view.team);
 
   function update(next: SwapView): void {
@@ -172,6 +176,11 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
     `${view.team}|${encodeSwap(swapState)}`,
   );
   const answerWorking = ready && answer.status !== "ready";
+  useEffect(() => {
+    if (answer.status !== "ready" || firstResultSeen.current) return;
+    firstResultSeen.current = true;
+    if (pickedIncoming.current) setAnnouncement("Numbers updated.");
+  }, [answer.status]);
   const value = answer.status === "ready" ? answer.value : answer.status === "working" ? answer.previous?.value ?? null : null;
   const court = courtFive(view.slots, view.out, (id) => positionOf(index, id));
   const placement: Placement = { floor: court.floor, bench: court.bench };
@@ -320,7 +329,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
         players={pickerPlayers(files.players.players, onTeam)}
         isOpen={picking}
         onOpenChange={setPicking}
-        onPick={(id) => update({ ...view, incoming: id, message: "", kept: false })}
+        onPick={(id) => {
+          pickedIncoming.current = true;
+          update({ ...view, incoming: id, message: "", kept: false });
+        }}
       />
       <TeamPicker
         heading="Choose a team"

@@ -5,6 +5,8 @@ import { useFixtureData } from "./data";
 import { expectNoSidewaysScroll } from "./helpers";
 import teamsFile from "../fixtures/data/teams.json" with { type: "json" };
 
+/** The change in net rating's words: the figure in words for a change, or the line for no change. */
+const RESULT = /^(Better|Worse) by |^No change, likely/;
 const TEAM = "/parts/team/";
 const SWAP = "/parts/swap/";
 const WIDTHS = [320, 390, 768, 1024, 1360, 1920];
@@ -345,6 +347,25 @@ test.describe("player swap, focus and announcements", () => {
     await magnet.click();
     await expect(page.getByRole("button", { name: /^Coming in/ })).toBeFocused();
     await expect(page.getByRole("status").filter({ hasText: "goes out." })).toHaveText(`${name} goes out.`);
+  });
+
+  test("the first result after the visitor's pick is announced once: Numbers updated.", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated." })).toHaveCount(1);
+  });
+
+  test("opening a shared link with a result does not announce Numbers updated.", async ({ page }) => {
+    await page.goto(SWAP);
+    await swapOneIn(page);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    // The address is written a moment after the change: wait until it holds both players.
+    await expect.poll(() => new URL(page.url()).searchParams.has("i")).toBe(true);
+    await page.goto(page.url());
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated." })).toHaveCount(0);
   });
 
   test("Keep this swap moves focus to the line that says who is on the team now", async ({ page }) => {
@@ -918,7 +939,6 @@ test.describe("team builder, actions", () => {
 });
 
 test.describe("player swap, actions", () => {
-  const RESULT = /^(Better|Worse) by |^No change, likely/;
 
   test("a player on the floor and a player on the bench can each go out", async ({ page }) => {
     await page.goto(SWAP);
