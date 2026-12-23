@@ -6,6 +6,7 @@ import tiltGolden from "../golden/tilt.json";
 import { createRng } from "@/lib/model/rng";
 import type { SimFile, UnitTable, UsageCurve } from "@/lib/data/types";
 import { runSimulation, usageAdjustmentFor } from "@/lib/model/simulateRun";
+import { usageOfFive } from "@/lib/model/usage";
 import {
   runInWorker,
   type WorkerPort,
@@ -22,6 +23,9 @@ import {
   type SimInput,
   type SimSide,
 } from "@/lib/model/simulate";
+
+/** One player's usage row as the usage table holds it; null is a missing share. */
+type UsageRow = { usg: number | null; shot: number | null };
 
 describe("seeded generator (xoshiro128**)", () => {
   it("gives the same stream for the same seed and stream", () => {
@@ -363,6 +367,27 @@ describe("simulate", () => {
     const twentyOvertimes = levelAfter(20);
     expect(oneOvertime).toBeGreaterThan(0);
     expect(twentyOvertimes).toBeLessThan(oneOvertime / 10);
+  });
+
+  it("plays the overtime possession count, not the regulation count, after a level game", () => {
+    // At pace 4 a game has 4 regulation possessions and 1 overtime possession, so one overtime
+    // can move the margin by at most 4 points. Playing 4 more possessions would not.
+    const base = twoTeams(0, 0, 1);
+    const quick = {
+      ...base,
+      home: { ...base.home, pace: 4 },
+      away: { ...base.away, pace: 4 },
+    };
+    const levelSeeds: number[] = [];
+    for (let seed = 1; levelSeeds.length < 10 && seed <= 500; seed += 1) {
+      const regulation = simulate({ ...quick, seed, sim: { ...SIM_FILE, maxOvertimes: 0 } }, NO_USAGE);
+      if (regulation.margin.point === 0) levelSeeds.push(seed);
+    }
+    expect(levelSeeds.length).toBeGreaterThanOrEqual(10);
+    for (const seed of levelSeeds) {
+      const withOvertime = simulate({ ...quick, seed, sim: { ...SIM_FILE, maxOvertimes: 1 } }, NO_USAGE);
+      expect(Math.abs(withOvertime.margin.point)).toBeLessThanOrEqual(4);
+    }
   });
 
   it("gives the stronger team the higher win chance", () => {
@@ -778,14 +803,31 @@ describe("usage adjustment of a five", () => {
     expect(adjust((missing?.players ?? []).map((p) => p.id))).toBe(0);
   });
 
-  it("gives U = 0 for a five whose shot share is missing (NaN), without imputing it", () => {
-    const withholding = new Map(usage);
-    const [a, b, c, d, e] = usageGolden.fives[0]?.players.map((p) => p.id) ?? [];
-    if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined) {
-      throw new Error("golden five 0 must have five players");
+  const fiveZeroIds = (): number[] => {
+    const ids = usageGolden.fives[0]?.players.map((p) => p.id) ?? [];
+    if (ids.length !== 5) throw new Error("golden five 0 must have five players");
+    return ids;
+  };
+  /** The usage table with the first player of golden five 0 given `row`. */
+  const withFirstPlayer = (row: UsageRow): ReadonlyMap<number, UsageRow> => {
+    const first = fiveZeroIds()[0] ?? 0;
+    return new Map<number, UsageRow>([...usage, [first, row]]);
+  };
+
+  it("gives U = 0 for a five with a null usage or shot share, without imputing it", () => {
+    const ids = fiveZeroIds();
+    expect(usageAdjustmentFor(withFirstPlayer({ usg: null, shot: 0.2 }), curve)(ids)).toBe(0);
+    expect(usageAdjustmentFor(withFirstPlayer({ usg: 0.2, shot: null }), curve)(ids)).toBe(0);
+  });
+
+  it("refuses a NaN or infinite usage or shot share with a RangeError, never as missing", () => {
+    const ids = fiveZeroIds();
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const badUsage = usageAdjustmentFor(withFirstPlayer({ usg: bad, shot: 0.2 }), curve);
+      const badShot = usageAdjustmentFor(withFirstPlayer({ usg: 0.2, shot: bad }), curve);
+      expect(() => badUsage(ids)).toThrow(RangeError);
+      expect(() => badShot(ids)).toThrow(RangeError);
     }
-    withholding.set(a, { usg: usage.get(a)?.usg ?? 0.2, shot: Number.NaN });
-    expect(usageAdjustmentFor(withholding, curve)([a, b, c, d, e])).toBe(0);
   });
 });
 
@@ -802,6 +844,27 @@ describe("the worker's run, without a Worker", () => {
     const input = { ...twoTeams(5, 0, 200), curve };
     const reply = runSimulation({ input });
     expect("answer" in reply).toBe(true);
+  });
+
+  it("runs the simulation with U(L) from the usage table and the curve, not with zero", () => {
+    // Usage 0.3 for everyone makes each five's usage 1.5, so each player's efficiency moves
+    // along the curve by a non-zero U: a runner that ignored the usage would not match this.
+    const linear: UsageCurve = { basis: "linear", center: 0, scale: 1, knots: [], coef: [1] };
+    const usage = new Map<number, UsageRow>(
+      Array.from({ length: 10 }, (_, i) => [i + 1, { usg: 0.3, shot: 0.2 }]),
+    );
+    const input = { ...twoTeams(5, 0, 300), usage, curve: linear };
+    const expectedU = (five: readonly number[]): number => {
+      const result = usageOfFive(
+        linear,
+        five.map((pid) => usage.get(pid) ?? { usg: null, shot: null }),
+      );
+      if (result === null) throw new Error("every player in this test has a usage row");
+      return result.effect;
+    };
+    const reply = runSimulation({ input });
+    expect(reply).toEqual({ answer: simulate(input, expectedU) });
+    expect(reply).not.toEqual({ answer: simulate(input, NO_USAGE) });
   });
 
   it("reports an invalid request as an error reply, not as a throw", () => {

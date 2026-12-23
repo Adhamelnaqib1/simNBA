@@ -369,7 +369,8 @@ export interface SimInput {
   };
   readonly league: { level: number; home: number };
   readonly sim: SimFile;
-  readonly usage: ReadonlyMap<number, { usg: number; shot: number }>;
+  /** Usage and shot share by player id; null is a missing share, and a player absent is missing. */
+  readonly usage: ReadonlyMap<number, { usg: number | null; shot: number | null }>;
   readonly curve: UsageCurve;
   readonly seed: number;
   /** Games to simulate; defaults to `sim.sims`. */

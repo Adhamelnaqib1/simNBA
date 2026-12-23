@@ -10,29 +10,18 @@ import type { SimInput } from "./simulate";
 import type { SimReply, SimRequest } from "./simulateClient";
 import { usageOfFive } from "./usage";
 
-/** Usage and shot share by player id. A NaN in either is a missing value, as NaN is in Python. */
-export type UsageTable = ReadonlyMap<number, { usg: number; shot: number }>;
-
-function orNull(value: number): number | null {
-  return Number.isNaN(value) ? null : value;
-}
-
 /**
- * U(L) for a five given by player id. A player with no usage row, or a missing usage or shot
- * share, makes the five missing and its U is 0: nothing is imputed (simulator.py,
- * usage_adjustment, the `known` mask and the zeros it leaves).
+ * U(L) for a five given by player id. A player with no usage row, or a null usage or shot share,
+ * makes the five missing and its U is 0: nothing is imputed (simulator.py, usage_adjustment, the
+ * `known` mask and the zeros it leaves). A NaN or infinite share is a corrupt value, not a missing
+ * one, and throws a RangeError from usageOfFive.
  */
 export function usageAdjustmentFor(
-  usage: UsageTable,
+  usage: SimInput["usage"],
   curve: UsageCurve,
 ): (five: readonly number[]) => number {
   return (five) => {
-    const players = five.map((pid) => {
-      const row = usage.get(pid);
-      return row === undefined
-        ? { usg: null, shot: null }
-        : { usg: orNull(row.usg), shot: orNull(row.shot) };
-    });
+    const players = five.map((pid) => usage.get(pid) ?? { usg: null, shot: null });
     const result = usageOfFive(curve, players);
     return result === null ? 0 : result.effect;
   };
