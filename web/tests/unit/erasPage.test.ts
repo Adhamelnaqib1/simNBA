@@ -481,6 +481,15 @@ describe("testing page wording", () => {
     expect(split.cells.length + split.rest.length).toBe(awkward.length);
   });
 
+  it("keeps the 3-point percentage tests out of the grid, since their baselines belong to no other stat", () => {
+    const split = splitEraTests([
+      test({ key: "pct", stat: "fg3_pct", baseline: "Last season's 3-point percentage carried over" }),
+      test({ key: "fga", stat: "fga", baseline: "Rank matching" }),
+    ]);
+    expect(split.cells.map((t) => t.key)).toEqual(["fga"]);
+    expect(split.rest.map((t) => t.key)).toEqual(["pct"]);
+  });
+
   it("captions the grid with its metric, cases and seasons, in words", () => {
     expect(
       gridCaption([

@@ -132,7 +132,8 @@ export function splitEraTests(tests: readonly TestResult[]): {
   readonly cells: TestResult[];
   readonly rest: TestResult[];
 } {
-  const rows: readonly string[] = STAT_ROWS;
+  // The 3-point percentage has baselines of its own, so it would leave every other row "not tested".
+  const rows: readonly string[] = STAT_ROWS.filter((stat) => stat !== "fg3_pct");
   const seen = new Set<string>();
   const cells: TestResult[] = [];
   const rest: TestResult[] = [];
