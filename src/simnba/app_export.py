@@ -527,7 +527,12 @@ def statement(
     lower_is_better: bool = True,
     z_sign: float = 1.0,
 ) -> dict[str, Any]:
-    """One checked test statement in the meta.tests shape (contract TestResult)."""
+    """One checked test statement in the meta.tests shape (contract TestResult). The metric text
+    must state the direction in words, matching lower_is_better, because the contract has no
+    direction field."""
+    direction = "lower is better" if lower_is_better else "higher is better"
+    if direction not in metric:
+        raise ValueError(f"{key}: metric must say '{direction}' (got '{metric}')")
     checked = checked_statement(
         model=model_score,
         baseline=baseline_score,
@@ -610,7 +615,7 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
                 target=f"Team {rating} rating, both held-out seasons"
                 + (f", {note}" if note else ""),
                 baseline=baseline,
-                metric="RMSE, points per 100 possessions",
+                metric="Typical miss in points per 100 possessions (RMSE), lower is better",
                 model_score=as_float(model_row["rmse"]),
                 baseline_score=as_float(base_row["rmse"]),
                 z=z,
@@ -639,7 +644,7 @@ def era_statements(era: pd.DataFrame) -> list[dict[str, Any]]:
                     model="Era regression (league-average translation)",
                     target=f"{row.stat} per 36 minutes, Phase 5 held-out players",
                     baseline=baseline,
-                    metric="RMSE per 36 minutes",
+                    metric="Typical miss per 36 minutes (RMSE), lower is better",
                     model_score=as_float(row.rmse_regression),
                     baseline_score=as_float(getattr(row, f"rmse_{tag}")),
                     z=as_float(getattr(row, f"z_{tag}")),
@@ -669,7 +674,7 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
                 model="3-point skill, beta-binomial with the FT% prior",
                 target="3-point percentage of players, Phase 5 held-out pairs",
                 baseline=baseline,
-                metric="MSE of 3-point percentage",
+                metric="Squared error of 3-point percentage (MSE), lower is better",
                 model_score=as_float(three["mse_model"]),
                 baseline_score=as_float(three[mse_col]),
                 z=z,
@@ -695,7 +700,7 @@ def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
         model="Usage-efficiency curve",
         target="Efficiency of players at a usage level, held-out seasons",
         baseline="Last season's usage carried over",
-        metric="RMSE of efficiency",
+        metric="Typical miss in efficiency (RMSE), lower is better",
         model_score=as_float(by.loc["usage_curve", "rmse"]),
         baseline_score=as_float(by.loc["carry_over", "rmse"]),
         z=z,
@@ -728,7 +733,7 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
                 model="Team style terms (system factors)",
                 target="Pooled per-possession stat rates, held-out seasons",
                 baseline=baseline,
-                metric="Pooled mean squared deviation",
+                metric="Pooled mean squared deviation of stat rates, lower is better",
                 model_score=as_float(by.loc["model", "mean_dev"]),
                 baseline_score=as_float(by.loc[predictor, "mean_dev"]),
                 z=z,
@@ -757,7 +762,7 @@ def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
                 model="Simulator with the scaled ratings",
                 target="Home win probability, held-out games",
                 baseline=label,
-                metric="Brier score of the win probability",
+                metric="Win chance error (Brier score), lower is better",
                 model_score=as_float(both["scaled_brier"]),
                 baseline_score=as_float(both["reference_brier"]),
                 z=as_float(both["z_two_team"]),

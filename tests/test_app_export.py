@@ -348,3 +348,70 @@ def _sim_row(scaled: float, ref: float, z: float, verdict: str) -> dict[str, obj
         "verdict_two_team": verdict,
         "n": 2454,
     }
+
+
+def test_every_metric_states_its_direction_and_matches_the_scores() -> None:
+    # The contract has no direction field, so each metric text carries it in words. The text must
+    # agree with the scores: for "lower is better", a positive z means the model's score is lower.
+    stmt = ex.statement(
+        key="direction-check",
+        pages=["team"],
+        stat=None,
+        model="m",
+        target="t",
+        baseline="b",
+        metric="Typical miss in points per 100 possessions (RMSE), lower is better",
+        model_score=1.0,
+        baseline_score=2.0,
+        z=3.0,
+        verdict="beats",
+        n=10,
+        heldout=ex.HELDOUT,
+    )
+    assert "lower is better" in stmt["metric"]
+    with pytest.raises(ValueError, match="direction"):
+        ex.statement(
+            key="direction-mismatch",
+            pages=["team"],
+            stat=None,
+            model="m",
+            target="t",
+            baseline="b",
+            metric="Typical miss (RMSE), higher is better",
+            model_score=1.0,
+            baseline_score=2.0,
+            z=3.0,
+            verdict="beats",
+            n=10,
+            heldout=ex.HELDOUT,
+        )
+
+
+@real
+def test_real_export_metric_texts_state_direction_and_agree_with_scores(tmp_path: Path) -> None:
+    assert REAL_MAIN is not None and REAL_APP is not None
+    rc = ex.main(
+        [
+            "--db",
+            f"{REAL_MAIN}/data/simnba.duckdb",
+            "--main",
+            REAL_MAIN,
+            "--app",
+            REAL_APP,
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    tests = json.loads((tmp_path / "meta.json").read_text())["tests"]
+    assert tests
+    for test in tests:
+        metric = test["metric"]
+        assert ("lower is better" in metric) != ("higher is better" in metric), test["key"]
+        assert "lower is better" in metric, test["key"]  # every current measure is an error
+        lower = test["modelScore"] < test["baselineScore"]
+        if test["verdict"] == "beats":
+            assert lower and test["z"] > 0, test["key"]
+        if test["verdict"] == "loses":
+            assert not lower and test["z"] < 0, test["key"]
+        assert isinstance(test["heldout"], str) and test["heldout"], test["key"]
