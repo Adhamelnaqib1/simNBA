@@ -330,3 +330,5 @@ Decision: T26 is done in parts with disjoint files instead of one task: 26a comp
 Wave 9a: dispatched T26a, T26b (T13 running, T24 in review)
 Merged T23 into feat/simnba-p6 (eadaaa5), web gate green: typecheck, lint, 957 unit passed / 5 skipped with the real export, builds, 818 browser passed / 46 skipped / 0 failed
 Task T24: Opus review 3: changes required (0 critical, 3 important: a simulator link with a traded player on both sides removes the player from both teams; a slider moved without a drag end is lost when another is dragged; one flaky test; 6 minor). pairRosters right on all 870 ordered pairs, 2,353 single and 10,440 random trades. Third failed review: the fix goes to Opus, with lib/state/url.ts allowed
+Task T24: last fix round dispatched to Opus (brief-t24i: 3 important, 7 small points; feat/simnba-p6 merged into the branch)
+Task T13: implementer done (37858a2, 82a3066, 938a2d6): 1041 unit tests with the real export, 435 real pairs traded with finite ratings and 240 minutes, one run of 2,000 games 3.9 s in node with loading; Opus review running
