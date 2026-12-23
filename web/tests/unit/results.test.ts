@@ -9,6 +9,7 @@ import { sampleEngine, sampleEngineWith } from "../fixtures/sampleEngine";
 import type { EraState, FitState, SimState, SwapState, TeamState, TradeState } from "@/lib/state/url";
 import { abortError } from "@/lib/results/abort";
 import { notConnected } from "@/lib/results/notConnected";
+import { liveSource } from "@/lib/results/source";
 import {
   answerFor,
   type AnswerRecord,
@@ -62,6 +63,16 @@ describe("notConnected answers every question with not_connected", () => {
     async (_index, ask) => {
       const outcome = await ask(notConnected, new AbortController().signal);
       expect(outcome).toEqual({ ok: false, problem: { kind: "not_connected" } });
+    },
+  );
+});
+
+describe("the live source answers with the real engine, not not_connected", () => {
+  it.each(questions.map((ask, i) => [i, ask] as const))(
+    "question %i answers an empty question as incomplete",
+    async (_index, ask) => {
+      const outcome = await ask(liveSource.engine, new AbortController().signal);
+      expect(outcome).toEqual({ ok: false, problem: { kind: "incomplete" } });
     },
   );
 });

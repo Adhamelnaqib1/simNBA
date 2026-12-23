@@ -226,6 +226,34 @@ describe("the trade answer", () => {
     });
   });
 
+  it("names an unknown team a that would receive five players, and does not throw", async () => {
+    expectProblem(await trade(tradeState({ a: 999, bOut: [112, 113, 114, 115, 116] })), {
+      kind: "too_few_players",
+      count: 0,
+      side: "a",
+    });
+  });
+
+  it("names a trade whose team a totals 232 after the trade, not 240", async () => {
+    // Teams 1 and 2 have five players at 48 minutes each. Team 1 loses 101 and takes 112 (48
+    // minutes), and 102 is cut to 40, so 40 + 48 * 3 + 48 = 232 and the total is named for a.
+    const files = { "teams.json": teamsWithFiveAt48(TEAMS, [1, 2]) };
+    expectProblem(
+      await trade(
+        tradeState({
+          aOut: [101],
+          bOut: [112],
+          minutes: [
+            { playerId: 102, minutes: 40 },
+            { playerId: 113, minutes: 30 },
+          ],
+        }),
+        { files },
+      ),
+      { kind: "minutes_total", total: 232, side: "a" },
+    );
+  });
+
   it("accepts a hand-set minute of exactly 0", async () => {
     const outcome = await trade(
       tradeState({ aOut: [101], bOut: [112], minutes: [{ playerId: 102, minutes: 0 }] }),
@@ -722,12 +750,32 @@ function rosterFrom(teams: TeamsFile, teamId: number): Slot[] {
 }
 
 /** The home roster with its first player's minutes moved by `delta`. */
+/** teams.json with the named teams cut to their first five players at 48 minutes each. */
+function teamsWithFiveAt48(file: TeamsFile, teamIds: readonly number[]): TeamsFile {
+  return {
+    ...file,
+    teams: file.teams.map((team) =>
+      teamIds.includes(team.id)
+        ? { ...team, roster: team.roster.slice(0, 5).map((slot) => ({ ...slot, minutes: 48 })) }
+        : team,
+    ),
+  };
+}
+
 function homeShifted(delta: number): Slot[] {
-  const home = rosterOf(1);
-  const first = home[0];
+  return rosterShifted(1, delta);
+}
+
+function awayShifted(delta: number): Slot[] {
+  return rosterShifted(2, delta);
+}
+
+function rosterShifted(teamId: number, delta: number): Slot[] {
+  const roster = rosterOf(teamId);
+  const first = roster[0];
   if (first === undefined) throw new Error("the fixture roster is empty");
   first.minutes += delta;
-  return home;
+  return roster;
 }
 
 describe("the simulator's exact total", () => {
@@ -738,8 +786,22 @@ describe("the simulator's exact total", () => {
     });
   });
 
+  it("names an away total 0.04 off 240 as a minutes total on the away side", async () => {
+    expect(await simulate(simState({ away: sideOf(2, awayShifted(0.04)) }))).toMatchObject({
+      ok: false,
+      problem: { kind: "minutes_total", side: "away", total: expect.closeTo(240.04, 9) },
+    });
+  });
+
   it("names a home total 0.001 off 240 the same way", async () => {
     expect(await simulate(simState({ home: sideOf(1, homeShifted(0.001)) }))).toMatchObject({
+      ok: false,
+      problem: { kind: "minutes_total", side: "home" },
+    });
+  });
+
+  it("names a minutes_total a 5e-7 off 240, which the simulator's share limit cannot take", async () => {
+    expect(await simulate(simState({ home: sideOf(1, homeShifted(5e-7)) }))).toMatchObject({
       ok: false,
       problem: { kind: "minutes_total", side: "home" },
     });

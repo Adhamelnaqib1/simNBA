@@ -1,0 +1,131 @@
+import { type Page, expect, test } from "@playwright/test";
+
+import type { Meta } from "../../../lib/data/types";
+
+import { REAL_DATA_SKIP, expectCleanText, realFile, watchPage } from "./realData";
+
+test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
+
+/** The page text from the first result heading to the estimate line, which holds the numbers. */
+async function fitNumbers(page: Page): Promise<string> {
+  const text = await page.locator("body").innerText();
+  const start = text.indexOf("On offence");
+  const end = text.indexOf("This is an estimate.", start);
+  if (start < 0 || end < 0) throw new Error("the system fit numbers are not shown");
+  return text.slice(start, end);
+}
+
+/** Chooses a player or a team from one of the fit page's pickers, by its visible name. */
+async function pick(page: Page, field: "Player" | "Team", name: RegExp): Promise<void> {
+  await page.getByRole("button", { name: new RegExp(`^${field}`) }).click();
+  await page.getByRole("option", { name }).click();
+  await page.waitForTimeout(800);
+}
+
+test("system fit opens with its verdict that team style made predictions worse", async ({
+  page,
+}) => {
+  const watch = watchPage(page);
+  await page.goto("/fit/");
+  await expect(page.getByText("made predictions worse than leaving it out", { exact: false })).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(page.getByText("Worse by 0.107", { exact: false })).toBeVisible();
+  await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
+
+test("a player change in system fit changes the numbers, and the tiers line names all four sources", async ({
+  page,
+}) => {
+  await page.goto("/fit/");
+  await pick(page, "Player", /^LeBron James/);
+  await pick(page, "Team", /^Atlanta Hawks/);
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
+    timeout: 5000,
+  });
+  const before = await fitNumbers(page);
+  await expect(
+    page.getByText("Built from box scores, shot zones, player tracking and play types.", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await pick(page, "Player", /^Chris Paul/);
+  await expect.poll(() => fitNumbers(page), { timeout: 5000 }).not.toBe(before);
+  await expectCleanText(page);
+});
+
+/** The era machine's result rows: from the Then/Moved header to the estimate line. */
+async function eraNumbers(page: Page): Promise<string> {
+  const text = await page.locator("body").innerText();
+  const start = text.indexOf("Then");
+  const end = text.indexOf("This is an estimate.", start);
+  if (start < 0 || end < 0) throw new Error("the era machine's numbers are not shown");
+  return text.slice(start, end);
+}
+
+/** Chooses from an era machine picker; a list left open from an earlier choice is the last one. */
+async function pickEra(page: Page, field: RegExp, name: RegExp): Promise<void> {
+  await page.getByRole("button", { name: field }).click();
+  await page.getByRole("option", { name }).last().click();
+  await page.waitForTimeout(800);
+}
+
+test("the era machine's numbers change when the season it moves to changes", async ({ page }) => {
+  await page.goto("/eras/");
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("option", { name: /^Byron Scott/ }).click();
+  await pickEra(page, /^Season played/, /^1990-91/);
+  await pickEra(page, /^Move to/, /^1980-81/);
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
+    timeout: 5000,
+  });
+  const first = await eraNumbers(page);
+  await pickEra(page, /^Move to/, /^1995-96/);
+  await expect.poll(() => eraNumbers(page), { timeout: 5000 }).not.toBe(first);
+  await expectCleanText(page);
+});
+
+/** How many of the comparisons in meta.json each verdict has, counted from the file. */
+function verdictCounts(tests: readonly { verdict: string }[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const test of tests) counts[test.verdict] = (counts[test.verdict] ?? 0) + 1;
+  return counts;
+}
+
+/** How many times a whole word appears in a text. */
+function countWord(text: string, word: string): number {
+  return text.match(new RegExp(`\\b${word}\\b`, "g"))?.length ?? 0;
+}
+
+test("the testing page shows every comparison in meta.json with its baseline and the right count", async ({
+  page,
+}) => {
+  const meta = JSON.parse(realFile("meta.json")) as Meta;
+  const counts = verdictCounts(meta.tests);
+  const summary = `${counts.beats ?? 0} wins, ${counts.ties ?? 0} ties, ${counts.loses ?? 0} losses.`;
+  await page.goto("/tested/");
+  await expect(page.getByText(summary, { exact: true })).toBeVisible({ timeout: 5000 });
+  const text = await page.locator("body").innerText();
+  // Each comparison is written with its verdict word, so the words count the comparisons.
+  expect(countWord(text, "Beats")).toBe(counts.beats ?? 0);
+  expect(countWord(text, "Ties")).toBe(counts.ties ?? 0);
+  expect(countWord(text, "Loses")).toBe(counts.loses ?? 0);
+  for (const test of meta.tests) {
+    expect(text, `the baseline of ${test.key}`).toContain(test.baseline);
+  }
+  await expectCleanText(page);
+});
+
+test("the era machine and the testing page load neither draws.bin nor the simulator worker", async ({
+  page,
+}) => {
+  for (const route of ["/eras/", "/tested/"]) {
+    const watch = watchPage(page);
+    await page.goto(route);
+    await page.waitForLoadState("networkidle");
+    const requests = watch.requests();
+    expect(requests.filter((url) => url.includes("draws.bin")), `${route} asks for draws.bin`).toEqual([]);
+    expect(requests.filter((url) => url.includes("worker")), `${route} starts the worker`).toEqual([]);
+  }
+});
