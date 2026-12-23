@@ -15,7 +15,7 @@ import { longRosterSource } from "./longRoster.parts";
 // be tested), firstFails (the first file request fails), problem (the engine names a team's problem).
 // This file is a *.parts.tsx file, so it may import the sample wiring.
 
-type Case = "quick" | "loading" | "slow" | "failed" | "firstFails" | "problem" | "roster21" | "roster33";
+type Case = "quick" | "loading" | "slow" | "failed" | "firstFails" | "problem" | "roster21" | "roster33" | "tie";
 
 const quick = sampleSource();
 
@@ -35,7 +35,23 @@ function failingOnce(): PageSource {
   };
 }
 
+/** The same engine, but the home side wins 50.5% of games: the shares then depend on the rounding rule. */
+function halfTie(): PageSource {
+  return {
+    data: quick.data,
+    engine: {
+      ...quick.engine,
+      simulate: async (state, signal): Promise<Outcome<SimAnswer>> => {
+        const answer = await quick.engine.simulate(state, signal);
+        if (!answer.ok) return answer;
+        return { ok: true, value: { ...answer.value, homeWins: { point: 0.505, lo: 0.47, hi: 0.54 } } };
+      },
+    },
+  };
+}
+
 const SOURCES: Record<Case, PageSource> = {
+  tie: halfTie(),
   quick,
   loading: sampleSource({ dataDelayMs: 1500 }),
   slow: sampleSource({ delayMs: 600 }),
@@ -55,7 +71,7 @@ const SOURCES: Record<Case, PageSource> = {
   },
 };
 
-const CASES: readonly string[] = ["loading", "slow", "failed", "firstFails", "problem", "roster21", "roster33"];
+const CASES: readonly string[] = ["loading", "slow", "failed", "firstFails", "problem", "roster21", "roster33", "tie"];
 
 function caseFromAddress(): Case {
   const text = new URLSearchParams(window.location.search).get("case");

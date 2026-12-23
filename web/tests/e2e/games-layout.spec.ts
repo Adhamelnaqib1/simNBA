@@ -119,6 +119,14 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
   });
 
+  test("the away share is what the home share leaves, so the two add up to 100%", async ({ page }) => {
+    // The tie case wins 50.5% for the home side: the away side must take its share from the same rule.
+    await page.goto("/parts/simulator/?case=tie");
+    await playButton(page).click();
+    await expect(page.getByText("51%", { exact: true })).toBeVisible();
+    await expect(page.getByText("Northfield wins 49%.")).toBeVisible();
+  });
+
   test("the second answer is announced once, not twice", async ({ page }) => {
     await page.goto(SIMULATOR);
     await playButton(page).click();
@@ -796,6 +804,18 @@ test.describe("before and after marks on a narrow screen", () => {
       expect(overlaps).toEqual([]);
     });
   }
+});
+
+test.describe("trade lab team picks are no undo step", () => {
+  test("picking the team already chosen is not an undo step; one Undo takes back the send", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^Quincy Aldous, `) }).click();
+    await page.getByRole("button", { name: "Put Quincy Aldous at the end of the lane to Northfield" }).click();
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toHaveCount(0);
+  });
 });
 
 test.describe("trade lab focus after Undo", () => {
