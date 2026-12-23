@@ -375,3 +375,31 @@ test.describe("the dropped-link note", () => {
     });
   }
 });
+
+test.describe("bench tray, pointer", () => {
+  test("a press on a bench magnet that sticks out does not move the tray", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const tray = page.locator('[data-tray="bench"]');
+    const magnets = tray.locator("[data-player]");
+    const trayBox = await tray.boundingBox();
+    if (trayBox === null) throw new Error("the bench tray has no box");
+    const trayRight = trayBox.x + trayBox.width;
+    let target: Locator | null = null;
+    for (let i = 0; i < (await magnets.count()); i++) {
+      const box = await magnets.nth(i).boundingBox();
+      // A magnet cut by the tray's right edge, with its left edge still in view to press.
+      if (box !== null && box.x + box.width > trayRight && box.x < trayRight - 8) {
+        target = magnets.nth(i);
+        break;
+      }
+    }
+    if (target === null) throw new Error("no bench magnet sticks out at 390px, so the press cannot be checked");
+    const box = await target.boundingBox();
+    if (box === null) throw new Error("the magnet has no box");
+    const before = await tray.evaluate((el) => el.scrollLeft);
+    await page.mouse.click(box.x + 6, box.y + box.height / 2);
+    await expect.poll(() => tray.evaluate((el) => el.scrollLeft)).toBe(before);
+  });
+});

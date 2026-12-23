@@ -30,6 +30,14 @@ function revealInTray(element: HTMLElement): void {
 }
 
 /**
+ * Only a keyboard focus brings a magnet into view. A press focuses it too, and a tray that moved
+ * under the finger would move the very magnet being pressed.
+ */
+function revealOnKeyboardFocus(element: HTMLElement): void {
+  if (element.matches(":focus-visible")) revealInTray(element);
+}
+
+/**
  * A player on a place. Shows the position on the disc, or a dashed disc when unrated. While this
  * player is being dragged, the disc is drawn in the drag layer and this place shows an empty ring.
  */
@@ -61,7 +69,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
       onPointerUp={ctx.release}
       onPointerCancel={ctx.cancel}
       onLostPointerCapture={ctx.cancel}
-      onFocus={tray ? (event) => revealInTray(event.currentTarget) : undefined}
+      onFocus={tray ? (event) => revealOnKeyboardFocus(event.currentTarget) : undefined}
     >
       {/* The name a screen reader says. The visible letters and tag are hidden from it: the visible
           text is not a substring of the full name, so an aria-label would not match what is seen. */}
