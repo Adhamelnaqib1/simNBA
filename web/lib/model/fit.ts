@@ -1,9 +1,10 @@
 /**
  * System fit: how a player's role shares and a team's style axes move his stat. A port of the
  * factor model in simnba.system_factors: w = exp(sum over terms of beta * p_role * axis). The
- * range is the 2.5th and 97.5th percentiles of the same factor over the bootstrap draws, with
- * numpy's linear interpolation. The point comes from the fitted beta, not from the draws, so it
- * need not lie inside the range.
+ * factor is compared against a team of average style (all axes 0), not against the player's own
+ * team or his recorded rate. The range is the 2.5th and 97.5th percentiles of the same factor over
+ * the bootstrap draws, with numpy's linear interpolation. The point comes from the fitted beta, not
+ * from the draws, so it need not lie inside the range.
  */
 import type { FitFile, FitStat } from "@/lib/data/types";
 import type { FitAnswer, Estimate } from "@/lib/results/types";
@@ -49,24 +50,31 @@ function fitStat(
   if (stat.beta.length !== weights.length) {
     throw new RangeError(`${stat.stat} has ${stat.beta.length} betas for ${weights.length} terms`);
   }
-  const point = Math.exp(dot(stat.beta, weights));
+  const point = factorOf(stat.beta, weights, stat.stat);
   const factors = stat.draws.map((draw) => {
     if (draw.length !== weights.length) {
       throw new RangeError(
         `${stat.stat} has a draw with ${draw.length} values for ${weights.length} terms`,
       );
     }
-    return Math.exp(dot(draw, weights));
+    return factorOf(draw, weights, stat.stat);
   });
-  // A failed bootstrap replicate is not a number; it is ignored, as system_factors ignores it.
-  const sorted = factors.filter((f) => Number.isFinite(f)).sort((a, b) => a - b);
-  if (sorted.length === 0) throw new RangeError(`${stat.stat} has no usable bootstrap draws`);
+  // The exporter drops and counts failed replicates, so every draw here is a usable number.
+  const sorted = factors.sort((a, b) => a - b);
+  if (sorted.length === 0) throw new RangeError(`${stat.stat} has no bootstrap draws`);
   const factor: Estimate = {
     point,
     lo: percentile(sorted, LOW_PERCENT),
     hi: percentile(sorted, HIGH_PERCENT),
   };
   return { stat: stat.stat, side: stat.side, factor };
+}
+
+/** exp(coef . weight), which must be finite: a NaN or infinite coefficient is a data error. */
+function factorOf(coef: readonly number[], weights: readonly number[], stat: string): number {
+  const value = Math.exp(dot(coef, weights));
+  if (!Number.isFinite(value)) throw new RangeError(`${stat} has a factor that is not finite`);
+  return value;
 }
 
 function dot(a: readonly number[], b: readonly number[]): number {
