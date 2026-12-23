@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+
+import field from "../fixtures/data/field.json";
+import teams from "../fixtures/data/teams.json";
+import type { FieldFile, Position, Slot, TeamsFile } from "@/lib/data/types";
+import { firstVisitTeams } from "@/components/pages/games/firstVisit";
+import { orderByPosition } from "@/components/pages/games/lineup";
+import {
+  minutesAfterMove,
+  simLayout,
+  simRule,
+} from "@/components/pages/games/simBoard";
+import { changeSentence, unratedSentence } from "@/components/pages/games/words";
+
+const fieldFile = field as FieldFile;
+const teamsFile = teams as TeamsFile;
+
+describe("firstVisitTeams", () => {
+  it("takes the two best net ratings of the newest season, the best at home", () => {
+    // The fixture's newest season is 2025-26: Halvard (4.88) then Northfield (-0.13).
+    const picked = firstVisitTeams(fieldFile, teamsFile);
+    const halvard = teamsFile.teams.find((t) => t.abbr === "HAL");
+    const northfield = teamsFile.teams.find((t) => t.abbr === "NFK");
+    expect(picked).toEqual({ homeId: halvard?.id, awayId: northfield?.id });
+  });
+
+  it("only considers teams that are in teams.json", () => {
+    const onlyTwo: TeamsFile = { ...teamsFile, teams: teamsFile.teams.filter((t) => t.abbr !== "HAL") };
+    const picked = firstVisitTeams(fieldFile, onlyTwo);
+    const cold = teamsFile.teams.find((t) => t.abbr === "CRF");
+    const northfield = teamsFile.teams.find((t) => t.abbr === "NFK");
+    expect(picked).toEqual({ homeId: northfield?.id, awayId: cold?.id });
+  });
+
+  it("gives nothing when fewer than two teams are known", () => {
+    const one: TeamsFile = { ...teamsFile, teams: teamsFile.teams.slice(0, 1) };
+    expect(firstVisitTeams(fieldFile, one)).toBeNull();
+  });
+});
+
+describe("orderByPosition", () => {
+  const player = (id: number, pos: Position | null) => ({ id, pos });
+
+  it("puts a centre near the rim and guards outside", () => {
+    const five = orderByPosition([
+      player(1, "G"),
+      player(2, "C"),
+      player(3, "F"),
+      player(4, "G-F"),
+      player(5, "F"),
+    ]);
+    // Index 2 is the right block (near the rim); 0, 4 are top and corner; 1, 3 are wings.
+    expect(five[2]).toBe(2);
+    expect(five[0]).toBe(1);
+    expect(five.filter((id) => id !== null)).toHaveLength(5);
+  });
+
+  it("gives a player with no position the first free place", () => {
+    const five = orderByPosition([player(7, null), player(8, null)]);
+    expect(five[0]).toBe(7);
+    expect(five[1]).toBe(8);
+  });
+
+  it("leaves places empty when there are fewer than five players", () => {
+    expect(orderByPosition([player(9, "C")])).toEqual([null, null, 9, null, null]);
+  });
+});
+
+describe("simLayout", () => {
+  const slots: Slot[] = [
+    { playerId: 1, minutes: 30 },
+    { playerId: 2, minutes: 34 },
+    { playerId: 3, minutes: 36 },
+    { playerId: 4, minutes: 10 },
+    { playerId: 5, minutes: 40 },
+    { playerId: 6, minutes: 20 },
+    { playerId: 7, minutes: 30 },
+  ];
+  const positions = new Map<number, Position | null>([
+    [1, "G"],
+    [2, "F"],
+    [3, "C"],
+    [4, "G"],
+    [5, "F"],
+    [6, "C"],
+    [7, "G"],
+  ]);
+
+  it("puts the five with the most minutes on the floor and the rest on the bench", () => {
+    const layout = simLayout(slots, positions);
+    expect(layout.floor.filter((id) => id !== null).sort()).toEqual([2, 3, 5, 1, 7].sort());
+    expect(layout.bench).toEqual([6, 4]);
+  });
+});
+
+describe("simRule", () => {
+  it("refuses a move from one team to the other", () => {
+    const move = {
+      playerId: 1,
+      from: { zone: "home-floor", index: 0 },
+      to: { zone: "away-bench", index: 0 },
+    };
+    expect(simRule(move)).toBe("Trades are made in the Trade lab.");
+  });
+
+  it("allows a bench player to come onto the floor and a starter to go to the bench", () => {
+    const toFloor = {
+      playerId: 4,
+      from: { zone: "home-bench", index: 0 },
+      to: { zone: "home-floor", index: 2 },
+    };
+    const toBench = {
+      playerId: 1,
+      from: { zone: "home-floor", index: 0 },
+      to: { zone: "home-bench", index: 0 },
+    };
+    expect(simRule(toFloor)).toBeNull();
+    expect(simRule(toBench)).toBeNull();
+  });
+});
+
+describe("minutesAfterMove", () => {
+  const slots: Slot[] = [
+    { playerId: 1, minutes: 36 },
+    { playerId: 2, minutes: 32 },
+    { playerId: 3, minutes: 30 },
+    { playerId: 4, minutes: 28 },
+    { playerId: 5, minutes: 26 },
+    { playerId: 6, minutes: 20 },
+    { playerId: 7, minutes: 12 },
+  ];
+
+  it("swaps the minutes of a bench and a floor player who change places", () => {
+    const before = { "home-floor": [1, 2, 3, 4, 5], "home-bench": [6, 7] };
+    const after = { "home-floor": [6, 2, 3, 4, 5], "home-bench": [1, 7] };
+    const next = minutesAfterMove(before, after, slots, "home");
+    expect(next.find((s) => s.playerId === 6)?.minutes).toBe(36);
+    expect(next.find((s) => s.playerId === 1)?.minutes).toBe(20);
+    expect(next.find((s) => s.playerId === 2)?.minutes).toBe(32);
+  });
+
+  it("changes no minutes when a starter moves to an empty place", () => {
+    const before = { "home-floor": [1, 2, 3, 4, 5], "home-bench": [6, 7] };
+    const after = { "home-floor": [null, 2, 3, 4, 5], "home-bench": [6, 7, 1] };
+    expect(minutesAfterMove(before, after, slots, "home")).toEqual(slots);
+  });
+});
+
+describe("wording", () => {
+  it("says better or worse in words, with a likely range", () => {
+    expect(changeSentence({ point: 1.8, lo: -2, hi: 5.6 })).toBe(
+      "Better by 1.8, likely between 2.0 worse and 5.6 better.",
+    );
+  });
+
+  it("says a change is worse with a minus sign only in words", () => {
+    expect(changeSentence({ point: -0.4, lo: -1.2, hi: 0.4 })).toBe(
+      "Worse by 0.4, likely between 1.2 worse and 0.4 better.",
+    );
+  });
+
+  it("names up to five players with no rating, then how many more", () => {
+    expect(unratedSentence([])).toBeNull();
+    expect(unratedSentence(["A", "B"])).toBe("No rating yet, counted as 0: A and B.");
+    expect(unratedSentence(["A", "B", "C", "D", "E", "F", "G"])).toBe(
+      "No rating yet, counted as 0: A, B, C, D, E and 2 more.",
+    );
+  });
+});

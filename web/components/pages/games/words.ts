@@ -1,0 +1,40 @@
+import { plain } from "@/components/ui/format";
+import { joinWords } from "@/components/ui/words";
+import type { Estimate } from "@/lib/results/types";
+
+/** How many unrated players are named by name before the rest are counted. */
+const NAMED_LIMIT = 5;
+
+/** The change in words, with the sign only as a word: "Better by 1.8", "Worse by 0.4". */
+function headline(point: number): string {
+  const shown = plain(Math.abs(point), 1);
+  if (shown === "0.0") return "No change";
+  return point > 0 ? `Better by ${shown}` : `Worse by ${shown}`;
+}
+
+/** One end of a range in words: "2.0 worse", "5.6 better". Zero is said as "level". */
+function endWords(x: number): string {
+  const shown = plain(Math.abs(x), 1);
+  if (shown === "0.0") return "level";
+  return x > 0 ? `${shown} better` : `${shown} worse`;
+}
+
+/**
+ * A change in net rating as one plain sentence: the size and its direction in words, then the
+ * likely range. The sign is never the only clue, and a minus is never shown as a hyphen.
+ */
+export function changeSentence(change: Estimate): string {
+  return `${headline(change.point)}, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
+}
+
+/**
+ * The line naming players with no rating, who count as 0. Five names at most, then how many more.
+ * Null when every player has a rating, so the page has no line to show.
+ */
+export function unratedSentence(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const named = names.slice(0, NAMED_LIMIT);
+  const more = names.length - named.length;
+  const items = more > 0 ? [...named, `${more} more`] : [...named];
+  return `No rating yet, counted as 0: ${joinWords(items)}.`;
+}
