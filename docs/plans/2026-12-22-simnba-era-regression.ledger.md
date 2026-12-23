@@ -60,3 +60,4 @@ Task T4: complete (branch feat/simnba-era-regression-t4, commits ce41679..c6d5bf
 Wave 4: merged into feat/simnba-era-regression (5dff643), integration gate green (1792 passed, 3 skipped with DB; ruff, format, mypy clean; 90 s)
 Task T4 run: `--stage sensitivity` once on the real folders at 50f9349; table byte-equal to the reviewed scratch run, all ten earlier files unchanged, heldout_runs.jsonl still 1 line, `--report-only` byte-identical
 Final review: approved; reported to user on 2026-12-23; waiting for the decision to merge into main (nothing merged or pushed)
+Merge: user approved the merge into main on 2026-12-23 ("merge it into main when the tests pass"); suite at 662a1b6: 1792 passed, 3 skipped, ruff, format, mypy clean, 73 s; local merge only, no push
