@@ -1102,13 +1102,23 @@ def units_payload(
     return {"season": season, "teams": sorted(teams, key=lambda t: as_int(t["teamId"]))}
 
 
+COVERAGE_TOLERANCE = 1e-9  # floating-point noise only: the saved rate is hits / n exactly
+
+
 def coverage_entry(what: str, cell: Mapping[str, Any]) -> dict[str, Any]:
-    """One Coverage block from a saved cell (hits, n, rate) at the nominal level of the model."""
+    """One Coverage block from a saved cell (hits, n, rate) at the nominal level of the model.
+
+    The saved rate must be the hits over n; a cell where they disagree is refused, because the
+    site would show a coverage the counts do not support.
+    """
+    hits, n, rate = as_int(cell["hits"]), as_int(cell["n"]), as_float(cell["rate"])
+    if n <= 0 or abs(hits / n - rate) > COVERAGE_TOLERANCE:
+        raise ValueError(f"coverage '{what}': {hits} hits of {n} does not give rate {rate}")
     return {
         "what": check_plain(what, "coverage"),
-        "held": as_int(cell["hits"]),
-        "n": as_int(cell["n"]),
-        "coverage": as_float(cell["rate"]),
+        "held": hits,
+        "n": n,
+        "coverage": rate,
         "nominal": NOMINAL_COVERAGE,
     }
 

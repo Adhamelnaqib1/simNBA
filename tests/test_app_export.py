@@ -1094,3 +1094,13 @@ def test_usage_test_season_and_comparison_come_from_the_saved_pair() -> None:
     )
     row = ex.usage_statement(usage, ["2022-23", "2023-24"])
     assert row["heldout"] == "Test season 2023-24, compared with 2022-23"
+
+
+def test_coverage_entry_whose_hits_do_not_match_its_rate_is_refused() -> None:
+    with pytest.raises(ValueError, match="does not give rate"):
+        ex.coverage_entry("Team net rating, both test seasons", {"hits": 55, "n": 60, "rate": 0.5})
+
+
+def test_coverage_entry_with_no_games_is_refused() -> None:
+    with pytest.raises(ValueError, match="does not give rate"):
+        ex.coverage_entry("Team net rating, both test seasons", {"hits": 0, "n": 0, "rate": 0.0})
