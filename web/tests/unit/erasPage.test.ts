@@ -23,12 +23,19 @@ import {
   coverageWords,
   countSentence,
   groupByTool,
+  gridCaption,
+  learnedPullSentence,
+  scorePair,
   shrinkErrorSentence,
   shrinkSimulatorSentence,
+  splitEraTests,
   tallies,
+  usageMissingSentence,
   verdictWord,
 } from "@/components/pages/eras/testedLogic";
-import type { EraIndex, EraPlayer, TestResult } from "@/lib/data/types";
+import { readFileSync } from "node:fs";
+
+import type { EraIndex, EraPlayer, Meta, TestResult } from "@/lib/data/types";
 
 const SEASONS = ["1995-96", "2010-11", "2023-24"];
 
@@ -360,22 +367,68 @@ describe("testing page wording", () => {
     expect(groups.flatMap((g) => g.tests)).toHaveLength(tests.length);
   });
 
-  it("compares the raw errors, not their rounded text", () => {
+  it("shows one decimal more when two different errors look equal at two decimals", () => {
     expect(shrinkErrorSentence({ before: 4.421, after: 4.424 })).toBe(
-      "In the test seasons it did not help: the error went from 4.42 to 4.42.",
+      "In the test seasons the typical miss for net rating went from 4.421 to 4.424 points per 100 possessions, so it did not help there.",
     );
   });
 
-  it("says the error went from one value to another, and never that held-out teams improved unless it did", () => {
-    expect(shrinkErrorSentence({ before: 4.424155182, after: 3.9 })).toBe(
-      "In the test seasons the error went from 4.42 to 3.90.",
+  it("names the net rating error as better, worse or equal, from the two numbers", () => {
+    expect(shrinkErrorSentence({ before: 4.424155182, after: 4.5083 })).toBe(
+      "In the test seasons the typical miss for net rating went from 4.42 to 4.51 points per 100 possessions, so it did not help there.",
     );
-    expect(shrinkErrorSentence({ before: 3.9, after: 4.424155182 })).toBe(
-      "In the test seasons it did not help: the error went from 3.90 to 4.42.",
+    expect(shrinkErrorSentence({ before: 4.5083, after: 4.424155182 })).toBe(
+      "In the test seasons the typical miss for net rating went from 4.51 to 4.42 points per 100 possessions, so it helped there.",
     );
     expect(shrinkErrorSentence({ before: 4.424155182, after: 4.424155182 })).toBe(
-      "In the test seasons the error stayed at 4.42.",
+      "In the test seasons the typical miss for net rating stayed at 4.42 points per 100 possessions, so it made no difference there.",
     );
+  });
+
+  it("says the pull in words, with the share and its range from the file and the team seasons it was learned on", () => {
+    expect(
+      learnedPullSentence({ factor: 0.7200549877838386, lo: 0.647563524328674, hi: 0.8030430991185427, n: 750 }),
+    ).toBe(
+      "Each rating keeps 72% of its distance from the average, likely between 65% and 80%. This was learned from earlier projections of 750 team seasons.",
+    );
+  });
+
+  it("gives the share of test-game possessions with no usage adjustment", () => {
+    expect(usageMissingSentence(0.5410841666666667)).toBe(
+      "In the test games, 54% of possessions had a five that got no usage adjustment.",
+    );
+  });
+
+  it("writes a pair of scores with enough decimals to tell them apart", () => {
+    expect(scorePair(0.0034, 0.0031)).toEqual(["0.0034", "0.0031"]);
+    expect(scorePair(4.1, 3.6)).toEqual(["4.10", "3.60"]);
+    expect(scorePair(0.5, 0.5)).toEqual(["0.50", "0.50"]);
+  });
+
+  it("splits the era tests into the grid and the table below it, and counts every one", () => {
+    const grid = [
+      test({ key: "a", stat: "fga", baseline: "Rank matching" }),
+      test({ key: "b", stat: "fga", baseline: "Pace adjustment" }),
+    ];
+    const awkward = [
+      ...grid,
+      test({ key: "dup", stat: "fga", baseline: "Rank matching" }),
+      test({ key: "none", stat: null }),
+      test({ key: "unknown", stat: "fg2_pct" as TestResult["stat"], baseline: "Rank matching" }),
+    ];
+    const split = splitEraTests(awkward);
+    expect(split.cells.map((t) => t.key)).toEqual(["a", "b"]);
+    expect(split.rest.map((t) => t.key)).toEqual(["dup", "none", "unknown"]);
+    expect(split.cells.length + split.rest.length).toBe(awkward.length);
+  });
+
+  it("captions the grid with its metric, cases and seasons, in words", () => {
+    expect(
+      gridCaption([
+        test({ key: "a", metric: "Mean squared error", n: 300, heldout: "1995-96 to 2023-24" }),
+        test({ key: "b", metric: "Mean squared error", n: 300, heldout: "1995-96 to 2023-24" }),
+      ]),
+    ).toBe("Mean squared error, 300 cases, 1995-96 to 2023-24.");
   });
 
   it("words the simulator's pull by the verdict and gives both scores", () => {
@@ -405,5 +458,38 @@ describe("tested page counts", () => {
 
   it("uses plural forms for zero and many", () => {
     expect(countSentence({ beats: 0, ties: 1, loses: 3 })).toBe("0 wins, 1 tie, 3 losses.");
+  });
+});
+
+/** The fixture's meta.json, as the exporter wrote it. */
+function fixtureTests(): TestResult[] {
+  const meta = JSON.parse(
+    readFileSync(new URL("../fixtures/data/meta.json", import.meta.url), "utf8"),
+  ) as Meta;
+  return meta.tests;
+}
+
+describe("testing page rows", () => {
+  it("draws the System fit loss from the fixture as a row of its own", () => {
+    const fit = groupByTool(fixtureTests()).find((g) => g.tool === "fit");
+    expect(fit?.tests.map((t) => [t.key, t.verdict])).toEqual([["system-fit-style", "loses"]]);
+  });
+
+  it("draws every counted test: the grid cells plus the table rows, for the fixture and an awkward list", () => {
+    const awkward = [
+      test({ key: "a", stat: "fga", baseline: "Rank matching" }),
+      test({ key: "b", stat: "fga", baseline: "Rank matching" }),
+      test({ key: "c", stat: null }),
+      test({ key: "d", stat: "pts", baseline: "Pace adjustment", pages: ["eras"] }),
+      test({ key: "e", pages: [], stat: null }),
+    ];
+    for (const tests of [fixtureTests(), awkward]) {
+      const drawn = groupByTool(tests).reduce((sum, group) => {
+        if (group.tool !== "eras") return sum + group.tests.length;
+        const { cells, rest } = splitEraTests(group.tests);
+        return sum + cells.length + rest.length;
+      }, 0);
+      expect(drawn).toBe(tests.length);
+    }
   });
 });

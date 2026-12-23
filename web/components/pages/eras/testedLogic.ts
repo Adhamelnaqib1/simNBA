@@ -2,8 +2,9 @@
  * Counts for the "How it was tested" page. The counts come from meta.tests; this only adds them up
  * and writes the sentence that says them.
  */
-import { plain } from "@/components/ui/format";
+import { count, percent, plain } from "@/components/ui/format";
 import type { TestResult, ToolPage, Verdict } from "@/lib/data/types";
+import { STAT_ROWS } from "@/components/pages/eras/eraLogic";
 
 export type Tallies = Record<Verdict, number>;
 
@@ -65,18 +66,84 @@ export function groupByTool(tests: readonly TestResult[]): ToolGroup[] {
   return ordered.map(([tool, list]) => ({ tool, tests: list }));
 }
 
-/** The pull toward the average, in one sentence: the error with and without it, in the test seasons. */
+/** Two scores in the fewest decimals (at least 2) that tell them apart, so 0.0034 never reads as 0.00. */
+export function scorePair(model: number, baseline: number): [string, string] {
+  if (model === baseline) return [plain(model, 2), plain(baseline, 2)];
+  for (let digits = 2; digits <= 6; digits += 1) {
+    const shownModel = plain(model, digits);
+    const shownBaseline = plain(baseline, digits);
+    if (shownModel !== shownBaseline) return [shownModel, shownBaseline];
+  }
+  return [plain(model, 6), plain(baseline, 6)];
+}
+
+/**
+ * The pull toward the average, in one sentence: the typical net rating miss in the test seasons,
+ * with and without it. Better, worse and equal are each worded; two different numbers that look
+ * equal at two decimals get one decimal more.
+ */
 export function shrinkErrorSentence(error: { readonly before: number; readonly after: number }): string {
   const { before, after } = error;
-  const shownBefore = plain(before, 2);
-  const shownAfter = plain(after, 2);
-  if (after > before) {
-    return `In the test seasons it did not help: the error went from ${shownBefore} to ${shownAfter}.`;
+  const [shownBefore, shownAfter] = scorePair(before, after);
+  const start = `In the test seasons the typical miss for net rating went from ${shownBefore} to ${shownAfter} points per 100 possessions`;
+  if (after > before) return `${start}, so it did not help there.`;
+  if (after < before) return `${start}, so it helped there.`;
+  return `In the test seasons the typical miss for net rating stayed at ${shownBefore} points per 100 possessions, so it made no difference there.`;
+}
+
+/** The pull on each rating, in words: the share kept, its likely range and the team seasons behind it. */
+export function learnedPullSentence(shrink: {
+  readonly factor: number;
+  readonly lo: number;
+  readonly hi: number;
+  readonly n: number;
+}): string {
+  return `Each rating keeps ${percent(shrink.factor, 0)} of its distance from the average, likely between ${percent(shrink.lo, 0)} and ${percent(shrink.hi, 0)}. This was learned from earlier projections of ${count(shrink.n)} team seasons.`;
+}
+
+/** The share of simulator possessions whose five got no usage adjustment, as the contract defines it. */
+export function usageMissingSentence(share: number): string {
+  return `In the test games, ${percent(share, 0)} of possessions had a five that got no usage adjustment.`;
+}
+
+/**
+ * Splits the era tests between the grid and a plain table. The grid takes one test per stat and
+ * baseline, for the stats it has a row for; everything else goes to the table, so no test is lost.
+ */
+export function splitEraTests(tests: readonly TestResult[]): {
+  readonly cells: TestResult[];
+  readonly rest: TestResult[];
+} {
+  const rows: readonly string[] = STAT_ROWS;
+  const seen = new Set<string>();
+  const cells: TestResult[] = [];
+  const rest: TestResult[] = [];
+  for (const test of tests) {
+    if (test.stat === null || !rows.includes(test.stat)) {
+      rest.push(test);
+      continue;
+    }
+    const cell = `${test.stat}|${test.baseline}`;
+    if (seen.has(cell)) {
+      rest.push(test);
+    } else {
+      seen.add(cell);
+      cells.push(test);
+    }
   }
-  if (after < before) {
-    return `In the test seasons the error went from ${shownBefore} to ${shownAfter}.`;
-  }
-  return `In the test seasons the error stayed at ${shownBefore}.`;
+  return { cells, rest };
+}
+
+/** The line above the era grid: its metric, cases and seasons, in words, from the tests in it. */
+export function gridCaption(tests: readonly TestResult[]): string {
+  const metrics = unique(tests.map((t) => t.metric)).join(" and ");
+  const cases = unique(tests.map((t) => count(t.n))).join(" and ");
+  const seasons = unique(tests.map((t) => t.heldout)).join(" and ");
+  return `${metrics}, ${cases} cases, ${seasons}.`;
+}
+
+function unique(values: readonly string[]): string[] {
+  return [...new Set(values)];
 }
 
 /**

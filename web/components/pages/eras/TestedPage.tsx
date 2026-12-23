@@ -7,14 +7,19 @@ import { STAT_ROWS, statName } from "@/components/pages/eras/eraLogic";
 import {
   coverageWords,
   countSentence,
+  gridCaption,
   groupByTool,
+  learnedPullSentence,
+  scorePair,
   shrinkErrorSentence,
   shrinkSimulatorSentence,
+  splitEraTests,
   tallies,
   type ToolGroup,
+  usageMissingSentence,
   verdictWord,
 } from "@/components/pages/eras/testedLogic";
-import { count, percent, plain } from "@/components/ui/format";
+import { count, percent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
 import { tierWords } from "@/components/ui/words";
 import type { Coverage, Meta, TestResult, ToolPage } from "@/lib/data/types";
@@ -33,16 +38,16 @@ const TOOL_NAMES: Record<ToolPage, string> = {
 
 /** The heading of a group of results. A result that shows on no tool page sits in the last group. */
 function groupName(tool: ToolPage | null): string {
-  return tool === null ? "Pull toward the average" : TOOL_NAMES[tool];
+  return tool === null ? "Shown only here" : TOOL_NAMES[tool];
 }
 
 /** Words for each measure of the range check. The numbers come from the file. */
 const COVERAGE_WORDS: Record<keyof Meta["coverage"], string> = {
   net: "Team net rating",
-  ortg: "Offence",
-  drtg: "Defence",
+  ortg: "Offence, compared with the season's average",
+  drtg: "Defence, compared with the season's average",
   margin: "Final margin",
-  change: "Change in net when players move",
+  change: "Change in net between seasons, whole teams",
   changeWithSeason: "Change in net with a season's drift",
   netBefore: "Before we widened the ranges",
 };
@@ -101,10 +106,10 @@ function ResultTable({ tests, name }: { readonly tests: readonly TestResult[]; r
               </th>
               <Cell label="Against">{test.baseline}</Cell>
               <Cell label="Model" numeric>
-                {plain(test.modelScore, 3)}
+                {scorePair(test.modelScore, test.baselineScore)[0]}
               </Cell>
               <Cell label="Baseline" numeric>
-                {plain(test.baselineScore, 3)}
+                {scorePair(test.modelScore, test.baselineScore)[1]}
               </Cell>
               <Cell label="Result">{verdictWord(test.verdict)}</Cell>
               <Cell label="Cases" numeric>
@@ -150,7 +155,7 @@ function EraGrid({ tests }: { readonly tests: readonly TestResult[] }) {
                       <>
                         {verdictWord(test.verdict)}
                         <span className={styles.small}>
-                          {plain(test.modelScore, 2)} against {plain(test.baselineScore, 2)}
+                          {scorePair(test.modelScore, test.baselineScore).join(" against ")}
                         </span>
                       </>
                     )}
@@ -204,6 +209,32 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
   );
 }
 
+/** One group of results: the Era machine's grid and its leftovers, or a plain table. */
+function TestGroup({ group }: { readonly group: ToolGroup }) {
+  const name = groupName(group.tool);
+  if (group.tool !== "eras") {
+    return (
+      <section aria-label={name} className={styles.group}>
+        <h3>{name}</h3>
+        <ResultTable tests={group.tests} name={name} />
+      </section>
+    );
+  }
+  const { cells, rest } = splitEraTests(group.tests);
+  return (
+    <section aria-label={name} className={styles.group}>
+      <h3>{name}</h3>
+      {cells.length > 0 ? (
+        <>
+          <p className={styles.small}>{gridCaption(cells)}</p>
+          <EraGrid tests={cells} />
+        </>
+      ) : null}
+      {rest.length > 0 ? <ResultTable tests={rest} name={`${name}, other comparisons`} /> : null}
+    </section>
+  );
+}
+
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
 function TestedBody({ meta }: { readonly meta: Meta }) {
   const counts = tallies(meta.tests);
@@ -218,8 +249,8 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
     <article className={styles.page}>
       <h1>How it was tested</h1>
       <p className={styles.lead}>
-        Every tool was tested on seasons or players it had not learned from. Here is where it did
-        well, where it tied and where it lost.
+        Most tools were tested on seasons or players they had not learned from; each row says which.
+        Here is where they did well, where they tied and where they lost.
       </p>
 
       <section id="results" aria-labelledby="results-title">
@@ -227,20 +258,18 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
         <p>{countSentence(counts)}</p>
         <p>With {meta.tests.length} comparisons a few can come out well or badly by luck.</p>
         {groups.map((group) => (
-          <section key={group.tool ?? "shrink"} aria-label={groupName(group.tool)} className={styles.group}>
-            <h3>{groupName(group.tool)}</h3>
-            {group.tool === "eras" ? (
-              <EraGrid tests={group.tests} />
-            ) : (
-              <ResultTable tests={group.tests} name={groupName(group.tool)} />
-            )}
-          </section>
+          <TestGroup key={group.tool ?? "shown-only-here"} group={group} />
         ))}
+        <p>{usageMissingSentence(meta.simulatorUsageMissing)}</p>
       </section>
 
       <section id="coverage" aria-labelledby="coverage-title">
         <h2 id="coverage-title">How often the likely range was right</h2>
         <CoverageTable coverage={meta.coverage} />
+        <p>
+          The two change rows compare whole teams from one season to the next. They are not a clean
+          test of a player swap.
+        </p>
       </section>
 
       <section id="likely" aria-labelledby="likely-title">
@@ -253,11 +282,7 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
 
       <section id="pulled" aria-labelledby="pulled-title">
         <h2 id="pulled-title">Pulled toward the average</h2>
-        <p>
-          The ratings are pulled toward the league average by a factor of {plain(shrink.factor, 2)},
-          within {plain(shrink.lo, 2)} to {plain(shrink.hi, 2)}. It was learned on {count(shrink.n)} team
-          seasons.
-        </p>
+        <p>{learnedPullSentence(shrink)}</p>
         <p>{shrinkErrorSentence({ before: shrink.heldout.before, after: shrink.heldout.after })}</p>
         {simulatorSentence === null ? null : <p>{simulatorSentence}</p>}
       </section>
@@ -265,9 +290,13 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
       <section id="made-of" aria-labelledby="made-of-title">
         <h2 id="made-of-title">What the ratings are made of</h2>
         <p>
-          The ratings use seasons from {ratings.trainSeasons[0]} to {ratings.trainSeasons[1]}. They
-          were fitted again {ratings.draws} times on reshuffled data to get the ranges. Seed{" "}
-          {ratings.seed}. Built from {tierWords(meta.provenance.projection.tiers)}.
+          The ratings use seasons from {ratings.trainSeasons[0]} to {ratings.trainSeasons[1]}. Seed{" "}
+          {ratings.seed}. Built from {tierWords(ratings.tiers)}.
+        </p>
+        <p>
+          The ratings were fitted again {count(ratings.draws)} times on resampled data; the ranges
+          also include how far past projections missed. They do not include how unsure the pull
+          toward the average is.
         </p>
         <p>
           {ratings.includesHeldout
@@ -278,10 +307,10 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
 
       <section id="tested-before" aria-labelledby="tested-before-title">
         <h2 id="tested-before-title">Tested before</h2>
+        <p>The Era machine&apos;s test players had been scored once before, for an earlier method.</p>
         <p>
-          The Era machine&apos;s test players had been scored once before, for an earlier method. The
-          wider ranges and the pull toward the average were added after we saw the first test come
-          out too narrow.
+          The team tools&apos; wider ranges and the pull toward the average were added after the first
+          team test came out too narrow.
         </p>
       </section>
 
