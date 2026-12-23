@@ -1,3 +1,4 @@
+/* Hallmark · waive 26b · guard: magnets are buttons, not form controls, with no aria-disabled · magnets and places are never disabled, so a page says why in words beside the board */
 /*
  * The magnet board. Colours, fonts and radii come from tokens.css only. Sizes that tokens do not
  * name are set once below, so the court, the tray and the magnet in the air share them.
@@ -497,4 +498,9 @@
   .magnet {
     transition: none;
   }
+}
+
+/* A magnet is pressed while the pointer or a key is down. Magnets and places are never disabled, so there is no disabled look. */
+.magnet:active {
+  opacity: 0.85;
 }

@@ -11,7 +11,7 @@ import { dropPlace, readTargets } from "./dropTarget";
 import { HOLD_MS, IDLE, stepDrag } from "./dragState";
 import type { DragEvent, DragState, Point, PointerKind } from "./dragState";
 import { cx } from "./cx";
-import { tagLabels } from "./labels";
+import { TAP_HINT, tagLabels } from "./labels";
 import { MagnetFace, tagText } from "./MagnetFace";
 import { isMultiCourt } from "./spots";
 import type { Board } from "./useBoard";
@@ -42,8 +42,8 @@ function sameplace(a: Place, b: Place): boolean {
 }
 
 /**
- * Whether a player is still where he was. On a bench his index shifts when somebody before him
- * leaves, which is not his move, so on a bench only the zone counts. On a court the place counts.
+ * Whether a player is still where they were. On a bench the index shifts when somebody before them
+ * leaves, which is not their move, so on a bench only the zone counts. On a court the place counts.
  */
 function stayedPut(zones: readonly Zone[], now: Place, before: Place): boolean {
   if (now.zone !== before.zone) return false;
@@ -129,7 +129,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
   }
 
   /**
-   * Moves the player to `to`. Whatever the outcome, focus goes back to him. The pick ends only when
+   * Moves the player to `to`. Whatever the outcome, focus goes back to that player. The pick ends only when
    * the picked player is the one moved: somebody else's move leaves the pick as it is.
    */
   function submit(playerId: number, to: Place): boolean {
@@ -244,7 +244,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
   }
 
   // A pick or a drag ends when its own player is moved or gone: replace() can do that under either. When
-  // only the others on his bench changed, it goes on from where he is now.
+  // only the others on the bench changed, it goes on from where that player is now.
   const endIfMoved = useEffectEvent(() => {
     if (picked !== null && pickedFrom.current !== null) {
       const now = locate(picked);
@@ -342,6 +342,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     players: playersById,
     tags,
     multi,
+    hint: TAP_HINT,
     picked,
     drag,
     over,

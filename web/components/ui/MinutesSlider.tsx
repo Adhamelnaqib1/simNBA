@@ -12,6 +12,11 @@ export interface MinutesSliderProps {
   readonly onChangeEnd?: (minutes: number) => void;
   /** Shown but not moved. A page says why in words beside it. */
   readonly isDisabled?: boolean;
+  /**
+   * Hides the visible head, the label and the value, for a page that shows the name and minutes
+   * itself. The label stays for screen readers, so the slider is still named.
+   */
+  readonly hideHead?: boolean;
 }
 
 /**
@@ -25,6 +30,7 @@ export function MinutesSlider({
   onChange,
   onChangeEnd,
   isDisabled = false,
+  hideHead = false,
 }: MinutesSliderProps) {
   return (
     <Slider
@@ -38,7 +44,7 @@ export function MinutesSlider({
       onChangeEnd={onChangeEnd}
       isDisabled={isDisabled}
     >
-      <div className={styles.head}>
+      <div className={hideHead ? styles.headHidden : styles.head}>
         <Label className={styles.label}>{`Minutes for ${playerName}`}</Label>
         <SliderOutput className={styles.output} />
       </div>

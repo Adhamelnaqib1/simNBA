@@ -1,0 +1,117 @@
+/* Hallmark · waive 26b · guard: seats are buttons, not form controls, with no aria-disabled · the coming-in seat is never disabled, so choosing someone is always open */
+/* The player swap's own parts. Colours, type and space come from tokens.css. */
+
+/* The main action's box, as wide as the page head gives it, so the button still fills its row on a phone. */
+.main {
+  display: flex;
+  min-width: 0;
+}
+
+.main > button {
+  flex: 1 1 auto;
+}
+
+/* Kept focusable but switched off: it looks off the same way as the team builder's Undo. */
+.main [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* Going out and Coming in: one row, each seat a disc with its words beside it. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.seat {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+}
+
+button.seat {
+  cursor: pointer;
+}
+
+button.seat:active {
+  background: var(--well);
+}
+
+button.seat:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.disc,
+.ring {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.disc {
+  background: var(--disc);
+  border: 2px solid var(--disc-edge);
+  color: var(--disc-ink);
+  font-family: var(--figure);
+  font-size: var(--size-body);
+  font-weight: 600;
+}
+
+.ring {
+  border: 2px dashed var(--ink-2);
+}
+
+.seatText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.seatLabel,
+.seatEmpty,
+.seatMeta {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+.seatName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.seatMeta {
+  font-variant-numeric: tabular-nums;
+}
+
+/* No rating: an empty dashed disc, the same as on the board, never a number. */
+.unrated {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--tag);
+  color: var(--tag);
+  box-shadow: none;
+}

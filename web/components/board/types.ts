@@ -1,6 +1,6 @@
 import type { Position } from "@/lib/data/types";
 
-/** One player as the board shows him. `pos` is null when the position is not known. */
+/** One player as the board shows that player. `pos` is null when the position is not known. */
 export interface BoardPlayer {
   id: number;
   name: string;

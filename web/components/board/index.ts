@@ -5,3 +5,4 @@ export type { Board } from "./useBoard";
 export { MagnetTable } from "./MagnetTable";
 export { Court } from "./Court";
 export { Tray } from "./Tray";
+export { ChoiceBoard } from "./ChoiceBoard";
