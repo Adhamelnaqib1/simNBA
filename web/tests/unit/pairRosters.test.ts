@@ -150,7 +150,7 @@ describe.skipIf(REAL_DIR === undefined)(
     const read = <T>(file: string): T =>
       JSON.parse(readFileSync(`${REAL_DIR ?? ""}/${file}`, "utf8")) as T;
 
-    it("gives 240.0 a side, no player twice and no one above 48.0, for all 435 pairs in both orders", () => {
+    it("gives 240.0 a side, five players or more, no player twice and no one above 48.0, for all 435 pairs in both orders", () => {
       expect(existsSync(`${REAL_DIR ?? ""}/teams.json`)).toBe(true);
       const teams = read<TeamsFile>("teams.json");
       const players = read<PlayersFile>("players.json").players;
@@ -167,6 +167,8 @@ describe.skipIf(REAL_DIR === undefined)(
             const pair = pairRosters(teams, players, x, y);
             const firstIds = pair.first.map((s) => s.playerId);
             const secondIds = pair.second.map((s) => s.playerId);
+            expect(firstIds.length).toBeGreaterThanOrEqual(5);
+            expect(secondIds.length).toBeGreaterThanOrEqual(5);
             expect(totalMinutes(pair.first)).toBeCloseTo(240, 9);
             expect(totalMinutes(pair.second)).toBeCloseTo(240, 9);
             expect(firstIds.some((id) => secondIds.includes(id))).toBe(false);
