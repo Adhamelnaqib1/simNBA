@@ -71,7 +71,7 @@ export function TeamPage({ source }: TeamPageProps) {
 }
 
 /** The three files the page needs, asked for together. */
-async function loadTeamFiles(source: PageSource): Promise<TeamFiles> {
+export async function loadTeamFiles(source: PageSource): Promise<TeamFiles> {
   const [players, teams, field] = await Promise.all([
     source.data.loadPlayers(),
     source.data.loadTeams(),
