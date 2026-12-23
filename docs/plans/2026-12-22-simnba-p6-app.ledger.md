@@ -192,3 +192,7 @@ Task T6: implementer done (d219be5); 44 seasons, 582 fit players, largest season
 Task T8: review round 1 changes needed (maths equal to Python on 13,000 cases; translateSeason wiring untested, non-finite in fit); fix running
 Decision: System fit keeps M6 (the factor against a team of average style) and the page says exactly that — against his own team the direction differs in 24.5% of cases — cost if wrong: a less natural question is answered, but truthfully
 Task T9: review round 2 changes needed (NaN as sign for missing; two test gaps); maths equal to Python with the real curve (19,414 fives within 2e-14; 100,000 games win chance 0.5128 against 0.5095, SE 0.0022). Second failed review: a fresh implementer takes over (CLAUDE.md section 1)
+Task T8: fix round 1 done (b5e2ce6..40f46d8), 27 of 27 breaks caught by the builder; scoped review running
+Task T6: review round 1 changes needed (tests only; all exported numbers confirmed: 210,188 cells, 19,108 three-point rows, every model field); fix running
+Decision: bootstrap draws in fit.json rounded to 8 decimals — 175 KB to about 83 KB gzip, largest change of a shown range 0.0000025 points over 384,120 ends — cost if wrong: none visible
+Note: 26 names are shared by different player ids, so pages must use ids
