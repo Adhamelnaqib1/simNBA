@@ -3,6 +3,7 @@ import { type Locator, type Page, expect, test } from "@playwright/test";
 
 import { useFixtureData } from "./data";
 import { expectNoSidewaysScroll } from "./helpers";
+import teamsFile from "../fixtures/data/teams.json" with { type: "json" };
 
 const TEAM = "/parts/team/";
 const SWAP = "/parts/swap/";
@@ -553,5 +554,96 @@ test.describe("states, both pages", () => {
     await page.goto("/");
     await expect(page.getByText("Not connected yet").first()).toBeVisible();
     await expect(page.getByText("No rating yet, counted as 0")).toHaveCount(0);
+  });
+});
+
+/** The ids on a fixture team's roster, in the file's order. */
+function rosterIds(teamId: number): number[] {
+  return (teamsFile.teams.find((t) => t.id === teamId)?.roster ?? []).map((slot) => slot.playerId);
+}
+
+test.describe("links, both pages", () => {
+  test("team builder: a link to a 33 player team opens those 33", async ({ page }) => {
+    await page.goto(`${TEAM}?case=roster33`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    await page.getByRole("list", { name: "Players on the team" }).getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => new URL(page.url()).searchParams.has("s")).toBe(true);
+    // The same case keeps the sample's 33 players in the data, as the real team's would be.
+    const link = new URL(page.url());
+    link.searchParams.set("case", "roster33");
+    await page.goto(`${link.pathname}${link.search}`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    await expect(page.getByRole("list", { name: "Players on the team" }).getByRole("listitem")).toHaveCount(33);
+  });
+
+  test("team builder: a broken link opens the team it can and says what it left out", async ({ page }) => {
+    await page.goto(`${TEAM}?t=99999`);
+    await expect(page.getByRole("region", { name: "Left out of the shared link", exact: true })).toBeVisible();
+    await waitForRating(page);
+  });
+
+  test("player swap: a stranger going out is left out and named, and nothing is drawn as going out", async ({ page }) => {
+    const stranger = rosterIds(2).find((id) => !rosterIds(1).includes(id)) ?? -1;
+    await page.goto(`${SWAP}?t=1&o=${stranger}`);
+    await expect(page.getByRole("region", { name: "Left out of the shared link", exact: true })).toContainText(
+      "so that part of the link was left out.",
+    );
+    await expect(page.getByRole("region", { name: "Change in net rating" })).toContainText("Tap the player who goes out.");
+  });
+
+  test("player swap: a link whose incoming player is already on the team says so and leaves them out", async ({ page }) => {
+    await page.goto(SWAP);
+    await swapOneIn(page);
+    await expect.poll(() => new URL(page.url()).searchParams.has("o")).toBe(true);
+    const link = new URL(page.url());
+    const out = link.searchParams.get("o");
+    // Someone on the team who is not the one going out: the first slot is the one going out, so skip it.
+    const onTeam = (link.searchParams.get("s") ?? "").split(",").map((slot) => slot.split(":")[0]).find((id) => id !== out) ?? "";
+    link.searchParams.set("i", onTeam);
+    await page.goto(`${SWAP}${link.search}`);
+    const note = page.getByRole("region", { name: "Left out of the shared link", exact: true });
+    await expect(note).toContainText("already on the team");
+    // A player is named, never a pronoun: the page's rule for every note (see the plan's Words section).
+    await expect(note).not.toContainText(/\b(he|him|his|himself)\b/);
+  });
+});
+
+test.describe("menu and Back, both pages", () => {
+  test("team builder: a change, then another tool from the menu, then Back: the same team, minutes and numbers", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    await page.getByRole("list", { name: "Players on the team" }).getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    const list = page.getByRole("list", { name: "Players on the team" });
+    await expect(list).toBeVisible();
+    const minutes = async (): Promise<string[]> => (await list.locator("output").allTextContents()).sort();
+    const minutesBefore = await minutes();
+    const title = await page.getByRole("heading", { level: 1 }).textContent();
+    // The change is still inside the 150 ms link delay: the menu must not drop it.
+    await page.getByRole("navigation", { name: "Tools" }).getByRole("link", { name: "Player swap" }).click();
+    await expect(page).toHaveURL(/\/swap\/$/);
+    await page.goBack();
+    await waitForRating(page);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title ?? "");
+    await buttonNamed(page, "Change minutes").click();
+    await expect.poll(minutes).toEqual(minutesBefore);
+  });
+
+  test("player swap: a swap, then another tool from the menu, then Back: the same numbers", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    const panel = page.getByRole("region", { name: "Change in net rating" });
+    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
+    const before = await panel.textContent();
+    await page.getByRole("navigation", { name: "Tools" }).getByRole("link", { name: "Team builder" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.goBack();
+    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
+    await expect.poll(() => panel.textContent()).toBe(before);
   });
 });
