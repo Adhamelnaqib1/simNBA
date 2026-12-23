@@ -372,9 +372,11 @@ def player_records(
     last_season: Mapping[int, str],
     usage: pd.DataFrame,
 ) -> list[dict[str, Any]]:
-    """players.json rows: rated players in draw-column order, then 2025-26 roster players without
-    a rating, by id. Names and positions come from the roster; a rated player with no roster row
-    takes his name from the game logs. Usage is null where the player has none (never 0)."""
+    """players.json rows: drawn players in draw-column order, then the other rated rows and the
+    2025-26 roster players without a rating, by id. ``drawn`` marks the players with possessions
+    on both sides; the others are unrated. Names and positions come from the roster; a rated
+    player with no roster row takes his name from the game logs. Usage is null where the player
+    has none (never 0)."""
     roster_by = {as_int(r.player_id): r for r in roster.itertuples(index=False)}
     usage_by = {as_int(r.player_id): r for r in usage.itertuples(index=False)}
     rows: list[dict[str, Any]] = []
@@ -408,10 +410,18 @@ def player_records(
 
     rated_ids = set()
     unplayed: list[int] = []
-    for draw, row in enumerate(rated.itertuples(index=False)):
+    draw_column = 0
+    for row in rated.itertuples(index=False):
         pid = as_int(row.player_id)
         rated_ids.add(pid)
-        rows.append(record(pid, draw, as_float(row.o), as_float(row.d), as_float(row.poss)))
+        if bool(row.drawn):
+            rows.append(
+                record(pid, draw_column, as_float(row.o), as_float(row.d), as_float(row.poss))
+            )
+            draw_column += 1
+        else:
+            # No possessions on one side: unrated (no o, d or draw), its possessions as recorded.
+            rows.append(record(pid, None, None, None, as_float(row.poss)))
     for r in roster.sort_values("player_id").itertuples(index=False):
         pid = as_int(r.player_id)
         if str(r.season) == LATEST_SEASON and pid not in rated_ids:
@@ -467,15 +477,16 @@ def team_records(
     return sorted(out, key=lambda t: str(t["abbr"]))
 
 
-def draws_bytes(scaled: ScaledRatings, rated_count: int) -> tuple[bytes, float]:
-    """draws.bin: Int16 per player, B offence values then B defence, with NaN draws filled by the
-    scaled point (projection._effects' rule). Returns the bytes and the largest rounding error."""
-    point_o = scaled.table["o_rapm"].to_numpy(dtype="float64")
-    point_d = scaled.table["d_rapm"].to_numpy(dtype="float64")
-    if len(point_o) != rated_count:
-        raise ValueError(f"{len(point_o)} rated players for {rated_count} draw columns")
-    offence = fill_draws(scaled.draws_o, point_o).T
-    defence = fill_draws(scaled.draws_d, point_d).T
+def draws_bytes(scaled: ScaledRatings, drawn: npt.NDArray[np.bool_]) -> tuple[bytes, float]:
+    """draws.bin: Int16 per drawn player, B offence values then B defence, with NaN draws filled by
+    the scaled point (projection._effects' rule). ``drawn`` selects the players with a draw column;
+    the others are unrated and have none. Returns the bytes and the largest rounding error."""
+    if len(drawn) != len(scaled.table):
+        raise ValueError(f"{len(drawn)} draw flags for {len(scaled.table)} rated players")
+    point_o = scaled.table["o_rapm"].to_numpy(dtype="float64")[drawn]
+    point_d = scaled.table["d_rapm"].to_numpy(dtype="float64")[drawn]
+    offence = fill_draws(scaled.draws_o[:, drawn], point_o).T
+    defence = fill_draws(scaled.draws_d[:, drawn], point_d).T
     data = encode_draws(offence, defence, DRAW_SCALE)
     cells = np.concatenate([offence, defence], axis=1)
     decoded = np.frombuffer(data, dtype="<i2").astype("float64").reshape(cells.shape) * DRAW_SCALE
@@ -1386,12 +1397,15 @@ def run(args: argparse.Namespace) -> list[FileRow]:
             pid: season for pid, season in last.items() if pid not in on_court
         }
         usage = latest_usage(con, as_float(curve_doc["k"]))
+        # JamesOn Curry (201191) and any player with no possessions on a side: no draw column.
+        drawn = ((table["poss_o"] > 0) & (table["poss_d"] > 0)).to_numpy()
         rated = pd.DataFrame(
             {
                 "player_id": table["player_id"].to_numpy(),
                 "o": scaled.table["o_rapm"].to_numpy(),
                 "d": scaled.table["d_rapm"].to_numpy(),
                 "poss": (table["poss_o"] + table["poss_d"]).to_numpy(),
+                "drawn": drawn,
             }
         )
         players = player_records(rated, roster, names, last, usage)
@@ -1402,7 +1416,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         units = units_payload(stints, LATEST_SEASON, known, team_ids)
     finally:
         con.close()
-    draw_data, draw_error = draws_bytes(scaled, len(table))
+    draw_data, draw_error = draws_bytes(scaled, drawn)
     print(f"largest draw rounding error {draw_error:.6f} points (scale {DRAW_SCALE})")
     league_pace = as_float(np.mean(list(pace_by_team.values())))
     league = league_payload(scaled, ratings_doc, range_doc, projection_doc, curve_doc, league_pace)
@@ -1455,7 +1469,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
             Output("meta.json", meta, len(tests)),
         ],
     )
-    rows.append(write_draws(out, draw_data, len(table), as_int(ratings.draws_o.shape[0])))
+    rows.append(write_draws(out, draw_data, int(drawn.sum()), as_int(ratings.draws_o.shape[0])))
     _print_table(rows)
     return rows
 

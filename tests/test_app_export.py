@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import duckdb
@@ -238,7 +239,9 @@ def test_unknown_or_blank_position_is_null() -> None:
 
 
 def test_roster_player_without_rating_is_listed_unrated_and_rated_player_takes_log_name() -> None:
-    rated = pd.DataFrame({"player_id": [1], "o": [0.5], "d": [-0.25], "poss": [900.0]})
+    rated = pd.DataFrame(
+        {"player_id": [1], "o": [0.5], "d": [-0.25], "poss": [900.0], "drawn": [True]}
+    )
     roster = pd.DataFrame(
         {
             "player_id": [1, 2],
@@ -1104,3 +1107,43 @@ def test_coverage_entry_whose_hits_do_not_match_its_rate_is_refused() -> None:
 def test_coverage_entry_with_no_games_is_refused() -> None:
     with pytest.raises(ValueError, match="does not give rate"):
         ex.coverage_entry("Team net rating, both test seasons", {"hits": 0, "n": 0, "rate": 0.0})
+
+
+def test_player_with_no_offensive_possessions_is_listed_unrated_and_not_drawn() -> None:
+    """JamesOn Curry (201191) has 0 offensive and 1 defensive possession in the saved ratings. A
+    player with no possessions on one side has no rating: o, d and draw are null, his possessions
+    stay as recorded, and the drawn players keep their draw columns in order."""
+    rated = pd.DataFrame(
+        {
+            "player_id": [1, 2, 3],
+            "o": [0.5, 0.0, 0.2],
+            "d": [0.1, 0.05, 0.3],
+            "poss": [100.0, 1.0, 50.0],
+            "drawn": [True, False, True],
+        }
+    )
+    roster = pd.DataFrame({"player_id": [], "name": [], "pos": [], "season": []})
+    usage = pd.DataFrame({"player_id": [], "usg": [], "shot": []})
+    names = {1: "A One", 2: "B Two", 3: "C Three"}
+    last = {1: LATEST, 2: LATEST, 3: LATEST}
+    rows = {r["id"]: r for r in ex.player_records(rated, roster, names, last, usage)}
+    assert rows[2]["draw"] is None
+    assert rows[2]["o"] is None and rows[2]["d"] is None
+    assert rows[2]["poss"] == pytest.approx(1.0)
+    assert [rows[1]["draw"], rows[3]["draw"]] == [0, 1]
+
+
+def test_draws_skip_unrated_players_and_keep_the_others_in_order() -> None:
+    scaled = SimpleNamespace(
+        table=pd.DataFrame({"o_rapm": [0.5, 0.0, 0.2], "d_rapm": [0.1, 0.05, 0.3]}),
+        draws_o=np.full((4, 3), 0.5),
+        draws_d=np.full((4, 3), 0.1),
+    )
+    drawn = np.array([True, False, True])
+    data, error = ex.draws_bytes(cast(Any, scaled), drawn)
+    # two drawn players, 4 offence and 4 defence draws each, Int16 (2 bytes) per value
+    assert len(data) == 2 * 8 * 2
+    assert error < ex.ROUNDING_LIMIT
+    decoded = np.frombuffer(data, dtype="<i2").reshape(2, 8)
+    assert decoded[0, 0] == round(0.5 / ex.DRAW_SCALE)  # first drawn player: offence draws
+    assert decoded[1, 4] == round(0.1 / ex.DRAW_SCALE)  # second drawn player: defence draws
