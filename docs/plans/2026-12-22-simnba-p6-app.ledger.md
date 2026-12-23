@@ -371,3 +371,7 @@ Decision: System fit says "Only players with enough data are listed." once, on t
 Decision: T14b works on a branch that joins feat/simnba-p6, T14 and T26c before their reviews are over — cost if wrong: late fixes are merged into it
 User, 2026-12-24: "pick up the pace and finish phase 6"
 Decision: only Critical and Important findings block from here, Minor ones are listed in the report; one design check and one final whole-branch review run at the same time, with one fix pass after both; the orchestrator writes the T16 docs — cost if wrong: small flaws ship and are named
+Docs of T16 written by the orchestrator (web/README.md, CLAUDE.md sections 5, 13, 15, .claude/project.env as approved with the plan)
+Design check (orchestrator, real data, 42 views: 7 pages, 390/768/1360, light and dark): axe 0, no sideways scroll, no console error; pictures viewed. High: Trade lab, Era machine and System fit open empty. Small: signs, bench chevron, link line height
+Task T29 added: first visits with a real example and the small design points, on feat/simnba-p6-int (all parts joined)
+Decision: Era machine opens with Michael Jordan 1995-96 moved to the last season — an example, no number depends on it — cost if wrong: one constant
