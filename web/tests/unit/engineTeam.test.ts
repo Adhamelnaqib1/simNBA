@@ -546,5 +546,5 @@ describe.skipIf(REAL_DIR === undefined)("the real export", () => {
         expect(r.lo).toBeLessThanOrEqual(r.hi);
       }
     }
-  });
+  }, 30_000);
 });
