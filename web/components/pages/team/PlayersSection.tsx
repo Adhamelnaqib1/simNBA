@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 import { Button } from "@/components/ui/Button";
 import { plain, signed } from "@/components/ui/format";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
@@ -35,6 +37,8 @@ export interface PlayersSectionProps {
   readonly onMinutes: (playerId: number, minutes: number) => void;
   readonly onMinutesEnd: () => void;
   readonly onRemove: (playerId: number) => void;
+  /** Moves focus to the page's Add player button: where focus goes when the last player is removed. */
+  readonly focusAdd: () => void;
 }
 
 /** The ids in the order the board shows them: the floor's places first, then the bench. Minutes never move this. */
@@ -84,10 +88,27 @@ export function PlayersSection({
   onMinutes,
   onMinutesEnd,
   onRemove,
+  focusAdd,
 }: PlayersSectionProps) {
   const shared = sharedNames(roster, index);
   const total = roster.slots.reduce((sum, s) => sum + s.minutes, 0);
   const headingId = "players-heading";
+  // Remove takes the player off the list, so focus would fall to the page: it moves to the row now
+  // in the removed row's place, else the last row's Remove, else Add player.
+  const list = useRef<HTMLUListElement>(null);
+  const removedRow = useRef<number | null>(null);
+  useEffect(() => {
+    const row = removedRow.current;
+    if (row === null) return;
+    removedRow.current = null;
+    const removes = list.current?.querySelectorAll<HTMLButtonElement>('button[aria-label^="Remove "]') ?? [];
+    if (removes.length === 0) focusAdd();
+    else removes[Math.min(row, removes.length - 1)]?.focus();
+  });
+  function remove(playerId: number, row: number): void {
+    removedRow.current = row;
+    onRemove(playerId);
+  }
   return (
     <section className={styles.players} aria-labelledby={headingId}>
       <div className={styles.playersHead}>
@@ -98,8 +119,8 @@ export function PlayersSection({
       </div>
       {editing ? (
         <>
-          <ul className={styles.editList} aria-label="Players on the team">
-            {boardOrder(roster).map((id) => {
+          <ul ref={list} className={styles.editList} aria-label="Players on the team">
+            {boardOrder(roster).map((id, row) => {
               const slot = roster.slots.find((s) => s.playerId === id);
               if (slot === undefined) return null;
               const name = nameOf(index, id);
@@ -112,7 +133,7 @@ export function PlayersSection({
                     {delta === undefined ? null : <span className={styles.delta}> {signed(delta, 1)}</span>}
                   </span>
                   <span className={styles.editRemove}>
-                    <Button onPress={() => onRemove(id)} aria-label={`Remove ${name}`}>
+                    <Button onPress={() => remove(id, row)} aria-label={`Remove ${name}`}>
                       Remove
                     </Button>
                   </span>

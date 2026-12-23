@@ -61,6 +61,9 @@ export interface TeamPageProps {
   readonly source: PageSource;
 }
 
+/** The Add player button's id, so focus can be sent to it from the players list. */
+const ADD_PLAYER_ID = "team-add-player";
+
 /** The team builder: the court with its bench, the rating beside it, and the players below. */
 export function TeamPage({ source }: TeamPageProps) {
   return (
@@ -304,7 +307,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
         title={title}
         note={`How good this group should be from here, not how it did in ${files.teams.season}.`}
         main={
-          <Button variant="main" onPress={() => setPicking({ spot: null })}>
+          <Button id={ADD_PLAYER_ID} variant="main" onPress={() => setPicking({ spot: null })}>
             Add player
           </Button>
         }
@@ -381,6 +384,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
         onMinutes={setMinutes}
         onMinutesEnd={endMinutes}
         onRemove={remove}
+        focusAdd={() => document.getElementById(ADD_PLAYER_ID)?.focus()}
       />
       {shown === null ? null : (
         <div className={styles.testNote}>

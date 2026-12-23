@@ -382,6 +382,35 @@ test.describe("player swap, focus while the answer is worked out", () => {
   });
 });
 
+test.describe("team builder, focus after Remove", () => {
+  const removes = (page: Page) => page.getByRole("list", { name: "Players on the team" }).getByRole("button", { name: /^Remove / });
+
+  async function openMinutes(page: Page): Promise<void> {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+  }
+
+  test("Remove keeps focus on the Remove of the row that takes its place", async ({ page }) => {
+    await openMinutes(page);
+    const before = await removes(page).count();
+    await removes(page).nth(1).focus();
+    await page.keyboard.press("Enter");
+    await expect(removes(page)).toHaveCount(before - 1);
+    await expect(removes(page).nth(1)).toBeFocused();
+  });
+
+  test("Remove on the last row keeps focus on the new last row's Remove", async ({ page }) => {
+    await openMinutes(page);
+    const before = await removes(page).count();
+    await removes(page).nth(before - 1).focus();
+    await page.keyboard.press("Enter");
+    await expect(removes(page)).toHaveCount(before - 1);
+    await expect(removes(page).nth(before - 2)).toBeFocused();
+  });
+});
+
 test.describe("minutes slider without a drag end", () => {
   test("changes with no drag end are one undo step, and Undo takes them all back", async ({ page }) => {
     await page.goto(TEAM);
