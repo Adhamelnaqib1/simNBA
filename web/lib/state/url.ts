@@ -13,7 +13,8 @@ import type { Slot } from "@/lib/data/types";
 export const DEFAULT_SEED = 42;
 const MAX_FLOOR = 5;
 const MAX_SEED = 2 ** 31 - 1;
-const ID_TEXT = /^\d{1,9}$/;
+/** Team ids have 10 digits and player ids up to 7 in the real data (teams.json, players.json). */
+const ID_TEXT = /^\d{1,10}$/;
 const SEED_TEXT = /^\d{1,10}$/;
 /** Whole tenths of a minute: 345 is 34.5. */
 const MINUTES_TEXT = /^-?\d{1,4}$/;
@@ -361,7 +362,7 @@ export function decodeTeam(text: string, known: KnownIds): Decoded<TeamState> {
       ? floor
       : floor.filter((id) => {
           if (onTeam.has(id)) return true;
-          parts.drop("A player on the floor is not in the team's minutes, so he was left out.", id);
+          parts.drop("A player on the floor is not in the team's minutes, so that player was left out.", id);
           return false;
         });
   return { state: { team, slots, floor: checked }, dropped: parts.report() };
@@ -375,12 +376,12 @@ export function decodeSwap(text: string, known: KnownIds): Decoded<SwapState> {
   let incoming = readId(parts.get("i"), known.players, "player", parts);
   if (incoming !== null && incoming === out) {
     parts.drop(
-      "A player cannot be swapped for himself, so the incoming player was left out.",
+      "The player going out cannot also come in, so the incoming player was left out.",
       incoming,
     );
     incoming = null;
   } else if (incoming !== null && slots.some((s) => s.playerId === incoming)) {
-    parts.drop("The incoming player is already on the team, so he was left out.", incoming);
+    parts.drop("The incoming player is already on the team, so that player was left out.", incoming);
     incoming = null;
   }
   return { state: { team, slots, out, in: incoming }, dropped: parts.report() };
@@ -399,13 +400,13 @@ export function decodeEra(text: string, known: KnownIds): Decoded<EraState> {
   const from = readSeason(
     parts.get("from"),
     known.seasons,
-    "The season he played in is not in the data, so it was left out.",
+    "The season played is not in the data, so it was left out.",
     parts,
   );
   const to = readSeason(
     parts.get("to"),
     known.seasons,
-    "The season to move him to is not in the data, so it was left out.",
+    "The season to move to is not in the data, so it was left out.",
     parts,
   );
   return { state: { player, from, to }, dropped: parts.report() };
