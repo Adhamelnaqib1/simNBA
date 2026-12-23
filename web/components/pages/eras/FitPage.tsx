@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Answer, PageHead, Panel, ShareButton, WithData } from "@/components/pages/frame";
 import { TestNote } from "@/components/ui/TestNote";
@@ -11,7 +11,7 @@ import {
   fitValue,
   fitVerdict,
   keepsFitAnswer,
-  valueOnScreen,
+  latestValue,
   rangeReading,
 } from "@/components/pages/eras/fitLogic";
 import { statName } from "@/components/pages/eras/eraLogic";
@@ -100,6 +100,9 @@ function FitResult({ answer, title }: { readonly answer: FitAnswer; readonly tit
   );
 }
 
+/** The height the result panel keeps before it has shown any numbers. */
+const EMPTY_HEIGHT = 320;
+
 /** The System fit page: the verdict first, then a player and a team, then the numbers they give. */
 function FitTool({
   source,
@@ -147,9 +150,15 @@ function FitTool({
     encodeFit(state),
   );
 
-  const shown = valueOnScreen(answer, (key) => keepsFitAnswer(key, state));
+  const latest = latestValue(answer);
+
+  // Another team's numbers go at once, but the panel keeps their height until the new ones come, so
+  // nothing below it jumps. The height depends on the width, so it is read, not guessed.
+  const resultFrame = useRef<HTMLDivElement>(null);
+  const [keptHeight, setKeptHeight] = useState(EMPTY_HEIGHT);
 
   function update(next: FitState): void {
+    setKeptHeight(resultFrame.current?.offsetHeight ?? EMPTY_HEIGHT);
     setState(next);
     write(next);
   }
@@ -198,15 +207,17 @@ function FitTool({
         {fit === null ? null : <p className={styles.pickNote}>Only players with enough data are listed.</p>}
       </Panel>
       <Panel label="System fit result">
-        <Answer
-          state={answer}
-          nameOf={nameOf}
-          idle={<p>Choose a player and a team to see the numbers.</p>}
-          minHeight={320}
-          canKeep={(previous) => keepsFitAnswer(previous, state)}
-        >
-          {(value) => <FitResult answer={value} title={resultTitle} />}
-        </Answer>
+        <div ref={resultFrame}>
+          <Answer
+            state={answer}
+            nameOf={nameOf}
+            idle={<p>Choose a player and a team to see the numbers.</p>}
+            minHeight={answer.status === "working" ? keptHeight : EMPTY_HEIGHT}
+            canKeep={(previous) => keepsFitAnswer(previous, state)}
+          >
+            {(value) => <FitResult answer={value} title={resultTitle} />}
+          </Answer>
+        </div>
       </Panel>
       <PlayerPicker
         heading="Choose a player"
@@ -223,7 +234,7 @@ function FitTool({
         onOpenChange={(isOpen) => setOpen(isOpen ? "team" : null)}
         onPick={(id) => update({ ...state, team: id })}
       />
-      {shown === null ? null : <TestNote tiers={shown.tiers} />}
+      {latest === null ? null : <TestNote tiers={latest.tiers} />}
     </div>
   );
 }

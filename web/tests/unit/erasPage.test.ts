@@ -31,7 +31,7 @@ import {
   fitPickerPlayers,
   keepsFitAnswer,
   rangeReading,
-  valueOnScreen,
+  latestValue,
 } from "@/components/pages/eras/fitLogic";
 import {
   coverageWords,
@@ -154,19 +154,19 @@ describe("the system fit picker offers the players with fit data", () => {
   });
 });
 
-describe("the answer on screen decides what the test note is about", () => {
-  const same = (key: string) => key === "p=1&t=2";
-  it("is the ready value, or the old value kept for the same player and team", () => {
-    expect(valueOnScreen({ status: "ready", value: "new" }, same)).toBe("new");
-    const kept = { status: "working", previous: { key: "p=1&t=2", value: "old" } } as const;
-    expect(valueOnScreen(kept, same)).toBe("old");
+describe("the latest answer decides what the test note is about", () => {
+  it("is the ready value, or the last good one while a new one loads, whatever its team", () => {
+    expect(latestValue({ status: "ready", value: "new" })).toBe("new");
+    const otherTeam = { status: "working", previous: { key: "p=1&t=9", value: "old" } } as const;
+    expect(latestValue(otherTeam)).toBe("old");
   });
 
-  it("is nothing for a kept value of another team, an idle page or a failed load", () => {
-    const other = { status: "working", previous: { key: "p=1&t=9", value: "old" } } as const;
-    expect(valueOnScreen(other, same)).toBeNull();
-    expect(valueOnScreen({ status: "idle" }, same)).toBeNull();
-    expect(valueOnScreen({ status: "working", previous: null }, same)).toBeNull();
+  it("is nothing before the first answer, on an idle page, a problem or a failure", () => {
+    const retry = (): void => undefined;
+    expect(latestValue({ status: "idle" })).toBeNull();
+    expect(latestValue({ status: "working", previous: null })).toBeNull();
+    expect(latestValue({ status: "problem", problem: { kind: "no_player_data", playerId: 1 } })).toBeNull();
+    expect(latestValue({ status: "failed", cause: new Error("no"), retry })).toBeNull();
   });
 });
 

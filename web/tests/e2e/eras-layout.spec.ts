@@ -517,3 +517,54 @@ test("at 320 pixels the change and the range of a System fit row keep 8 pixels o
   expect(gaps.length).toBeGreaterThan(0);
   for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(8);
 });
+
+/** What the page shows in one drawn frame, for tests that must miss no moment between two answers. */
+interface Frame {
+  readonly height: number;
+  readonly team: string;
+  readonly table: string;
+  readonly note: boolean;
+}
+
+test("on a phone, a new team keeps the test note and the page height, and never shows the old numbers", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${FIT}?case=slow`);
+  await chooseDarioAndTeam(page);
+  const table = page.getByRole("table", { name: "On offence" });
+  await expect(table).toBeVisible({ timeout: 5000 });
+  const oldTable = (await table.textContent()) ?? "";
+  const oldTeam = (await page.getByRole("button", { name: /^Team/ }).textContent()) ?? "";
+  // Every frame is kept, so a short jump or a flash of old numbers cannot slip between two checks.
+  const frames = await page.evaluateHandle(() => {
+    const seen: Frame[] = [];
+    const look = (): void => {
+      const buttons = Array.from(document.querySelectorAll("main button"));
+      seen.push({
+        height: document.documentElement.scrollHeight,
+        team: buttons.find((b) => b.textContent?.startsWith("Team"))?.textContent ?? "",
+        table: document.querySelector("main table")?.textContent ?? "",
+        note: document.body.innerText.includes("This is an estimate."),
+      });
+      requestAnimationFrame(look);
+    };
+    look();
+    return seen;
+  });
+  await page.getByRole("button", { name: /^Team/ }).click();
+  // The sample's numbers for the first and the last team differ; for two neighbours they read alike.
+  await page.getByRole("option").last().click();
+  await expect(page.getByText("The new numbers are on their way.")).toBeVisible();
+  await expect(table).toBeVisible({ timeout: 5000 });
+  const newTable = (await table.textContent()) ?? "";
+  expect(newTable).not.toBe(oldTable);
+
+  const seen = await frames.jsonValue();
+  const underNewTeam = seen.filter((frame) => frame.team !== "" && frame.team !== oldTeam);
+  expect(underNewTeam.some((frame) => frame.table === "")).toBe(true);
+  expect(underNewTeam.filter((frame) => frame.table === oldTable)).toEqual([]);
+  expect(seen.filter((frame) => !frame.note)).toEqual([]);
+  const heights = seen.map((frame) => frame.height);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(80);
+});

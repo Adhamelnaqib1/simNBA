@@ -85,12 +85,14 @@ export function fitPickerPlayers<P extends { readonly id: number }>(
   return players.filter((p) => withData.has(p.id));
 }
 
-/** The value on screen: the ready one, or the old one kept while a new one loads for the same subject. */
-export function valueOnScreen<T>(state: AnswerState<T>, keeps: (key: string) => boolean): T | null {
+/**
+ * The latest good answer: the ready one, or the one before it while a new one loads. It may be about
+ * another team or player, so use it only for what does not depend on them, such as the data tiers;
+ * whether its numbers may stay on screen is for keepsFitAnswer to say.
+ */
+export function latestValue<T>(state: AnswerState<T>): T | null {
   if (state.status === "ready") return state.value;
-  if (state.status === "working" && state.previous !== null && keeps(state.previous.key)) {
-    return state.previous.value;
-  }
+  if (state.status === "working") return state.previous?.value ?? null;
   return null;
 }
 
