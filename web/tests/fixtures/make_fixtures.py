@@ -419,6 +419,11 @@ def _meta() -> Obj:
          "model": "Era translation", "target": "Points", "baseline": "Pace adjustment",
          "metric": "Mean squared error", "modelScore": 2.05, "baselineScore": 2.06, "z": 0.4,
          "verdict": "ties", "n": 300, "heldout": "1995-96 to 2023-24"},
+        {"key": "system-fit-style", "pages": ["fit"], "stat": None,
+         "model": "System fit", "target": "Per-100 stats of players in another team's style",
+         "baseline": "Same model without team style", "metric": "Mean deviation",
+         "modelScore": 7.538, "baselineScore": 7.432, "z": -2.7, "verdict": "loses",
+         "n": 2454, "heldout": "2024-25 to 2025-26"},
     ]  # fmt: skip
     cov: Obj = {"what": "Team range", "held": 37, "n": 60, "coverage": 0.62, "nominal": 0.95}
     return {
@@ -455,7 +460,7 @@ def _meta() -> Obj:
             "heldout": {"before": 4.1, "after": 3.9, "n": 60},
         },
         "simulatorUsageMissing": 0.03,
-        "styleTest": {"difference": 0.107, "z": 2.7, "used": False},
+        "styleTest": {"difference": -0.107, "z": -2.7, "used": False},
         "provenance": {"projection": prov, "simulator": prov, "era": prov, "fit": prov},
     }
 
