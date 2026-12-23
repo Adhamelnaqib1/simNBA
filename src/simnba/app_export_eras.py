@@ -52,6 +52,10 @@ OFFENCE_AXES_MODEL = "axes_O_box"
 DEFENCE_AXES_MODEL = "axes_D_box"
 ROLE_DECIMALS = 5
 THREE_DECIMALS = 5
+# Bootstrap draws only ever draw intervals, so eight decimals keep every shown range within
+# 0.0000025 percentage points of the full draw while the gzipped fit.json falls from about
+# 175 KB to about 83 KB. Betas and the other model numbers keep full precision.
+DRAW_DECIMALS = 8
 
 # Plain names for the page, keyed by the csv names in data/reference/cluster_names.csv.
 ROLE_NAMES: dict[str, str] = {
@@ -120,8 +124,20 @@ def _index_by(frame: pd.DataFrame, keys: list[str], what: str) -> pd.DataFrame:
 
 
 def exported_seasons(league_env: Mapping[str, Mapping[str, float | None]]) -> list[str]:
-    """Seasons with every environment value; 1979-80 has no pace, so it is left out."""
-    return sorted(s for s, env in league_env.items() if all(env.get(k) is not None for k in ENV))
+    """The seasons from the first complete one on; leading seasons without pace (1979-80) go.
+
+    A season with a missing environment value after the first complete season is an error:
+    the site cannot draw an era through a hole, and dropping it silently would hide the gap.
+    """
+    seasons = sorted(league_env)
+    complete = [all(league_env[s].get(k) is not None for k in ENV) for s in seasons]
+    if not any(complete):
+        return []
+    first = complete.index(True)
+    gaps = [s for s, ok in zip(seasons[first:], complete[first:], strict=True) if not ok]
+    if gaps:
+        raise ValueError(f"league environment has no values for seasons {gaps} inside the range")
+    return seasons[first:]
 
 
 def season_file(season: str, box: pd.DataFrame, three: pd.DataFrame) -> dict[str, Any]:
@@ -268,7 +284,7 @@ def fit_stat_payload(
         "side": side,
         "terms": term_out,
         "beta": [finite(b, f"{stat} beta") for b in beta],
-        "draws": draws[ok].tolist(),
+        "draws": np.round(draws[ok], DRAW_DECIMALS).tolist(),
     }
     return payload, int((~ok).sum())
 
@@ -417,11 +433,16 @@ def build_fit(
     role_columns = [f"p_{k}" for k in range(len(role_names))]
     if list(shares.columns) != role_columns:
         raise ValueError(f"role table has columns {list(shares.columns)}, expected {role_columns}")
+    no_log = [int(pid) for pid in shares.index if int(pid) not in team_of]
+    if no_log:
+        raise ValueError(
+            f"fit players {no_log} have no {FIT_SEASON} game log to place them on a team"
+        )
     players = [
         {
             "playerId": int(pid),
             "season": FIT_SEASON,
-            "teamId": team_of.get(int(pid)),
+            "teamId": team_of[int(pid)],
             "roles": role_shares([float(v) for v in row]),
         }
         for pid, row in zip(shares.index, shares.to_numpy(), strict=True)
