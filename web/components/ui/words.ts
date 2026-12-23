@@ -6,6 +6,8 @@ const TIER_WORDS: Record<Tier, string> = {
   rotation: "rotation data",
   box: "box scores",
   "shot zones": "shot zones",
+  tracking: "player tracking",
+  "play types": "play types",
 };
 
 /** A list in words: "a", "a and b", "a, b and c". */

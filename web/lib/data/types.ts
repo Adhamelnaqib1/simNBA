@@ -5,9 +5,9 @@
  * change to `CONTRACT_VERSION`, the exporters, the golden generator and the fixtures together.
  * A missing value is `null` or an absent key. It is never 0 and never a league average.
  */
-export const CONTRACT_VERSION = 2;
+export const CONTRACT_VERSION = 3;
 
-export type Tier = "pbp" | "rotation" | "box" | "shot zones";
+export type Tier = "pbp" | "rotation" | "box" | "shot zones" | "tracking" | "play types";
 export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
 /** "beats", "ties" or "loses" against the named baseline: |z| < 1.96 is a tie. */
 export type Verdict = "beats" | "ties" | "loses";
@@ -25,7 +25,7 @@ export type ToolPage = "team" | "swap" | "fit" | "eras" | "simulator" | "trade";
 export interface TestResult {
   /** Stable key, unique in the list. Pages find a result by key, never by its text. */
   key: string;
-  /** Pages that show this result. */
+  /** Tool pages that show this result. An empty list means it is shown only on the testing page. */
   pages: ToolPage[];
   /** The era stat it is about ("fg3_pct" for 3-point percentage), or null. */
   stat: EraStat | "fg3_pct" | null;
@@ -64,7 +64,8 @@ export interface Meta {
   };
   drawsFile: { file: string; players: number; draws: number; scale: number };
   /**
-   * `netBefore`: the same teams without the learned miss. `change`: season-to-season net changes
+   * `netBefore`: the same teams without the error allowance and without the pull toward the
+   * average, as first published. `change`: season-to-season net changes
    * against the range the tools show; `changeWithSeason`: the same with a year's drift added.
    */
   coverage: {
@@ -109,6 +110,12 @@ export interface Player {
   name: string;
   pos: Position | null;
   lastSeason: string;
+  /**
+   * Teams he played for in the latest season, by his last game for each, latest last; empty when he
+   * did not play in it. Every roster slot in teams.json has its team here. A team here can have no
+   * slot for him: his minutes a game there round to 0.0.
+   */
+  teams: number[];
   /** Column in draws.bin; null when the player has no rating. */
   draw: number | null;
   /** Points per 100 possessions added on offence and saved on defence (both: higher is better). */

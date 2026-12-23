@@ -65,7 +65,8 @@ TEAMS: tuple[tuple[int, str, str, str], ...] = (
     (4, "HAL", "Halvard", "Tides"),
 )
 
-# (name, position or None, rated, has usage row, team ids). Ilse Brannock is traded: 1 then 3.
+# (name, position or None, rated, has usage row, team ids by last game). Ilse Brannock is traded:
+# 1 then 3.
 PLAYERS: tuple[tuple[str, str | None, bool, bool, tuple[int, ...]], ...] = (
     ("Dario Velasquez", "G", True, True, (1,)),
     ("Pell Ostrander", "F", True, True, (1,)),
@@ -127,19 +128,26 @@ def _players(rng: np.random.Generator) -> tuple[list[Obj], list[int]]:
     unrated = [i for i, p in enumerate(PLAYERS) if not p[2]]
     rows: list[Obj] = []
     for draw, i in enumerate(rated):
-        name, pos, _, usage, _ = PLAYERS[i]
-        rows.append(_player_row(rng, ids[i], name, pos, draw, usage))
+        name, pos, _, usage, teams = PLAYERS[i]
+        rows.append(_player_row(rng, ids[i], name, pos, teams, draw, usage))
     for i in unrated:
-        name, pos, _, usage, _ = PLAYERS[i]
-        rows.append(_player_row(rng, ids[i], name, pos, None, usage))
+        name, pos, _, usage, teams = PLAYERS[i]
+        rows.append(_player_row(rng, ids[i], name, pos, teams, None, usage))
     return rows, rated
 
 
 def _player_row(
-    rng: np.random.Generator, pid: int, name: str, pos: str | None, draw: int | None, usage: bool
+    rng: np.random.Generator,
+    pid: int,
+    name: str,
+    pos: str | None,
+    teams: tuple[int, ...],
+    draw: int | None,
+    usage: bool,
 ) -> Obj:
     row: Obj = {
-        "id": pid, "name": name, "pos": pos, "lastSeason": SEASON, "draw": draw,
+        "id": pid, "name": name, "pos": pos, "lastSeason": SEASON,
+        "teams": list(teams), "draw": draw,
         "o": None, "d": None, "poss": None, "usg": None, "shot": None,
     }  # fmt: skip
     if draw is not None:
@@ -427,7 +435,7 @@ def _meta() -> Obj:
     ]  # fmt: skip
     cov: Obj = {"what": "Team range", "held": 37, "n": 60, "coverage": 0.62, "nominal": 0.95}
     return {
-        "version": 2,
+        "version": 3,
         "latestSeason": SEASON,
         "ratings": {
             **prov,

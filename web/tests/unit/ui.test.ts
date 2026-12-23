@@ -281,6 +281,12 @@ describe("words", () => {
     );
     expect(tierWords(["shot zones"])).toBe("shot zones");
   });
+
+  it("names the system fit's tiers as the page reads them", () => {
+    expect(tierWords(["box", "shot zones", "tracking", "play types"])).toBe(
+      "box scores, shot zones, player tracking and play types",
+    );
+  });
 });
 
 describe("problemSentence", () => {
@@ -1016,6 +1022,7 @@ describe("playerDetail", () => {
     name: "Ana Lopez",
     pos: "G",
     lastSeason: "2025-26",
+    teams: [1],
     draw: 0,
     o: 1,
     d: 1,

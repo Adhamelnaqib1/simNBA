@@ -182,6 +182,7 @@ const players = new Map<number, Player>(
       name: `player ${p.id}`,
       pos: null,
       lastSeason: golden.season,
+      teams: [],
       draw: p.draw,
       o: p.o,
       d: p.d,
@@ -402,7 +403,7 @@ function miniTable(offence: number[][], defence: number[][], draws: number): Rat
   const players = new Map<number, Player>(
     offence.map((_, k) => [
       301 + k,
-      { id: 301 + k, name: "", pos: null, lastSeason: "", draw: k, o: 0, d: 0, poss: null, usg: null, shot: null },
+      { id: 301 + k, name: "", pos: null, lastSeason: "", teams: [], draw: k, o: 0, d: 0, poss: null, usg: null, shot: null },
     ]),
   );
   return {

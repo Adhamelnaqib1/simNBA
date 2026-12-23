@@ -1,4 +1,4 @@
-"""Export the era files and fit.json the site reads (contract version 2, web/lib/data/types.ts).
+"""Export the era files and fit.json the site reads (contract version 3, web/lib/data/types.ts).
 
 Reads saved outputs (read only) and the season box totals from DuckDB, then writes
 ``eras/index.json``, ``eras/players.json``, ``eras/<season>.json`` and ``fit.json`` under ``--out``.

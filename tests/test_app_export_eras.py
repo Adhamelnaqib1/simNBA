@@ -1,4 +1,4 @@
-"""Tests for the era files and fit.json exporter (contract version 2).
+"""Tests for the era files and fit.json exporter (contract version 3).
 
 Every test builds its own small tables, so each expected value can be worked out by hand. The
 real-data checks skip unless SIMNBA_MAIN and SIMNBA_APP name the input folders; they read the
