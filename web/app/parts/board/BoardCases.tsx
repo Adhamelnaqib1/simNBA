@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Court, MagnetTable, Tray, useBoard } from "@/components/board";
+import { PickerDialog } from "@/components/ui/PickerDialog";
 import type { Board, BoardPlayer, MoveGuard, Placement, Zone } from "@/components/board";
 
 import styles from "./cases.module.css";
@@ -333,6 +334,37 @@ function FullBenchCase() {
   );
 }
 
+function DialogBoard() {
+  const board = useBoard(TEAM_ZONES, NO_BENCH, PLAYERS);
+  return (
+    <>
+      <MagnetTable zones={TEAM_ZONES} players={PLAYERS} board={board} label="Board in a dialog">
+        <Court zone={FLOOR} />
+        <Tray zone={BENCH} emptyText="Nobody on the bench" />
+      </MagnetTable>
+      <Message text={board.message} />
+    </>
+  );
+}
+
+function DialogCase() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className={styles.case} aria-labelledby="case-dialog">
+      <h2 id="case-dialog">Board in a dialog</h2>
+      <p>The same board, opened in a dialog. A magnet lifted inside the dialog is drawn on top of it.</p>
+      <div className={styles.controls}>
+        <button type="button" className={styles.button} onClick={() => setOpen(true)}>
+          Open the board in a dialog
+        </button>
+      </div>
+      <PickerDialog heading="Lineup" isOpen={open} onOpenChange={setOpen}>
+        <DialogBoard />
+      </PickerDialog>
+    </section>
+  );
+}
+
 export function BoardCases() {
   return (
     <div className={styles.cases}>
@@ -340,6 +372,7 @@ export function BoardCases() {
       <EmptySpotsCase />
       <EmptyBenchCase />
       <FullBenchCase />
+      <DialogCase />
       <TradeCase />
       <SwapCase />
       <NamesCase />

@@ -1832,3 +1832,37 @@ test.describe("the end of a full bench that is scrolled", () => {
     expect((await benchOrder(board)).at(-1)).toBe("Velasquez");
   });
 });
+
+test.describe("a magnet lifted inside a dialog", () => {
+  test("is drawn last, above the dialog, and stays fixed under the pointer", async ({ page }) => {
+    await page.goto(PAGE);
+    await page.getByRole("button", { name: "Open the board in a dialog" }).click();
+    const dialog = page.getByRole("dialog", { name: "Lineup" });
+    await expect(dialog).toBeVisible();
+    const board = dialog.getByRole("group", { name: "Board in a dialog", exact: true });
+    const start = centre(await magnet(board, "Dario Velasquez").boundingBox());
+    const bench = centre(await board.locator("[data-tray='bench']").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 3, start.y);
+    await page.mouse.move(bench.x, bench.y, { steps: 14 });
+    const state = await lifted(page);
+    expect(state, "a magnet is in the air").not.toBeNull();
+    expect(state?.onTop, "drawn last in the page, above the dialog").toBe(true);
+    expect(state?.fixed, "fixed to the page").toBe(true);
+    // Drawn last is not enough on its own: the magnet must also out-stack the dialog's own layer.
+    const stack = await page.evaluate(() => {
+      const dialogEl = document.querySelector<HTMLElement>("[role='dialog']");
+      let overlay: HTMLElement | null = dialogEl;
+      while (overlay !== null && getComputedStyle(overlay).position !== "fixed") overlay = overlay.parentElement;
+      const layer = document.querySelector<HTMLElement>("[data-drag-layer]");
+      return {
+        layer: Number(layer === null ? NaN : getComputedStyle(layer).zIndex),
+        overlay: Number(overlay === null ? NaN : getComputedStyle(overlay).zIndex),
+      };
+    });
+    expect(stack.layer, "the magnet's z-index is above the dialog's overlay").toBeGreaterThan(stack.overlay);
+    await page.mouse.up();
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+  });
+});
