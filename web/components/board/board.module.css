@@ -457,16 +457,24 @@
   width: 100%;
 }
 
+/* The well holds the list and, while the tray scrolls, the gutter beside it. */
+.trayBox {
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--radius-panel);
+  background: var(--well);
+}
+
 .tray {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
   min-height: var(--board-tray-min);
   margin: 0;
   padding: var(--space-3);
-  border-radius: var(--radius-panel);
-  background: var(--well);
   overflow-x: auto;
 }
 
@@ -505,23 +513,38 @@
   max-width: 16ch;
 }
 
-/* The sign for more players to the right: a small quiet mark at the disc's height on the right edge,
-   drawn over the row. Not a button, so the row itself carries focus and scrolling. */
-.moreSign {
-  position: absolute;
-  right: var(--space-1);
-  top: calc(var(--space-3) + var(--board-target) / 2);
-  transform: translateY(-50%);
+/* The button beside a tray that scrolls: a 44 px target in the gutter, level with the discs. A quiet
+   glyph with no fill and no shadow, so it reads as a control only on focus or hover. */
+.more {
+  flex: none;
+  align-self: flex-start;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--ink-2);
-  border-radius: 50%;
-  background: var(--card);
+  width: var(--board-target);
+  height: var(--board-target);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--board-circle);
+  background: transparent;
+  box-shadow: none;
   color: var(--ink-2);
-  font: 600 var(--size-min) / 1 var(--body);
-  pointer-events: none;
+  font: 600 var(--size-body) / 1 var(--body);
+  cursor: pointer;
+}
+
+.more:hover {
+  color: var(--ink);
+}
+
+.more:focus-visible {
+  outline: var(--board-ring) solid var(--tag);
+  outline-offset: var(--board-halo);
+}
+
+/* Kept in the gutter so nothing jumps; not shown or focusable at the end of the scroll. */
+.moreHidden {
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

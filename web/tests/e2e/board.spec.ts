@@ -1897,32 +1897,222 @@ test.describe("the names on a tray that does not scroll", () => {
   });
 });
 
-test.describe("a tray that scrolls shows that more players follow", () => {
-  for (const width of [320, 390, 768, 1360]) {
-    test(`at ${width} px the sign is there while a player lies past the edge, and goes at the end`, async ({ page }) => {
+/** Lets a resize, a scroll or a focus move reach the page before it is read. */
+async function settle(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
+/** The button beside the full bench. It is only in the page while the bench scrolls. */
+function moreButton(full: Locator): Locator {
+  return full.getByRole("button", { name: "Show more players on Bench" });
+}
+
+/** The width one press scrolls: the visible width less one disc. */
+async function pageStep(bench: Locator): Promise<number> {
+  return bench.evaluate((el) => {
+    const disc = el.querySelector<HTMLElement>("[data-player] [data-disc]");
+    if (disc === null) throw new Error("no disc");
+    return el.clientWidth - disc.offsetWidth;
+  });
+}
+
+/**
+ * True when the bench's players reach past its visible width plus `extra`, measured from the players
+ * and the bench's own padding, not from the scroll. `extra` is the gutter's width when it is shown.
+ */
+async function benchScrolls(bench: Locator, extra = 0): Promise<boolean> {
+  return bench.evaluate(
+    (el, more) => {
+      const end = Math.max(
+        0,
+        ...[...el.querySelectorAll<HTMLElement>(":scope > li:not([data-end])")].map((li) => li.offsetLeft + li.offsetWidth),
+      );
+      return end + parseFloat(getComputedStyle(el).paddingRight) > el.clientWidth + more;
+    },
+    extra,
+  );
+}
+
+/** True when the button's box covers a player's magnet, its name included. */
+async function overlapsPlayer(button: Locator): Promise<boolean> {
+  return button.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const list = el.parentElement?.querySelector("[data-tray='bench']")?.getBoundingClientRect();
+    if (list === undefined) throw new Error("no list");
+    // A player scrolled out of the list lies under the button in the DOM but is not drawn there.
+    return [...document.querySelectorAll("[data-tray='bench'] [data-player]")].some((p) => {
+      const q = p.getBoundingClientRect();
+      const right = Math.min(q.right, list.right);
+      return q.left < r.right && right > r.left && q.top < r.bottom && q.bottom > r.top;
+    });
+  });
+}
+
+test.describe("a tray that scrolls has a button beside its players", () => {
+  test("the button sits in a gutter beside the discs: 44 px square, a quiet glyph, no fill or shadow, a focus ring", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    await full.scrollIntoViewIfNeeded();
+    const button = moreButton(full);
+    await expect(button).toBeVisible();
+    await expect(button).toHaveText("›");
+    const box = await button.boundingBox();
+    const list = await full.locator("[data-tray='bench']").boundingBox();
+    if (box === null || list === null) throw new Error("no box");
+    expect(box.width, "44 px wide").toBe(44);
+    expect(box.height, "44 px high").toBe(44);
+    expect(box.x, "beside the list, not over it").toBeGreaterThanOrEqual(list.x + list.width - 1);
+    expect(await overlapsPlayer(button), "over no player").toBe(false);
+    const look = await button.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { fill: s.backgroundColor, shadow: s.boxShadow };
+    });
+    expect(look.fill, "no fill").toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/);
+    expect(look.shadow, "no shadow").toBe("none");
+    await button.focus();
+    const ring = await button.evaluate((el) => ({
+      focused: el.matches(":focus-visible"),
+      style: getComputedStyle(el).outlineStyle,
+      width: parseFloat(getComputedStyle(el).outlineWidth),
+    }));
+    expect(ring.focused, "focus shows").toBe(true);
+    expect(ring.style, "a visible ring").not.toBe("none");
+    expect(ring.width, "a ring at least 2 px").toBeGreaterThanOrEqual(2);
+  });
+
+  test("a press scrolls the bench by its visible width less one disc, and leaves a player's focus alone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    await full.scrollIntoViewIfNeeded();
+    const bench = full.locator("[data-tray='bench']");
+    const step = await pageStep(bench);
+    const player = bench.locator("[data-player]").first();
+    await player.focus();
+    const start = await bench.evaluate((el) => el.scrollLeft);
+    await moreButton(full).evaluate((el) => (el as HTMLElement).click());
+    await expect.poll(() => bench.evaluate((el, s) => el.scrollLeft - s, start)).toBeGreaterThanOrEqual(step - 2);
+    expect(await bench.evaluate((el, s) => el.scrollLeft - s, start), "one step, not more").toBeLessThanOrEqual(step + 2);
+    await expect(player, "focus stays on the player").toBeFocused();
+  });
+
+  test("with reduced motion the press jumps by the same step, with no animation", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    await full.scrollIntoViewIfNeeded();
+    const bench = full.locator("[data-tray='bench']");
+    const step = await pageStep(bench);
+    const start = await bench.evaluate((el) => el.scrollLeft);
+    await moreButton(full).click();
+    expect(await bench.evaluate((el, s) => el.scrollLeft - s, start), "already moved").toBeGreaterThanOrEqual(step - 2);
+  });
+
+  test("at the end the button is hidden and keeps its gutter, and a focus on it moves to the last player", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    await full.scrollIntoViewIfNeeded();
+    const bench = full.locator("[data-tray='bench']");
+    const button = moreButton(full);
+    const before = await button.boundingBox();
+    await button.focus();
+    await bench.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    await expect(button, "hidden at the end").toBeHidden();
+    // Hidden by visibility, so it is still in the DOM (the role locator skips it) and keeps its box.
+    await expect(full.locator("[data-more]")).toHaveCSS("visibility", "hidden");
+    expect(await full.locator("[data-more]").boundingBox(), "the gutter stays where it was").toEqual(before);
+    await expect(bench.locator("[data-player]").last(), "focus moved to the last player").toBeFocused();
+    await bench.evaluate((el) => {
+      el.scrollLeft = 0;
+    });
+    await expect(button, "back after scrolling back").toBeVisible();
+  });
+
+  test("the button is there at every width where the bench scrolls, and never flips at another width", async ({
+    page,
+  }) => {
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    const bench = full.locator("[data-tray='bench']");
+    const shown: boolean[] = [];
+    for (let width = 320; width <= 1400; width += 20) {
+      await page.setViewportSize({ width, height: 900 });
+      await settle(page);
+      const hasButton = (await moreButton(full).count()) > 0;
+      expect(hasButton, `the button at ${width} px only where the bench scrolls`).toBe(
+        await benchScrolls(bench, hasButton ? 44 : 0),
+      );
+      shown.push(hasButton);
+    }
+    const changes = shown.slice(1).filter((on, i) => on !== shown[i]).length;
+    expect(changes, "the button changes at most once from 320 to 1400 px").toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe("dropping still works with the button there", () => {
+  test("a magnet dropped on the bench's end place joins the end, with the button in place", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    await full.scrollIntoViewIfNeeded();
+    const bench = full.locator("[data-tray='bench']");
+    await bench.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    await expect(moreButton(full)).toBeHidden();
+    const before = await benchOrder(full);
+    const k = before.length - 2;
+    await dragWithMouse(page, full, bench.locator("[data-player]").nth(k), bench.locator("[data-end] button"));
+    expect(await benchOrder(full)).toEqual([...before.slice(0, k), ...before.slice(k + 1), before[k]]);
+  });
+});
+
+test.describe("text at 200 percent", () => {
+  for (const width of [390, 1360]) {
+    test(`at ${width} px nothing overlaps, the page does not scroll sideways, and a name is cut only while the bench scrolls`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(PAGE);
+      await page.addStyleTag({ content: "html { font-size: 200%; }" });
+      await settle(page);
       const full = group(page, "Full bench");
       await full.scrollIntoViewIfNeeded();
       const bench = full.locator("[data-tray='bench']");
-      const sign = full.locator("[data-more]");
-      const lastPlayer = bench.locator("[data-player]").last();
-      const edge = async () => {
-        const box = await bench.boundingBox();
-        const last = await lastPlayer.boundingBox();
-        if (box === null || last === null) throw new Error("no box");
-        return { box, last, visibleRight: box.x + box.width - 12 };
-      };
-      const before = await edge();
-      const beyond = before.last.x + before.last.width > before.visibleRight + 1;
-      await expect(sign, "sign while players lie past the edge").toHaveCount(beyond ? 1 : 0);
-      if (beyond) {
-        await expect(sign).toBeVisible();
-        await bench.evaluate((el) => {
-          el.scrollLeft = el.scrollWidth;
-        });
-        await expect(sign, "no sign at the end of the scroll").toHaveCount(0);
+      const pageFits = await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      );
+      expect(pageFits, "no sideways page scroll").toBe(true);
+      const scrolls = await benchScrolls(bench);
+      const button = moreButton(full);
+      if ((await button.count()) > 0) {
+        expect(await overlapsPlayer(button), "the button covers no player").toBe(false);
       }
+      const discsCut = await bench.evaluate((el) => {
+        const list = el.getBoundingClientRect();
+        return [...el.querySelectorAll<HTMLElement>("[data-player] [data-disc]")].some((d) => {
+          const r = d.getBoundingClientRect();
+          return r.left < list.left - 1 || r.right > list.right + 1;
+        });
+      });
+      expect(discsCut && !scrolls, "no disc cut by the edge of a bench that fits").toBe(false);
+      const namesCut = await bench.evaluate((el) =>
+        [...el.querySelectorAll<HTMLElement>("[data-tag]")].some((t) => t.scrollWidth > t.clientWidth),
+      );
+      expect(namesCut && !scrolls, "a name is cut only while the bench scrolls").toBe(false);
     });
   }
 });
