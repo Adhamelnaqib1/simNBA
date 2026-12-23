@@ -281,6 +281,12 @@ describe("words", () => {
     );
     expect(tierWords(["shot zones"])).toBe("shot zones");
   });
+
+  it("names the system fit's tiers as the page reads them", () => {
+    expect(tierWords(["box", "shot zones", "tracking", "play types"])).toBe(
+      "box scores, shot zones, player tracking and play types",
+    );
+  });
 });
 
 describe("problemSentence", () => {

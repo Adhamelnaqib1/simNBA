@@ -1445,6 +1445,31 @@ describe("a test shown only on the testing page", () => {
   });
 });
 
+describe("the system fit's data tiers", () => {
+  it("loads the player tracking and play types tiers the export names", async () => {
+    const meta = await createDataLoaders(
+      fixtureIo({
+        "meta.json": edited("meta.json", (r) => {
+          obj(obj(obj(r.provenance).fit)).tiers = ["box", "shot zones", "tracking", "play types"];
+        }),
+      }),
+    ).loadMeta();
+    expect(meta.provenance.fit.tiers).toEqual(["box", "shot zones", "tracking", "play types"]);
+  });
+
+  it("still refuses a tier name the site does not know", async () => {
+    const loaders = createDataLoaders(
+      fixtureIo({
+        "meta.json": edited("meta.json", (r) => {
+          obj(obj(obj(r.provenance).fit)).tiers = ["box", "tracking-v2"];
+        }),
+      }),
+    );
+    const error = await errorOf(loaders.loadMeta());
+    expect(error.kind).toBe("invalid");
+  });
+});
+
 describe("every guard rule rejects its broken copy as invalid", () => {
   it.each(guardCases)("rejects $name", async ({ file, override, load, message }) => {
     const loaders = createDataLoaders(fixtureIo({ [file]: override }));

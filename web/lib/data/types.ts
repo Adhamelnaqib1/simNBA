@@ -7,7 +7,7 @@
  */
 export const CONTRACT_VERSION = 2;
 
-export type Tier = "pbp" | "rotation" | "box" | "shot zones";
+export type Tier = "pbp" | "rotation" | "box" | "shot zones" | "tracking" | "play types";
 export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
 /** "beats", "ties" or "loses" against the named baseline: |z| < 1.96 is a tie. */
 export type Verdict = "beats" | "ties" | "loses";

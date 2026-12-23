@@ -449,7 +449,7 @@ class Reader {
 }
 
 const POSITIONS: readonly Position[] = ["G", "F", "C", "G-F", "F-G", "F-C", "C-F"];
-const TIERS: readonly Tier[] = ["pbp", "rotation", "box", "shot zones"];
+const TIERS: readonly Tier[] = ["pbp", "rotation", "box", "shot zones", "tracking", "play types"];
 const VERDICTS: readonly Verdict[] = ["beats", "ties", "loses"];
 const TOOL_PAGES: readonly ToolPage[] = ["team", "swap", "fit", "eras", "simulator", "trade"];
 const TEST_STATS: readonly (EraStat | "fg3_pct")[] = [...ERA_STATS, "fg3_pct"];
