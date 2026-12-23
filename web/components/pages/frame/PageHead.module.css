@@ -49,6 +49,11 @@
     flex: 1 1 100%;
   }
 
+  /* A quiet action alone on its row fills it; with others it shares the row. */
+  .quiet {
+    flex: 1 1 auto;
+  }
+
   .main > *,
   .quiet > * {
     flex: 1 1 auto;
