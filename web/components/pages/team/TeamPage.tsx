@@ -1,0 +1,377 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { Court, MagnetTable, Tray, useBoard } from "@/components/board";
+import type { Board, Placement } from "@/components/board";
+import {
+  Answer,
+  Columns,
+  PageHead,
+  Panel,
+  ShareButton,
+  WithData,
+} from "@/components/pages/frame";
+import { Button } from "@/components/ui/Button";
+import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
+import { LoadState } from "@/components/ui/LoadState";
+import { PlayerPicker } from "@/components/ui/PlayerPicker";
+import { TeamPicker } from "@/components/ui/TeamPicker";
+import { TestNote } from "@/components/ui/TestNote";
+import type { PageSource } from "@/lib/results/source";
+import type { TeamAnswer } from "@/lib/results/types";
+import { type AnswerState, useAnswer } from "@/lib/results/useAnswer";
+import { type TeamState, decodeTeam, encodeTeam } from "@/lib/state/url";
+import { useLinkState } from "@/lib/state/useLinkState";
+import {
+  BENCH,
+  FLOOR,
+  MAX_PLAYERS,
+  type RosterState,
+  ZONES,
+  addStep,
+  floorIds,
+  isRealRoster,
+  moveStep,
+  removeStep,
+  setMinutesStep,
+  untouched,
+} from "@/components/pages/team/rosterState";
+import { PlayersSection } from "@/components/pages/team/PlayersSection";
+import { TeamFigures } from "@/components/pages/team/TeamFigures";
+import {
+  type FileIndex,
+  type TeamFiles,
+  boardPlayers,
+  indexFiles,
+  knownIds,
+  nameOf,
+  openingState,
+  ownMinutes,
+  pickerPlayers,
+  teamOptions,
+  teamStateFor,
+  rosterOf,
+} from "@/components/pages/team/teamFiles";
+
+import styles from "./TeamPage.module.css";
+
+export interface TeamPageProps {
+  /** Where the files and the answers come from: the site's source, or the sample source on test pages. */
+  readonly source: PageSource;
+}
+
+/** The team builder: the court with its bench, the rating beside it, and the players below. */
+export function TeamPage({ source }: TeamPageProps) {
+  return (
+    <WithData load={() => loadTeamFiles(source)} loadKey="team-files" minHeight={640}>
+      {(files) => <TeamLink files={files} source={source} />}
+    </WithData>
+  );
+}
+
+/** The three files the page needs, asked for together. */
+async function loadTeamFiles(source: PageSource): Promise<TeamFiles> {
+  const [players, teams, field] = await Promise.all([
+    source.data.loadPlayers(),
+    source.data.loadTeams(),
+    source.data.loadField(),
+  ]);
+  return { players, teams, field };
+}
+
+/** Reads the address once the files are in, and passes the state it holds to the page. */
+function TeamLink({ files, source }: { readonly files: TeamFiles; readonly source: PageSource }) {
+  const known = useMemo(() => knownIds(files), [files]);
+  const index = useMemo(() => indexFiles(files), [files]);
+  const link = useLinkState(decodeTeam, encodeTeam, known);
+  const opening = useMemo(() => openingState(files, link.initial), [files, link.initial]);
+  if (opening === undefined) {
+    return (
+      <LoadState state="empty" title="No team to show" text="The data has no teams to build with." plain />
+    );
+  }
+  const dropped: DroppedItem[] = link.dropped.map((d) => ({
+    text: d.text,
+    playerName: d.playerId === null ? undefined : nameOf(index, d.playerId),
+  }));
+  return (
+    <TeamBody
+      key={link.epoch}
+      files={files}
+      source={source}
+      opening={opening}
+      dropped={dropped}
+      write={link.write}
+    />
+  );
+}
+
+/** The state as the address holds it: the team, the roster, and who is on the floor. */
+function toTeamState(state: RosterState): TeamState {
+  return { team: state.team, slots: [...state.slots], floor: floorIds(state) };
+}
+
+/** The answer to show: the ready one, or the last one still on screen while a new one is worked out. */
+function answerValue(state: AnswerState<TeamAnswer>): TeamAnswer | null {
+  if (state.status === "ready") return state.value;
+  if (state.status === "working") return state.previous?.value ?? null;
+  return null;
+}
+
+/** The roster the page has now, and the history of it: one entry per change, for Undo. */
+interface Log {
+  readonly current: RosterState;
+  readonly past: readonly RosterState[];
+}
+
+interface BodyProps {
+  readonly files: TeamFiles;
+  readonly source: PageSource;
+  readonly opening: RosterState;
+  readonly dropped: readonly DroppedItem[];
+  readonly write: (state: TeamState) => void;
+}
+
+function sameMinutes(a: RosterState, b: RosterState): boolean {
+  return a.slots.every((slot) => b.slots.some((s) => s.playerId === slot.playerId && s.minutes === slot.minutes));
+}
+
+function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
+  const index: FileIndex = useMemo(() => indexFiles(files), [files]);
+  const players = useMemo(() => boardPlayers(files.players.players), [files]);
+  const [log, setLog] = useState<Log>({ current: opening, past: [] });
+  // The newest log, updated at once by every change, so two changes in one event both count.
+  const latest = useRef<Log>(log);
+  // The roster before a minutes drag began: a drag is one undo step, however many ticks it has.
+  const dragFrom = useRef<RosterState | null>(null);
+  // Only a change the reader made is written to the address; the first draw is not.
+  const edited = useRef(false);
+  const [picking, setPicking] = useState<{ readonly spot: number | null } | null>(null);
+  const [choosingTeam, setChoosingTeam] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  const board = useBoard(ZONES, opening.placement, players);
+  const current = log.current;
+  const team = index.teamById.get(current.team);
+
+  function publish(next: Log): void {
+    latest.current = next;
+    setLog(next);
+    edited.current = true;
+  }
+
+  /** Sets the board to the roster and says the board's message aloud. */
+  function announce(state: RosterState): void {
+    board.replace(state.placement, state.note.message);
+  }
+
+  function record(next: RosterState): void {
+    const before = latest.current;
+    publish({ current: next, past: [...before.past, before.current] });
+    announce(next);
+  }
+
+  /** A change that is not a step of its own: shown at once, not added to the history. */
+  function live(next: RosterState): void {
+    publish({ current: next, past: latest.current.past });
+  }
+
+  function refuse(reason: string): boolean {
+    const now = latest.current.current;
+    live({ ...now, note: { message: reason, deltas: {} } });
+    board.replace(now.placement, reason);
+    return false;
+  }
+
+  function addAt(playerId: number, spot: number | null): boolean {
+    const step = addStep(latest.current.current, playerId, ownMinutes(files, playerId), spot, nameOf(index, playerId));
+    if (!step.ok) return refuse(step.reason);
+    record(step.state);
+    return true;
+  }
+
+  function undo(): void {
+    const { past } = latest.current;
+    const previous = past[past.length - 1];
+    if (previous === undefined) return;
+    const restored = { ...previous, note: { message: "Took back the last change.", deltas: {} } };
+    publish({ current: restored, past: past.slice(0, -1) });
+    announce(restored);
+  }
+
+  function changeTeam(teamId: number): void {
+    const next = index.teamById.get(teamId);
+    if (next === undefined) return;
+    const roster = teamStateFor(files, next, rosterOf(next), []);
+    record({
+      ...roster,
+      note: { message: `${next.city} ${next.name} are on the board, with the roster from ${files.teams.season}.`, deltas: {} },
+    });
+  }
+
+  function reset(): void {
+    if (team === undefined) return;
+    const roster = teamStateFor(files, team, rosterOf(team), []);
+    record({ ...roster, note: { message: "The team is back to its real roster.", deltas: {} } });
+  }
+
+  function setMinutes(playerId: number, minutes: number): void {
+    if (dragFrom.current === null) dragFrom.current = latest.current.current;
+    live(setMinutesStep(latest.current.current, playerId, minutes, nameOf(index, playerId)));
+  }
+
+  function endMinutes(): void {
+    const from = dragFrom.current;
+    dragFrom.current = null;
+    const now = latest.current.current;
+    if (from === null || sameMinutes(from, now)) return;
+    publish({ current: now, past: [...latest.current.past, from] });
+    announce(now);
+  }
+
+  function remove(playerId: number): void {
+    record(removeStep(latest.current.current, playerId, nameOf(index, playerId)));
+  }
+
+  const boardView: Board = {
+    placement: board.placement,
+    move(move) {
+      const step = moveStep(latest.current.current, move, (id) => nameOf(index, id));
+      if (!step.ok) return refuse(step.reason);
+      record(step.state);
+      return true;
+    },
+    add(playerId, to) {
+      return addAt(playerId, to.zone === FLOOR.id ? to.index : null);
+    },
+    replace(placement: Placement, message?: string) {
+      const now = latest.current.current;
+      const before = Object.values(now.placement).flat().filter((id) => id !== null).sort();
+      const after = Object.values(placement).flat().filter((id) => id !== null).sort();
+      if (before.length !== after.length || before.some((id, i) => id !== after[i])) return false;
+      record({ ...now, placement, note: { message: message ?? "", deltas: {} } });
+      return true;
+    },
+    undo,
+    canUndo: log.past.length > 0,
+    message: board.message,
+    serial: board.serial,
+  };
+
+  // The address follows every change the reader makes, held and written once the changes stop.
+  useEffect(() => {
+    if (edited.current) write(toTeamState(current));
+  }, [current, write]);
+
+  const teamState = toTeamState(current);
+  const answer = useAnswer(
+    (signal) => source.engine.team(teamState, signal),
+    `${current.team}|${encodeTeam(teamState)}`,
+  );
+  const shown = answerValue(answer);
+  const pickHeading =
+    picking !== null && picking.spot !== null ? "Put a player on this place" : "Add a player to the bench";
+  const full = current.slots.length >= MAX_PLAYERS;
+  const onTeam = new Set(current.slots.map((s) => s.playerId));
+  const isReal = team !== undefined && isRealRoster(current.slots, team);
+  const isUntouched = team !== undefined && untouched(current, team);
+  const title =
+    team === undefined ? "Team builder" : isReal ? `${team.city}, ${files.teams.season}` : `${team.city}, your version`;
+
+  return (
+    <>
+      <PageHead
+        title={title}
+        note={`How good this group should be from here, not how it did in ${files.teams.season}.`}
+      >
+        <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
+        <ShareButton />
+        <Button variant="main" isDisabled={full} onPress={() => setPicking({ spot: null })}>
+          Add player
+        </Button>
+      </PageHead>
+      {full ? <p className={styles.note}>A team has {MAX_PLAYERS} players at most, so take one off first.</p> : null}
+      <DroppedNote items={dropped} />
+      <Columns>
+        <div className={styles.court}>
+          <MagnetTable
+            zones={ZONES}
+            players={players}
+            board={boardView}
+            label="Team on the board"
+            onEmptyPress={(place) => setPicking({ spot: place.index })}
+          >
+            <Court zone={FLOOR} />
+            <Tray zone={BENCH} emptyText="Nobody on the bench" />
+          </MagnetTable>
+          <div className={styles.controls}>
+            <Button isDisabled={log.past.length === 0} onPress={undo}>
+              Undo
+            </Button>
+            <Button isDisabled={isUntouched} onPress={reset}>
+              Reset team
+            </Button>
+            {log.past.length === 0 ? <span className={styles.hint}>Nothing to take back yet.</span> : null}
+          </div>
+          <p className={styles.message}>{current.note.message}</p>
+          <p className={styles.note}>
+            Minutes decide the rating. Trading places with a magnet trades minutes too.
+          </p>
+        </div>
+        <Panel label="Projected rating" busy={answer.status === "working"}>
+          <Answer
+            state={answer}
+            nameOf={(id) => nameOf(index, id)}
+            idle={<p>Choose a team to see the numbers.</p>}
+            minHeight={420}
+            canKeep={(key) => key.startsWith(`${current.team}|`)}
+          >
+            {(value) =>
+              team === undefined ? null : (
+                <TeamFigures
+                  answer={value}
+                  team={team}
+                  teams={files.teams}
+                  field={files.field}
+                  real={isReal}
+                />
+              )
+            }
+          </Answer>
+        </Panel>
+      </Columns>
+      <PlayersSection
+        roster={current}
+        index={index}
+        answer={shown}
+        working={answer.status === "working"}
+        editing={editing}
+        onToggle={() => setEditing((on) => !on)}
+        onMinutes={setMinutes}
+        onMinutesEnd={endMinutes}
+        onRemove={remove}
+      />
+      {shown === null ? null : <TestNote tiers={shown.tiers} />}
+      <PlayerPicker
+        heading={pickHeading}
+        players={pickerPlayers(files.players.players, onTeam)}
+        isOpen={picking !== null}
+        onOpenChange={(open) => {
+          if (!open) setPicking(null);
+        }}
+        onPick={(playerId) => {
+          if (picking !== null) addAt(playerId, picking.spot);
+        }}
+      />
+      <TeamPicker
+        heading="Choose a team"
+        teams={teamOptions(files.teams.teams)}
+        current={current.team}
+        isOpen={choosingTeam}
+        onOpenChange={setChoosingTeam}
+        onPick={changeTeam}
+      />
+    </>
+  );
+}

@@ -1,0 +1,169 @@
+"use client";
+
+import { Button } from "@/components/ui/Button";
+import { plain, signed } from "@/components/ui/format";
+import { MinutesSlider } from "@/components/ui/MinutesSlider";
+import { type RangeColumn, type RangeRow, RangeTable } from "@/components/ui/RangeTable";
+import { niceDomain } from "@/components/charts/scale";
+import type { Position } from "@/lib/data/types";
+import type { TeamAnswer } from "@/lib/results/types";
+import { type RosterState, BENCH, FLOOR, MAX_PLAYERS } from "@/components/pages/team/rosterState";
+import type { FileIndex } from "@/components/pages/team/teamFiles";
+import { nameOf } from "@/components/pages/team/teamFiles";
+
+import styles from "./TeamPage.module.css";
+
+const COLUMNS: readonly RangeColumn[] = [
+  { id: "pos", label: "Pos." },
+  { id: "player", label: "Player", rowHeader: true },
+  { id: "minutes", label: "Minutes", numeric: true },
+  { id: "impact", label: "Impact", numeric: true },
+];
+
+export interface PlayersSectionProps {
+  readonly roster: RosterState;
+  readonly index: FileIndex;
+  /** The answer on screen (ready, or kept and dimmed); null while there is none. */
+  readonly answer: TeamAnswer | null;
+  /** Whether an answer is being worked out, so the table can say so. */
+  readonly working: boolean;
+  readonly editing: boolean;
+  readonly onToggle: () => void;
+  readonly onMinutes: (playerId: number, minutes: number) => void;
+  readonly onMinutesEnd: () => void;
+  readonly onRemove: (playerId: number) => void;
+}
+
+/** The ids in the order the board shows them: the floor's places first, then the bench. Minutes never move this. */
+function boardOrder(roster: RosterState): number[] {
+  const floor = roster.placement[FLOOR.id] ?? [];
+  const bench = roster.placement[BENCH.id] ?? [];
+  return [...floor, ...bench].filter((id): id is number => id !== null);
+}
+
+/** Names that two players on this team share, so each of them gets a line that tells them apart. */
+function sharedNames(roster: RosterState, index: FileIndex): ReadonlySet<string> {
+  const seen = new Map<string, number>();
+  for (const slot of roster.slots) {
+    const name = nameOf(index, slot.playerId);
+    seen.set(name, (seen.get(name) ?? 0) + 1);
+  }
+  return new Set([...seen].filter(([, n]) => n > 1).map(([name]) => name));
+}
+
+/** A player's name; where two players on the team share it, the season they last played tells them apart. */
+function nameCell(playerId: number, index: FileIndex, shared: ReadonlySet<string>) {
+  const name = nameOf(index, playerId);
+  if (!shared.has(name)) return name;
+  const last = index.playerById.get(playerId)?.lastSeason ?? "";
+  return (
+    <>
+      {name}
+      <br />
+      <small className={styles.small}>{last}</small>
+    </>
+  );
+}
+
+function positionCell(pos: Position | null): string {
+  return pos ?? "none";
+}
+
+/** The Players section: the minutes table, or the list where minutes and players are changed. */
+export function PlayersSection({
+  roster,
+  index,
+  answer,
+  working,
+  editing,
+  onToggle,
+  onMinutes,
+  onMinutesEnd,
+  onRemove,
+}: PlayersSectionProps) {
+  const shared = sharedNames(roster, index);
+  const total = roster.slots.reduce((sum, s) => sum + s.minutes, 0);
+  const headingId = "players-heading";
+  return (
+    <section className={styles.players} aria-labelledby={headingId}>
+      <div className={styles.playersHead}>
+        <h2 id={headingId}>Players</h2>
+        <Button onPress={onToggle}>Change minutes</Button>
+      </div>
+      {editing ? (
+        <>
+          <ul className={styles.editList} aria-label="Players on the team">
+            {boardOrder(roster).map((id) => {
+              const slot = roster.slots.find((s) => s.playerId === id);
+              if (slot === undefined) return null;
+              const name = nameOf(index, id);
+              const delta = roster.note.deltas[id];
+              return (
+                <li key={id} className={styles.editRow}>
+                  <span className={styles.editName}>{nameCell(id, index, shared)}</span>
+                  <MinutesSlider
+                    playerName={name}
+                    minutes={slot.minutes}
+                    onChange={(m) => onMinutes(id, m)}
+                    onChangeEnd={() => onMinutesEnd()}
+                  />
+                  <span className={styles.delta}>{delta === undefined ? "" : signed(delta, 1)}</span>
+                  <Button onPress={() => onRemove(id)} aria-label={`Remove ${name}`}>
+                    Remove
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+          {Math.abs(total - 240) < 0.05 ? (
+            <p className={styles.note}>Everyone else shares the difference, so the team stays at 240.</p>
+          ) : null}
+          <p className={styles.note}>
+            A team has {MAX_PLAYERS} players at most. Minutes are whole tenths, from 0.0 to 48.0.
+          </p>
+        </>
+      ) : (
+        <MinutesTable roster={roster} index={index} answer={answer} working={working} shared={shared} />
+      )}
+    </section>
+  );
+}
+
+interface TableProps {
+  readonly roster: RosterState;
+  readonly index: FileIndex;
+  readonly answer: TeamAnswer | null;
+  readonly working: boolean;
+  readonly shared: ReadonlySet<string>;
+}
+
+/** The table, most minutes first. Each row's impact and range come from the answer. */
+function MinutesTable({ roster, index, answer, working, shared }: TableProps) {
+  const sorted = [...roster.slots].sort((a, b) => b.minutes - a.minutes);
+  const estimates = answer?.players.flatMap((p) => (p.impact === null ? [] : [p.impact.lo, p.impact.hi])) ?? [];
+  const domain = niceDomain([0, ...estimates]);
+  const rows: RangeRow[] = sorted.map((slot) => {
+    const entry = answer?.players.find((p) => p.playerId === slot.playerId);
+    const impact = entry?.impact ?? null;
+    const missing = answer === null ? (working ? "Working out the numbers" : "Not connected yet") : "No rating yet, counted as 0";
+    return {
+      key: String(slot.playerId),
+      cells: {
+        pos: positionCell(index.playerById.get(slot.playerId)?.pos ?? null),
+        player: nameCell(slot.playerId, index, shared),
+        minutes: plain(slot.minutes, 1),
+        impact: impact === null ? (answer === null ? "" : "no rating") : signed(impact.point, 1),
+      },
+      range: impact,
+      missingText: missing,
+    };
+  });
+  return (
+    <RangeTable
+      caption="Players, most minutes first"
+      columns={COLUMNS}
+      rows={rows}
+      range={{ domain, format: (x) => signed(x, 1), label: "Likely range per 100 possessions" }}
+    />
+  );
+}

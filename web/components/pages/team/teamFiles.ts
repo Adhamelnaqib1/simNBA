@@ -1,0 +1,114 @@
+/**
+ * Looks things up in the files the team builder loads: names, positions, rosters and the lists
+ * the pickers show. Plain functions over the loaded files; nothing here is a model number.
+ */
+import type { BoardPlayer } from "@/components/board/types";
+import type { PickerPlayer } from "@/components/ui/PlayerPicker";
+import { playerDetail } from "@/components/ui/playerDetail";
+import type { TeamPickerTeam } from "@/components/ui/TeamPicker";
+import type { FieldFile, Player, PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { KnownIds } from "@/lib/state/url";
+import {
+  type RosterState,
+  firstVisitTeam,
+  startingPlacement,
+} from "@/components/pages/team/rosterState";
+import type { TeamState } from "@/lib/state/url";
+
+/** The files the team builder reads, loaded together. */
+export interface TeamFiles {
+  readonly players: PlayersFile;
+  readonly teams: TeamsFile;
+  readonly field: FieldFile;
+}
+
+/** The files, keyed by id. */
+export interface FileIndex {
+  readonly playerById: ReadonlyMap<number, Player>;
+  readonly teamById: ReadonlyMap<number, Team>;
+}
+
+export function indexFiles(files: TeamFiles): FileIndex {
+  return {
+    playerById: new Map(files.players.players.map((p) => [p.id, p] as const)),
+    teamById: new Map(files.teams.teams.map((t) => [t.id, t] as const)),
+  };
+}
+
+/** What the link is checked against: the ids the team page uses. Seasons and era players are not needed. */
+export function knownIds(files: TeamFiles): KnownIds {
+  return {
+    players: new Set(files.players.players.map((p) => p.id)),
+    eraPlayers: new Set<number>(),
+    teams: new Set(files.teams.teams.map((t) => t.id)),
+    seasons: new Set<string>(),
+  };
+}
+
+export function nameOf(index: FileIndex, playerId: number): string {
+  return index.playerById.get(playerId)?.name ?? "A player";
+}
+
+export function positionOf(index: FileIndex, playerId: number): Position | null {
+  return index.playerById.get(playerId)?.pos ?? null;
+}
+
+/** A team's real roster as slots, so a change never edits the file. */
+export function rosterOf(team: Team): Slot[] {
+  return team.roster.map((slot) => ({ playerId: slot.playerId, minutes: slot.minutes }));
+}
+
+/** The team a page opens with: the one the link names, else the first visit's team, else the first team. */
+export function openingTeam(files: TeamFiles, teamId: number | null): Team | undefined {
+  const index = indexFiles(files);
+  const linked = teamId === null ? undefined : index.teamById.get(teamId);
+  if (linked !== undefined) return linked;
+  const best = firstVisitTeam(files.field, files.teams);
+  return (best === null ? undefined : index.teamById.get(best)) ?? files.teams.teams[0];
+}
+
+/** The minutes a player had on his own team in the file, or 0.0 when he has none there. */
+export function ownMinutes(files: TeamFiles, playerId: number): number {
+  for (const team of files.teams.teams) {
+    const slot = team.roster.find((s) => s.playerId === playerId);
+    if (slot !== undefined) return slot.minutes;
+  }
+  return 0;
+}
+
+export function boardPlayers(players: readonly Player[]): BoardPlayer[] {
+  return players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, rated: p.draw !== null }));
+}
+
+/** Every player for the picker, with the reason a player on the team cannot be picked. */
+export function pickerPlayers(players: readonly Player[], onTeam: ReadonlySet<number>): PickerPlayer[] {
+  return players.map((p) => ({
+    id: p.id,
+    name: p.name,
+    detail: `${playerDetail(p)}, last played ${p.lastSeason}`,
+    ...(onTeam.has(p.id) ? { disabledReason: "already on this team" } : {}),
+  }));
+}
+
+export function teamOptions(teams: readonly Team[]): TeamPickerTeam[] {
+  return teams.map((t) => ({ id: t.id, city: t.city, name: t.name, abbr: t.abbr }));
+}
+
+/** The state of a team with these players and floor, placed by the starting rule. */
+export function teamStateFor(files: TeamFiles, team: Team, slots: readonly Slot[], floor: readonly number[]): RosterState {
+  const index = indexFiles(files);
+  return {
+    team: team.id,
+    slots,
+    placement: startingPlacement(slots, (id) => positionOf(index, id), floor),
+    note: { message: "", deltas: {} },
+  };
+}
+
+/** The state a page opens with: the link's team and roster, or the default team's real roster. */
+export function openingState(files: TeamFiles, start: TeamState): RosterState | undefined {
+  const team = openingTeam(files, start.team);
+  if (team === undefined) return undefined;
+  const linked = start.slots.length > 0;
+  return teamStateFor(files, team, linked ? start.slots : rosterOf(team), linked ? start.floor : []);
+}

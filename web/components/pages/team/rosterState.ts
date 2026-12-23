@@ -16,7 +16,6 @@ export const ZONES: readonly Zone[] = [FLOOR, BENCH];
 
 /** A team has at most this many players. */
 export const MAX_PLAYERS = 15;
-const TEAM_MINUTES = 240;
 /** Minutes that move by less than this are not a change worth showing. */
 const SHOWN_CHANGE = 0.05;
 /** The rim of the court drawing (see spots.ts): where the centre is nearest to. */

@@ -17,7 +17,7 @@ import {
   topFive,
   untouched,
 } from "@/components/pages/team/rosterState";
-import type { FieldFile, Position, Slot, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
 
 const POS: Record<number, Position | null> = {
   1: "G",
@@ -216,22 +216,18 @@ describe("adding, removing and setting minutes", () => {
 });
 
 describe("the team's real roster", () => {
-  const teams: TeamsFile = {
-    season: "2025-26",
-    teams: [
-      { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS },
-      { id: 2, abbr: "BOS", city: "Boston", name: "Celtics", pace: 99, roster: [] },
-    ],
-  };
+  const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
+  const BOS: Team = { id: 2, abbr: "BOS", city: "Boston", name: "Celtics", pace: 99, roster: [] };
+  const teams: TeamsFile = { season: "2025-26", teams: [OKC, BOS] };
 
   it("is the real one when the players and minutes match, and not after a change", () => {
-    expect(isRealRoster(SLOTS, teams.teams[0])).toBe(true);
-    expect(isRealRoster(setMinutesStep(start(), 1, 46, "x").slots, teams.teams[0])).toBe(false);
+    expect(isRealRoster(SLOTS, OKC)).toBe(true);
+    expect(isRealRoster(setMinutesStep(start(), 1, 46, "x").slots, OKC)).toBe(false);
   });
 
   it("is untouched only when the roster and the floor are the real ones", () => {
-    expect(untouched(start(), teams.teams[0])).toBe(true);
-    expect(untouched(start(SLOTS, [1, 2, 3, 6, 7]), teams.teams[0])).toBe(false);
+    expect(untouched(start(), OKC)).toBe(true);
+    expect(untouched(start(SLOTS, [1, 2, 3, 6, 7]), OKC)).toBe(false);
   });
 
   it("states the real net rating of the season from field.json", () => {
@@ -240,10 +236,10 @@ describe("the team's real roster", () => {
         { season: "2025-26", teamId: 1, abbr: "OKC", name: "Thunder", net: 10.14, ortg: 118, drtg: 108 },
       ],
     };
-    expect(realNetSentence(field, teams, teams.teams[0])).toBe(
+    expect(realNetSentence(field, teams, OKC)).toBe(
       "In 2025-26 this team was really +10.1.",
     );
-    expect(realNetSentence({ seasons: [] }, teams, teams.teams[0])).toBe(null);
+    expect(realNetSentence({ seasons: [] }, teams, OKC)).toBe(null);
   });
 
   it("picks the newest season's best net rating among the teams it knows", () => {
