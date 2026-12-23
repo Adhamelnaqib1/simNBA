@@ -18,3 +18,11 @@
   color: var(--ink-2);
   max-width: 60ch;
 }
+
+/* Inside a panel that already has its frame: the text alone, with no second box. */
+.plain {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}

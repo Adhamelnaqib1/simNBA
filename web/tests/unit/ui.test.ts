@@ -26,7 +26,8 @@ import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
 import { insideRange, isInside, PLOT_INSET, stackDots, type StackLayout } from "@/components/charts/stack";
 import type { Estimate, Problem, Side } from "@/lib/results/types";
 import type { FieldPoint, Player } from "@/lib/data/types";
-
+import { Answer, type AnswerProps } from "@/components/pages/frame/Answer";
+import type { AnswerState } from "@/lib/results/useAnswer";
 const MINUS = "\u2212";
 
 /** A fixed pseudo-random sequence, so generated data is the same on every run. */
@@ -1045,5 +1046,80 @@ describe("MinutesSlider markup", () => {
     const markup = render({ minutes: 52 });
     expect(markup).toMatch(/max="52"/);
     expect(markup).toContain("52.0");
+  });
+});
+
+describe("LoadState plain and live", () => {
+  it("marks the plain look so a panel can drop its own box", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LoadState, { state: "loading", text: "On the way.", plain: true }),
+    );
+    expect(markup).toContain('data-plain="true"');
+  });
+
+  it("keeps the box look and the status region by default", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LoadState, { state: "loading", text: "On the way." }),
+    );
+    expect(markup).not.toContain("data-plain");
+    expect(markup).toContain('role="status"');
+  });
+
+  it("is not a live region when the page says its text is announced elsewhere", () => {
+    const markup = renderToStaticMarkup(
+      createElement(LoadState, { state: "loading", text: "On the way.", live: false }),
+    );
+    expect(markup).not.toContain('role="status"');
+    expect(markup).not.toContain("aria-live");
+    expect(markup).toContain("On the way.");
+  });
+});
+
+describe("Answer status line", () => {
+  // The answer's text sits in one status line: a problem sentence is written once, never twice.
+  const nameOf = (id: number) => `Player ${id}`;
+  const problem = {
+    kind: "too_few_players" as const,
+    count: 3,
+    side: undefined,
+  };
+  const draw = (state: AnswerState<number>) => {
+    const props: AnswerProps<number> = {
+      state,
+      nameOf,
+      idle: createElement("p", null, "Choose a team."),
+      minHeight: 100,
+      canKeep: () => true,
+      children: (value: number) => createElement("p", null, `Value ${value}`),
+    };
+    return renderToStaticMarkup(createElement(Answer<number>, props));
+  };
+
+  it("writes a problem sentence once, in the only live region", () => {
+    const markup = draw({ status: "problem", problem });
+    const sentence = "A team needs five players, and this one has 3, so add players until it has five.";
+    expect(markup.split(sentence)).toHaveLength(2);
+    expect(markup.split('role="status"')).toHaveLength(2);
+  });
+
+  it("writes a failure once, in the only live region, with no nested box", () => {
+    const markup = draw({ status: "failed", cause: new Error("x"), retry: () => undefined });
+    expect(markup.split("The numbers could not be worked out.")).toHaveLength(2);
+    expect(markup.split('role="status"')).toHaveLength(2);
+    expect(markup).toContain("Retry");
+  });
+
+  it("wraps a ready answer in the same element as a kept one", () => {
+    const ready = draw({ status: "ready", value: 7 });
+    const kept = draw({
+      status: "working",
+      previous: { key: "k", value: 7 },
+    });
+    expect(ready).toContain("Value 7");
+    expect(kept).toContain("Value 7");
+    expect(ready).toContain('data-answer-body="true"');
+    expect(kept).toContain('data-answer-body="true"');
+    expect(kept).toContain('aria-busy="true"');
+    expect(ready).not.toContain('aria-busy="true"');
   });
 });
