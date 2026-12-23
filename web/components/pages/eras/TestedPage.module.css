@@ -78,14 +78,11 @@
   font-weight: 600;
 }
 
-.num {
+/* Numbers sit at the end of their column, header and value on the same edge. The table's own cell
+   rule is one class deeper, so this one names the table too. */
+.table .num {
   text-align: end;
   font-variant-numeric: tabular-nums;
-}
-
-.table td .num,
-.table th .num {
-  display: block;
 }
 
 .strong {
@@ -144,7 +141,6 @@
     color: var(--ink-2);
   }
 
-  .table td .num,
   .table td .small {
     text-align: end;
   }
