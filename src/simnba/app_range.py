@@ -35,8 +35,14 @@ import pandas as pd
 from scipy.special import ndtr
 
 from simnba.app_model import AppRatings, fit_app_rapm, read_stints, season_range
-from simnba.config import PROCESSED_DIR, ROOT, SEED, season_start_year, season_str
-from simnba.phase2 import HELDOUT_SEASONS, git_commit
+from simnba.config import (
+    HELDOUT_SEASONS,
+    PROCESSED_DIR,
+    ROOT,
+    SEED,
+    season_start_year,
+    season_str,
+)
 from simnba.phase3 import TIERS_RAPM
 from simnba.phase4 import baseline_frames
 from simnba.projection import (
