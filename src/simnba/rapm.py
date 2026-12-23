@@ -30,9 +30,10 @@ Lambda is chosen by 5-fold GroupKFold by game (a game never straddles train and 
 held-out weighted MSE. The grid only brackets the choice: the fit reports whether the winner sits
 at either end of it.
 
-Seasons from 2024-25 on are held out of every fit; ``validate_rapm`` refuses stints from a
-training season of the fit. A season that is not in the fit (a held-out one) is predicted with the
-level and home terms of the most recent training season; those rows are counted.
+Seasons in ``config.HELDOUT_SEASONS`` (2024-25 onwards) are held out of every fit;
+``validate_rapm`` refuses stints from a training season of the fit. A season that is not in
+the fit (a held-out one) is predicted with the level and home terms of the most recent
+training season; those rows are counted.
 """
 
 from collections.abc import Sequence
@@ -46,11 +47,9 @@ from scipy import sparse
 from scipy.linalg import LinAlgError, cho_factor, cho_solve
 from sklearn.model_selection import GroupKFold
 
-from simnba.config import SEED, season_start_year
-from simnba.phase2 import HELDOUT_SEASONS
+from simnba.config import HELDOUT_SEASONS, SEED, season_start_year
 
 FloatArray = npt.NDArray[np.float64]
-IntArray = npt.NDArray[np.int64]
 
 N_FOLDS = 5
 # 13 log-spaced values; it only brackets the choice and the fit reports a hit on either end.
@@ -270,7 +269,7 @@ def fit_rapm(
 
     Lambda comes from 5-fold GroupKFold by game over ``lams`` (default: 13 log-spaced values from
     1e1 to 1e5), scored by held-out weighted MSE; ``lam_at_edge`` says the winner is at an end of
-    the grid. Raises ValueError for a held-out season (2024-25 onwards).
+    the grid. Raises ValueError for a held-out season (``config.HELDOUT_SEASONS``, 2024-25 onwards).
     """
     _require(stints)
     seasons = _seasons(stints)
@@ -394,52 +393,18 @@ def _season_terms(
 
 def _side_prediction(
     fit: RapmFit, stints: pd.DataFrame, off: list[str], dfn: list[str], is_home: float
-) -> tuple[FloatArray, IntArray]:
+) -> FloatArray:
     table = fit.table.set_index("player_id")
     o_ids = stints[off].to_numpy(dtype="int64")
     d_ids = stints[dfn].to_numpy(dtype="int64")
     o_val = table["o_rapm"].reindex(o_ids.ravel()).to_numpy().reshape(o_ids.shape)
     d_val = table["d_rapm"].reindex(d_ids.ravel()).to_numpy().reshape(d_ids.shape)
-    unseen = np.isnan(o_val).sum(axis=1) + np.isnan(d_val).sum(axis=1)
     level, home, _ = _season_terms(fit, stints)
     pred = (
         level + home * is_home + np.nan_to_num(o_val).sum(axis=1) - np.nan_to_num(d_val).sum(axis=1)
     )
-    return pred.astype("float64"), unseen.astype("int64")
-
-
-def predict_offence(fit: RapmFit, stints: pd.DataFrame) -> pd.DataFrame:
-    """Predicted points per 100 for both offence rows of every stint.
-
-    Each stint uses its own season's level and home terms. A season the fit was not trained on
-    uses the most recent training season's terms; ``season_fallback`` marks those rows.
-
-    Columns: ``game_id, stint, offence`` (home or away), ``pred``, ``poss`` (the offence's
-    possessions), ``n_unseen`` (players in the row the fit never saw; they contribute 0) and
-    ``season_fallback``. No row is dropped, so rows with ``poss`` 0 are included.
-    """
-    _require(stints)
-    fallback = _season_terms(fit, stints)[2]
-    parts = []
-    for name, off, dfn, is_home, poss in (
-        ("home", _HOME, _AWAY, 1.0, "home_poss"),
-        ("away", _AWAY, _HOME, 0.0, "away_poss"),
-    ):
-        pred, unseen = _side_prediction(fit, stints, off, dfn, is_home)
-        parts.append(
-            pd.DataFrame(
-                {
-                    "game_id": stints["game_id"].to_numpy(),
-                    "stint": stints["stint"].to_numpy(),
-                    "offence": name,
-                    "pred": pred,
-                    "poss": stints[poss].to_numpy(dtype="float64"),
-                    "n_unseen": unseen,
-                    "season_fallback": fallback,
-                }
-            )
-        )
-    return pd.concat(parts, ignore_index=True)
+    out: FloatArray = pred.astype("float64")
+    return out
 
 
 def _score(
@@ -513,8 +478,8 @@ def validate_rapm(
     stints = heldout_stints.loc[keep].reset_index(drop=True)
     margin, pbar = _margins(stints)
     games = stints["game_id"].to_numpy()
-    home, home_unseen = _side_prediction(fit, stints, _HOME, _AWAY, 1.0)
-    away, away_unseen = _side_prediction(fit, stints, _AWAY, _HOME, 0.0)
+    home = _side_prediction(fit, stints, _HOME, _AWAY, 1.0)
+    away = _side_prediction(fit, stints, _AWAY, _HOME, 0.0)
     net = team_prev_net.set_index("team_id")["net"]
     h_net = net.reindex(stints["home_team_id"].to_numpy())
     a_net = net.reindex(stints["away_team_id"].to_numpy())

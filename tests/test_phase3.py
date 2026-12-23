@@ -7,11 +7,13 @@ points are wrapped by recording spies (the leakage check).
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import duckdb
@@ -22,7 +24,7 @@ from test_rapm import make_stints, make_truth
 from test_stints import _store_with_fixture
 from test_usage_curve import make_pbp
 
-from simnba import phase3
+from simnba import phase3, report_util
 from simnba import system_factors as sf
 from simnba.stints import write_stints
 
@@ -845,6 +847,15 @@ def test_cli_rejects_unknown_parts_and_stats() -> None:
         phase3.main(["--stats", "fga,bogus"])
 
 
+def test_cli_bad_subset_error_names_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        phase3.main(["--parts", "factors,nonsense"])
+    assert "--parts must be a non-empty subset" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        phase3.main(["--stats", "fga,bogus"])
+    assert "--stats must be a non-empty subset" in capsys.readouterr().err
+
+
 def test_report_only_without_outputs_fails_clearly(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         phase3.main(["--report-only", "--outputs-dir", str(tmp_path), "--models-dir", str(tmp_path),
@@ -962,16 +973,135 @@ def rapm_cli(world: Any, name: str, processed: Path, *extra: str) -> tuple[Path,
     return out_dir(world, name), world.root / name / "phase3.md"
 
 
+PARTIAL_SEASONS = ("2023-24", "2024-25")
+
+
+def _write_partial_cache(world: Any, proc: Path) -> None:
+    """2022-23 cached complete; 2023-24 and 2024-25 cached with 60 of their 120 games."""
+    write_stints(world.stints["2022-23"], proc, "2022-23")
+    for season in PARTIAL_SEASONS:
+        frame = world.stints[season]
+        ids = sorted(frame["game_id"].unique())[:60]
+        write_stints(frame[frame["game_id"].isin(ids)], proc, season)
+
+
+def _with_processed(world: Any, name: str, processed: Path, *extra: str) -> list[str]:
+    argv = world.argv(name, "--parts", "rapm", *extra)
+    argv[argv.index("--processed-dir") + 1] = str(processed)
+    return argv
+
+
+def _write_skip_record(outputs: Path) -> None:
+    """An existing stint_skipped.parquet with no rows, as a run with no skipped games writes."""
+    outputs.mkdir(parents=True)
+    pd.DataFrame({"season": [], "reason": [], "n_games": []}).to_parquet(
+        outputs / "stint_skipped.parquet", index=False
+    )
+
+
+def test_partial_cache_without_skip_record_raises_naming_seasons_before_any_write(
+    run: Any, tmp_path: Path
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    _write_partial_cache(world, proc)
+    argv = _with_processed(world, "norecord", proc)
+    with pytest.raises(ValueError) as err:
+        phase3.main(argv)
+    msg = str(err.value)
+    for season in PARTIAL_SEASONS:
+        assert season in msg
+    assert "2022-23" not in msg
+    assert str(out_dir(world, "norecord") / "stint_skipped.parquet") in msg
+    assert "--rebuild-stints" in msg
+    # the error comes after the loop but before any file is written to the outputs or models
+    assert not out_dir(world, "norecord").exists() or not any(out_dir(world, "norecord").iterdir())
+    models = models_dir(world, "norecord")
+    assert not models.exists() or not any(models.iterdir())
+
+
+def test_partial_cache_with_skip_record_runs_and_reports_partial(run: Any, tmp_path: Path) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    _write_partial_cache(world, proc)
+    _write_skip_record(out_dir(world, "withrecord"))
+    out, _ = rapm_cli(world, "withrecord", proc)
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert list(checks.loc[list(PARTIAL_SEASONS), "status"]) == ["partial", "partial"]
+
+
+def test_rebuild_stints_into_a_new_outputs_folder_runs_on_a_partial_cache(
+    run: Any, tmp_path: Path
+) -> None:
+    world, _ = run
+    proc = tmp_path / "proc"
+    _write_partial_cache(world, proc)
+    out, _ = rapm_cli(world, "rebuild_new", proc, "--rebuild-stints")
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    # the world's database has no rotation rows, so the rebuild finds the seasons pending
+    assert list(checks.loc[list(PARTIAL_SEASONS), "status"]) == ["pending data", "pending data"]
+
+
+def test_partial_season_from_missing_rotation_is_reported_partial_not_an_error(
+    tmp_path: Path,
+) -> None:
+    con = _store_with_fixture(tmp_path)
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )  # the log has two played games, rotation rows exist for one: no cache file, no record
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    summary = phase3.run_rapm(
+        con,
+        coef=0.44,
+        processed_dir=tmp_path / "proc",
+        seed=42,
+        B=3,
+        outputs_dir=out,
+        models_dir=models,
+        commit="test",
+    )
+    assert summary["partial_seasons"] == {"2023-24": [1, 2]}
+    checks = pd.read_parquet(out / "stint_checks.parquet").set_index("season")
+    assert checks.loc["2023-24", "status"] == "partial"
+
+
+def test_rebuild_over_a_cache_file_with_missing_rotation_is_partial_not_an_error(
+    tmp_path: Path,
+) -> None:
+    con = _store_with_fixture(tmp_path)
+    proc = tmp_path / "proc"
+    phase3.load_season_stints(con, proc, "2023-24")  # a complete cache file, no skip record
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t SELECT * REPLACE ('0022300001' AS game_id) "
+        "FROM raw_leaguegamelog__t"
+    )  # rotation now covers one of two played games while the cache file still exists
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    summary = phase3.run_rapm(
+        con,
+        coef=0.44,
+        processed_dir=proc,
+        seed=42,
+        B=3,
+        outputs_dir=out,
+        models_dir=models,
+        commit="test",
+        rebuild=True,
+    )
+    assert summary["partial_seasons"] == {"2023-24": [1, 2]}
+
+
 def test_partial_cached_seasons_are_not_fitted_and_validation_is_pending(
     run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world, _ = run
     proc = tmp_path / "proc"
-    write_stints(world.stints["2022-23"], proc, "2022-23")
-    ids = sorted(world.stints["2023-24"]["game_id"].unique())[:60]
-    write_stints(world.stints["2023-24"][lambda f: f["game_id"].isin(ids)], proc, "2023-24")
-    ids = sorted(world.stints["2024-25"]["game_id"].unique())[:60]
-    write_stints(world.stints["2024-25"][lambda f: f["game_id"].isin(ids)], proc, "2024-25")
+    _write_partial_cache(world, proc)
+    _write_skip_record(out_dir(world, "partial"))
     fitted: list[set[str]] = []
     real_fit = phase3.fit_rapm
     monkeypatch.setattr(
@@ -1117,6 +1247,8 @@ def test_rotation_unavailable_csv_loads_and_a_missing_file_is_empty(tmp_path: Pa
         ("season,game_id\n2010-11,0021000384\n", "columns"),
         ("season,game_id,evidence\n2010,0021000384,x\n", "season"),
         ("season,game_id,evidence\n2010-12,0021000384,x\n", "season"),
+        ("season,game_id,evidence\n2023-99,0021000384,x\n", "season"),
+        ('season,game_id,evidence\n"2023-24\n",0021000384,x\n', "season"),
         ("season,game_id,evidence\n2010-11,21000384,x\n", "game_id"),
         ("season,game_id,evidence\n2010-11,00210003x4,x\n", "game_id"),
         ("season,game_id,evidence\n2010-11,0021000384,  \n", "evidence"),
@@ -1344,6 +1476,15 @@ def test_target_line_gives_a_verdict_and_signed_z_per_target() -> None:
         "2024-25 alone: ties B1 (z 1.12), beats B2 (z 10.00), ties the no-system ablation "
         "(z -1.34); 2025-26 alone: beats B1 (z 5.00), ties B2 (z 1.00), loses to the "
         "no-system ablation (z -5.00)."
+    )
+
+
+def test_target_line_ties_a_zero_difference_without_a_usable_se() -> None:
+    nan = float("nan")
+    diffs = {"B1": (0.0, nan), "B2": (0.0, nan), "ablation": (0.0, nan)}
+    line = phase3.target_verdict_line(pd.DataFrame(val_rows("pooled", "2024-25", diffs, FLAT)))
+    assert line == (
+        "2024-25 alone: ties B1 (z n/a), ties B2 (z n/a), ties the no-system ablation (z n/a)."
     )
 
 
@@ -1761,3 +1902,223 @@ def test_zero_factor_bootstrap_runs_and_renders_without_intervals(run: Any) -> N
 def test_axis_source_rejects_unknown_values() -> None:
     with pytest.raises(SystemExit):
         phase3.main(["--axis-source", "future"])
+
+
+def _raise(*args: Any, **kwargs: Any) -> Any:
+    raise RuntimeError("part failed")
+
+
+def _stub_run_parts(monkeypatch: pytest.MonkeyPatch, commit: str) -> None:
+    """Replace every heavy step of ``run_parts`` with a stub that returns small counts."""
+    monkeypatch.setattr(phase3, "git_commit", lambda: commit)
+    monkeypatch.setattr(phase3, "load_rotation_unavailable", lambda path: None)
+    monkeypatch.setattr(phase3, "_load_phase2", lambda phase2_dir: (None, None, 1.0))
+    monkeypatch.setattr(phase3, "load_factor_data", lambda *a, **k: None)
+    monkeypatch.setattr(phase3, "run_factors", lambda *a, **k: {"n_rows": 7})
+    monkeypatch.setattr(phase3, "run_usage", lambda *a, **k: {"n_rows": 5})
+    monkeypatch.setattr(phase3, "run_rapm", lambda *a, **k: {"n_rows": 3})
+
+
+def _run_parts_args(tmp_path: Path, seed: int) -> argparse.Namespace:
+    db = tmp_path / "simnba.duckdb"
+    duckdb.connect(str(db)).close()
+    return argparse.Namespace(
+        rotation_unavailable=tmp_path / "rotation_unavailable.csv",
+        outputs_dir=tmp_path / "outputs",
+        seed=seed,
+        phase2_dir=tmp_path / "phase2",
+        db=db,
+        processed_dir=tmp_path / "processed",
+        models_dir=tmp_path / "models",
+        B_factors=3,
+        B_usage=3,
+        B_rapm=3,
+        axis_source="roles",
+        rebuild_stints=False,
+    )
+
+
+def test_run_parts_saves_part_one_before_part_two_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    monkeypatch.setattr(phase3, "run_usage", _raise)
+    args = _run_parts_args(tmp_path, seed=7)
+    summary_path = args.outputs_dir / phase3.SUMMARY_FILE
+    summary_path.parent.mkdir(parents=True)
+    old = {"heldout_seasons": [], "parts": {"factors": {"seed": 42, "git_commit": "old-commit"}}}
+    summary_path.write_text(json.dumps(old))
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        phase3.run_parts(args, ["factors", "usage"], stats=["pts"])
+
+    saved = json.loads(summary_path.read_text())["parts"]
+    assert saved["factors"]["seed"] == 7
+    assert saved["factors"]["git_commit"] == "new-commit"
+    assert saved["factors"]["n_rows"] == 7
+    assert "usage" not in saved
+
+
+def test_run_parts_keeps_the_old_summary_byte_identical_when_part_one_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    monkeypatch.setattr(phase3, "run_factors", _raise)
+    args = _run_parts_args(tmp_path, seed=7)
+    summary_path = args.outputs_dir / phase3.SUMMARY_FILE
+    summary_path.parent.mkdir(parents=True)
+    summary_path.write_text(json.dumps({"parts": {"usage": {"git_commit": "old-commit"}}}))
+    before = summary_path.read_bytes()
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        phase3.run_parts(args, ["factors", "usage"], stats=["pts"])
+
+    assert summary_path.read_bytes() == before
+
+
+def test_run_parts_full_run_records_every_part_with_its_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    args = _run_parts_args(tmp_path, seed=7)
+
+    phase3.run_parts(args, ["factors", "usage", "rapm"], stats=["pts"])
+
+    saved = json.loads((args.outputs_dir / phase3.SUMMARY_FILE).read_text())
+    assert saved["heldout_seasons"] == list(phase3.TARGETS)
+    assert set(saved["parts"]) == {"factors", "usage", "rapm"}
+    for part in saved["parts"].values():
+        assert part["seed"] == 7
+        assert part["git_commit"] == "new-commit"
+
+
+def test_load_phase2_rejects_nan_possession_coef(tmp_path: Path) -> None:
+    (tmp_path / "systems_summary.json").write_text('{"possession_coef": NaN}')
+    with pytest.raises(ValueError, match="possession_coef"):
+        phase3._load_phase2(tmp_path)
+
+
+def test_load_phase2_missing_summary_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="run Phase 2 first"):
+        phase3._load_phase2(tmp_path)
+
+
+# ---------------------------------------------------------------- run_rapm golden outputs
+
+
+def test_run_rapm_files_match_direct_fits_and_pin_names_keys_and_seeds(
+    run: Any, tmp_path: Path
+) -> None:
+    """Golden: each written RAPM table equals fit_rapm and bootstrap_rapm run directly (seed 42)."""
+    world, _ = run
+    con = duckdb.connect(str(world.db))
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    try:
+        summary = phase3.run_rapm(
+            con, coef=0.44, processed_dir=world.processed, seed=42, B=3,
+            outputs_dir=out, models_dir=models, commit="golden",
+        )  # fmt: skip
+        train = ["2022-23", "2023-24"]
+        stints = {s: phase3.load_season_stints(con, world.processed, s).stints for s in train}
+    finally:
+        con.close()
+    assert set(p.name for p in out.iterdir()) == {
+        "stint_checks.parquet", "stint_skipped.parquet", "stint_unavailable.parquet",
+        "rapm_2022-23.parquet", "rapm_2023-24.parquet", "rapm_pooled.parquet",
+        "rapm_validation.parquet",
+    }  # fmt: skip
+    assert set(p.name for p in models.iterdir()) == {
+        "rapm_2022-23.json", "rapm_2023-24.json", "rapm_pooled.json",
+    }  # fmt: skip
+    pooled_stints = pd.concat([stints[s] for s in train], ignore_index=True)
+    expected = {s: (stints[s], f"rapm_{s}") for s in train}
+    expected["pooled"] = (pooled_stints, "rapm_pooled")
+    assert list(summary["draw_failures"]) == [*train, "pooled"]
+    assert summary["pooled"] == {"seasons": train}
+    for label, (frame, stem) in expected.items():
+        fit = phase3.fit_rapm(frame, seed=42)
+        bounds = phase3.bootstrap_rapm(frame, fit, B=3, seed=42)
+        merged = fit.table.merge(bounds, on="player_id", how="left", validate="one_to_one")
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(out / f"{stem}.parquet"), merged, check_exact=True
+        )
+        assert summary["draw_failures"][label] == phase3.draw_failures(merged, 3)
+        meta = json.loads((models / f"{stem}.json").read_text())
+        assert set(meta) == {
+            "seed", "B", "train_seasons", "tiers", "git_commit", "wall_seconds", "lam",
+            "lam_at_edge", "lam_edge", "level", "home", "n_rows", "n_players",
+            "n_dropped_zero_poss", "pts_dropped_zero_poss", "train_mean_margin",
+        }  # fmt: skip
+        assert meta["seed"] == 42 and meta["B"] == 3
+        assert meta["train_seasons"] == list(fit.seasons)
+        assert meta["tiers"] == ["pbp", "rotation"]
+        assert meta["git_commit"] == "golden"
+        assert meta["lam"] == fit.lam and meta["lam_at_edge"] == fit.lam_at_edge
+        assert meta["lam_edge"] == phase3._lam_edge(fit.lam, fit.cv_table, fit.lam_at_edge)
+        assert meta["level"] == fit.level and meta["home"] == fit.home
+        assert meta["train_mean_margin"] == fit.train_mean_margin
+        assert meta["n_players"] == len(fit.table) and meta["n_rows"] == fit.n_rows
+        assert meta["n_dropped_zero_poss"] == fit.n_dropped_zero_poss
+        assert meta["pts_dropped_zero_poss"] == fit.pts_dropped_zero_poss
+
+
+def test_run_rapm_with_no_training_season_writes_no_pooled_fit(run: Any, tmp_path: Path) -> None:
+    """Only the held-out season has stints: no per-season or pooled fit is written."""
+    world, _ = run
+    src = phase3._stint_cache_path(world.processed, "2024-25")
+    dst = phase3._stint_cache_path(tmp_path / "proc", "2024-25")
+    dst.parent.mkdir(parents=True)
+    shutil.copy(src, dst)
+    con = duckdb.connect(str(world.db))
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    try:
+        summary = phase3.run_rapm(
+            con, coef=0.44, processed_dir=tmp_path / "proc", seed=42, B=3,
+            outputs_dir=out, models_dir=models, commit="none",
+        )  # fmt: skip
+    finally:
+        con.close()
+    assert summary["fitted_seasons"] == [] and summary["pooled"] is None
+    assert summary["draw_failures"] == {}
+    assert not any(
+        p.name.startswith("rapm_") and p.name != "rapm_validation.parquet" for p in out.iterdir()
+    )
+    assert list(models.iterdir()) == []
+
+
+def test_wall_seconds_cover_the_fit_and_the_bootstrap(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each model's wall_seconds is the fit plus the bootstrap, read from a fake clock."""
+    world, _ = run
+    clock = {"now": 0.0}
+    monkeypatch.setattr(report_util, "time", SimpleNamespace(perf_counter=lambda: clock["now"]))
+    real_fit, real_boot = phase3.fit_rapm, phase3.bootstrap_rapm
+
+    def fit(stints: pd.DataFrame, **kwargs: Any) -> Any:
+        clock["now"] += 1.0  # the fit takes one unit of fake time
+        return real_fit(stints, **kwargs)
+
+    def boot(stints: pd.DataFrame, fitted: Any, **kwargs: Any) -> Any:
+        clock["now"] += 2.0  # the bootstrap takes two more
+        return real_boot(stints, fitted, **kwargs)
+
+    monkeypatch.setattr(phase3, "fit_rapm", fit)
+    monkeypatch.setattr(phase3, "bootstrap_rapm", boot)
+    out, models = tmp_path / "out", tmp_path / "models"
+    out.mkdir()
+    models.mkdir()
+    con = duckdb.connect(str(world.db))
+    try:
+        phase3.run_rapm(
+            con, coef=0.44, processed_dir=world.processed, seed=42, B=3,
+            outputs_dir=out, models_dir=models, commit="wall",
+        )  # fmt: skip
+    finally:
+        con.close()
+    for stem in ("rapm_2022-23", "rapm_2023-24", "rapm_pooled"):
+        assert json.loads((models / f"{stem}.json").read_text())["wall_seconds"] == 3.0, stem

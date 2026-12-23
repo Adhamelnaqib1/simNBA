@@ -6,6 +6,7 @@ All data is synthetic with planted effects: no real Phase 2 outputs and no netwo
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import math
 from typing import Any
 
@@ -14,8 +15,8 @@ import pandas as pd
 import pytest
 from scipy import stats as scipy_stats
 
+from simnba import config, glm
 from simnba import factor_validation as fv
-from simnba import glm
 from simnba import system_factors as sf
 
 N_ROLES = 4
@@ -158,7 +159,7 @@ def _validate(
     abls: dict[str, fv.AblationFit],
     movers: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    return fv.validate_factors(
+    return fv.validate_factors_detailed(
         fits,
         abls,
         _movers(world) if movers is None else movers,
@@ -166,7 +167,7 @@ def _validate(
         world.systems,
         world.ages,
         world.pace,
-    )
+    )[0]
 
 
 def _row(table: pd.DataFrame, stat: str, season: str, predictor: str) -> pd.Series:
@@ -270,6 +271,12 @@ def test_heldout_movers_parameterised_seasons() -> None:
     assert list(m["season"]) == ["2022-23"]
     with pytest.raises(ValueError, match="after train_last"):
         fv.heldout_movers(exposure, systems, train_last="2022-23", targets=("2021-22",))
+
+
+def test_heldout_movers_defaults_are_the_config_seasons() -> None:
+    params = inspect.signature(fv.heldout_movers).parameters
+    assert params["train_last"].default is config.TRAIN_LAST
+    assert params["targets"].default is config.HELDOUT_SEASONS
 
 
 # ---------------------------------------------------------------- coach system source
@@ -458,6 +465,16 @@ def test_validate_returns_per_unit_scores_that_reproduce_the_summary(
 # ---------------------------------------------------------------- ablation
 
 
+def test_both_fit_classes_share_one_frozen_coefficient_reader() -> None:
+    """alpha, delta and age2 are defined once, on a base class both fits inherit."""
+    for cls in (sf.FactorFit, fv.AblationFit):
+        assert issubclass(cls, sf.FactorFitBase)
+        assert cls.__dataclass_params__.frozen
+        assert [f.name for f in dataclasses.fields(cls)][:2] == ["design", "fit"]
+        for name in ("alpha", "delta", "age2"):
+            assert getattr(cls, name) is getattr(sf.FactorFitBase, name)
+
+
 def test_fit_ablation_drops_terms_and_is_unpenalized(planted_world: World) -> None:
     train = planted_world.exposure[planted_world.exposure["season"].isin(TRAIN)]
     d = sf.build_design(
@@ -596,7 +613,9 @@ def test_no_heldout_row_reaches_the_solver(monkeypatch: pytest.MonkeyPatch) -> N
     movers = fv.heldout_movers(
         world.exposure, world.systems, train_last=TRAIN_LAST, targets=TARGETS
     )
-    fv.validate_factors(fits, abls, movers, world.roles, world.systems, world.ages, world.pace)
+    fv.validate_factors_detailed(
+        fits, abls, movers, world.roles, world.systems, world.ages, world.pace
+    )
     assert {name for name, _ in seen} == {"fit_poisson", "cv_lambda"}
     assert not train_off & tgt_off  # the check below can tell the two apart
     assert all(not (o & tgt_off) for _, o in seen)

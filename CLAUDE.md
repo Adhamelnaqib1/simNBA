@@ -12,7 +12,7 @@ If a rule here conflicts with a user instruction, state the conflict and ask. Ne
 ## 0. Prime Directives
 
 1. **Plan before you build.** No non-trivial code is written without an approved written plan.
-2. **Opus thinks, Sonnet builds.** Planning, architecture, modelling choices, review and adjudication run on Opus. Implementation runs on Sonnet.
+2. **Opus thinks, Haiku builds.** Planning, architecture, modelling choices, review and adjudication run on Opus. Implementation runs on Haiku.
 3. **Fresh context per task.** Each sub-agent gets exactly the context it needs, never the whole session history.
 4. **Nothing is "done" without evidence.** Passing tests, command output, a review verdict, and for models a score against a named baseline. Not "should work."
 5. **Learned, not hand-set.** Every multiplier, weight and threshold comes from data. A default is 1.0 (neutral), shrunk toward from data (Section 14).
@@ -27,7 +27,7 @@ If a rule here conflicts with a user instruction, state the conflict and ask. Ne
 | Role | Model | Sub-agent (`.claude/agents/`) | Responsibilities |
 |---|---|---|---|
 | **Orchestrator / Planner** | `opus` | main session (`"model": "opus"` in `.claude/settings.json`) | Clarify requirements, explore, write the plan, choose model specifications, split tasks, write briefs, adjudicate, final review |
-| **Implementer** | `sonnet` | `implementer` | Execute exactly one task from a brief: write code, write tests, run them, commit |
+| **Implementer** | `haiku` | `implementer` | Execute exactly one task from a brief: write code, write tests, run them, commit |
 | **Task Reviewer** | `opus` for risky/architectural/statistical tasks, `sonnet` for routine ones | `reviewer` / `reviewer-routine` | Check spec compliance first, then correctness, then quality |
 | **Final Reviewer** | `opus` | `reviewer` | Whole-branch review against the spec and this file |
 | **Explorer / Researcher** | `sonnet` | `explorer` | Read-only search and summarisation (never edits) |
@@ -39,8 +39,8 @@ Always dispatch by sub-agent name so the model comes from the agent file, not fr
 - Implementer's work fails task review twice → a **fresh** `implementer` takes over, with the original brief plus all findings so far.
 - That fresh implementer fails review → escalate the task to **Opus**: the orchestrator implements it via a general-purpose sub-agent with `model: opus`, or re-plans it.
 - So a task gets at most three failed reviews before it reaches Opus.
-- A task turns out to be ambiguous, cross-cutting, or a modelling decision the plan did not make → stop, return to Opus for re-planning. Do not let Sonnet guess a model specification.
-- Never use Opus for rote work (renames, boilerplate, formatting). Never use Sonnet for architecture or method decisions.
+- A task turns out to be ambiguous, cross-cutting, or a modelling decision the plan did not make → stop, return to Opus for re-planning. Do not let Haiku guess a model specification.
+- Never use Opus for rote work (renames, boilerplate, formatting). Never use Haiku or Sonnet for architecture or method decisions.
 
 ---
 
@@ -66,7 +66,7 @@ Write the plan to `docs/plans/<yyyy-mm-dd>-simnba-p<N>-<slug>.md` from `docs/pla
   - Test requirements (what to test, which command runs it)
   - Shared resources it changes that are not files (DuckDB tables, Parquet schemas, raw-cache layout, public API, config keys, `pyproject.toml`/`uv.lock`), or `none`
   - Dependencies on other tasks (`Depends on: T1, T3` or `none`)
-  - Recommended model (default `sonnet`; justify any `opus`)
+  - Recommended model (default `haiku`; justify any `opus`)
 - **Dependency analysis and execution waves** (see below)
 - **Live API budget**: number of requests, seasons covered, expected wall time. Any multi-season live fetch is a stop condition (Section 8)
 - **Risks and open questions**
@@ -101,7 +101,7 @@ It rejects cycles, unknown dependencies and tasks with no files, orders tasks th
 
 **Do not begin implementation until the user approves the plan** (or has explicitly said to proceed autonomously for that phase).
 
-### Step 3 — Execute in waves (Sonnet sub-agents, orchestrated by Opus)
+### Step 3 — Execute in waves (Haiku sub-agents, orchestrated by Opus)
 Before wave 1, re-run `plan_waves.py` and confirm the output still matches the approved plan.
 Then, for each wave in order:
 
@@ -327,7 +327,7 @@ On session start or after compaction, read the ledger first. Never re-dispatch a
 | `.claude/hooks/stop-tests.sh` (`Stop`) | Runs `TEST_CMD` if code changed since the last green run; refuses to finish while it fails |
 | `.claude/hooks/session-start.sh` (`SessionStart`) | Loads the newest ledger and the resolved verify commands after startup, resume and compaction |
 | `.claude/tools/plan_waves.py` | Computes execution waves from the plan; rejects dependency cycles, unknown deps and tasks with no files; orders tasks that share files or resources |
-| `.claude/agents/implementer.md` | Sonnet; read/edit/write/bash; worktree discipline and report format baked in |
+| `.claude/agents/implementer.md` | Haiku; read/edit/write/bash; worktree discipline and report format baked in |
 | `.claude/agents/reviewer.md` | Opus; read-only; review order and compliance checklist baked in |
 | `.claude/agents/reviewer-routine.md` | Sonnet; read-only; self-escalates to `reviewer` on risky or statistical diffs |
 | `.claude/agents/explorer.md` | Sonnet; read-only (no Bash, no Edit) |
@@ -354,7 +354,7 @@ Findings are classified:
 - **Important:** missing tests, missing baseline or interval, spec gaps, maintainability problems → must fix.
 - **Minor:** style nits, optional improvements → ledger them, fix only if cheap.
 
-Fix loop: follow the escalation ladder in Section 1 (two failed reviews → fresh Sonnet; third → Opus). After every fix round, run a **scoped** re-review (only the fix diff). If findings remain after the cap, the orchestrator adjudicates each one, records the ruling in the ledger, and continues. Silent discards are forbidden.
+Fix loop: follow the escalation ladder in Section 1 (two failed reviews → fresh Haiku; third → Opus). After every fix round, run a **scoped** re-review (only the fix diff). If findings remain after the cap, the orchestrator adjudicates each one, records the ruling in the ledger, and continues. Silent discards are forbidden.
 
 ---
 

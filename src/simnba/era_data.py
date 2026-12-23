@@ -15,12 +15,12 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from simnba.config import SEED, season_start_year, season_str
+from simnba.config import SEED, TRAIN_LAST, season_start_year
 from simnba.exposure import COUNT_STATS
 from simnba.games import PLAYED_PREDICATE
 
 ERA_FIRST = "1979-80"
-ERA_LAST = "2023-24"
+ERA_LAST = TRAIN_LAST
 HELDOUT_SHARE = 0.2  # user decision 2026-12-21, not a model weight
 
 RATE_STATS: tuple[str, ...] = COUNT_STATS
@@ -63,13 +63,6 @@ _TEAM_PACE_INPUTS = ("fga", "fta", "oreb", "tov")
 _TEAM_PACE_NOT_NULL = " AND ".join(f"{col} IS NOT NULL" for col in _TEAM_PACE_INPUTS)
 _SYSTEMS_SUMMARY = "systems_summary.json"
 _POSSESSION_COEF_KEY = "possession_coef"
-
-
-def era_seasons() -> list[str]:
-    """Return the 45 era seasons in ascending order (``1979-80`` through ``2023-24``)."""
-    first = season_start_year(ERA_FIRST)
-    last = season_start_year(ERA_LAST)
-    return [season_str(year) for year in range(first, last + 1)]
 
 
 def check_era_seasons(seasons: Sequence[str]) -> list[str]:

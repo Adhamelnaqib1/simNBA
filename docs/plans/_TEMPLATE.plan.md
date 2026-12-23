@@ -32,7 +32,7 @@ The tasks below are a worked example (adding CSV export). Replace them, keeping 
   - [ ] `Exporter.export(rows) -> bytes` protocol exists with docstring
   - [ ] Contract tests are parametrized over registered exporters (none yet; tests skip cleanly)
 - **Tests:** contract tests — run with `python3 -m pytest -q tests/export`
-- **Model:** sonnet (`implementer`)
+- **Model:** haiku (`implementer`)
 - **Reviewer:** `reviewer` — defines a public interface other tasks build on
 - **Skills for the brief:** <paths>
 
@@ -43,7 +43,7 @@ The tasks below are a worked example (adding CSV export). Replace them, keeping 
 - **Acceptance criteria:**
   - [ ] Passes the T1 contract tests; quotes commas and newlines per RFC 4180
 - **Tests:** `python3 -m pytest -q tests/export`
-- **Model:** sonnet (`implementer`)
+- **Model:** haiku (`implementer`)
 - **Reviewer:** `reviewer-routine`
 - **Skills for the brief:** <paths>
 
@@ -54,7 +54,7 @@ The tasks below are a worked example (adding CSV export). Replace them, keeping 
 - **Acceptance criteria:**
   - [ ] Button calls `/api/export?format=csv` and downloads the response
 - **Tests:** `npm test -- ExportButton`
-- **Model:** sonnet (`implementer`)
+- **Model:** haiku (`implementer`)
 - **Reviewer:** `reviewer-routine`
 - **Skills for the brief:** <paths>
 
@@ -65,7 +65,7 @@ The tasks below are a worked example (adding CSV export). Replace them, keeping 
 - **Acceptance criteria:**
   - [ ] `GET /api/export?format=csv` returns `text/csv`; unknown format → 400
 - **Tests:** `python3 -m pytest -q tests/api`
-- **Model:** sonnet (`implementer`)
+- **Model:** haiku (`implementer`)
 - **Reviewer:** `reviewer` — new public endpoint, input validation
 - **Skills for the brief:** <paths>
 

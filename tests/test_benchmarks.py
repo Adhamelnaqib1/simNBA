@@ -17,7 +17,7 @@ from simnba.benchmarks import (
     is_benchmark,
     team_season_stats,
 )
-from simnba.phase3 import TIE_Z
+from simnba.config import TIE_Z
 
 REAL_DB = os.environ.get("SIMNBA_DUCKDB")
 real = pytest.mark.skipif(REAL_DB is None, reason="SIMNBA_DUCKDB not set")

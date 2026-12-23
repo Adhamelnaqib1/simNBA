@@ -33,6 +33,7 @@ from simnba.config import (
     REPORTS_GENERATED_DIR,
     TIERS,
     Tier,
+    season_start_year,
     tier_available,
 )
 from simnba.fetch.requests import (
@@ -43,6 +44,7 @@ from simnba.fetch.requests import (
     teams_and_games,
 )
 from simnba.nba_client import RawCache, RequestKey
+from simnba.report_util import md_table
 from simnba.store import connect, row_counts
 
 __all__ = ["main", "build_report"]
@@ -54,7 +56,6 @@ OVERTIME_S = 300
 PLAYERS_ON_COURT = 5
 NO_DATA = "no data"
 _SAFE_NAME = re.compile(r"^[a-z0-9_]+$")
-_SEASON = re.compile(r"^\d{4}-\d{2}$")
 
 Row = dict[str, Any]
 
@@ -87,14 +88,6 @@ def read_view(con: duckdb.DuckDBPyConnection, table: str, season: str) -> pd.Dat
     return df
 
 
-def _md_table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
-    """Render a markdown table; ``|`` inside cells is escaped."""
-    out = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
-    for row in rows:
-        out.append("| " + " | ".join(str(c).replace("|", "\\|") for c in row) + " |")
-    return "\n".join(out)
-
-
 def _capped(items: Sequence[str]) -> list[str]:
     """First ``MAX_LISTED`` items plus a trailing 'and N more' line when truncated."""
     lines = list(items[:MAX_LISTED])
@@ -110,7 +103,7 @@ def render_row_counts(counts: pd.DataFrame | None) -> str:
     """Table of rows per table for one season; 'no data' when empty."""
     if counts is None or counts.empty:
         return NO_DATA
-    return _md_table(["table", "rows"], [(r.table, r.rows) for r in counts.itertuples()])
+    return md_table(["table", "rows"], [(r.table, r.rows) for r in counts.itertuples()])
 
 
 # ---------------------------------------------------------------- request coverage
@@ -178,7 +171,7 @@ def render_coverage(covs: Sequence[TierCoverage], season: str) -> str:
             details.append(f"- {c.tier}: {c.note}")
         else:
             rows.append((c.tier, c.expected, c.cached, len(c.missing)))
-    parts = [_md_table(["tier", "expected", "cached", "missing"], rows)]
+    parts = [md_table(["tier", "expected", "cached", "missing"], rows)]
     if details:
         parts.append("\n".join(details))
     for c in covs:
@@ -246,7 +239,7 @@ def render_fetch_log(summary: FetchLogSummary | None) -> str:
     """Status counts per endpoint and the capped list of real gaps."""
     if summary is None or summary.counts.empty:
         return NO_DATA
-    table = _md_table(
+    table = md_table(
         ["endpoint", "ok", "empty", "failed"],
         [(r.endpoint, r.ok, r.empty, r.failed) for r in summary.counts.itertuples()],
     )
@@ -373,47 +366,47 @@ def pbp_score_check(gamelog: pd.DataFrame, pbp: pd.DataFrame | None) -> ScoreChe
     return ScoreCheck(checked, matching, mismatches, sorted(not_in_log))
 
 
-def non_chronological_games(pbp: pd.DataFrame | None) -> list[str]:
-    """Sorted ids of games whose period ever decreases when rows are ordered by action_number.
+def games_with_period_decrease(pbp: pd.DataFrame | None, order_column: str) -> list[str]:
+    """Sorted ids of games whose period ever decreases when rows are ordered by ``order_column``.
 
-    PlayByPlayV3 ``action_number`` is not chronological in some games (corrected or inserted
-    events), so consumers must not rely on it for event order.
+    Used with ``action_number`` (not chronological in some PlayByPlayV3 games, from corrected or
+    inserted events) and with ``action_id``, the order Phase 3 relies on.
     """
     if pbp is None or pbp.empty:
         return []
     df = pbp.assign(
-        an=pd.to_numeric(pbp["action_number"], errors="coerce"),
+        order=pd.to_numeric(pbp[order_column], errors="coerce"),
         pr=pd.to_numeric(pbp["period"], errors="coerce"),
-    ).dropna(subset=["an", "pr"])
-    ordered = df.sort_values(["game_id", "an"], kind="stable")
+    ).dropna(subset=["order", "pr"])
+    ordered = df.sort_values(["game_id", "order"], kind="stable")
     decreased = ordered.groupby("game_id")["pr"].diff() < 0
     return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
 
 
-def render_non_chronological(ids: Sequence[str]) -> str:
-    """Count and capped list of games with non-chronological action_number."""
+def shared_clock_rows(pbp: pd.DataFrame | None) -> int:
+    """Number of rows that share ``(game_id, period, clock)`` with another row."""
+    if pbp is None or pbp.empty:
+        return 0
+    return int(pbp.duplicated(subset=["game_id", "period", "clock"], keep=False).sum())
+
+
+def render_non_chronological(ids: Sequence[str], n_shared_clock: int) -> str:
+    """Count and capped list of games with non-chronological action_number, then the clock note."""
     text = f"Games where action_number is not chronological: {len(ids)}"
     if ids:
         text += "\n\n" + "\n".join(f"- {line}" for line in _capped(ids))
+    if n_shared_clock:
+        clock_note = (
+            f"{n_shared_clock:,} rows share a (game, period, clock) with another row, so "
+            "`(period, clock)` does not give a unique order."
+        )
+    else:
+        clock_note = "No rows share a (game, period, clock) with another row in this season's data."
     return (
         text + "\n\nPhase 3 must therefore order events by `action_id`, the unique, chronological "
         "key `(game_id, action_id)`, never by `action_number` or by `(period, clock)`. "
-        "296,891 rows share a (game, period, clock) with another row, so `(period, clock)` "
-        "does not give a unique order."
+        + clock_note
     )
-
-
-def action_id_period_decreases(pbp: pd.DataFrame | None) -> list[str]:
-    """Sorted ids of games whose period ever decreases when rows are ordered by action_id."""
-    if pbp is None or pbp.empty:
-        return []
-    df = pbp.assign(
-        aid=pd.to_numeric(pbp["action_id"], errors="coerce"),
-        pr=pd.to_numeric(pbp["period"], errors="coerce"),
-    ).dropna(subset=["aid", "pr"])
-    ordered = df.sort_values(["game_id", "aid"], kind="stable")
-    decreased = ordered.groupby("game_id")["pr"].diff() < 0
-    return sorted(str(g) for g in ordered.loc[decreased, "game_id"].unique())
 
 
 def duplicate_action_ids(pbp: pd.DataFrame | None) -> int:
@@ -425,6 +418,7 @@ def duplicate_action_ids(pbp: pd.DataFrame | None) -> int:
 
 def render_pbp_score(
     res: ScoreCheck,
+    n_shared_clock: int,
     non_chronological: Sequence[str] = (),
     action_id_decreases: Sequence[str] = (),
     n_duplicate_action_ids: int = 0,
@@ -445,7 +439,7 @@ def render_pbp_score(
     if res.not_in_log:
         lines = "\n".join(f"- {line}" for line in _capped(res.not_in_log))
         text += f"\n\nNot in game log ({len(res.not_in_log)}):\n\n{lines}"
-    text += "\n\n" + render_non_chronological(non_chronological)
+    text += "\n\n" + render_non_chronological(non_chronological, n_shared_clock)
     text += (
         f"\n\nGames whose period decreases when ordered by action_id: "
         f"{len(action_id_decreases)} (expected 0)"
@@ -595,7 +589,7 @@ def render_coaches(
         )
         for r in segments.itertuples()
     ]
-    table = _md_table(
+    table = md_table(
         [
             "team",
             "segment",
@@ -626,7 +620,7 @@ def render_playtypes(counts: pd.DataFrame | None) -> str:
     """Player-row counts with the censoring note."""
     if counts is None or counts.empty:
         return NO_DATA
-    table = _md_table(
+    table = md_table(
         ["type_grouping", "play_type", "player rows"],
         [(r.type_grouping, r.play_type, r.players) for r in counts.itertuples()],
     )
@@ -735,8 +729,9 @@ def build_report(
             "PBP score check",
             render_pbp_score(
                 score,
-                non_chronological_games(pbp),
-                action_id_period_decreases(pbp),
+                shared_clock_rows(pbp),
+                games_with_period_decrease(pbp, "action_number"),
+                games_with_period_decrease(pbp, "action_id"),
                 duplicate_action_ids(pbp),
             ),
         ),
@@ -763,8 +758,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coach-csv", type=Path, default=REFERENCE_DIR / "coach_changes.csv")
     parser.add_argument("--out-dir", type=Path, default=REPORTS_GENERATED_DIR)
     args = parser.parse_args(argv)
-    if not _SEASON.fullmatch(args.season):
-        parser.error(f"invalid season {args.season!r}; expected YYYY-YY")
+    try:
+        season_start_year(args.season)
+    except ValueError as exc:
+        parser.error(str(exc))
     con = connect(args.db, args.processed_dir)
     try:
         text = build_report(

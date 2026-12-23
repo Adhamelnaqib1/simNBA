@@ -209,12 +209,12 @@ def test_pbp_score_check_separates_games_not_in_log() -> None:
     assert res.mismatches == []
     assert res.not_in_log == ["gX"]
     assert (res.checked, res.matching) == (1, 1)
-    text = rp.render_pbp_score(res)
+    text = rp.render_pbp_score(res, 0)
     assert "Not in game log (1)" in text and "gX" in text
     assert "Mismatches: 0" in text
 
 
-def test_non_chronological_games_counts_period_decrease() -> None:
+def test_games_with_period_decrease_on_action_number() -> None:
     p = pbp(
         [
             ("ok", 1, 1, "0", "0"),
@@ -224,9 +224,9 @@ def test_non_chronological_games_counts_period_decrease() -> None:
             ("bad", 3, 2, "4", "4"),
         ]
     )
-    assert rp.non_chronological_games(p) == ["bad"]
-    assert rp.non_chronological_games(None) == []
-    text = rp.render_non_chronological(["bad"])
+    assert rp.games_with_period_decrease(p, "action_number") == ["bad"]
+    assert rp.games_with_period_decrease(None, "action_number") == []
+    text = rp.render_non_chronological(["bad"], 3)
     assert "Games where action_number is not chronological: 1" in text
     assert "bad" in text
     assert "action_id" in text and "never by `action_number`" in text
@@ -238,7 +238,7 @@ def pbp_ids(rows: list[tuple[str, int, int]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["game_id", "action_id", "period"])
 
 
-def test_action_id_period_decreases_flags_only_bad_games() -> None:
+def test_games_with_period_decrease_on_action_id() -> None:
     p = pbp_ids(
         [
             ("ok", 1, 1),
@@ -248,10 +248,10 @@ def test_action_id_period_decreases_flags_only_bad_games() -> None:
             ("bad", 3, 2),  # period falls when ordered by action_id
         ]
     )
-    assert rp.action_id_period_decreases(p) == ["bad"]
-    assert rp.action_id_period_decreases(None) == []
+    assert rp.games_with_period_decrease(p, "action_id") == ["bad"]
+    assert rp.games_with_period_decrease(None, "action_id") == []
     # order of rows in the frame must not matter, only action_id
-    assert rp.action_id_period_decreases(p.iloc[::-1]) == ["bad"]
+    assert rp.games_with_period_decrease(p.iloc[::-1], "action_id") == ["bad"]
 
 
 def test_duplicate_action_ids_counts_extra_rows_per_game_pair() -> None:
@@ -263,7 +263,7 @@ def test_duplicate_action_ids_counts_extra_rows_per_game_pair() -> None:
 
 def test_render_pbp_score_shows_action_id_checks_with_expected() -> None:
     res = rp.pbp_score_check(LOG, pbp([("g1", 1, 4, "100", "90")]))
-    text = rp.render_pbp_score(res, [], ["gBad"], 3)
+    text = rp.render_pbp_score(res, 0, [], ["gBad"], 3)
     assert "Games whose period decreases when ordered by action_id: 1 (expected 0)" in text
     assert "gBad" in text
     assert "Duplicate (game_id, action_id) pairs: 3 (expected 0)" in text
@@ -272,7 +272,105 @@ def test_render_pbp_score_shows_action_id_checks_with_expected() -> None:
 
 def test_pbp_score_check_no_data() -> None:
     assert rp.pbp_score_check(LOG, None).checked == 0
-    assert "no data" in rp.render_pbp_score(rp.pbp_score_check(LOG, None))
+    assert "no data" in rp.render_pbp_score(rp.pbp_score_check(LOG, None), 0)
+
+
+def test_shared_clock_rows_counts_rows_that_share_a_clock_within_a_game() -> None:
+    p = pd.DataFrame(
+        {
+            "game_id": ["g1", "g1", "g1", "g1", "g2", "g2", "g2"],
+            "period": [1, 1, 1, 2, 1, 1, 1],
+            "clock": [
+                "PT11M00.00S",
+                "PT11M00.00S",
+                "PT10M00.00S",
+                "PT10M00.00S",
+                "PT11M00.00S",
+                "PT11M00.00S",
+                "PT10M00.00S",
+            ],  # fmt: skip
+        }
+    )
+    # Only g1 p1 11:00 (2 rows) and g2 p1 11:00 (2 rows) share a key. The four 10:00 rows
+    # pair with each other only if game_id (g1 p1 and g2 p1) or period (g1 p1 and g1 p2)
+    # is dropped from the key, so a count of 4 pins both key columns.
+    assert rp.shared_clock_rows(p) == 4
+    assert rp.shared_clock_rows(None) == 0
+    assert rp.shared_clock_rows(p.iloc[0:0]) == 0
+
+
+def test_render_non_chronological_states_the_shared_clock_count() -> None:
+    text = rp.render_non_chronological([], 321_941)
+    assert "321,941 rows share a (game, period, clock) with another row" in text
+    zero = rp.render_non_chronological([], 0)
+    assert "No rows share a (game, period, clock) with another row" in zero
+    assert "321,941" not in zero
+
+
+def test_main_rejects_season_with_wrong_suffix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = [
+        "--season", "2023-99", "--raw-dir", str(tmp_path / "raw"),
+        "--processed-dir", str(tmp_path / "proc"), "--db", str(tmp_path / "t.duckdb"),
+        "--fetch-log", str(tmp_path / "log.jsonl"), "--coach-csv", str(tmp_path / "c.csv"),
+        "--out-dir", str(tmp_path / "out"),
+    ]  # fmt: skip
+    with pytest.raises(SystemExit) as exc:
+        rp.main(argv)
+    assert exc.value.code == 2
+    assert "suffix must be 24" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def plant_view(proc: Path, table: str, df: pd.DataFrame) -> None:
+    """Write ``df`` as this season's parquet under ``proc/raw/<table>``, as the store does."""
+    root = proc / "raw" / table / f"season={SEASON}"
+    root.mkdir(parents=True)
+    df.to_parquet(root / "data.parquet")
+
+
+def test_build_report_wires_shared_clock_count_and_order_checks(tmp_path: Path) -> None:
+    proc = tmp_path / "proc"
+    plant_view(
+        proc,
+        "leaguegamelog__t",
+        gamelog([("g1", 1, "BOS", "BOS vs. NYK", 100), ("g2", 2, "MIA", "MIA vs. BOS", 90)]).assign(
+            game_date=["2024-01-01", "2024-01-02"]
+        ),
+    )
+    # g1: action_number orders the period 1, 2, 1, so the game fails the action_number check,
+    # while action_id orders it 1, 1, 2 and passes. g1 p1 11:00 pairs twice, g2 p1 11:00 pairs
+    # twice: 4 shared-clock rows.
+    plant_view(
+        proc,
+        "playbyplayv3__playbyplay",
+        pd.DataFrame(
+            {
+                "game_id": ["g1", "g1", "g1", "g2", "g2"],
+                "action_id": [1, 2, 3, 1, 2],
+                "action_number": [1, 3, 2, 1, 2],
+                "period": [1, 1, 2, 1, 1],
+                "clock": ["PT11M00.00S", "PT11M00.00S", "PT12M00.00S"] + ["PT11M00.00S"] * 2,
+                "score_home": ["0"] * 5,
+                "score_away": ["0"] * 5,
+            }
+        ),
+    )
+    csv = tmp_path / "c.csv"
+    csv.write_text(HEADER)
+    con = connect(tmp_path / "t.duckdb", proc)
+    text = rp.build_report(
+        SEASON,
+        cache=RawCache(tmp_path / "raw"),
+        con=con,
+        fetch_log=tmp_path / "none.jsonl",
+        coach_csv=csv,
+        now=NOW,
+    )
+    assert "4 rows share a (game, period, clock) with another row" in text
+    assert "Games where action_number is not chronological: 1" in text
+    assert "Games whose period decreases when ordered by action_id: 0 (expected 0)" in text
 
 
 # ---------------------------------------------------------------- rotation

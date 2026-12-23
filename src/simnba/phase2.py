@@ -16,13 +16,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
-import time
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import duckdb
 import numpy as np
@@ -37,15 +34,28 @@ from simnba.coaches import (
 )
 from simnba.config import (
     DUCKDB_PATH,
+    FIRST_SEASON,
+    HELDOUT_SEASONS,
     REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
+    TRAIN_LAST,
+    season_range,
     season_start_year,
     season_str,
 )
 from simnba.games import played_team_games
 from simnba.pbp_features import ZONES, pbp_zone_counts
 from simnba.player_features import Tier, player_features
+from simnba.report_util import (
+    bullets,
+    fmt,
+    fmt_diff,
+    fmt_small,
+    git_commit,
+    md_table,
+    timed,
+)
 from simnba.roles import FitConfig as RoleConfig
 from simnba.roles import fit_roles
 from simnba.roles import write_outputs as write_role_outputs
@@ -55,8 +65,7 @@ from simnba.systems import write_outputs as write_system_outputs
 from simnba.team_features import SYSTEM_TIER_FIRST_SEASON, Side, SystemTier, team_features
 
 # Seasons are fixed by the plan before any fitting; held-out seasons never touch training.
-TRAIN_SEASONS: tuple[str, ...] = tuple(season_str(y) for y in range(1979, 2024))
-HELDOUT_SEASONS: tuple[str, ...] = ("2024-25", "2025-26")
+TRAIN_SEASONS: tuple[str, ...] = tuple(season_range("1979-80", TRAIN_LAST))
 ROLE_TIERS: tuple[Tier, ...] = ("box", "shots", "full")
 ALL_SYSTEM_TIERS: tuple[SystemTier, ...] = ("box", "pbp", "full")
 SIDES: tuple[Side, ...] = ("O", "D")
@@ -98,22 +107,6 @@ Names = Mapping[tuple[str, int], tuple[str, str]]
 
 
 # ------------------------------------------------------------------ data helpers (fit time)
-
-
-def git_commit() -> str:
-    """HEAD commit of the repository this module lives in, or ``unknown``."""
-    try:
-        done = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=Path(__file__).resolve().parent,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return done.stdout.strip() or "unknown"
 
 
 def roster_positions(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.DataFrame:
@@ -310,15 +303,6 @@ def hidden_changes(
 # ------------------------------------------------------------------ fit run
 
 
-@contextmanager
-def _timed(timings: dict[str, float], step: str) -> Iterator[None]:
-    start = time.perf_counter()
-    try:
-        yield
-    finally:
-        timings[step] = round(time.perf_counter() - start, 2)
-
-
 def _configs(seed: int, fast: bool) -> tuple[RoleConfig, SystemConfig]:
     if not fast:
         return RoleConfig(seed=seed), SystemConfig(seed=seed)
@@ -350,7 +334,7 @@ def run_fit(
     outputs_dir.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect(str(db), read_only=True)
     try:
-        with _timed(timings, "segments"):
+        with timed(timings, "segments"):
             team_games = played_team_games(con, seasons)
             bref = load_bref_coaches(seasons, cache_root=bref_cache)
             plain = team_games.drop(columns="wl")
@@ -361,7 +345,7 @@ def run_fit(
                 plain,
                 team_games[["season", "team_id", "game_id", "wl"]],
             )
-        with _timed(timings, "roles"):
+        with timed(timings, "roles"):
             roles = fit_roles(
                 con,
                 train=TRAIN_SEASONS,
@@ -370,7 +354,7 @@ def run_fit(
                 config=role_config,
             )
             write_role_outputs(roles, models_dir, outputs_dir)
-        with _timed(timings, "systems"):
+        with timed(timings, "systems"):
             systems = fit_systems(
                 con,
                 train=TRAIN_SEASONS,
@@ -380,7 +364,7 @@ def run_fit(
                 config=system_config,
             )
             write_system_outputs(systems, models_dir, outputs_dir)
-        with _timed(timings, "extras"):
+        with timed(timings, "extras"):
             _write_problems(outputs_dir, problems)
             if "full" in roles.tiers:
                 xtab = position_xtab(roster_positions(con, seasons), roles.assignments)
@@ -457,48 +441,21 @@ def _write_problems(outputs_dir: Path, problems: Sequence[str]) -> None:
 # ------------------------------------------------------------------ report helpers
 
 
-def _fmt(value: object, spec: str = ".3f") -> str:
-    if value is None or (isinstance(value, float) and np.isnan(value)):
-        return "n/a"
-    return format(value, spec)
-
-
-def _fmt_small(value: float) -> str:
-    """3 decimals, but 3 significant figures for a nonzero value below 0.001 (not '0.000')."""
-    if value != 0 and abs(value) < 0.001:
-        return format(value, ".3g")
-    return format(value, ".3f")
-
-
-def _fmt_diff(value: object) -> str:
-    """``_fmt`` for held-out differences and SEs, keeping tiny nonzero values readable."""
-    if value is None or (isinstance(value, float) and np.isnan(value)):
-        return "n/a"
-    return _fmt_small(float(cast(float, value)))
-
-
-def _md_table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> str:
-    out = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
-    for row in rows:
-        out.append("| " + " | ".join(str(c).replace("|", "\\|") for c in row) + " |")
-    return "\n".join(out)
-
-
 def verdict(diff: float, baseline: str, se: float | None = None) -> str:
     """Plain sentence fragment for a held-out difference (model minus baseline, nats/unit).
 
     With a usable standard error (finite and positive) it adds the SE and the difference in SEs.
     """
     noise = (
-        f" (SE {_fmt_small(se)}, {abs(diff) / se:.1f} SE)"
+        f" (SE {fmt_small(se)}, {abs(diff) / se:.1f} SE)"
         if se is not None and np.isfinite(se) and se > 0
         else ""
     )
     if diff > 0:
-        return f"beats {baseline} by {_fmt_small(diff)} nats/unit{noise}"
+        return f"beats {baseline} by {fmt_small(diff)} nats/unit{noise}"
     if diff < 0:
-        return f"**loses to {baseline}** by {_fmt_small(-diff)} nats/unit{noise}"
-    return f"equals {baseline} ({_fmt_small(diff)} nats/unit)"
+        return f"**loses to {baseline}** by {fmt_small(-diff)} nats/unit{noise}"
+    return f"equals {baseline} ({fmt_small(diff)} nats/unit)"
 
 
 def load_names(path: Path) -> dict[tuple[str, int], tuple[str, str]]:
@@ -525,10 +482,6 @@ def _read_optional(path: Path) -> pd.DataFrame | None:
     return pd.read_parquet(path) if path.exists() else None
 
 
-def _bullets(items: Sequence[str]) -> str:
-    return "\n".join(f"- {i}" for i in items)
-
-
 # ------------------------------------------------------------------ report: model sections
 
 
@@ -539,9 +492,9 @@ def _bic_sections(grid: pd.DataFrame, top3: Sequence[Mapping[str, Any]]) -> str:
         (
             int(r["k"]),
             r["cov_type"],
-            _fmt(r["bic"], ".1f"),
-            _fmt(r["bic"] - best, ".1f"),
-            _fmt(r["icl"], ".1f"),
+            fmt(r["bic"], ".1f"),
+            fmt(r["bic"] - best, ".1f"),
+            fmt(r["icl"], ".1f"),
             bool(r["converged"]),
             bool(r["degenerate"]),
         )
@@ -551,9 +504,9 @@ def _bic_sections(grid: pd.DataFrame, top3: Sequence[Mapping[str, Any]]) -> str:
         (
             t["k"],
             t["cov_type"],
-            _fmt(t["delta_bic"], ".1f"),
-            _fmt(t["icl"], ".1f"),
-            _fmt(t["split_half_ari"]),
+            fmt(t["delta_bic"], ".1f"),
+            fmt(t["icl"], ".1f"),
+            fmt(t["split_half_ari"]),
         )
         for t in top3
     ]
@@ -568,10 +521,10 @@ def _bic_sections(grid: pd.DataFrame, top3: Sequence[Mapping[str, Any]]) -> str:
     return "\n\n".join(
         [
             "### Top 10 BIC configurations\n\n"
-            + _md_table(["k", "cov_type", "bic", "Δbic", "icl", "converged", "degenerate"], rows)
+            + md_table(["k", "cov_type", "bic", "Δbic", "icl", "converged", "degenerate"], rows)
             + note,
             "### Top 3 configurations\n\n"
-            + _md_table(["k", "cov_type", "ΔBIC", "icl", "split-half ARI"], top),
+            + md_table(["k", "cov_type", "ΔBIC", "icl", "split-half ARI"], top),
         ]
     )
 
@@ -592,20 +545,20 @@ def _centroid_sections(
     ]
     features = list(cent[cent["cluster"] == clusters[0]]["feature"])
     raw = cent.pivot(index="feature", columns="cluster", values="raw_mean").loc[features]
-    raw_rows = [(f, *(_fmt(raw.loc[f, c], ".3g") for c in clusters)) for f in features]
+    raw_rows = [(f, *(fmt(raw.loc[f, c], ".3g") for c in clusters)) for f in features]
     lines = []
     for c in clusters:
         sub = cent[cent["cluster"] == c]
         top = sub.reindex(sub["z_mean"].abs().sort_values(ascending=False, kind="stable").index)
         picks = ", ".join(f"{r.feature} ({r.z_mean:+.2f})" for r in top.head(3).itertuples())
         lines.append(f"cluster {c} ({_label(names, model, int(c))}): {picks}")
-    distinctive = _bullets(lines) if len(clusters) > 1 else "K=1: no contrast."
+    distinctive = bullets(lines) if len(clusters) > 1 else "K=1: no contrast."
     return "\n\n".join(
         [
             "### Cluster sizes\n\n"
-            + _md_table(["cluster", "name", share_label, "n_units (hard)"], size_rows),
+            + md_table(["cluster", "name", share_label, "n_units (hard)"], size_rows),
             "### Centroids (raw units, posterior-weighted)\n\n"
-            + _md_table(["feature", *(f"cluster {c}" for c in clusters)], raw_rows),
+            + md_table(["feature", *(f"cluster {c}" for c in clusters)], raw_rows),
             "### Most distinctive transformed features (largest |z_mean|)\n\n" + distinctive,
         ]
     )
@@ -627,22 +580,22 @@ def _heldout_rows(records: Sequence[Mapping[str, Any]], with_pca: bool) -> str:
         row: list[object] = [
             r["season"],
             r["n_units"],
-            _fmt(r["model"]),
-            _fmt(r["baseline"]),
-            _fmt_diff(r["diff"]),
+            fmt(r["model"]),
+            fmt(r["baseline"]),
+            fmt_diff(r["diff"]),
         ]
         if with_pca:
-            row.append(_fmt_diff(r.get("se_diff")))
+            row.append(fmt_diff(r.get("se_diff")))
         row.append(_vs(r["diff"]))
         if with_pca:
             row += [
-                _fmt(r["pca_baseline"]),
-                _fmt_diff(r["diff_pca"]),
-                _fmt_diff(r.get("se_diff_pca")),
+                fmt(r["pca_baseline"]),
+                fmt_diff(r["diff_pca"]),
+                fmt_diff(r.get("se_diff_pca")),
                 _vs(r["diff_pca"]),
             ]
         rows.append(row)
-    return _md_table(headers, rows)
+    return md_table(headers, rows)
 
 
 def _heldout_section(
@@ -683,10 +636,10 @@ def _mapping_section(mapping: pd.DataFrame, target: str, model: str, names: Name
             (
                 c,
                 _label(names, model, int(c)),
-                _fmt(sub["source_mass"].iloc[0], ".1f"),
+                fmt(sub["source_mass"].iloc[0], ".1f"),
                 # entropy is >= 0; clip floating-point round-off such as -1e-17
-                _fmt(max(0.0, float(sub["row_entropy_bits"].iloc[0])), ".2f"),
-                *(_fmt(sub.loc[t, "prob"], ".2f") for t in targets),
+                fmt(max(0.0, float(sub["row_entropy_bits"].iloc[0])), ".2f"),
+                *(fmt(sub.loc[t, "prob"], ".2f") for t in targets),
             )
         )
     headers = [
@@ -696,13 +649,13 @@ def _mapping_section(mapping: pd.DataFrame, target: str, model: str, names: Name
         "Row entropy (bits)",
         *(f"→ {t}" for t in targets),
     ]
-    return f"### Mapping to the full-tier {target}\n\n" + _md_table(headers, rows)
+    return f"### Mapping to the full-tier {target}\n\n" + md_table(headers, rows)
 
 
 def _model_header(lines: Sequence[str], warnings: Sequence[str]) -> str:
     if not warnings:
-        return _bullets([*lines, "Warnings: none"])
-    return _bullets(lines) + "\n- Warnings:\n" + "\n".join(f"  - {w}" for w in warnings)
+        return bullets([*lines, "Warnings: none"])
+    return bullets(lines) + "\n- Warnings:\n" + "\n".join(f"  - {w}" for w in warnings)
 
 
 def _full_undefined_note(assign: pd.DataFrame) -> str:
@@ -743,7 +696,7 @@ def _roles_section(tier: str, t: Mapping[str, Any], out: Path, names: Names) -> 
         f"Units: {t['n_units']} (undefined: {t['n_undefined']}, excluded)",
         f"Chosen: K={t['k']}, {t['cov_type']}",
         f"Mean max-posterior: {rows['max_post'].mean():.3f}",
-        f"Split-half ARI: {_fmt(t['split_half_ari'])}",
+        f"Split-half ARI: {fmt(t['split_half_ari'])}",
     ]
     parts = [
         f"## Roles: {tier} tier",
@@ -786,7 +739,7 @@ def _systems_section(m: Mapping[str, Any], out: Path, names: Names) -> str:
         f"Units: {m['n_units']} (undefined: {m['n_undefined']}, excluded)",
         f"Chosen: K={m['k']}, {m['cov_type']}",
         f"Mean max-posterior: {rows['max_post'].mean():.3f}",
-        f"Split-half ARI: {_fmt(m['split_half_ari'])}",
+        f"Split-half ARI: {fmt(m['split_half_ari'])}",
         f"PCA: q={m['pca_q']} of {len(m['axis_loadings'])} features kept, "
         f"explained variance {m['pca_explained_variance_ratio_sum']:.1%}, "
         f"residual variance {m['pca_noise_variance']:.3g}",
@@ -838,7 +791,7 @@ def _partial_seasons_block(partial: pd.DataFrame) -> str:
         "In these seasons some box team-seasons are undefined (incomplete game logs), and the "
         "season's axis scores are rank-normalised among the defined ones only. Axis scores of "
         "these seasons are ranked within the few defined teams and are not comparable with "
-        "other seasons.\n\n" + _md_table(["season", "defined", "total"], rows)
+        "other seasons.\n\n" + md_table(["season", "defined", "total"], rows)
     )
 
 
@@ -866,7 +819,7 @@ def _style_axes_section(
             continue
         shares = m["axis_variance_share"]
         block.append(
-            _md_table(
+            md_table(
                 ["axis", "name", "explained variance"],
                 [(j + 1, _label(names, key, j + 1), f"{shares[j]:.1%}") for j in range(n_axes)],
             )
@@ -887,7 +840,7 @@ def _style_axes_section(
         ]
         block.append(
             "Loadings (the 3 largest |loading| per axis in bold):\n\n"
-            + _md_table(["feature", *(f"axis_{j + 1}" for j in range(n_axes))], rows)
+            + md_table(["feature", *(f"axis_{j + 1}" for j in range(n_axes))], rows)
         )
         parts.append("\n\n".join(block))
     return "\n\n".join(parts)
@@ -967,7 +920,7 @@ def _system_changes_section(
             f"{head}\n\n{len(mine)} changes in total; full list in outputs/phase2/{CHANGES_FILE}. "
             f"{hidden_line} Shifts between short segments are noisy; the list is ranked by the "
             "shift scaled by its sampling error (distance / √(1/n₁ + 1/n₂)).\n\n"
-            + _md_table(headers, rows)
+            + md_table(headers, rows)
             + footnote
         )
     return "\n\n".join(parts)
@@ -989,11 +942,11 @@ def _coach_section(problems: Sequence[str]) -> str:
     for p in problems:
         kinds[next((k for k in _PROBLEM_KINDS if k in p), "other")].append(p)
     counts = [f"{k}: {len(v)}" for k, v in kinds.items() if v]
-    parts.append(f"{len(problems)} reconciliation problems by kind:\n\n" + _bullets(counts))
+    parts.append(f"{len(problems)} reconciliation problems by kind:\n\n" + bullets(counts))
     listed = [p for k, v in kinds.items() if k != _BR_ONLY for p in v]
     parts.append(
         f"The {len(kinds[_BR_ONLY])} BR-only changes are counted, not listed. "
-        "Every other problem, in full:\n\n" + (_bullets(listed) if listed else "none")
+        "Every other problem, in full:\n\n" + (bullets(listed) if listed else "none")
     )
     return "\n\n".join(parts)
 
@@ -1020,7 +973,7 @@ def _xtab_section(
         "(`CommonTeamRoster.position`, a player-season's most common non-empty value).\n\n"
         f"Seasons: {seasons[0]} to {seasons[-1]} ({len(seasons)} seasons), the full tier's "
         f"seasons; this includes the held-out seasons {', '.join(held_in) or 'none'}.\n\n"
-        + _md_table(["cluster", "name", *positions], rows)
+        + md_table(["cluster", "name", *positions], rows)
     )
 
 
@@ -1031,8 +984,8 @@ def _coverage_section(cov: pd.DataFrame) -> str:
             int(r["n_team_seasons"]),
             int(r["n_incomplete"]),
             int(r["n_player_seasons"]),
-            _fmt(r["median_box_coverage"], ".2f"),
-            _fmt(r["min_box_coverage"], ".2f"),
+            fmt(r["median_box_coverage"], ".2f"),
+            fmt(r["min_box_coverage"], ".2f"),
         )
         for r in cov.to_dict("records")
     ]
@@ -1041,7 +994,7 @@ def _coverage_section(cov: pd.DataFrame) -> str:
         "Early game logs have missing statistics. Early-era player features use available-case "
         "rates (each statistic over the games where it is recorded) and no value is imputed. "
         "A team-season with any incomplete game is undefined and excluded from the system fit.\n\n"
-        + _md_table(
+        + md_table(
             [
                 "season",
                 "team-seasons",
@@ -1052,6 +1005,20 @@ def _coverage_section(cov: pd.DataFrame) -> str:
             ],
             rows,
         )
+    )
+
+
+def _origin_note(pbp: pd.DataFrame) -> str:
+    """The (0,0) note; it quotes the season with the highest (0,0) share, read from the table."""
+    # Seasons are sorted first so that a tie resolves to the earliest one, not the table order.
+    known = pbp.dropna(subset=["origin_share"]).sort_values("season", kind="stable")
+    clause = ""
+    if not known.empty:
+        best = known.iloc[int(np.argmax(known["origin_share"].to_numpy()))]
+        clause = f"; their share of FGA is highest in {best['season']} ({best['origin_share']:.2%})"
+    return (
+        f"Shots recorded at exactly (0,0) are classed rim{clause}. The within-season rank "
+        "transform removes the level shift, but not misclassification within a season.\n\n"
     )
 
 
@@ -1066,37 +1033,37 @@ def _pbp_section(pbp: pd.DataFrame) -> str:
             r["season"],
             int(r["unknown_fga"]),
             int(r["total_fga"]),
-            _fmt(r["share"], ".2%"),
-            *((int(r["origin_fga"]), _fmt(r["origin_share"], ".2%")) if has_origin else ()),
+            fmt(r["share"], ".2%"),
+            *((int(r["origin_fga"]), fmt(r["origin_share"], ".2%")) if has_origin else ()),
         )
         for r in pbp.to_dict("records")
     ]
-    origin_note = (
-        "Shots recorded at exactly (0,0) are classed rim; in 2007-08…2009-10 they are about a "
-        "quarter of FGA. The within-season rank transform removes the level shift, but not "
-        "misclassification within a season.\n\n"
-        if has_origin
-        else ""
-    )
+    origin_note = _origin_note(pbp) if has_origin else ""
+
     return (
         "## PBP unknown-coordinate share\n\n"
         "Field-goal attempts whose shot coordinates are missing or unusable; they are counted "
-        "as unknown, never assigned to a zone.\n\n" + origin_note + _md_table(headers, rows)
+        "as unknown, never assigned to a zone.\n\n" + origin_note + md_table(headers, rows)
     )
 
 
-def _coef_notes(coef: float | None) -> list[str]:
+def _coef_notes(coef: float | None, train: Sequence[str]) -> list[str]:
     if coef is None:  # outputs of a fit that predates the recorded coefficient
         return []
+    # the same filter as systems.fit_systems: only training seasons with box data
+    box_first = season_start_year(FIRST_SEASON["box"])
+    coef_seasons = [s for s in train if season_start_year(s) >= box_first]
     return [
         "**Possession coefficient.** Possessions are estimated as `fga + c * fta - oreb + tov` "
-        f"with c = {coef:.3f}. c is fitted on 1996-97…2023-24 team-seasons by least squares; it "
-        "partly tracks each era's FTA rate, and box-tier `pace` depends on it."
+        f"with c = {coef:.3f}. c is fitted on {coef_seasons[0]}…{coef_seasons[-1]} team-seasons "
+        "by least squares; it partly tracks each era's FTA rate, and box-tier `pace` depends on it."
     ]
 
 
-def _method_notes(heldout: Sequence[str], possession_coef: float | None) -> str:
-    return "## Method notes\n\n" + _bullets(
+def _method_notes(
+    train: Sequence[str], heldout: Sequence[str], possession_coef: float | None
+) -> str:
+    return "## Method notes\n\n" + bullets(
         [
             "**Transform (M1).** Features are rank-normal within each season. This keeps only "
             "the dependence between features: a cluster separated on a single feature, or on "
@@ -1112,9 +1079,9 @@ def _method_notes(heldout: Sequence[str], possession_coef: float | None) -> str:
             "so it biases shares by at most 10 possessions per team and play type, relative to "
             "the player's total possessions (more for traded players).",
             "**Synergy shares of exactly 1.0.** Some defined player-seasons have a play-type "
-            "share of exactly 1.0: 17 in 2023-24 (measured in Phase 2 T5/T6 review). They are a "
-            "censoring artefact: only one play type reached 10 possessions.",
-            *_coef_notes(possession_coef),
+            "share of exactly 1.0. They are a censoring artefact: only one play type reached "
+            "10 possessions.",
+            *_coef_notes(possession_coef, train),
             f"**Held-out seasons.** {', '.join(heldout)}. Nothing from them enters selection, "
             "fitting, the mapping or the PCA; they are transformed, scored and assigned.",
             "**Baselines.** Roles are scored against the K=1 Gaussian. System models are "
@@ -1140,7 +1107,7 @@ def render_report(outputs_dir: Path, names_path: Path | None = None) -> str:
     fitted = s["system_tiers"]
     header = [
         "# Phase 2 report: roles and systems",
-        _bullets(
+        bullets(
             [
                 f"Seed: {s['seed']}",
                 f"Git commit: {s['git_commit']}",
@@ -1157,7 +1124,7 @@ def render_report(outputs_dir: Path, names_path: Path | None = None) -> str:
             ]
         ),
     ]
-    parts = [*header, _method_notes(held, s["systems"].get("possession_coef"))]
+    parts = [*header, _method_notes(train, held, s["systems"].get("possession_coef"))]
     parts += [_roles_section(t, v, outputs_dir, names) for t, v in s["roles"]["tiers"].items()]
     models = sorted(
         s["systems"]["models"],

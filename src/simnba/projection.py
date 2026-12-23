@@ -16,7 +16,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from simnba.factor_validation import _clustered_se
+from simnba.stats_util import clustered_se
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -242,7 +242,7 @@ def _score_row(
     coverage: float,
 ) -> dict[str, object]:
     mse_diff = float("nan") if diff is None else float(diff.mean())
-    se = float("nan") if diff is None else _clustered_se(diff, teams)
+    se = float("nan") if diff is None else clustered_se(diff, teams)
     return {
         "target_season": season,
         "rating": rating,

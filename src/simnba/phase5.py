@@ -29,21 +29,29 @@ import pandas as pd
 from scipy import special
 
 from simnba import era_data, era_segments, era_translate, three_point
-from simnba.benchmarks import _wilson
 from simnba.config import (
     DUCKDB_PATH,
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
-    season_start_year,
-    season_str,
+    TIE_Z,
+    season_range,
 )
 from simnba.exposure import COUNT_STATS
-from simnba.factor_validation import _clustered_se
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
-from simnba.phase2 import _fmt, _md_table, git_commit
-from simnba.phase3 import _model_meta, _write_json, _write_parquet, verdict_clause
+from simnba.phase3 import verdict_clause
 from simnba.phase4 import NOMINAL_COVERAGE, previous_season
+from simnba.report_util import (
+    bullets,
+    fmt,
+    git_commit,
+    interval,
+    md_table,
+    model_meta,
+    write_json,
+    write_parquet,
+)
+from simnba.stats_util import clustered_se, verdict, wilson
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -82,8 +90,6 @@ RANK_BINS: tuple[tuple[str, float, float], ...] = (
 TOP_RANK_LABEL = "≥ 95%"
 TOP_LARGE_LABEL = "≥ 95%, both seasons > 1000 min"
 LARGE_MINUTES = 1000.0
-# Half-width of the verdict band around a coverage, in player-clustered SEs.
-SE_MULTIPLE = 1.96
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -111,7 +117,7 @@ def _covered(units: pd.DataFrame) -> tuple[int, float, float, float]:
     if n == 0:
         return 0, np.nan, np.nan, np.nan
     k = int(((units["y"] >= units["lo"]) & (units["y"] <= units["hi"])).sum())
-    lo, hi = _wilson(k, n)
+    lo, hi = wilson(k, n)
     return n, k / n, lo, hi
 
 
@@ -222,12 +228,6 @@ def three_summary_row(units: pd.DataFrame) -> dict[str, Any]:
     return row
 
 
-def _outcome(gain: float, se: float) -> str:
-    """``beats``, ``ties`` or ``loses``, exactly as ``verdict_clause`` words it."""
-    clause = verdict_clause(gain, se, "it", "")
-    return next((word for word in ("beats", "ties") if clause.startswith(word)), "loses")
-
-
 def translation_headline(summary: pd.DataFrame) -> str:
     """The Summary's first sentence for translation: every loss, by baseline and stat."""
     parts = []
@@ -235,7 +235,7 @@ def translation_headline(summary: pd.DataFrame) -> str:
         lost = [
             str(r["stat"])
             for r in summary.to_dict("records")
-            if _outcome(r[f"gain_{base}"], r[f"se_{base}"]) == "loses"
+            if verdict(r[f"gain_{base}"], r[f"se_{base}"]) == "loses to"
         ]
         if lost:
             parts.append(f"to {name} on {', '.join(lost)}")
@@ -249,7 +249,7 @@ def three_headline(row: Mapping[str, Any]) -> str:
     lost = [
         name
         for base, name in THREE_BASELINES
-        if _outcome(row[f"gain_{base}"], row[f"se_{base}"]) == "loses"
+        if verdict(row[f"gain_{base}"], row[f"se_{base}"]) == "loses to"
     ]
     if not lost:
         return "3-point skill loses to neither raw carry-over (B1) nor the no-FT ablation."
@@ -279,7 +279,7 @@ def three_widening_sentence(c: float) -> str:
         )
     return (
         f"The 3P interval widens with era distance through the fitted skill drift (c3 = "
-        f"{_fmt(c, '.5f')} per unit era distance, M5b); at distance 0 it is the translated "
+        f"{fmt(c, '.5f')} per unit era distance, M5b); at distance 0 it is the translated "
         "posterior interval."
     )
 
@@ -307,7 +307,7 @@ def large_volume_clause(units: pd.DataFrame) -> str:
     """Coverage over the pairs whose target season has at least ``MIN_TARGET_ATTEMPTS`` 3PA."""
     n, coverage, lo, hi = _covered(units[units["fg3a_t"] >= MIN_TARGET_ATTEMPTS])
     return (
-        f"{_fmt(coverage)} {_interval(lo, hi)} for the {n} pairs with at least "
+        f"{fmt(coverage)} {interval(lo, hi, '.3f')} for the {n} pairs with at least "
         f"{MIN_TARGET_ATTEMPTS} target-season 3PA"
     )
 
@@ -348,14 +348,14 @@ def largest_term_sentence(rise: Mapping[str, float]) -> str:
     if not positive:
         return "No term in the sigma² rise is positive."
     name = max(positive, key=lambda term: rise[term])
-    return f"The largest positive term in the sigma² rise is {name} ({_fmt(rise[name], '+.3f')})."
+    return f"The largest positive term in the sigma² rise is {name} ({fmt(rise[name], '+.3f')})."
 
 
 def rise_sentence(rise: Mapping[str, float]) -> str:
     """The sigma² rise, its terms, and the largest positive term."""
-    parts = ", ".join(f"{name} {_fmt(rise[name], '+.3f')}" for name in RISE_TERMS)
+    parts = ", ".join(f"{name} {fmt(rise[name], '+.3f')}" for name in RISE_TERMS)
     return (
-        f"Mean sigma² changes by {_fmt(rise['total'], '+.3f')} from the low to the high "
+        f"Mean sigma² changes by {fmt(rise['total'], '+.3f')} from the low to the high "
         f"era-distance tertile: {parts}. {largest_term_sentence(rise)}"
     )
 
@@ -396,20 +396,20 @@ def coverage_reading(subject: str, coverage: float, lo: float, hi: float) -> str
     The verdict uses the Wilson bounds, as ``gap_sentence`` does: a point estimate on one side
     of nominal is not a miss while its Wilson interval still contains nominal.
     """
-    verdict = _against_nominal(lo, hi)
-    if verdict == "above":
+    nominal = _against_nominal(lo, hi)
+    if nominal == "above":
         side = (
-            f"above nominal {NOMINAL_COVERAGE} because its Wilson lower bound {_fmt(lo)} is over "
+            f"above nominal {NOMINAL_COVERAGE} because its Wilson lower bound {fmt(lo)} is over "
             f"{NOMINAL_COVERAGE}, so the interval is wider than it needs to be"
         )
-    elif verdict == "below":
+    elif nominal == "below":
         side = (
-            f"below nominal {NOMINAL_COVERAGE} because its Wilson upper bound {_fmt(hi)} is under "
+            f"below nominal {NOMINAL_COVERAGE} because its Wilson upper bound {fmt(hi)} is under "
             f"{NOMINAL_COVERAGE}, so the interval is too narrow"
         )
     else:
-        side = f"consistent with nominal {NOMINAL_COVERAGE} (Wilson 95% {_interval(lo, hi)})"
-    return f"{subject} coverage {_fmt(coverage)} is {side}."
+        side = f"consistent with nominal {NOMINAL_COVERAGE} (Wilson 95% {interval(lo, hi, '.3f')})"
+    return f"{subject} coverage {fmt(coverage)} is {side}."
 
 
 def minutes_coverage_sentence(units: pd.DataFrame) -> str:
@@ -433,7 +433,7 @@ def minutes_coverage_sentence(units: pd.DataFrame) -> str:
             parts.append(f"{label} minutes has no pairs")
         else:
             parts.append(
-                f"{label} minutes {_fmt(coverage)} (Wilson 95% {_interval(lo, hi)}, n = {n}, "
+                f"{label} minutes {fmt(coverage)} (Wilson 95% {interval(lo, hi, '.3f')}, n = {n}, "
                 f"{_against_nominal(lo, hi)} nominal {NOMINAL_COVERAGE})"
             )
     return (
@@ -448,23 +448,27 @@ def gap_sentence(by_gap: pd.DataFrame) -> str:
     row = by_gap.loc[by_gap["bin"] == _GAP_BINS[-1]].iloc[0]
     hi = float(row["coverage_hi"])
     if hi < NOMINAL_COVERAGE:
-        verdict = f"which is below nominal because its Wilson upper bound {_fmt(hi)} is under "
-        verdict += f"{NOMINAL_COVERAGE}"
+        nominal_clause = (
+            f"which is below nominal because its Wilson upper bound {fmt(hi)} is under "
+        )
+        nominal_clause += f"{NOMINAL_COVERAGE}"
     else:
-        verdict = f"which is not below nominal because its Wilson upper bound {_fmt(hi)} is at "
-        verdict += f"least {NOMINAL_COVERAGE}"
-    covers = f"covers {_fmt(row['coverage'])} {_interval(row['coverage_lo'], hi)}"
-    return f"The longest gap bin ({row['bin']} seasons apart) {covers}, {verdict}."
+        nominal_clause = (
+            f"which is not below nominal because its Wilson upper bound {fmt(hi)} is at "
+        )
+        nominal_clause += f"least {NOMINAL_COVERAGE}"
+    covers = f"covers {fmt(row['coverage'])} {interval(row['coverage_lo'], hi, '.3f')}"
+    return f"The longest gap bin ({row['bin']} seasons apart) {covers}, {nominal_clause}."
 
 
 def gap_clause(by_gap: pd.DataFrame) -> str:
     """The Summary's short form of ``gap_sentence``: coverage and the nominal verdict."""
     row = by_gap.loc[by_gap["bin"] == _GAP_BINS[-1]].iloc[0]
     hi = float(row["coverage_hi"])
-    verdict = "below nominal" if hi < NOMINAL_COVERAGE else "not below nominal"
+    nominal_word = "below nominal" if hi < NOMINAL_COVERAGE else "not below nominal"
     return (
-        f"the longest gap bin ({row['bin']} seasons apart) covers {_fmt(row['coverage'])}, "
-        f"{verdict} (Wilson upper bound {_fmt(hi)})"
+        f"the longest gap bin ({row['bin']} seasons apart) covers {fmt(row['coverage'])}, "
+        f"{nominal_word} (Wilson upper bound {fmt(hi)})"
     )
 
 
@@ -488,7 +492,7 @@ def _rank_row(label: str, sub: pd.DataFrame) -> dict[str, Any]:
         "n": n,
         "n_players": int(sub["player_id"].nunique()),
         "coverage": float(covered.mean()),
-        "se": _clustered_se(covered, sub["player_id"].to_numpy()),
+        "se": clustered_se(covered, sub["player_id"].to_numpy()),
         "below": float((sub["y"] < sub["lo"]).mean()),
         "above": float((sub["y"] > sub["hi"]).mean()),
     }
@@ -577,7 +581,7 @@ def worst_top_cell_sentence(star: pd.DataFrame) -> str:
     row = worst_top_cell(star)
     return (
         f"The weakest top-5% cell is {row['stat']} {row['direction']} at "
-        f"{_fmt(row['coverage'])} (player-clustered SE {_fmt(row['se'])}; {int(row['n'])} pairs, "
+        f"{fmt(row['coverage'])} (player-clustered SE {fmt(row['se'])}; {int(row['n'])} pairs, "
         f"{int(row['n_players'])} players)."
     )
 
@@ -597,9 +601,9 @@ def rank_verdict(row: Mapping[str, Any]) -> str:
     """Whether a rank bin's coverage is below, above or consistent with nominal (±1.96 SE)."""
     if not np.isfinite(float(row["se"])):
         return "the SE is undefined, so there is no verdict"
-    lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
-    hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
-    nominal = _fmt(NOMINAL_COVERAGE, ".2f")
+    lo = float(row["coverage"]) - TIE_Z * float(row["se"])
+    hi = float(row["coverage"]) + TIE_Z * float(row["se"])
+    nominal = fmt(NOMINAL_COVERAGE, ".2f")
     if hi < NOMINAL_COVERAGE:
         return f"below the nominal {nominal}"
     if lo > NOMINAL_COVERAGE:
@@ -610,20 +614,20 @@ def rank_verdict(row: Mapping[str, Any]) -> str:
 def rank_clause(row: Mapping[str, Any]) -> str:
     """The Summary's short form of the top-bin coverage, its SE and the verdict."""
     return (
-        f"source ranks in the top 5% cover {_fmt(row['coverage'])} (SE {_fmt(row['se'])}), "
+        f"source ranks in the top 5% cover {fmt(row['coverage'])} (SE {fmt(row['se'])}), "
         f"{rank_verdict(row)}"
     )
 
 
 def rank_reading(row: Mapping[str, Any]) -> str:
     """The top-bin sentence of the back-test: coverage, its SE, the ±1.96 SE band and verdict."""
-    lo = float(row["coverage"]) - SE_MULTIPLE * float(row["se"])
-    hi = float(row["coverage"]) + SE_MULTIPLE * float(row["se"])
+    lo = float(row["coverage"]) - TIE_Z * float(row["se"])
+    hi = float(row["coverage"]) + TIE_Z * float(row["se"])
     if not np.isfinite(float(row["se"])):
-        return f"Top-5% source ranks (≥ 95%) cover {_fmt(row['coverage'])}; {rank_verdict(row)}."
+        return f"Top-5% source ranks (≥ 95%) cover {fmt(row['coverage'])}; {rank_verdict(row)}."
     return (
-        f"Top-5% source ranks (≥ 95%) cover {_fmt(row['coverage'])} (player-clustered SE "
-        f"{_fmt(row['se'])}; 1.96 SE gives {_fmt(lo)} to {_fmt(hi)}), which is {rank_verdict(row)}."
+        f"Top-5% source ranks (≥ 95%) cover {fmt(row['coverage'])} (player-clustered SE "
+        f"{fmt(row['se'])}; 1.96 SE gives {fmt(lo)} to {fmt(hi)}), which is {rank_verdict(row)}."
     )
 
 
@@ -849,8 +853,7 @@ def _example_players(con: duckdb.DuckDBPyConnection) -> list[int]:
 def run(args: argparse.Namespace) -> None:
     """Fit everything on the real or given database and write outputs, models and summary."""
     started = time.perf_counter()
-    first, last = season_start_year(SEASONS_FIRST), season_start_year(SEASONS_LAST)
-    seasons = era_data.check_era_seasons([season_str(y) for y in range(first, last + 1)])
+    seasons = era_data.check_era_seasons(season_range(SEASONS_FIRST, SEASONS_LAST))
     con = duckdb.connect(str(args.db), read_only=True)
     try:
         box = era_data.player_season_box(con, seasons)
@@ -934,12 +937,12 @@ def run(args: argparse.Namespace) -> None:
         "example_chi_1995_96": example,
     }
     for name, frame in frames.items():
-        _write_parquet(frame, out / f"{name}.parquet")
+        write_parquet(frame, out / f"{name}.parquet")
 
     commit = git_commit()
     wall = time.perf_counter() - started
     _write_models(args, seasons, commit, wall, eras, models, three)
-    _write_json(
+    write_json(
         out / SUMMARY_FILE,
         {
             "seed": args.seed,
@@ -974,11 +977,11 @@ def _write_models(
     three: _ThreeFit,
 ) -> None:
     def meta(draws: int) -> dict[str, Any]:
-        return _model_meta(
+        return model_meta(
             seed=args.seed, B=draws, train=seasons, tiers=TIERS, commit=commit, wall=wall
         )
 
-    _write_json(
+    write_json(
         args.models_dir / "era_model.json",
         meta(args.n_perm)
         | {
@@ -995,7 +998,7 @@ def _write_models(
             "breakpoints": eras.breakpoints,
         },
     )
-    _write_json(
+    write_json(
         args.models_dir / "translation_model.json",
         meta(0)
         | {
@@ -1018,7 +1021,7 @@ def _write_models(
             "table, excluding the ids in heldout_players.parquet.",
         },
     )
-    _write_json(
+    write_json(
         args.models_dir / "three_point.json",
         meta(args.n_draws)
         | {
@@ -1066,8 +1069,8 @@ def centre_sentence(models: pd.DataFrame) -> str:
     """
     slopes = models["slope"].to_numpy(dtype=np.float64)
     text = (
-        f"The fitted slopes run from {_fmt(float(slopes.min()), '.3f')} to "
-        f"{_fmt(float(slopes.max()), '.3f')}. The point keeps the player's rank (D5), while the "
+        f"The fitted slopes run from {fmt(float(slopes.min()), '.3f')} to "
+        f"{fmt(float(slopes.max()), '.3f')}. The point keeps the player's rank (D5), while the "
         "interval centre a + b·z_s moves each source rank toward its fixed point Φ(a/(1 − b)) when "
         "b < 1 and away from it when b > 1, so the point can sit near one end of its interval."
     )
@@ -1081,8 +1084,8 @@ def centre_sentence(models: pd.DataFrame) -> str:
     low_rank, low_stat = min(ranks)
     high_rank, high_stat = max(ranks)
     text += (
-        f" For the stats with b < 1 the fixed points run from source rank {_fmt(low_rank)} "
-        f"({low_stat}) to {_fmt(high_rank)} ({high_stat}); a source rank above its fixed point is "
+        f" For the stats with b < 1 the fixed points run from source rank {fmt(low_rank)} "
+        f"({low_stat}) to {fmt(high_rank)} ({high_stat}); a source rank above its fixed point is "
         "pulled down and one below it is pulled up."
     )
     no_fixed = list(models.loc[models["slope"] >= 1.0, "stat"])
@@ -1099,10 +1102,10 @@ def _rank_section_text(out: Path) -> str:
             r["bin"],
             r["n"],
             r["n_players"],
-            _fmt(r["coverage"]),
-            _fmt(r["se"]),
-            _fmt(r["below"]),
-            _fmt(r["above"]),
+            fmt(r["coverage"]),
+            fmt(r["se"]),
+            fmt(r["below"]),
+            fmt(r["above"]),
         ]
         for r in table.to_dict("records")
     ]
@@ -1112,7 +1115,7 @@ def _rank_section_text(out: Path) -> str:
             "Back-test coverage by source rank (pace-defined pairs; bins on Φ(z_s), reporting "
             "only, never in a fit; SE clustered by player; below and above are the shares of pairs "
             "under lo and over hi):",
-            _md_table(["source rank", "n", "players", "coverage", "SE", "below", "above"], rows),
+            md_table(["source rank", "n", "players", "coverage", "SE", "below", "above"], rows),
             rank_reading(_top_rank_row(out)),
             f"Held-out stat-pairs with an end equal to the point: {counted} of {total} "
             "(pace-defined pairs, all stats pooled). A pair counts when its lower or upper end "
@@ -1128,9 +1131,9 @@ def _direction_cell(table: pd.DataFrame, direction: str, label: str) -> dict[str
 
 def _verdict_sentence(label: str, direction: str, row: Mapping[str, Any]) -> str:
     return (
-        f"{label} ({direction}) cover {_fmt(row['coverage'])} (player-clustered SE "
-        f"{_fmt(row['se'])}, n {int(row['n'])} pairs), {rank_verdict(row)}; the shares under lo "
-        f"and over hi are {_fmt(row['below'])} and {_fmt(row['above'])}."
+        f"{label} ({direction}) cover {fmt(row['coverage'])} (player-clustered SE "
+        f"{fmt(row['se'])}, n {int(row['n'])} pairs), {rank_verdict(row)}; the shares under lo "
+        f"and over hi are {fmt(row['below'])} and {fmt(row['above'])}."
     )
 
 
@@ -1169,7 +1172,7 @@ def direction_sentences(table: pd.DataFrame, star: pd.DataFrame) -> str:
         row = _direction_cell(table, direction, "all")
         sentences.append(
             f"Over all pace-defined {direction} pairs, misses lean {miss_lean(row)} (below "
-            f"{_fmt(row['below'])}, above {_fmt(row['above'])})."
+            f"{fmt(row['below'])}, above {fmt(row['above'])})."
         )
     return " ".join(sentences)
 
@@ -1184,10 +1187,10 @@ def _direction_section_text(out: Path) -> str:
             r["bin"],
             r["n"],
             r["n_players"],
-            _fmt(r["coverage"]),
-            _fmt(r["se"]),
-            _fmt(r["below"]),
-            _fmt(r["above"]),
+            fmt(r["coverage"]),
+            fmt(r["se"]),
+            fmt(r["below"]),
+            fmt(r["above"]),
         ]
         for r in table.to_dict("records")
     ]
@@ -1197,10 +1200,10 @@ def _direction_section_text(out: Path) -> str:
             r["stat"],
             r["n"],
             r["n_players"],
-            _fmt(r["coverage"]),
-            _fmt(r["se"]),
-            _fmt(r["below"]),
-            _fmt(r["above"]),
+            fmt(r["coverage"]),
+            fmt(r["se"]),
+            fmt(r["below"]),
+            fmt(r["above"]),
         ]
         for r in star.to_dict("records")
     ]
@@ -1211,9 +1214,9 @@ def _direction_section_text(out: Path) -> str:
             "backward the later one; reporting only, SE clustered by player). "
             "Coverage tables without a direction column, and the count of ends at the point, use "
             "forward pairs only:",
-            _md_table(["direction", "bin", *head[1:]], rows),
+            md_table(["direction", "bin", *head[1:]], rows),
             "Top-5% coverage by stat and direction:",
-            _md_table(["direction", "stat", *head[1:]], star_rows),
+            md_table(["direction", "stat", *head[1:]], star_rows),
             direction_sentences(table, star),
         ]
     )
@@ -1232,17 +1235,10 @@ def _load(path: Path) -> dict[str, Any]:
     return loaded
 
 
-def _bullets(items: Iterable[str]) -> str:
-    return "\n".join(f"- {item}" for item in items)
-
-
-def _interval(lo: float, hi: float, spec: str = ".3f") -> str:
-    return f"[{_fmt(lo, spec)}, {_fmt(hi, spec)}]"
-
-
 def _counts(pairs: Iterable[tuple[float, float]]) -> str:
-    outcomes = [_outcome(gain, se) for gain, se in pairs]
-    return ", ".join(f"{word} {outcomes.count(word)}" for word in ("beats", "ties", "loses"))
+    outcomes = [verdict(gain, se) for gain, se in pairs]
+    beats, ties, loses = (outcomes.count(word) for word in ("beats", "ties", "loses to"))
+    return f"beats {beats}, ties {ties}, loses {loses}"
 
 
 def _translation_counts(summary: pd.DataFrame) -> str:
@@ -1261,9 +1257,9 @@ def _top_both_directions(out: Path) -> str:
     bwd = _direction_cell(table, "backward", TOP_RANK_LABEL)
     worst = worst_top_cell(star)
     return (
-        f"Top-5% coverage is {_fmt(fwd['coverage'])} forward and {_fmt(bwd['coverage'])} backward; "
+        f"Top-5% coverage is {fmt(fwd['coverage'])} forward and {fmt(bwd['coverage'])} backward; "
         f"the weakest top-5% stat is {worst['stat']} ({worst['direction']}, "
-        f"{_fmt(worst['coverage'])})."
+        f"{fmt(worst['coverage'])})."
     )
 
 
@@ -1277,24 +1273,26 @@ def _summary_section(s: Mapping[str, Any], out: Path, three_model: Mapping[str, 
         verdict_clause(three[f"gain_{base}"], three[f"se_{base}"], name, "(3P%)²")
         for base, name in THREE_BASELINES
     )
-    wilson = _wilson_note(_span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True)
+    wilson_text = _wilson_note(
+        _span(summary["n_pairs"]), _span(summary["n_players"]), count_clause=True
+    )
     gap = gap_clause(_read(out, "translation_coverage_gap"))
     widening = widening_sentence(_read(out, "interval_models"))
-    return "## Summary\n\n" + _bullets(
+    return "## Summary\n\n" + bullets(
         [
             f"Era definition has no baseline to lose to. {s['k']} eras (GMM BIC on {s['q']} "
             f"principal components), new eras starting {breaks}; agreement between the "
-            f"segmentation and the GMM labels is ARI {_fmt(s['ari'])}.",
+            f"segmentation and the GMM labels is ARI {fmt(s['ari'])}.",
             f"{translation_headline(summary)} Stat counts, {_translation_counts(summary)}. 95% "
-            f"intervals cover {_fmt(summary['coverage'].min())} to "
-            f"{_fmt(summary['coverage'].max())} of held-out pairs across stats, "
-            f"{coverage_clause(summary)}; {gap}. {wilson} "
+            f"intervals cover {fmt(summary['coverage'].min())} to "
+            f"{fmt(summary['coverage'].max())} of held-out pairs across stats, "
+            f"{coverage_clause(summary)}; {gap}. {wilson_text} "
             f"Mean interval sigma {rises} from the low to "
-            f"the high era-distance tertile ({_fmt(sigma[0])} to {_fmt(sigma[-1])}). "
+            f"the high era-distance tertile ({fmt(sigma[0])} to {fmt(sigma[-1])}). "
             f"{largest_term_sentence(_rise(out))} {widening} In the back-test, "
             f"{rank_clause(_top_rank_row(out))}. {_top_both_directions(out)}",
             f"{three_headline(three)} The model {three_detail}. Its 95% predictive interval "
-            f"covers {_fmt(three['coverage'])} of held-out pairs "
+            f"covers {fmt(three['coverage'])} of held-out pairs "
             f"({large_volume_clause(_read(out, 'three_units'))}). "
             f"{three_widening_sentence(three_model['drift']['c'])}",
         ]
@@ -1307,11 +1305,11 @@ def _data_section(s: Mapping[str, Any], out: Path) -> str:
     coverage = []
     for feature in era_data.FEATURES:
         worst = features.iloc[int(features[f"cov_{feature}"].to_numpy().argmin())]
-        coverage.append([feature, _fmt(worst[f"cov_{feature}"]), worst["season"]])
+        coverage.append([feature, fmt(worst[f"cov_{feature}"]), worst["season"]])
     return "\n\n".join(
         [
             "## Data and tiers",
-            _bullets(
+            bullets(
                 [
                     "Data tier: box (game logs).",
                     f"Seasons: {s['seasons'][0]} to {s['seasons'][-1]} ({len(s['seasons'])}).",
@@ -1321,11 +1319,11 @@ def _data_section(s: Mapping[str, Any], out: Path) -> str:
                 ]
             ),
             "Lowest share of season minutes behind each feature (`cov_<feature>`):",
-            _md_table(["feature", "minimum cov", "season"], coverage),
+            md_table(["feature", "minimum cov", "season"], coverage),
             "League pace (possessions per team per 48 minutes):",
-            _md_table(
+            md_table(
                 ["season", "pace", "n_used", "n_played"],
-                [[r.season, _fmt(r.pace, ".2f"), r.n_used, r.n_played] for r in pace.itertuples()],
+                [[r.season, fmt(r.pace, ".2f"), r.n_used, r.n_played] for r in pace.itertuples()],
             ),
         ]
     )
@@ -1342,40 +1340,40 @@ def _eras_section(s: Mapping[str, Any], out: Path, model: Mapping[str, Any]) -> 
         [e, g["season"].iloc[0], g["season"].iloc[-1], len(g)] for e, g in table.groupby("era_id")
     ]
     eigen = [
-        [i + 1, _fmt(e), _fmt(n), "yes" if i < model["q"] else "no"]
+        [i + 1, fmt(e), fmt(n), "yes" if i < model["q"] else "no"]
         for i, (e, n) in enumerate(zip(model["eigenvalues"], model["null_q95"], strict=True))
     ]
     loadings = [
-        [f"pc{i + 1}", *(_fmt(v, ".2f") for v in row)] for i, row in enumerate(model["loadings"])
+        [f"pc{i + 1}", *(fmt(v, ".2f") for v in row)] for i, row in enumerate(model["loadings"])
     ]
     return "\n\n".join(
         [
             "## Eras",
-            _md_table(["era", "first", "last", "seasons"], eras),
+            md_table(["era", "first", "last", "seasons"], eras),
             f"GMM BIC grid, 10 best (chosen: K = {s['k']}, {s['cov_type']}):",
-            _md_table(
+            md_table(
                 ["K", "covariance", "BIC"],
-                [[r.k, r.cov_type, _fmt(r.bic, ".2f")] for r in grid.itertuples()],
+                [[r.k, r.cov_type, fmt(r.bic, ".2f")] for r in grid.itertuples()],
             ),
             grid_sentence(_read(out, "era_bic")),
             f"Horn's parallel analysis keeps q = {model['q']} components:",
-            _md_table(["component", "eigenvalue", "null 95th", "kept"], eigen),
+            md_table(["component", "eigenvalue", "null 95th", "kept"], eigen),
             "Loadings:",
-            _md_table(["component", *features], loadings),
-            f"GMM agreement: ARI {_fmt(agreement['ari'])}. Seasons where the GMM label changes "
+            md_table(["component", *features], loadings),
+            f"GMM agreement: ARI {fmt(agreement['ari'])}. Seasons where the GMM label changes "
             "or a segment starts, but not both: "
             f"{', '.join(agreement['differ']) or 'none'}.",
             "Boundary confidence (highest GMM posterior either side of each break):",
-            _md_table(
+            md_table(
                 ["new era starts", "previous season", "previous max_post", "max_post"],
                 [
-                    [b["break"], b["prev_season"], _fmt(b["prev_max_post"]), _fmt(b["max_post"])]
+                    [b["break"], b["prev_season"], fmt(b["prev_max_post"]), fmt(b["max_post"])]
                     for b in agreement["boundary_conf"]
                 ],
             ),
             "Rule-change candidates (unverified recall). Jump = RMS change of the standardised "
             "features from the season before; rank 1 is the largest.",
-            _md_table(
+            md_table(
                 [
                     "season",
                     "change",
@@ -1391,11 +1389,11 @@ def _eras_section(s: Mapping[str, Any], out: Path, model: Mapping[str, Any]) -> 
                     [
                         r.candidate,
                         r.change,
-                        _fmt(r.jump),
+                        fmt(r.jump),
                         r.rank,
                         r.n_jumps,
                         r.nearest_break or "n/a",
-                        _fmt(r.distance, ".0f"),
+                        fmt(r.distance, ".0f"),
                         "yes" if r.dp_break_here else "no",
                         "yes" if r.gmm_change_here else "no",
                     ]
@@ -1403,10 +1401,10 @@ def _eras_section(s: Mapping[str, Any], out: Path, model: Mapping[str, Any]) -> 
                 ],
             ),
             "Five largest season-to-season jumps:",
-            _md_table(
+            md_table(
                 ["season", "jump", "rank", "top feature", "change (sd)"],
                 [
-                    [r.season, _fmt(r.jump), r.rank, r.top_feature, _fmt(r.top_delta, "+.2f")]
+                    [r.season, fmt(r.jump), r.rank, r.top_feature, fmt(r.top_delta, "+.2f")]
                     for r in jumps.itertuples()
                 ],
             ),
@@ -1419,7 +1417,7 @@ def _translation_section(out: Path) -> str:
     rows = []
     for r in summary.to_dict("records"):
         verdicts = [
-            f"{_fmt(r[f'gain_{base}'], '.4f')} ± {_fmt(r[f'se_{base}'], '.4f')}: "
+            f"{fmt(r[f'gain_{base}'], '.4f')} ± {fmt(r[f'se_{base}'], '.4f')}: "
             + verdict_clause(r[f"gain_{base}"], r[f"se_{base}"], name, "(per 36)²")
             for base, name in TRANSLATION_BASELINES
         ]
@@ -1428,25 +1426,25 @@ def _translation_section(out: Path) -> str:
                 r["stat"],
                 r["n_pairs"],
                 r["n_players"],
-                _fmt(r["rmse_model"]),
-                _fmt(r["rmse_b1"]),
-                _fmt(r["rmse_b2"]),
+                fmt(r["rmse_model"]),
+                fmt(r["rmse_b1"]),
+                fmt(r["rmse_b2"]),
                 *verdicts,
-                f"{_fmt(r['coverage'])} {_interval(r['coverage_lo'], r['coverage_hi'])}",
+                f"{fmt(r['coverage'])} {interval(r['coverage_lo'], r['coverage_hi'], '.3f')}",
             ]
         )
 
     def widening(name: str, label: str) -> str:
         table = _read(out, name)
-        return _md_table(
+        return md_table(
             [label, "n", "coverage", "Wilson 95%", "mean sigma"],
             [
                 [
                     r["bin"],
                     r["n"],
-                    _fmt(r["coverage"]),
-                    _interval(r["coverage_lo"], r["coverage_hi"]),
-                    _fmt(r["mean_sigma"]),
+                    fmt(r["coverage"]),
+                    interval(r["coverage_lo"], r["coverage_hi"], ".3f"),
+                    fmt(r["mean_sigma"]),
                 ]
                 for r in table.to_dict("records")
             ],
@@ -1462,7 +1460,7 @@ def _translation_section(out: Path) -> str:
             f"{int(summary['n_excluded_pace'].max())} pairs (at most, per stat) are excluded. "
             "Gain = baseline MSE minus model MSE (positive favours the model), SE clustered by "
             "player.",
-            _md_table(
+            md_table(
                 [
                     "stat",
                     "pairs",
@@ -1488,7 +1486,7 @@ def _translation_section(out: Path) -> str:
             "q_lo and q_hi are the 2.5% and 97.5% points of the standardised residuals over the "
             "cross-era training pairs in both directions, so they are learned rather than normal "
             "(M3d; ends from M3c). mean_e and rho are diagnostics from the forward pairs:",
-            _md_table(
+            md_table(
                 [
                     "stat",
                     "const",
@@ -1507,18 +1505,18 @@ def _translation_section(out: Path) -> str:
                 [
                     [
                         r.stat,
-                        _fmt(r.const, ".4f"),
-                        _fmt(r.distance, ".4f"),
-                        _fmt(r.inv_minutes, ".4f"),
-                        _fmt(r.rank_sq, ".4f"),
-                        _fmt(r.intercept, ".4f"),
-                        _fmt(r.slope, ".4f"),
-                        _fmt(r.q_lo, ".3f"),
-                        _fmt(r.q_hi, ".3f"),
+                        fmt(r.const, ".4f"),
+                        fmt(r.distance, ".4f"),
+                        fmt(r.inv_minutes, ".4f"),
+                        fmt(r.rank_sq, ".4f"),
+                        fmt(r.intercept, ".4f"),
+                        fmt(r.slope, ".4f"),
+                        fmt(r.q_lo, ".3f"),
+                        fmt(r.q_hi, ".3f"),
                         r.n_pairs,
                         r.n_cross,
-                        _fmt(r.mean_e),
-                        _fmt(r.rho),
+                        fmt(r.mean_e),
+                        fmt(r.rho),
                     ]
                     for r in _read(out, "interval_models").itertuples()
                 ],
@@ -1528,8 +1526,8 @@ def _translation_section(out: Path) -> str:
             centre_sentence(_read(out, "interval_models")),
             _rank_section_text(out),
             _direction_section_text(out),
-            f"All stats pooled, by era-distance tertile (upper edges {_fmt(edges.iloc[0])}, "
-            f"{_fmt(edges.iloc[1])}, {_fmt(edges.iloc[2])}):",
+            f"All stats pooled, by era-distance tertile (upper edges {fmt(edges.iloc[0])}, "
+            f"{fmt(edges.iloc[1])}, {fmt(edges.iloc[2])}):",
             widening("translation_coverage_distance", "distance"),
             "All stats pooled, by seasons between source and target:",
             widening("translation_coverage_gap", "seasons apart"),
@@ -1555,9 +1553,9 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
             [
                 era_id,
                 group["era_label"].iloc[0],
-                _fmt(float(np.mean(values))),
-                _fmt(min(values)),
-                _fmt(max(values)),
+                fmt(float(np.mean(values))),
+                fmt(min(values)),
+                fmt(max(values)),
             ]
         )
     verdicts = [
@@ -1567,43 +1565,44 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
     return "\n\n".join(
         [
             "## 3-point skill",
-            _bullets(
+            bullets(
                 [
-                    f"FT% prior by season: mu {_fmt(min(mu))} to {_fmt(max(mu))}, kappa "
-                    f"{_fmt(min(kappa), '.1f')} to {_fmt(max(kappa), '.1f')}.",
-                    f"3P model: b = {_fmt(model['b'])}, kappa = {_fmt(model['kappa'], '.1f')} "
+                    f"FT% prior by season: mu {fmt(min(mu))} to {fmt(max(mu))}, kappa "
+                    f"{fmt(min(kappa), '.1f')} to {fmt(max(kappa), '.1f')}.",
+                    f"3P model: b = {fmt(model['b'])}, kappa = {fmt(model['kappa'], '.1f')} "
                     f"({model['n_rows']} training player-seasons).",
-                    f"Skill drift c3 = {_fmt(drift['c'], '.5f')} per unit era distance, fitted by "
+                    f"Skill drift c3 = {fmt(drift['c'], '.5f')} per unit era distance, fitted by "
                     f"maximum likelihood on {drift['n_pairs']} training pairs (log-likelihood gain "
-                    f"{_fmt(drift['nll_zero'] - drift['nll'], '.1f')} over no drift, M5b).",
+                    f"{fmt(drift['nll_zero'] - drift['nll'], '.1f')} over no drift, M5b).",
                 ]
             ),
             "Season intercepts a_s by era:",
-            _md_table(["era", "seasons", "mean a_s", "min a_s", "max a_s"], intercepts),
+            md_table(["era", "seasons", "mean a_s", "min a_s", "max a_s"], intercepts),
             f"Back-test: {three['n_pairs']} held-out cross-era pairs, {three['n_players']} "
             "players, weighted by target-season attempts; SE clustered by player.",
-            _md_table(
+            md_table(
                 ["predictor", "MSE", "gain (predictor minus model)", "SE", "z"],
                 [
-                    ["model", _fmt(three["mse_model"], ".5f"), "", "", ""],
+                    ["model", fmt(three["mse_model"], ".5f"), "", "", ""],
                     *[
                         [
                             name,
-                            _fmt(three[f"mse_{base}"], ".5f"),
-                            _fmt(three[f"gain_{base}"], ".6f"),
-                            _fmt(three[f"se_{base}"], ".6f"),
-                            _fmt(three[f"z_{base}"], ".2f"),
+                            fmt(three[f"mse_{base}"], ".5f"),
+                            fmt(three[f"gain_{base}"], ".6f"),
+                            fmt(three[f"se_{base}"], ".6f"),
+                            fmt(three[f"z_{base}"], ".2f"),
                         ]
                         for base, name in (("ablation", "ablation (b = 0)"), ("b1", "B1"))
                     ],
                 ],
             ),
-            _bullets(
+            bullets(
                 [
                     *(f"The model {v}." for v in verdicts),
                     three_widening_sentence(drift["c"]),
-                    f"95% predictive coverage {_fmt(three['coverage'])} (Wilson "
-                    f"{_interval(three['coverage_lo'], three['coverage_hi'])}) for all pairs, and "
+                    f"95% predictive coverage {fmt(three['coverage'])} (Wilson "
+                    f"{interval(three['coverage_lo'], three['coverage_hi'], '.3f')}"
+                    ") for all pairs, and "
                     f"{large}. Few target attempts "
                     "mean wide binomial noise in the observed 3P%; "
                     f"{MIN_TARGET_ATTEMPTS} is a reporting bin only, and the pooled figure mixes "
@@ -1629,33 +1628,33 @@ def _three_section(out: Path, model: Mapping[str, Any]) -> str:
                 ]
             ),
             "Predictive 95% coverage by era-distance tertile (upper edges in max_distance):",
-            _md_table(
+            md_table(
                 ["group", "distance", "n", "coverage", "Wilson 95%", "max distance"],
                 [
                     [
                         r["group"],
                         r["bin"],
                         r["n"],
-                        _fmt(r["coverage"]),
-                        _interval(r["coverage_lo"], r["coverage_hi"]),
-                        _fmt(r["max_distance"]),
+                        fmt(r["coverage"]),
+                        interval(r["coverage_lo"], r["coverage_hi"], ".3f"),
+                        fmt(r["max_distance"]),
                     ]
                     for r in _read(out, "three_coverage_distance").to_dict("records")
                 ],
             ),
             "Posterior 95% width by source 3PA per 36 (training player-seasons):",
-            _md_table(
+            md_table(
                 ["3PA per 36", "n", "mean width", "median width"],
                 [
-                    [r.rate_bin, r.n, _fmt(r.mean_width), _fmt(r.median_width)]
+                    [r.rate_bin, r.n, fmt(r.mean_width), fmt(r.median_width)]
                     for r in _read(out, "three_width_rate").itertuples()
                 ],
             ),
             "Posterior 95% width by era:",
-            _md_table(
+            md_table(
                 ["era", "n", "mean width"],
                 [
-                    [r.era_id, r.n, _fmt(r.mean_width)]
+                    [r.era_id, r.n, fmt(r.mean_width)]
                     for r in _read(out, "three_width_era").itertuples()
                 ],
             ),
@@ -1669,7 +1668,7 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
         "## Worked example: 1995-96 Bulls",
         f"Source season {s['example_season']}; top players by minutes; rates per 36 minutes and "
         "3P% as a share. Box features only. Read the rows with these limits:",
-        _bullets(
+        bullets(
             [
                 "The translation gives a player the volume of whoever holds his rank in the "
                 "target season, so a low-volume shooter can get a large 3PA rate; it is not a "
@@ -1694,16 +1693,16 @@ def _example_section(s: Mapping[str, Any], out: Path) -> str:
     for target, rows in example.groupby("target", sort=False):
         blocks.append(f"### Target: {target}")
         blocks.append(
-            _md_table(
+            md_table(
                 ["player", "held out", "stat", "source", "translated", "95% interval"],
                 [
                     [
                         r["player_name"],
                         "no" if r["member"] else "yes",
                         r["stat"],
-                        _fmt(r["source_rate"]),
-                        _fmt(r["point"]),
-                        _interval(r["lo"], r["hi"]),
+                        fmt(r["source_rate"]),
+                        fmt(r["point"]),
+                        interval(r["lo"], r["hi"], ".3f"),
                     ]
                     for r in rows.sort_values(
                         ["minutes", "player_id"], ascending=[False, True], kind="stable"
@@ -1720,7 +1719,7 @@ def _disclosure_section(s: Mapping[str, Any], out: Path) -> str:
     undefined = ", ".join(pace.loc[pace["pace"].isna(), "season"]) or "no season"
     thin = pace[pace["pace"].notna() & (pace["n_used"] < pace["n_played"])]
     partial = ", ".join(f"{r.season} ({r.n_used} of {r.n_played})" for r in thin.itertuples())
-    return "## Disclosures\n\n" + _bullets(
+    return "## Disclosures\n\n" + bullets(
         [
             "Box (game logs) only; no shot, play-by-play or tracking features. Intervals do not "
             "widen for missing tiers because every season uses the same tier.",
@@ -1777,7 +1776,7 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
     s = _load(outputs_dir / SUMMARY_FILE)
     era_model = _load(models_dir / "era_model.json")
     three_model = _load(models_dir / "three_point.json")
-    provenance = "## Provenance\n\n" + _bullets(
+    provenance = "## Provenance\n\n" + bullets(
         [
             f"seed: {s['seed']}",
             f"git commit: {s['git_commit']}",
