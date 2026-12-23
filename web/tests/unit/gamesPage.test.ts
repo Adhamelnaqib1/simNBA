@@ -30,7 +30,6 @@ import {
   commitLayout,
   commitMinute,
   previewMinute,
-  setMinute,
   startTrade,
   undoTrade,
   type TradeLoaded,
@@ -406,7 +405,7 @@ describe("trade history", () => {
   it("clear trade empties the lane and the minutes, keeping the teams", () => {
     const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
-    const cleared = clearTrade(setMinute(h2, 5, 30), tradeLoaded);
+    const cleared = clearTrade(commitMinute(h2, 5, 30, tradeLoaded), tradeLoaded);
     expect(cleared.now.trade.minutes).toEqual([]);
     expect(cleared.now.trade.a).toBe(4);
   });
@@ -452,6 +451,17 @@ describe("fitsWindow", () => {
 });
 
 describe("startTrade and the links it is given", () => {
+  it("says the link's players were left out once when only one team is known", () => {
+    const halvardPlayer = teamsFile.teams.find((t) => t.id === 4)?.roster[0]?.playerId ?? -1;
+    const northfieldPlayer = teamsFile.teams.find((t) => t.id === 1)?.roster[0]?.playerId ?? -1;
+    const start = startTrade(
+      { a: 4, b: 999, aOut: [halvardPlayer], bOut: [northfieldPlayer], minutes: [] },
+      tradeLoaded,
+    );
+    const left = start.dropped.filter((d) => d.text.startsWith("Players can be sent once both teams"));
+    expect(left).toHaveLength(1);
+  });
+
   const knownIds: KnownIds = {
     players: new Set((players as PlayersFile).players.map((p) => p.id)),
     eraPlayers: new Set<number>(),
@@ -528,13 +538,13 @@ describe("a hand-set minute is removed when its player changes side", () => {
 
   it("removes the setting when the player is sent to the other team", () => {
     const { h2, first } = withStarter();
-    const sent = sendOut(setMinute(h2, first, 30), first);
+    const sent = sendOut(commitMinute(h2, first, 30, tradeLoaded), first);
     expect(sent.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
   });
 
   it("a player sent out, set to 5 on the other team, then brought back plays the engine minutes at home", () => {
     const { h2, first, rosterMinutes } = withStarter();
-    const away = setMinute(sendOut(setMinute(h2, first, 30), first), first, 5);
+    const away = commitMinute(sendOut(commitMinute(h2, first, 30, tradeLoaded), first), first, 5, tradeLoaded);
     expect(away.now.trade.minutes.some((s) => s.playerId === first && s.minutes === 5)).toBe(true);
     const home = bringBack(away, first);
     expect(home.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
@@ -547,14 +557,14 @@ describe("a hand-set minute is removed when its player changes side", () => {
     const { h2, first } = withStarter();
     const second = h2.now.layout["a-floor"]?.[1];
     if (second === null || second === undefined) throw new Error("no second starter");
-    const timed = setMinute(h2, second, 12);
-    const back = bringBack(sendOut(setMinute(timed, first, 30), first), first);
+    const timed = commitMinute(h2, second, 12, tradeLoaded);
+    const back = bringBack(sendOut(commitMinute(timed, first, 30, tradeLoaded), first), first);
     expect(back.now.trade.minutes).toEqual([{ playerId: second, minutes: 12 }]);
   });
 
   it("undo brings the removed setting back", () => {
     const { h2, first } = withStarter();
-    const timed = setMinute(h2, first, 30);
+    const timed = commitMinute(h2, first, 30, tradeLoaded);
     const sent = sendOut(timed, first);
     expect(undoTrade(sent).now.trade.minutes).toEqual([{ playerId: first, minutes: 30 }]);
   });

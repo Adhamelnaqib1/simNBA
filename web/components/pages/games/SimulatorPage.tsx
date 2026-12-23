@@ -280,33 +280,33 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
           )}
         </div>
         <div ref={resultRef}>
-        <Panel label="Simulated games" busy={answer.status === "working"}>
-          {stale ? (
-            <div className={styles.staleRow}>
-              <p className={styles.staleText}>{STALE_TEXT}</p>
-              <Button onPress={playAgain}>Play again</Button>
-            </div>
-          ) : null}
-          <Answer
-            state={answer}
-            nameOf={nameOf}
-            sideName={(side) => (side === "home" ? shownHome : shownAway)}
-            idle={IDLE_TEXT}
-            minHeight={ANSWER_MIN_HEIGHT}
-            canKeep={(k) => k.startsWith(`${subject}|`)}
-          >
-            {(value) => (
-              <Result
-                answer={value}
-                homeName={shownHome}
-                awayName={shownAway}
-                nameOf={nameOf}
-                stale={stale}
-                onNewGames={newGames}
-              />
-            )}
-          </Answer>
-        </Panel>
+          <Panel label="Simulated games" busy={answer.status === "working"}>
+            {stale ? (
+              <div className={styles.staleRow}>
+                <p className={styles.staleText}>{STALE_TEXT}</p>
+                <Button onPress={playAgain}>Play again</Button>
+              </div>
+            ) : null}
+            <Answer
+              state={answer}
+              nameOf={nameOf}
+              sideName={(side) => (side === "home" ? shownHome : shownAway)}
+              idle={IDLE_TEXT}
+              minHeight={ANSWER_MIN_HEIGHT}
+              canKeep={(k) => k.startsWith(`${subject}|`)}
+            >
+              {(value) => (
+                <Result
+                  answer={value}
+                  homeName={shownHome}
+                  awayName={shownAway}
+                  nameOf={nameOf}
+                  stale={stale}
+                  onNewGames={newGames}
+                />
+              )}
+            </Answer>
+          </Panel>
         </div>
       </Columns>
       {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}

@@ -73,7 +73,7 @@ function boardPlayers(players: PlayersFile): BoardPlayer[] {
   return players.players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, rated: p.draw !== null }));
 }
 
-/** Where a player stands on the boards, or null when he is nowhere on them. */
+/** Where a player stands on the boards, or null when the player is nowhere on them. */
 function locate(placement: Placement, playerId: number): string | null {
   for (const [zone, list] of Object.entries(placement)) {
     if (list.includes(playerId)) return zone;

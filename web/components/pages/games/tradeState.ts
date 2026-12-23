@@ -115,11 +115,7 @@ function sentFrom(
   bothChosen: boolean,
   dropped: Dropped[],
 ): number[] {
-  if (sent.length === 0) return [];
-  if (team === undefined || !bothChosen) {
-    dropped.push({ text: NEEDS_BOTH_TEAMS_TEXT, playerId: null });
-    return [];
-  }
+  if (team === undefined || !bothChosen) return [];
   const onTeam = new Set(team.roster.map((s) => s.playerId));
   const kept: number[] = [];
   for (const id of sent) {
@@ -139,6 +135,10 @@ export function startTrade(decoded: TradeState, loaded: TradeLoaded): TradeStart
   const teamA = teamOf(loaded, decoded.a);
   const teamB = teamOf(loaded, decoded.b);
   const bothChosen = teamA !== undefined && teamB !== undefined;
+  // One sentence for the whole link, however many players it sent from either side.
+  if (!bothChosen && decoded.aOut.length + decoded.bOut.length > 0) {
+    dropped.push({ text: NEEDS_BOTH_TEAMS_TEXT, playerId: null });
+  }
   const aOut = sentFrom(loaded, teamA, decoded.aOut, bothChosen, dropped);
   const bOut = sentFrom(loaded, teamB, decoded.bOut, bothChosen, dropped);
   const trade = pruned(loaded, { ...decoded, aOut, bOut });
@@ -162,10 +162,6 @@ export function chooseTeam(
   return pushed(history, { trade, layout: layoutFor(trade, loaded) });
 }
 
-/**
- * Records the boards' placement after a move: the lane trays say who leaves each team. Manual minutes
- * for players who are no longer on a team are dropped.
- */
 /** The zones of each team, a lane tray counting for the team its players are going to. */
 const SIDE_OF_ZONE: Readonly<Record<string, TradeSide>> = {
   "a-floor": "a",
@@ -183,7 +179,8 @@ function sideIn(layout: Placement, playerId: number): TradeSide | undefined {
 }
 
 /**
- * Records a move. A player who changes side loses the minutes set by hand: the setting was made for
+ * Records the boards' placement after a move: the lane trays say who leaves each team. A player who
+ * changes side loses the minutes set by hand: the setting was made for
  * the side that player left, so returning plays the engine minutes again.
  */
 export function commitLayout(history: TradeHistory, layout: Placement, loaded: TradeLoaded): TradeHistory {
@@ -217,11 +214,6 @@ function viewWithMinute(view: TradeView, playerId: number, minutes: number): Tra
   const tenths = Math.round(minutes * 10) / 10;
   const rest = view.trade.minutes.filter((s) => s.playerId !== playerId);
   return { trade: { ...view.trade, minutes: [...rest, { playerId, minutes: tenths }] }, layout: view.layout };
-}
-
-/** Sets one player's minutes by hand, as one undo step. */
-export function setMinute(history: TradeHistory, playerId: number, minutes: number): TradeHistory {
-  return pushed(history, viewWithMinute(history.now, playerId, minutes));
 }
 
 /**

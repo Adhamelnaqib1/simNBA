@@ -299,7 +299,7 @@ test.describe("trade lab", () => {
     await expect(page.getByText("Tap or drag a player into the middle.").first()).toBeVisible();
   });
 
-  test("sending a player puts him in the lane and shows both teams after the trade", async ({ page }) => {
+  test("sending a player puts the player in the lane and shows both teams after the trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
     await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
