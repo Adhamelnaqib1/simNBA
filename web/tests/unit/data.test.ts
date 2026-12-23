@@ -358,12 +358,12 @@ interface GuardCase {
 }
 
 const guardCases: GuardCase[] = [
-  // eras/index.json: model terms, era distance, drift
+  // eras/index.json: model variance, environment, era distance, drift
   {
     name: "a negative model constant",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      obj(obj(r.models).pts).const = -0.1;
+      obj(obj(obj(r.models).pts).variance).const = -0.1;
     }),
     load: (l) => l.loadEraIndex(),
   },
@@ -371,7 +371,7 @@ const guardCases: GuardCase[] = [
     name: "a negative distance term in a model",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      obj(obj(r.models).pts).distance = -0.5;
+      obj(obj(obj(r.models).pts).variance).distance = -0.5;
     }),
     load: (l) => l.loadEraIndex(),
   },
@@ -379,28 +379,168 @@ const guardCases: GuardCase[] = [
     name: "a negative inverse-minutes term in a model",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      obj(obj(r.models).pts).invMinutes = -0.01;
+      obj(obj(obj(r.models).pts).variance).invMinutes = -0.01;
     }),
     load: (l) => l.loadEraIndex(),
   },
   {
-    name: "a negative rank-squared term in a model",
+    name: "a negative point-squared term in a model",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      obj(obj(r.models).pts).rankSq = -0.05;
+      obj(obj(obj(r.models).pts).variance).pointSq = -0.05;
     }),
     load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "a model whose variance terms are all zero",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).variance = { const: 0, distance: 0, invMinutes: 0, pointSq: 0 };
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.variance should be at least one term above zero.",
+  },
+  {
+    name: "a model with a zero spread of the environment",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).envSd = [4, 0, 0.03, 0.1];
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.envSd[1] should be above zero.",
+  },
+  {
+    name: "a model with a zero spread of the league means",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).meanSd = 0;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.meanSd should be above zero.",
+  },
+  {
+    name: "model quantiles equal (not above each other)",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).qLo = 1.9;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.qHi should be above qLo.",
+  },
+  {
+    name: "a model shift that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).shift = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.shift should be a finite number.",
+  },
+  {
+    name: "a model environment coefficient that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(obj(r.models).pts).env)[1] = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.env[1] should be a finite number.",
+  },
+  {
+    name: "a model environment-relative coefficient that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(obj(r.models).pts).envRel)[2] = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.envRel[2] should be a finite number.",
+  },
+  {
+    name: "a zero league mean in one season",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(r.means).pts)[1] = 0;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.means.pts[1] should be above zero.",
+  },
+  {
+    name: "a league mean list one season short",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(r.means).pts).pop();
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.means.pts should be a list of 3 items, found 2.",
+  },
+  {
+    name: "an environment row with one value too few",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(arr(r.env)[0]).pop();
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.env[0] should be a list of 4 items, found 3.",
+  },
+  {
+    name: "an environment list one season short",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      r.env = arr(r.env).slice(0, -1);
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.env should be a list of 3 items, found 2.",
+  },
+  {
+    name: "an environment value that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(arr(r.env)[1])[2] = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.env[1][2] should be a finite number.",
   },
   {
     name: "a negative era distance (symmetric, so the matrix check passes)",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      const d = arr(r.distance).map((row) => arr(row));
+      const three = obj(r.three);
+      const d = arr(three.distance).map((row) => arr(row));
       arr(d[0])[1] = -0.31;
       arr(d[1])[0] = -0.31;
-      r.distance = d;
+      three.distance = d;
     }),
     load: (l) => l.loadEraIndex(),
+  },
+  {
+    name: "eras that leave a season out",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      r.eras = [
+        { id: 0, first: "1995-96", last: "1995-96", label: "Fixture early" },
+        { id: 1, first: "2023-24", last: "2023-24", label: "Fixture late" },
+      ];
+    }),
+    load: (l) => l.loadEraIndex(),
+    message:
+      "eras/index.json: eras.eras[1].first should be the season right after the previous era's last.",
+  },
+  {
+    name: "eras that stop before the last season",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      r.eras = [{ id: 0, first: "1995-96", last: "2010-11", label: "Fixture early" }];
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.eras should be a list covering every season in order.",
+  },
+  {
+    name: "an era whose last season comes before its first",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(arr(r.eras)[0]).last = "1994-95";
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.eras[0].last should be the same season as first or later.",
   },
   {
     name: "a negative drift in the three-point trend",
@@ -760,7 +900,7 @@ const guardCases: GuardCase[] = [
     name: "an era distance matrix not symmetric",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      arr(arr(r.distance)[0])[1] = 0.33;
+      arr(arr(obj(r.three).distance)[0])[1] = 0.33;
     }),
     load: (l) => l.loadEraIndex(),
   },
@@ -917,18 +1057,10 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadUnits(),
   },
   {
-    name: "model quantiles that do not straddle zero",
-    file: "eras/index.json",
-    override: edited("eras/index.json", (r) => {
-      obj(obj(r.models).pts).qLo = 0.5;
-    }),
-    load: (l) => l.loadEraIndex(),
-  },
-  {
     name: "a non-zero era distance on the diagonal",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      arr(arr(r.distance)[1])[1] = 0.1;
+      arr(arr(obj(r.three).distance)[1])[1] = 0.1;
     }),
     load: (l) => l.loadEraIndex(),
   },
@@ -1051,12 +1183,14 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadEraPlayers(),
   },
   {
-    name: "a shrink factor of zero",
+    name: "a shrink factor of zero (inside its interval, so only the above-zero rule fails)",
     file: "meta.json",
     override: edited("meta.json", (r) => {
       obj(r.shrink).factor = 0;
+      obj(r.shrink).lo = 0;
     }),
     load: (l) => l.loadMeta(),
+    message: "meta.json: meta.shrink.factor should be above zero.",
   },
   {
     name: "a shrink factor below its interval",
@@ -1170,28 +1304,28 @@ const guardCases: GuardCase[] = [
     name: "an era distance matrix with one row too few",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      r.distance = arr(r.distance).slice(0, -1);
+      obj(r.three).distance = arr(obj(r.three).distance).slice(0, -1);
     }),
     load: (l) => l.loadEraIndex(),
-    message: "eras/index.json: eras.distance should be a list of 3 items, found 2.",
+    message: "eras/index.json: eras.three.distance should be a list of 3 items, found 2.",
   },
   {
     name: "an era distance row one short",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      arr(arr(r.distance)[1]).pop();
+      arr(arr(obj(r.three).distance)[1]).pop();
     }),
     load: (l) => l.loadEraIndex(),
-    message: "eras/index.json: eras.distance[1] should be a list of 3 items, found 2.",
+    message: "eras/index.json: eras.three.distance[1] should be a list of 3 items, found 2.",
   },
   {
-    name: "a noise list one season short",
+    name: "a model list of env coefficients one term short",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      arr(obj(r.noise).pts).pop();
+      arr(obj(obj(r.models).pts).env).pop();
     }),
     load: (l) => l.loadEraIndex(),
-    message: "eras/index.json: eras.noise.pts should be a list of 3 items, found 2.",
+    message: "eras/index.json: eras.models.pts.env should be a list of 4 items, found 3.",
   },
   {
     name: "an actual-maximum list one season short",
@@ -1228,15 +1362,6 @@ const guardCases: GuardCase[] = [
     }),
     load: (l) => l.loadEraSeason("2010-11"),
     message: "eras/2010-11.json: era.minutes.pts should be a list of 40 items, found 39.",
-  },
-  {
-    name: "a season's train flags one player short",
-    file: "eras/2010-11.json",
-    override: edited("eras/2010-11.json", (r) => {
-      r.train = arr(r.train).slice(0, -1);
-    }),
-    load: (l) => l.loadEraSeason("2010-11"),
-    message: "eras/2010-11.json: era.train should be a list of 40 items, found 39.",
   },
   {
     name: "a season's three-point list one player short",

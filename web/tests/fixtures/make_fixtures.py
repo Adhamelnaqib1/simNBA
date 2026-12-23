@@ -29,7 +29,19 @@ ERA_STATS: tuple[str, ...] = (
     "pts", "fga", "fg3a", "fta", "oreb", "dreb", "ast", "stl", "blk", "tov", "pf",
 )  # fmt: skip
 ERA_IDS: tuple[int, ...] = tuple(range(1001, 1041))
-ERA_TRAIN = 30  # the first 30 era players are training players
+ERA_SEED = 42  # the era part's own generator for its new league numbers
+# Plausible per-36 league means and environment ranges for the invented era numbers.
+ERA_MEAN_RANGES: dict[str, tuple[float, float]] = {
+    "pts": (16.0, 20.0), "fga": (13.0, 16.0), "fg3a": (3.0, 6.0), "fta": (3.0, 5.0),
+    "oreb": (1.5, 3.0), "dreb": (4.0, 6.5), "ast": (3.0, 5.0), "stl": (1.0, 1.6),
+    "blk": (0.4, 0.9), "tov": (1.8, 3.0), "pf": (3.5, 4.5),
+}  # fmt: skip
+# pace, points per 100 possessions, 3-point percentage, 3-point attempt share.
+ERA_ENV_RANGES: tuple[tuple[float, float], ...] = (
+    (94.0, 101.0), (106.0, 116.0), (0.30, 0.38), (0.20, 0.42),
+)  # fmt: skip
+# Standard deviations of the environment, in the same order as ERA_ENV_RANGES.
+ERA_ENV_SD: tuple[float, ...] = (4.0, 3.0, 0.03, 0.10)
 ROLES: tuple[str, ...] = ("Perimeter", "Interior", "Creator")
 MINUTE_WEIGHTS: tuple[float, ...] = (36, 34, 32, 30, 28, 26, 22, 20, 14, 10, 8)
 UNEVEN_TEAM = 4
@@ -212,35 +224,37 @@ def _units(rng: np.random.Generator, teams: list[Obj]) -> list[Obj]:
 
 
 def _eras(rng: np.random.Generator) -> tuple[Obj, dict[str, Obj], Obj]:
-    """Index, one file per season, and eras/players.json (era players are not in players.json)."""
+    """Index, one file per season, and eras/players.json (era players are not in players.json).
+
+    Actual maxima and the season files draw from ``rng`` exactly as they always did, so the other
+    fixture files keep their numbers. The new league numbers (means, environment, fits) draw from
+    their own generator for the same reason.
+    """
+    own = np.random.default_rng(ERA_SEED)
     names = [
         f"{EXAMPLE_NAMES['first'][i % 10]} {EXAMPLE_NAMES['last'][(i * 3) % 8]}"
         for i in range(len(ERA_IDS))
     ]
-    noise: dict[str, list[Obj | None]] = {}
     actual_max: dict[str, list[float | None]] = {}
-    models: dict[str, Obj] = {}
     for stat in ERA_STATS:
-        models[stat] = {
-            "const": 0.25, "distance": 0.5, "invMinutes": 0.01, "rankSq": 0.05,
-            "intercept": 0.0, "slope": 0.85, "qLo": -1.7, "qHi": 1.9,
-        }  # fmt: skip
-        noise[stat] = [{"mean": 2.0, "tau2": 0.1, "s2": 0.02} for _ in ERA_SEASONS]
         actual_max[stat] = [round(float(x), 3) for x in rng.uniform(1.0, 9.0, 3)]
-    noise["stl"][0] = None  # 1995-96 did not record steals
-    actual_max["stl"][0] = None
+    actual_max["stl"][0] = None  # 1995-96 did not record steals
     index: Obj = {
         "seasons": list(ERA_SEASONS),
         "eras": [
-            {"id": 0, "first": "1995-96", "last": "2002-03", "label": "Fixture early"},
-            {"id": 1, "first": "2003-04", "last": "2014-15", "label": "Fixture middle"},
-            {"id": 2, "first": "2015-16", "last": "2023-24", "label": "Fixture late"},
+            {"id": 0, "first": "1995-96", "last": "1995-96", "label": "Fixture early"},
+            {"id": 1, "first": "2010-11", "last": "2010-11", "label": "Fixture middle"},
+            {"id": 2, "first": "2023-24", "last": "2023-24", "label": "Fixture late"},
         ],
-        "distance": [[0.0, 0.31, 0.72], [0.31, 0.0, 0.44], [0.72, 0.44, 0.0]],
-        "models": models,
-        "noise": noise,
+        "means": _era_means(own),
+        "env": _era_env(own),
+        "models": {stat: _era_model(own) for stat in ERA_STATS},
         "actualMax": actual_max,
-        "three": {"intercept": [None, -0.4, 0.2], "drift": 0.02},
+        "three": {
+            "intercept": [None, -0.4, 0.2],
+            "drift": 0.02,
+            "distance": [[0.0, 0.31, 0.72], [0.31, 0.0, 0.44], [0.72, 0.44, 0.0]],
+        },
     }
     seasons: dict[str, Obj] = {}
     for season in ERA_SEASONS:
@@ -256,6 +270,48 @@ def _eras(rng: np.random.Generator) -> tuple[Obj, dict[str, Obj], Obj]:
         ]
     }
     return index, seasons, players
+
+
+def _era_means(own: np.random.Generator) -> dict[str, list[float]]:
+    """Per-36 league means per season, invented within a plausible range for each stat."""
+    return {
+        stat: [round(float(x), 3) for x in own.uniform(low, high, len(ERA_SEASONS))]
+        for stat, (low, high) in ERA_MEAN_RANGES.items()
+    }
+
+
+def _era_env(own: np.random.Generator) -> list[list[float]]:
+    """Per season: pace, points per 100 possessions, 3-point percentage, 3-point attempt share."""
+    return [
+        [round(float(own.uniform(low, high)), 4) for low, high in ERA_ENV_RANGES]
+        for _ in ERA_SEASONS
+    ]
+
+
+def _era_model(own: np.random.Generator) -> Obj:
+    """One EraModel in the contract's shape, every value invented within a plausible range."""
+
+    def draw(low: float, high: float) -> float:
+        return round(float(own.uniform(low, high)), 4)
+
+    return {
+        "shift": draw(0.9, 1.1),
+        "stretch": draw(0.6, 1.0),
+        "env": [round(float(x), 4) for x in own.normal(0.0, 0.1, 4)],
+        "envRel": [round(float(x), 4) for x in own.normal(0.0, 0.05, 4)],
+        "envSd": list(ERA_ENV_SD),
+        "meanSd": draw(0.1, 1.5),
+        "intercept": draw(-0.5, 0.5),
+        "slope": draw(0.8, 0.9),
+        "variance": {
+            "const": draw(0.05, 0.3),
+            "distance": draw(0.1, 0.6),
+            "invMinutes": draw(0.01, 0.2),
+            "pointSq": draw(0.001, 0.05),
+        },
+        "qLo": -1.7,
+        "qHi": 1.9,
+    }
 
 
 def _era_season(rng: np.random.Generator, season: str, names: list[str]) -> Obj:
@@ -283,7 +339,6 @@ def _era_season(rng: np.random.Generator, season: str, names: list[str]) -> Obj:
         "season": season,
         "ids": list(ERA_IDS),
         "names": names,
-        "train": [j < ERA_TRAIN for j in range(len(ERA_IDS))],
         "total": total,
         "minutes": minutes,
         "three": three,
@@ -356,14 +411,18 @@ def _meta() -> Obj:
          "model": "Simulator", "target": "Win probability", "baseline": "Rating-only",
          "metric": "Brier score", "modelScore": 0.224, "baselineScore": 0.234, "z": 1.1,
          "verdict": "ties", "n": 2454, "heldout": "2024-25 to 2025-26"},
-        {"key": "era-fga", "pages": ["eras"], "stat": "fga",
-         "model": "Era translation", "target": "Field goal attempts", "baseline": "Pace-only",
-         "metric": "Mean squared error", "modelScore": 4.1, "baselineScore": 3.6, "z": -2.2,
+        {"key": "era-fg3a-rank", "pages": ["eras"], "stat": "fg3a",
+         "model": "Era translation", "target": "3-point attempts", "baseline": "Rank matching",
+         "metric": "Mean squared error", "modelScore": 4.1, "baselineScore": 3.6, "z": -2.5,
          "verdict": "loses", "n": 300, "heldout": "1995-96 to 2023-24"},
+        {"key": "era-pts-pace", "pages": ["eras"], "stat": "pts",
+         "model": "Era translation", "target": "Points", "baseline": "Pace adjustment",
+         "metric": "Mean squared error", "modelScore": 2.05, "baselineScore": 2.06, "z": 0.4,
+         "verdict": "ties", "n": 300, "heldout": "1995-96 to 2023-24"},
     ]  # fmt: skip
     cov: Obj = {"what": "Team range", "held": 37, "n": 60, "coverage": 0.62, "nominal": 0.95}
     return {
-        "version": 1,
+        "version": 2,
         "latestSeason": SEASON,
         "ratings": {
             **prov,

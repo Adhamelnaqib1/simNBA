@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "latestSeason": "2025-26",
   "ratings": {
     "tiers": [
@@ -112,19 +112,36 @@
       "heldout": "2024-25 to 2025-26"
     },
     {
-      "key": "era-fga",
+      "key": "era-fg3a-rank",
       "pages": [
         "eras"
       ],
-      "stat": "fga",
+      "stat": "fg3a",
       "model": "Era translation",
-      "target": "Field goal attempts",
-      "baseline": "Pace-only",
+      "target": "3-point attempts",
+      "baseline": "Rank matching",
       "metric": "Mean squared error",
       "modelScore": 4.1,
       "baselineScore": 3.6,
-      "z": -2.2,
+      "z": -2.5,
       "verdict": "loses",
+      "n": 300,
+      "heldout": "1995-96 to 2023-24"
+    },
+    {
+      "key": "era-pts-pace",
+      "pages": [
+        "eras"
+      ],
+      "stat": "pts",
+      "model": "Era translation",
+      "target": "Points",
+      "baseline": "Pace adjustment",
+      "metric": "Mean squared error",
+      "modelScore": 2.05,
+      "baselineScore": 2.06,
+      "z": 0.4,
+      "verdict": "ties",
       "n": 300,
       "heldout": "1995-96 to 2023-24"
     }
