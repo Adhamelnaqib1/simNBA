@@ -17,6 +17,7 @@ const TEST_PAGES: readonly (readonly [href: string, label: string])[] = [
   ["/parts/eras/", "Era machine"],
   ["/parts/fit/", "System fit"],
   ["/parts/tested/", "How it was tested"],
+  ["/parts/answers/", "Answer hook (wiring test)"],
 ];
 
 export default function TestPagesList() {
