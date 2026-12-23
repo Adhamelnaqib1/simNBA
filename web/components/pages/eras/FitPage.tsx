@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { Answer, PageHead, Panel, ShareButton, WithData } from "@/components/pages/frame";
+import { TestNote } from "@/components/ui/TestNote";
 import {
   fitDomain,
   fitLead,
@@ -17,7 +18,6 @@ import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { playerDetail } from "@/components/ui/playerDetail";
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { TeamPicker, type TeamPickerTeam } from "@/components/ui/TeamPicker";
-import { TestNote } from "@/components/ui/TestNote";
 import type { Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { FitAnswer } from "@/lib/results/types";
@@ -66,6 +66,7 @@ function FitResult({ answer, title }: { readonly answer: FitAnswer; readonly tit
         return {
           key: `${s.stat}-${side}`,
           cells: {
+            change: fitValue(s.factor.point),
             stat: (
               <>
                 {statName(s.stat)}
@@ -78,15 +79,19 @@ function FitResult({ answer, title }: { readonly answer: FitAnswer; readonly tit
           scale: { domain, format: fitValue, reference: 1 },
         };
       });
-  const columns = [{ id: "stat", label: "Stat", rowHeader: true }];
+  const columns = [
+    { id: "stat", label: "Stat", rowHeader: true },
+    { id: "change", label: "Change", numeric: true },
+  ];
   const scale = { domain, format: fitValue, label: "Range" };
   return (
     <div className={styles.result}>
       <h2 className={styles.title}>{title}</h2>
-      <p className={styles.note}>Compared with a team of average style.</p>
+      <p className={styles.note}>
+        Compared with a team of average style. The line marks no change.
+      </p>
       <RangeTable caption="On offence" columns={columns} rows={rowsFor("o")} range={scale} />
       <RangeTable caption="On defence" columns={columns} rows={rowsFor("d")} range={scale} />
-      <TestNote tiers={answer.tiers} />
     </div>
   );
 }
@@ -148,7 +153,7 @@ function FitTool({
       : `What team style would do to ${player.name}'s numbers on ${team.city}`;
 
   return (
-    <>
+    <div className={styles.stack}>
       <PageHead title="System fit">
         <ShareButton />
       </PageHead>
@@ -195,7 +200,8 @@ function FitTool({
         onOpenChange={(isOpen) => setOpen(isOpen ? "team" : null)}
         onPick={(id) => update({ ...state, team: id })}
       />
-    </>
+      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
+    </div>
   );
 }
 

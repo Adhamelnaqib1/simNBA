@@ -53,7 +53,7 @@ test("the first visit asks for a player and two seasons", async ({ page }) => {
 test("choosing a player fills in the latest season and shows the table", async ({ page }) => {
   await page.goto(ERAS);
   await chooseMarlo(page);
-  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
   const result = page.getByRole("region", { name: "Era result" });
   await expect(result.getByRole("table")).toBeVisible();
   await expect(result.getByRole("columnheader", { name: "Then" })).toBeVisible();
@@ -76,7 +76,7 @@ test("the season strip moves the target with the arrow keys, as one tab stop", a
     "aria-selected",
     "true",
   );
-  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
 });
 
 test("a broken link opens with what is valid and says what was dropped", async ({ page }) => {
@@ -125,7 +125,7 @@ test("the era page shows the loading, failed and retry states", async ({ page })
   await page.getByRole("searchbox", { name: "Search players" }).fill("Marlo");
   await page.getByRole("option", { name: "Marlo Quill" }).click();
   await expect(page.getByText("The new numbers are on their way.")).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
 });
 
 test("the era page says when the numbers fail and Retry asks again", async ({ page }) => {

@@ -1,9 +1,14 @@
-/* Layout only. Colours, sizes and spacing come from the tokens. The prose is kept to 68 characters a line. */
+/* Layout only. Colours, sizes and spacing come from the tokens. The prose is kept to 68 characters a line;
+   the tables take the full width of the page. */
 
 .page {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
+}
+
+.page p,
+.page ul {
   max-width: 68ch;
 }
 
@@ -49,10 +54,8 @@
   overflow-x: auto;
 }
 
-/* Tables take the full width of the page column, so the reader does not read the table in a narrow box. */
 .table {
   width: 100%;
-  max-width: 100ch;
   border-collapse: collapse;
   font-size: var(--size-small);
 }

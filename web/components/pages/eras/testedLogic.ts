@@ -2,6 +2,7 @@
  * Counts for the "How it was tested" page. The counts come from meta.tests; this only adds them up
  * and writes the sentence that says them.
  */
+import { plain } from "@/components/ui/format";
 import type { TestResult, ToolPage, Verdict } from "@/lib/data/types";
 
 export type Tallies = Record<Verdict, number>;
@@ -40,7 +41,8 @@ export function coverageWords(coverage: number, nominal: number): string {
 
 /** One group of results: the tool it is for, and its comparisons in the order of the file. */
 export interface ToolGroup {
-  readonly tool: ToolPage;
+  /** The tool, or null for the results that show on no tool page. */
+  readonly tool: ToolPage | null;
   readonly tests: readonly TestResult[];
 }
 
@@ -49,25 +51,32 @@ export interface ToolGroup {
  * A result is never moved or put last: the order of the file is kept inside each group.
  */
 export function groupByTool(tests: readonly TestResult[]): ToolGroup[] {
-  const groups = new Map<ToolPage, TestResult[]>();
+  const groups = new Map<ToolPage | null, TestResult[]>();
   for (const test of tests) {
-    const tool = test.pages[0];
-    if (tool === undefined) continue;
+    const tool = test.pages[0] ?? null;
     const group = groups.get(tool) ?? [];
     group.push(test);
     groups.set(tool, group);
   }
-  return [...groups].map(([tool, list]) => ({ tool, tests: list }));
+  // Results with no tool page go last, so every counted result is shown.
+  const ordered = [...groups].filter(([tool]) => tool !== null);
+  const rest = groups.get(null);
+  if (rest !== undefined) ordered.push([null, rest]);
+  return ordered.map(([tool, list]) => ({ tool, tests: list }));
 }
 
 /** The pull toward the average, in one sentence: the error with and without it, in the test seasons. */
 export function shrinkErrorSentence(error: { readonly before: number; readonly after: number }): string {
   const { before, after } = error;
+  const shownBefore = plain(before, 2);
+  const shownAfter = plain(after, 2);
   if (after > before) {
-    return `In the test seasons it did not help: the error went from ${before} to ${after}.`;
+    return `In the test seasons it did not help: the error went from ${shownBefore} to ${shownAfter}.`;
   }
-  if (after < before) return `In the test seasons the error went from ${before} to ${after}.`;
-  return `In the test seasons the error stayed at ${before}.`;
+  if (after < before) {
+    return `In the test seasons the error went from ${shownBefore} to ${shownAfter}.`;
+  }
+  return `In the test seasons the error stayed at ${shownBefore}.`;
 }
 
 /**
@@ -76,7 +85,7 @@ export function shrinkErrorSentence(error: { readonly before: number; readonly a
  */
 export function shrinkSimulatorSentence(test: TestResult | null | undefined): string | null {
   if (test === null || test === undefined) return null;
-  const scores = `${test.modelScore} with it, ${test.baselineScore} without, lower is better.`;
+  const scores = `${plain(test.modelScore, 4)} with it, ${plain(test.baselineScore, 4)} without, lower is better.`;
   const lead = {
     beats: "It made the simulator better on the test games:",
     ties: "In the simulator it made no clear difference on the test games:",

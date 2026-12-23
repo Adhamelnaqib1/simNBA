@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { WithData } from "@/components/pages/frame";
+import { STAT_ROWS, statName } from "@/components/pages/eras/eraLogic";
 import {
   coverageWords,
   countSentence,
@@ -10,10 +11,11 @@ import {
   shrinkErrorSentence,
   shrinkSimulatorSentence,
   tallies,
+  type ToolGroup,
   verdictWord,
 } from "@/components/pages/eras/testedLogic";
-import { STAT_ROWS, statName } from "@/components/pages/eras/eraLogic";
-import { percent, plain } from "@/components/ui/format";
+import { count, percent, plain } from "@/components/ui/format";
+import sr from "@/components/ui/srOnly.module.css";
 import { tierWords } from "@/components/ui/words";
 import type { Coverage, Meta, TestResult, ToolPage } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
@@ -28,6 +30,11 @@ const TOOL_NAMES: Record<ToolPage, string> = {
   simulator: "Simulator",
   trade: "Trade lab",
 };
+
+/** The heading of a group of results. A result that shows on no tool page sits in the last group. */
+function groupName(tool: ToolPage | null): string {
+  return tool === null ? "Pull toward the average" : TOOL_NAMES[tool];
+}
 
 /** Words for each measure of the range check. The numbers come from the file. */
 const COVERAGE_WORDS: Record<keyof Meta["coverage"], string> = {
@@ -50,17 +57,29 @@ const COVERAGE_ORDER: (keyof Meta["coverage"])[] = [
   "netBefore",
 ];
 
-/** A table cell that says which column it is under, for the stacked layout on a phone. */
-function Cell({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return <td data-label={label}>{children}</td>;
+/** A cell. A numeric cell is set to the right, so its figures and its header share one edge. */
+function Cell({
+  label,
+  numeric = false,
+  children,
+}: {
+  readonly label: string;
+  readonly numeric?: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <td data-label={label} className={numeric ? styles.num : undefined}>
+      {children}
+    </td>
+  );
 }
 
-/** One tool's comparisons: one row per comparison, the words of the verdict beside the scores. */
-function ResultTable({ tests }: { readonly tests: readonly TestResult[] }) {
+/** One group's comparisons: one row per comparison, its name in the row header, the verdict in words. */
+function ResultTable({ tests, name }: { readonly tests: readonly TestResult[]; readonly name: string }) {
   return (
     <div className={styles.scroll}>
       <table className={styles.table}>
-        <caption className={styles.caption}>Comparisons for this tool</caption>
+        <caption className={sr.srOnly}>Comparisons for {name}</caption>
         <thead>
           <tr>
             <th scope="col">What was tested</th>
@@ -74,22 +93,22 @@ function ResultTable({ tests }: { readonly tests: readonly TestResult[] }) {
         <tbody>
           {tests.map((test) => (
             <tr key={test.key}>
-              <Cell label="What was tested">
+              <th scope="row">
                 <span className={styles.strong}>{test.target}</span>
                 <span className={styles.small}>
                   {test.metric}, {test.heldout}
                 </span>
-              </Cell>
+              </th>
               <Cell label="Against">{test.baseline}</Cell>
-              <Cell label="Model">
-                <span className={styles.num}>{plain(test.modelScore, 3)}</span>
+              <Cell label="Model" numeric>
+                {plain(test.modelScore, 3)}
               </Cell>
-              <Cell label="Baseline">
-                <span className={styles.num}>{plain(test.baselineScore, 3)}</span>
+              <Cell label="Baseline" numeric>
+                {plain(test.baselineScore, 3)}
               </Cell>
               <Cell label="Result">{verdictWord(test.verdict)}</Cell>
-              <Cell label="Cases">
-                <span className={styles.num}>{plain(test.n, 0)}</span>
+              <Cell label="Cases" numeric>
+                {count(test.n)}
               </Cell>
             </tr>
           ))}
@@ -106,7 +125,7 @@ function EraGrid({ tests }: { readonly tests: readonly TestResult[] }) {
   return (
     <div className={styles.scroll}>
       <table className={styles.table}>
-        <caption className={styles.caption}>Era machine, one row per stat</caption>
+        <caption className={sr.srOnly}>Era machine comparisons, one row per stat</caption>
         <thead>
           <tr>
             <th scope="col">Stat</th>
@@ -150,13 +169,14 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
   return (
     <div className={styles.scroll}>
       <table className={styles.table}>
-        <caption className={styles.caption}>Held out of the tests</caption>
+        <caption className={styles.caption}>Test seasons the model had not seen</caption>
         <thead>
           <tr>
             <th scope="col">Measure</th>
             <th scope="col" className={styles.num}>Held</th>
             <th scope="col" className={styles.num}>Share</th>
             <th scope="col" className={styles.num}>Should be</th>
+            <th scope="col">Result</th>
           </tr>
         </thead>
         <tbody>
@@ -165,18 +185,16 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
             return (
               <tr key={key}>
                 <th scope="row">{COVERAGE_WORDS[key]}</th>
-                <Cell label="Held">
-                  <span className={styles.num}>
-                    {item.held} of {item.n}
-                  </span>
+                <Cell label="Held" numeric>
+                  {item.held} of {count(item.n)}
                 </Cell>
-                <Cell label="Share">
-                  <span className={styles.num}>{percent(item.coverage, 0)}</span>
-                  <span className={styles.small}>{coverageWords(item.coverage, item.nominal)}</span>
+                <Cell label="Share" numeric>
+                  {percent(item.coverage, 0)}
                 </Cell>
-                <Cell label="Should be">
-                  <span className={styles.num}>{percent(item.nominal, 0)}</span>
+                <Cell label="Should be" numeric>
+                  {percent(item.nominal, 0)}
                 </Cell>
+                <Cell label="Result">{coverageWords(item.coverage, item.nominal)}</Cell>
               </tr>
             );
           })}
@@ -189,10 +207,13 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
 function TestedBody({ meta }: { readonly meta: Meta }) {
   const counts = tallies(meta.tests);
-  const groups = groupByTool(meta.tests);
-  const below = Object.values(meta.coverage).some((c) => c.coverage < c.nominal);
-  const simulatorShrink = meta.tests.find((t) => t.key === "simulator-shrink");
-  const { shrink } = meta;
+  const groups: ToolGroup[] = groupByTool(meta.tests);
+  // The range sentence looks at the net rating alone: the other measures would always trigger it.
+  const netBelow = meta.coverage.net.coverage < meta.coverage.net.nominal;
+  const simulatorSentence = shrinkSimulatorSentence(
+    meta.tests.find((t) => t.key === "simulator-shrink"),
+  );
+  const { shrink, ratings } = meta;
   return (
     <article className={styles.page}>
       <h1>How it was tested</h1>
@@ -206,12 +227,12 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
         <p>{countSentence(counts)}</p>
         <p>With {meta.tests.length} comparisons a few can come out well or badly by luck.</p>
         {groups.map((group) => (
-          <section key={group.tool} aria-label={TOOL_NAMES[group.tool]} className={styles.group}>
-            <h3>{TOOL_NAMES[group.tool]}</h3>
+          <section key={group.tool ?? "shrink"} aria-label={groupName(group.tool)} className={styles.group}>
+            <h3>{groupName(group.tool)}</h3>
             {group.tool === "eras" ? (
               <EraGrid tests={group.tests} />
             ) : (
-              <ResultTable tests={group.tests} />
+              <ResultTable tests={group.tests} name={groupName(group.tool)} />
             )}
           </section>
         ))}
@@ -226,9 +247,7 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
         <h2 id="likely-title">What likely means</h2>
         <p>
           Likely between A and B means the middle 95% of what the model thinks can happen.
-          {below
-            ? " In the tests real teams landed inside it less often than that, as the table shows."
-            : ""}
+          {netBelow ? " In the tests real teams landed inside it less often than that, as the table shows." : ""}
         </p>
       </section>
 
@@ -236,27 +255,23 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
         <h2 id="pulled-title">Pulled toward the average</h2>
         <p>
           The ratings are pulled toward the league average by a factor of {plain(shrink.factor, 2)},
-          within {plain(shrink.lo, 2)} to {plain(shrink.hi, 2)}. It was learned on {shrink.n} team
+          within {plain(shrink.lo, 2)} to {plain(shrink.hi, 2)}. It was learned on {count(shrink.n)} team
           seasons.
         </p>
-        <p>
-          {shrinkErrorSentence({ before: shrink.heldout.before, after: shrink.heldout.after })}
-        </p>
-        {shrinkSimulatorSentence(simulatorShrink) === null ? null : (
-          <p>{shrinkSimulatorSentence(simulatorShrink)}</p>
-        )}
+        <p>{shrinkErrorSentence({ before: shrink.heldout.before, after: shrink.heldout.after })}</p>
+        {simulatorSentence === null ? null : <p>{simulatorSentence}</p>}
       </section>
 
       <section id="made-of" aria-labelledby="made-of-title">
         <h2 id="made-of-title">What the ratings are made of</h2>
         <p>
-          The ratings use seasons from {meta.ratings.trainSeasons[0]} to{" "}
-          {meta.ratings.trainSeasons[1]}, {meta.ratings.draws} draws, and the seed{" "}
-          {meta.ratings.seed}. Built from {tierWords(meta.provenance.projection.tiers)}.
+          The ratings use seasons from {ratings.trainSeasons[0]} to {ratings.trainSeasons[1]}. They
+          were fitted again {ratings.draws} times on reshuffled data to get the ranges. Seed{" "}
+          {ratings.seed}. Built from {tierWords(meta.provenance.projection.tiers)}.
         </p>
         <p>
-          {meta.ratings.includesHeldout
-            ? `The app's ratings also use the two test seasons. The tests used ratings that stop at ${meta.ratings.testedThrough}.`
+          {ratings.includesHeldout
+            ? `The app's ratings also use the two test seasons. The tests used ratings that stop at ${ratings.testedThrough}.`
             : "The app's ratings do not use the two test seasons."}
         </p>
       </section>
@@ -273,9 +288,7 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
       <section id="unknown" aria-labelledby="unknown-title">
         <h2 id="unknown-title">What this does not know</h2>
         <ul className={styles.list}>
-          <li>
-            Age. One rating per player covers all seasons since the first training season.
-          </li>
+          <li>Age. One rating per player covers all seasons since the first training season.</li>
           <li>Injuries.</li>
           <li>Salaries.</li>
           <li>Coaching.</li>

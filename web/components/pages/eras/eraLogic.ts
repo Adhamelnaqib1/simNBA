@@ -176,3 +176,15 @@ export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"
     .filter((t) => t.pages.includes("eras") && t.stat === stat && t.verdict === "loses")
     .map((t) => `Less accurate than ${t.baseline.toLowerCase()} in our tests`);
 }
+
+/** The heading: the player in the season he is moved to, once both are chosen. */
+export function headTitle(name: string | null, from: string | null, to: string | null): string {
+  if (name === null || from === null || to === null) return "Move a player to another season";
+  return `${name} in ${to}`;
+}
+
+/** The line under the heading: which season moved to which league, or the plain rule before that. */
+export function headNote(from: string | null, to: string | null): string {
+  if (from === null || to === null) return "Per 36 minutes. The same season, moved to another year's league.";
+  return `The ${from} season, moved to the ${to} league. Per 36 minutes.`;
+}

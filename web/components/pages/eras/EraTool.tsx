@@ -6,9 +6,12 @@ import { Answer, Panel, PageHead, ShareButton } from "@/components/pages/frame";
 import { SeasonChoice } from "@/components/pages/eras/SeasonChoice";
 import { SeasonStrip } from "@/components/pages/eras/SeasonStrip";
 import { EraResult } from "@/components/pages/eras/EraResult";
+import { TestNote } from "@/components/ui/TestNote";
 import {
   defaultsFor,
   eraBands,
+  headNote,
+  headTitle,
   playerSpan,
   seasonHelp,
   swapAllowed,
@@ -19,7 +22,7 @@ import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
 import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { useAnswer } from "@/lib/results/useAnswer";
 import type { PageSource } from "@/lib/results/source";
-import type { EraIndex, EraPlayer, EraPlayersFile, Meta } from "@/lib/data/types";
+import type { EraIndex, EraPlayersFile, Meta } from "@/lib/data/types";
 import { type Dropped, type EraState, encodeEra } from "@/lib/state/url";
 
 /** The files the Era machine reads before it draws. */
@@ -40,14 +43,6 @@ export interface EraToolProps {
 }
 
 type Open = "player" | "from" | "to" | null;
-
-/** Which season the answer is about, so the result can tell the reader what it shows. */
-function title(player: EraPlayer | undefined, name: string, state: EraState): string {
-  if (player === undefined || state.from === null || state.to === null) {
-    return "Move a player to another season";
-  }
-  return `${name} in ${state.from}`;
-}
 
 /** The Era machine: choose a player and two seasons, see the player's numbers moved to the other season. */
 export function EraTool({ source, files, initial, dropped, write }: EraToolProps) {
@@ -108,9 +103,10 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
 
   return (
     <>
+      <div className={styles.stack}>
       <PageHead
-        title={title(player, name, state)}
-        note="Per 36 minutes. The same season, moved to another year's league."
+        title={headTitle(player === undefined ? null : name, state.from, state.to)}
+        note={headNote(state.from, state.to)}
       >
         <ShareButton />
         {canSwap ? <Button onPress={swapSeasons}>Swap seasons</Button> : null}
@@ -167,6 +163,8 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
           )}
         </Answer>
       </Panel>
+      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
+      </div>
       <PlayerPicker
         heading="Choose a player"
         players={pickerPlayers}

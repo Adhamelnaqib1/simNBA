@@ -1,7 +1,6 @@
 "use client";
 
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
-import { TestNote } from "@/components/ui/TestNote";
 import { percent, plain } from "@/components/ui/format";
 import { STAT_ROWS, marksFor, rangeScale, statName } from "@/components/pages/eras/eraLogic";
 import styles from "@/components/pages/eras/EraResult.module.css";
@@ -82,11 +81,9 @@ export function EraResult({ answer, tests, caption }: EraResultProps) {
           star.
         </p>
         <p>
-          Each number is moved alone, so points need not match shots and free throws. The rate is
-          per 36 minutes.
+          Each number is moved alone, so points need not match shots and free throws.
         </p>
       </div>
-      <TestNote tiers={answer.tiers} />
     </div>
   );
 }

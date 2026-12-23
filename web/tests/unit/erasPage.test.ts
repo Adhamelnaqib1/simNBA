@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   STAT_ROWS,
+  headNote,
+  headTitle,
   defaultsFor,
   eraBands,
   marksFor,
@@ -56,6 +58,20 @@ function test(overrides: Partial<TestResult>): TestResult {
     ...overrides,
   };
 }
+
+describe("era heading", () => {
+  it("names the target season, the one the numbers are moved to", () => {
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96")).toBe("Marlo Quill in 1995-96");
+    expect(headTitle(null, null, null)).toBe("Move a player to another season");
+  });
+
+  it("says which season moved to which league once everything is chosen", () => {
+    expect(headNote("2023-24", "1995-96")).toBe(
+      "The 2023-24 season, moved to the 1995-96 league. Per 36 minutes.",
+    );
+    expect(headNote(null, null)).toBe("Per 36 minutes. The same season, moved to another year's league.");
+  });
+});
 
 describe("era defaults", () => {
   it("moves the target to the oldest season when the newest is the season played", () => {
@@ -258,26 +274,42 @@ describe("testing page wording", () => {
     expect(groups[0]?.tests.map((t) => t.key)).toEqual(["a", "c"]);
   });
 
+  it("puts a result that shows on no tool in a last group, so every counted result is shown", () => {
+    const tests = [
+      test({ key: "a", pages: ["team"], stat: null }),
+      test({ key: "shrink", pages: [], stat: null }),
+    ];
+    const groups = groupByTool(tests);
+    expect(groups.map((g) => g.tool)).toEqual(["team", null]);
+    expect(groups.flatMap((g) => g.tests)).toHaveLength(tests.length);
+  });
+
+  it("compares the raw errors, not their rounded text", () => {
+    expect(shrinkErrorSentence({ before: 4.421, after: 4.424 })).toBe(
+      "In the test seasons it did not help: the error went from 4.42 to 4.42.",
+    );
+  });
+
   it("says the error went from one value to another, and never that held-out teams improved unless it did", () => {
-    expect(shrinkErrorSentence({ before: 4.1, after: 3.9 })).toBe(
-      "In the test seasons the error went from 4.1 to 3.9.",
+    expect(shrinkErrorSentence({ before: 4.424155182, after: 3.9 })).toBe(
+      "In the test seasons the error went from 4.42 to 3.90.",
     );
-    expect(shrinkErrorSentence({ before: 3.9, after: 4.1 })).toBe(
-      "In the test seasons it did not help: the error went from 3.9 to 4.1.",
+    expect(shrinkErrorSentence({ before: 3.9, after: 4.424155182 })).toBe(
+      "In the test seasons it did not help: the error went from 3.90 to 4.42.",
     );
-    expect(shrinkErrorSentence({ before: 4.1, after: 4.1 })).toBe(
-      "In the test seasons the error stayed at 4.1.",
+    expect(shrinkErrorSentence({ before: 4.424155182, after: 4.424155182 })).toBe(
+      "In the test seasons the error stayed at 4.42.",
     );
   });
 
   it("words the simulator's pull by the verdict and gives both scores", () => {
     const shrink = (verdict: "beats" | "ties" | "loses") =>
-      test({ key: "simulator-shrink", pages: ["simulator"], verdict, modelScore: 0.224, baselineScore: 0.234 });
+      test({ key: "simulator-shrink", pages: ["simulator"], verdict, modelScore: 0.2264351, baselineScore: 0.234 });
     expect(shrinkSimulatorSentence(shrink("ties"))).toBe(
-      "In the simulator it made no clear difference on the test games: 0.224 with it, 0.234 without, lower is better. The rule was set before we saw that score.",
+      "In the simulator it made no clear difference on the test games: 0.2264 with it, 0.2340 without, lower is better. The rule was set before we saw that score.",
     );
     expect(shrinkSimulatorSentence(shrink("loses"))).toBe(
-      "It made the simulator slightly worse on the test games: 0.224 with it, 0.234 without, lower is better. The rule was set before we saw that score.",
+      "It made the simulator slightly worse on the test games: 0.2264 with it, 0.2340 without, lower is better. The rule was set before we saw that score.",
     );
     expect(shrinkSimulatorSentence(null)).toBeNull();
   });

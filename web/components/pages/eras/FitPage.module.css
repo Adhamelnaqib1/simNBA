@@ -1,5 +1,11 @@
 /* Layout only. Colours, sizes and spacing come from the tokens. */
 
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
 .verdict {
   display: flex;
   flex-direction: column;
@@ -29,7 +35,7 @@
   flex: 1 1 0;
   min-width: 160px;
   height: auto;
-  min-height: var(--control-h);
+  min-height: 56px;
   padding-block: var(--space-2);
   display: flex;
   flex-direction: column;
@@ -38,12 +44,14 @@
 }
 
 .caption {
+  line-height: 20px;
   font-size: var(--size-small);
   color: var(--ink-2);
   font-weight: 400;
 }
 
 .value {
+  line-height: 24px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
