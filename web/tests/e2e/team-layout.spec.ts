@@ -403,3 +403,19 @@ test.describe("bench tray, pointer", () => {
     await expect.poll(() => tray.evaluate((el) => el.scrollLeft)).toBe(before);
   });
 });
+
+test.describe("copy refused on a narrow screen", () => {
+  test("at 320px the copy-refused sentence wraps inside the screen", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Copy link").click();
+    const sentence = page.getByRole("status").filter({ hasText: "Copy the address from your browser" });
+    await expect(sentence).toBeVisible();
+    const box = await sentence.boundingBox();
+    if (box === null) throw new Error("the sentence has no box");
+    // One line of this text is about 18 pixels; two or more lines are well past 30.
+    expect(box.height).toBeGreaterThan(30);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  });
+});

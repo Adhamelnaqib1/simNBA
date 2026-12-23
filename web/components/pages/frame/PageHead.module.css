@@ -30,7 +30,8 @@
   min-width: 0;
 }
 
-.quiet > * {
+/* Only the buttons keep their words on one line; a sentence beside them may wrap. */
+.quiet button {
   white-space: nowrap;
 }
 
