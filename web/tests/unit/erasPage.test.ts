@@ -8,6 +8,7 @@ import {
   headNote,
   headTitle,
   placeEraLabels,
+  seasonsEndSentence,
   defaultsFor,
   eraBands,
   ESTIMATE_MARK,
@@ -95,6 +96,18 @@ describe("era heading", () => {
       "The 2023-24 season, moved to the 1995-96 league. Per 36 minutes.",
     );
     expect(headNote(null, null)).toBe("Per 36 minutes. The same season, moved to another year's league.");
+  });
+});
+
+describe("the Era machine's last season", () => {
+  it("says its seasons end before the other tools' season, both read from the files", () => {
+    expect(seasonsEndSentence(INDEX, "2025-26")).toBe(
+      "The Era machine's seasons end at 2023-24. The other tools use seasons to 2025-26.",
+    );
+  });
+
+  it("says nothing when the Era machine ends on the same season as the other tools", () => {
+    expect(seasonsEndSentence(INDEX, "2023-24")).toBeNull();
   });
 });
 

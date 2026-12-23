@@ -237,6 +237,16 @@ export function seasonHelp(seasons: readonly string[]): string {
   return "1979-80 is not in the list because it has no pace data, so its rates cannot be worked out.";
 }
 
+/**
+ * Says where the Era machine's seasons stop when the other tools go on to a later season. Both
+ * seasons come from the data files, so the sentence follows them. Null when they agree.
+ */
+export function seasonsEndSentence(index: EraIndex, latestSeason: string): string | null {
+  const last = index.seasons[index.seasons.length - 1];
+  if (last === undefined || last === latestSeason) return null;
+  return `The Era machine's seasons end at ${last}. The other tools use seasons to ${latestSeason}.`;
+}
+
 /** The marks for one stat: each losing comparison in words, from the tests of the Era machine. */
 export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"): string[] {
   return tests

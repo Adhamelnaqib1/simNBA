@@ -15,6 +15,7 @@ import {
   headTitle,
   playerSpan,
   seasonHelp,
+  seasonsEndSentence,
   swapAllowed,
 } from "@/components/pages/eras/eraLogic";
 import styles from "@/components/pages/eras/EraTool.module.css";
@@ -102,7 +103,9 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     detail: playerSpan(p, index),
   }));
   const playedSeasons = (player?.seasons ?? []).map((i) => seasons[i] ?? "").reverse();
-  const help = seasonHelp(seasons);
+  const help = [seasonHelp(seasons), seasonsEndSentence(index, files.meta.latestSeason)]
+    .filter((line): line is string => line !== null && line !== "")
+    .join(" ");
   const droppedItems: DroppedItem[] = dropped.map((d) => ({
     text: d.text,
     ...(d.playerId === null ? {} : { playerName: nameOf(d.playerId) }),
