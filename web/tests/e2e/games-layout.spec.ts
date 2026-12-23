@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect, test } from "@playwright/test";
 
 import { expectNoSidewaysScroll } from "./helpers";
 
@@ -64,6 +64,15 @@ async function serveFixtureData(page: Page): Promise<void> {
 
 const playButton = (page: Page) => page.getByRole("button", { name: PLAY_NAME });
 const resultHeading = (page: Page, text: string) => page.getByRole("heading", { level: 2, name: text });
+
+/** Presses Tab until the control has focus: how a keyboard reader gets there. Fails if it never does. */
+async function tabTo(page: Page, control: Locator): Promise<void> {
+  for (let presses = 0; presses < 150; presses += 1) {
+    if (await control.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error("Tab never reached the control");
+}
 
 test.describe("simulator page, controls and states", () => {
   test("the team picker disables the other side's team with its reason", async ({ page }) => {
@@ -830,6 +839,21 @@ test.describe("trade lab focus after Undo", () => {
 });
 
 test.describe("trade lab, extra incoming players", () => {
+  test("a real two for one: two go out, one comes in, and the team that gets two names the one at 0 minutes", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^Quincy Aldous, `) }).click();
+    await page.getByRole("button", { name: `Put Quincy Aldous at the end of the lane to Northfield` }).click();
+    await page.getByRole("button", { name: /^Hugo Teague, / }).click();
+    await page.getByRole("button", { name: /^Put Hugo Teague at the end of the lane to Northfield$/ }).click();
+    await page.getByRole("button", { name: /^Dario Velasquez, / }).click();
+    await page.getByRole("button", { name: /^Put Dario Velasquez at the end of the lane to Halvard$/ }).click();
+    const lane = page.getByRole("list", { name: "To Northfield" });
+    await expect(lane.getByText("Quincy Aldous")).toBeVisible();
+    await expect(lane.getByText("Hugo Teague")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Northfield after the trade", exact: true }).getByText("Hugo Teague has 0 minutes here. Set them with Change minutes.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true }).getByText(/has 0 minutes here/)).toHaveCount(0);
+  });
+
   test("a team that gets two players for one names the one who plays 0 minutes, in its own panel only", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1&ao=133&bo=101,102`);
     await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true }).getByText("Pell Ostrander has 0 minutes here. Set them with Change minutes.")).toBeVisible();
@@ -855,17 +879,23 @@ test.describe("trade lab moves", () => {
     await expect(page.getByRole("list", { name: "Halvard bench" }).getByText(ALDOUS)).toBeVisible();
   });
 
-  test("the same trip works from the keyboard alone, starting from the focused player", async ({ page }) => {
+  test("the same trip works from the keyboard alone: Tab to each control, arrows and Enter", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
-    const player = page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) });
-    await player.focus();
+    await tabTo(page, page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }));
     await page.keyboard.press("Enter");
-    await page.getByRole("button", { name: SEND_TO_LANE }).focus();
+    await tabTo(page, page.getByRole("button", { name: SEND_TO_LANE }));
     await page.keyboard.press("Enter");
     await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toBeVisible();
-    await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).focus();
+    await tabTo(page, page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }));
     await page.keyboard.press("Enter");
-    await page.getByRole("button", { name: BACK_HOME }).focus();
+    const slider = page.getByRole("slider", { name: SLIDER });
+    await tabTo(page, slider);
+    const before = Number(await slider.inputValue());
+    await page.keyboard.press("ArrowRight");
+    expect(Number(await slider.inputValue())).toBeGreaterThan(before);
+    await tabTo(page, page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }));
+    await page.keyboard.press("Enter");
+    await tabTo(page, page.getByRole("button", { name: BACK_HOME }));
     await page.keyboard.press("Enter");
     await expect(page.getByRole("list", { name: LANE_TO_B }).getByText(ALDOUS)).toHaveCount(0);
   });
