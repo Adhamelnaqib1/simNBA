@@ -1,6 +1,7 @@
 import { plain } from "@/components/ui/format";
 import { joinWords } from "@/components/ui/words";
 import type { SharedPlayer } from "@/lib/state/pairRosters";
+import type { Verdict, ToolPage } from "@/lib/data/types";
 import type { Estimate } from "@/lib/results/types";
 
 /** How many unrated players are named by name before the rest are counted. */
@@ -50,6 +51,30 @@ export function fiveLines(
   return [home, away]
     .filter((side) => side.sampled)
     .map((side) => `${side.name}${side.name.endsWith("s") ? "'" : "'s"} fives are drawn from its minutes.`);
+}
+
+/** How the simulator did against one simpler method, as the words that follow "it". */
+const OUTCOME: Record<Verdict, string> = {
+  beats: "beat",
+  ties: "did about as well as",
+  loses: "did worse than",
+};
+
+/**
+ * One sentence from the two meta.json test rows tagged for the simulator, or null unless there are
+ * exactly two. Rows are read in file order, so a mixed pair names the first, then the other.
+ */
+export function simulatorTestSentence(
+  tests: readonly { readonly pages: readonly ToolPage[]; readonly verdict: Verdict }[],
+): string | null {
+  const rows = tests.filter((t) => t.pages.includes("simulator"));
+  if (rows.length !== 2) return null;
+  const [first, second] = rows;
+  if (first === undefined || second === undefined) return null;
+  if (first.verdict === second.verdict) {
+    return `In tests it ${OUTCOME[first.verdict]} two simpler methods.`;
+  }
+  return `In tests it ${OUTCOME[first.verdict]} one simpler method and ${OUTCOME[second.verdict]} the other.`;
 }
 
 /**

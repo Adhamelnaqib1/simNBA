@@ -10,7 +10,7 @@ import { firstVisitTeams } from "@/components/pages/games/firstVisit";
 import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
-import { fiveLines } from "@/components/pages/games/words";
+import { fiveLines, simulatorTestSentence } from "@/components/pages/games/words";
 import {
   minutesAfterMove,
   simLayout,
@@ -1021,5 +1021,52 @@ describe("which sides have fives drawn from minutes", () => {
 
   it("says nothing when neither side is drawn from minutes", () => {
     expect(fiveLines({ name: "Halvard", sampled: false }, { name: "Northfield", sampled: false })).toEqual([]);
+  });
+});
+
+describe("the simulator's test sentence", () => {
+  const row = (verdict: "beats" | "ties" | "loses") => ({ pages: ["simulator" as const], verdict });
+
+  it("says it did about as well as two simpler methods when both are ties", () => {
+    expect(simulatorTestSentence([row("ties"), row("ties")])).toBe(
+      "In tests it did about as well as two simpler methods.",
+    );
+  });
+
+  it("says it beat two simpler methods when both are beaten", () => {
+    expect(simulatorTestSentence([row("beats"), row("beats")])).toBe("In tests it beat two simpler methods.");
+  });
+
+  it("says it did worse than two simpler methods when both lose", () => {
+    expect(simulatorTestSentence([row("loses"), row("loses")])).toBe(
+      "In tests it did worse than two simpler methods.",
+    );
+  });
+
+  it("names each simpler method's outcome when the two differ, in row order", () => {
+    expect(simulatorTestSentence([row("beats"), row("ties")])).toBe(
+      "In tests it beat one simpler method and did about as well as the other.",
+    );
+    expect(simulatorTestSentence([row("beats"), row("loses")])).toBe(
+      "In tests it beat one simpler method and did worse than the other.",
+    );
+    expect(simulatorTestSentence([row("ties"), row("beats")])).toBe(
+      "In tests it did about as well as one simpler method and beat the other.",
+    );
+    expect(simulatorTestSentence([row("ties"), row("loses")])).toBe(
+      "In tests it did about as well as one simpler method and did worse than the other.",
+    );
+    expect(simulatorTestSentence([row("loses"), row("beats")])).toBe(
+      "In tests it did worse than one simpler method and beat the other.",
+    );
+    expect(simulatorTestSentence([row("loses"), row("ties")])).toBe(
+      "In tests it did worse than one simpler method and did about as well as the other.",
+    );
+  });
+
+  it("says nothing when the page has no two rows", () => {
+    expect(simulatorTestSentence([])).toBe(null);
+    expect(simulatorTestSentence([row("ties")])).toBe(null);
+    expect(simulatorTestSentence([{ pages: ["team"], verdict: "ties" }, row("ties")])).toBe(null);
   });
 });

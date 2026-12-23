@@ -21,6 +21,7 @@ import {
   fiveLines,
   pageNames,
   sharedSentence,
+  simulatorTestSentence,
   type TeamPlace,
   unratedSentence,
 } from "@/components/pages/games/words";
@@ -85,6 +86,8 @@ interface ResultProps {
   readonly awayName: string;
   readonly nameOf: (id: number) => string;
   readonly stale: boolean;
+  /** The one sentence on how the simulator tested, or null when the tests rows are not there. */
+  readonly testSentence: string | null;
   readonly onNewGames: () => void;
 }
 
@@ -98,7 +101,7 @@ function revealResult(panel: HTMLElement | null): void {
 }
 
 /** The right-hand result: who wins, how sure, the margins, and the quiet facts. */
-function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: ResultProps) {
+function Result({ answer, homeName, awayName, nameOf, stale, testSentence, onNewGames }: ResultProps) {
   const { homeWins, margin } = answer;
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   return (
@@ -120,6 +123,7 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
       ).map((line) => (
         <p key={line} className={styles.quiet}>{line}</p>
       ))}
+      {testSentence === null ? null : <p className={styles.quiet}>{testSentence}</p>}
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
       <p className={styles.quiet}>{`Seed ${answer.seed}: the same link gives the same games.`}</p>
       <Button onPress={onNewGames}>New games</Button>
@@ -316,6 +320,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
                   awayName={shownAway}
                   nameOf={nameOf}
                   stale={stale}
+                  testSentence={simulatorTestSentence(loaded.meta.tests)}
                   onNewGames={newGames}
                 />
               )}
