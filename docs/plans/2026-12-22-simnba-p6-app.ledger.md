@@ -253,3 +253,7 @@ Task T23: built (947360c..f52dcd4), builder reports 790 unit and 550 browser tes
 Task T24: Opus review 1: changes needed (2 critical, 11 important, minors). Critical: the old simulator result shown under the new teams' names; links with one player in two places open empty
 Decision: `TradeState.minutes` is an ordered list of settings, turned into minutes by one shared function in lib/state that page and engine both use — cost if wrong: page and engine show different minutes
 Decision: the simulator says "the lineups are sampled from their minutes" without a reason; the brief's reason was not always true
+Task T23: Opus review 1: changes needed (1 critical, 10 important, 15 minor). Critical: "Add player" off for every real team, because of a limit of 15 while real 2025-26 lists hold 16 to 33 (they count everyone who played)
+Decision: no limit on the number of players; the 240 minutes are the rule — the limit of 15 was the orchestrator's mistake in the brief — cost if wrong: very long benches
+Decision: commit trailers written by implementers stay as they are; history is not rewritten
+Finding: three reviews found the same kind of fault: the made-up sample data differ from the real export (sign, team size, texts). T15 therefore runs every page's tests on the real export as well
