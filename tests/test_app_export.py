@@ -2178,3 +2178,253 @@ def test_run_refuses_a_mismatched_fit_before_it_writes_anything(tmp_path: Path) 
     with pytest.raises(ValueError, match="lambda"):
         ex.run(args)
     assert not out.exists()
+
+
+# ---------------------------------------------------------------- fields the review found untested
+
+
+def _roster_db(rows: list[tuple[int, str, str, str]]) -> duckdb.DuckDBPyConnection:
+    """An in-memory game of the roster table: player_id, player, position, season."""
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_commonteamroster__commonteamroster "
+        "(player_id BIGINT, player VARCHAR, position VARCHAR, season VARCHAR)"
+    )
+    con.executemany("INSERT INTO raw_commonteamroster__commonteamroster VALUES (?, ?, ?, ?)", rows)
+    return con
+
+
+def test_roster_position_and_season_come_from_the_latest_roster_season() -> None:
+    con = _roster_db([(1, "Ann Lee", "G", "2023-24"), (1, "Ann Lee", "F", "2025-26")])
+    try:
+        row = ex.roster_latest(con, "2025-26").iloc[0]
+    finally:
+        con.close()
+    assert (row["pos"], row["season"]) == ("F", "2025-26")
+
+
+def test_last_season_with_minutes_is_the_latest_one_in_the_game_logs() -> None:
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE raw_leaguegamelog__p (player_id BIGINT, season VARCHAR, min DOUBLE)")
+    con.executemany(
+        "INSERT INTO raw_leaguegamelog__p VALUES (?, ?, ?)",
+        [
+            (7, "2023-24", 20.0),
+            (7, "2024-25", 10.0),
+            (7, "2025-26", 0.0),  # no minutes: does not count as a season with minutes
+            (8, "2025-26", 12.0),
+            (9, "2025-26", 0.0),  # never played in the window: absent, not 0
+        ],
+    )
+    try:
+        last = ex.last_minutes_season(con, "2025-26")
+    finally:
+        con.close()
+    assert last == {7: "2024-25", 8: "2025-26"}
+
+
+def test_field_team_names_are_the_names_of_the_season_each_row_is_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t "
+        "(season VARCHAR, team_id BIGINT, team_abbreviation VARCHAR, team_name VARCHAR)"
+    )
+    con.executemany(
+        "INSERT INTO raw_leaguegamelog__t VALUES (?, ?, ?, ?)",
+        [("2023-24", 1, "OLD", "Old Name"), ("2025-26", 1, "NEW", "New Name")],
+    )
+    monkeypatch.setattr(ex, "read_stints", lambda processed, season: season)
+    monkeypatch.setattr(
+        ex,
+        "team_ratings",
+        lambda season: pd.DataFrame([{"team_id": 1, "ortg": 110.0, "drtg": 105.0, "net": 5.0}]),
+    )
+    try:
+        rows = ex.field_seasons(con, Path("unused"), ["2023-24"])
+    finally:
+        con.close()
+    assert [(r["season"], r["abbr"], r["name"]) for r in rows] == [("2023-24", "OLD", "Old Name")]
+
+
+def test_no_noise_sd_is_taken_from_the_miss_sd_of_the_range_file() -> None:
+    scaled = SimpleNamespace(
+        level=1.0,
+        home=0.5,
+        obar=110.0,
+        dbar=110.0,
+        draws_obar=[110.0],
+        draws_dbar=[110.0],
+    )
+    sds = {"ortg": 2.1, "drtg": 2.2, "net": 2.3}
+    range_doc = {
+        "miss_sd": sds,
+        "change": {r: {"sd": 3.0 + i} for i, r in enumerate(("ortg", "drtg", "net"))},
+    }
+    projection_doc = {"noise_sd": {"ortg": 1.1, "drtg": 1.2, "net": 1.3}}
+    curve_doc = {
+        "basis": "spline",
+        "center": 0.2,
+        "scale": 0.1,
+        "knots": [-1.0, 0.0, 1.0],
+        "coef": [0.0, 0.1, 0.2],
+    }
+    league = ex.league_payload(scaled, {}, range_doc, projection_doc, curve_doc, 100.0)
+    assert league["noiseSd"] == {"ortg": 1.1, "drtg": 1.2, "net": 1.3}
+    assert league["missSd"] == sds
+
+
+def test_team_minutes_are_48_times_the_mean_of_offence_and_defence_shares() -> None:
+    """Offence and defence shares differ here, so the minutes must average the two: offence
+    alone would give 72 and 24 minutes where the mean gives 48 each."""
+    share_o = np.array([1.5, 1.5, 1.0, 0.5, 0.5, 0.0])
+    share_d = np.array([0.5, 0.5, 1.0, 1.5, 1.5, 0.0])
+    minutes = ex.team_minutes(share_o, share_d)
+    assert minutes.tolist() == [48.0, 48.0, 48.0, 48.0, 48.0, 0.0]
+
+
+def test_offence_check_weights_each_player_by_his_offence_possessions() -> None:
+    """A draw shift for one player moves the draw means by his share of the weights. Here he
+    has a tiny share of offence possessions and a large share of defence ones, so weighting
+    offence by defence possessions moves the draw means out of reach of the point mean and
+    refuses a consistent fit. (Shifts that are the same for every player cannot tell the two
+    apart, since the check weights both sides alike.)
+    """
+    range_doc, ratings_doc = _fit_docs()
+    table, players, draws_o, draws_d = _fit_arrays()
+    table["poss_o"] = [100.0, 1.0, 100.0]
+    table["poss_d"] = [100.0, 300.0, 100.0]
+    draws_o = draws_o.copy()
+    draws_o[:, 1] += 1.0
+    ex.check_saved_files_fit(range_doc, ratings_doc, table, players, draws_o, draws_d)
+
+
+def _shrink_range_doc(before: float, after: float, teams: int) -> dict[str, Any]:
+    """A range.json with the shrink block and one held-out net row before and after the pull."""
+
+    def row(rmse: float) -> dict[str, Any]:
+        return {
+            "predictor": "model",
+            "rating": "net",
+            "target_season": "both",
+            "rmse": rmse,
+            "n": 60,
+            "z": 1.0,
+        }
+
+    return {
+        "shrink": {"factor": 0.8, "lo": 0.5, "hi": 1.0, "teams": teams},
+        "heldout_validation": {"before": [row(before)], "after": [row(after)]},
+        "seasons": {"learning": ["2023-24"], "heldout": ["2024-25", "2025-26"]},
+    }
+
+
+def test_shrink_block_gives_the_held_out_error_before_and_after_the_pull() -> None:
+    block = ex.shrink_block(_shrink_range_doc(3.5, 3.2, 30))
+    assert block["heldout"] == {"before": 3.5, "after": 3.2, "n": 60}
+    # 13 back-test origins times 30 teams: the team-seasons behind the learned shrink.
+    assert block["n"] == 390
+
+
+def test_meta_provenance_and_test_seasons_come_from_their_own_saved_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ex, "coverage_block", lambda range_doc, summary: {})
+    range_doc = _shrink_range_doc(3.5, 3.2, 30)
+    summary = {"missing_usage_possession_share": {"sampled": 0.0}}
+    ratings_doc = {
+        "train_seasons": ["2023-24"],
+        "tiers": ["pbp", "rotation"],
+        "seed": 42,
+        "git_commit": "ratings-commit",
+        "lam": 2.5,
+        "B": 4,
+        "heldout_included": True,
+    }
+    projection_doc = {
+        "train_seasons": ["2023-24"],
+        "tiers": ["box"],
+        "seed": 1,
+        "git_commit": "projection-commit",
+    }
+    sim_doc = {"train_seasons": ["2023-24"], "tiers": ["box"], "seed": 2, "git_commit": "sim"}
+    era_env = {"1979-80": dict.fromkeys(ex.ERA_ENV), "1980-81": dict.fromkeys(ex.ERA_ENV, 1.0)}
+    era_env["1981-82"] = dict.fromkeys(ex.ERA_ENV, 1.0)
+    era_doc = {
+        "train_seasons": ["1979-80", "1980-81", "1981-82"],
+        "league_env": era_env,
+        "tiers": ["box"],
+        "seed": 3,
+        "git_commit": "era-commit",
+    }
+    factors_doc = {
+        "train_seasons": ["1985-86", "2023-24"],
+        "tiers": ["box", "shot zones"],
+        "seed": 4,
+        "git_commit": "fit-commit",
+    }
+
+    def meta(held: bool) -> dict[str, Any]:
+        return ex.meta_payload(
+            range_doc=range_doc,
+            ratings_doc={**ratings_doc, "heldout_included": held},
+            summary=summary,
+            projection_doc=projection_doc,
+            sim_doc=sim_doc,
+            era_doc=era_doc,
+            factors_doc=factors_doc,
+            tests=[],
+            style={},
+            draws_info={},
+        )
+
+    out = meta(True)
+    assert out["ratings"]["includesHeldout"] is True
+    assert out["ratings"]["testedThrough"] == "2023-24"
+    assert meta(False)["ratings"]["includesHeldout"] is False
+    assert out["provenance"]["projection"]["gitCommit"] == "projection-commit"
+    assert out["provenance"]["projection"]["tiers"] == ["box"]
+    assert out["provenance"]["fit"]["gitCommit"] == "fit-commit"
+    assert out["provenance"]["fit"]["tiers"] == ["box", "shot zones"]
+    assert out["provenance"]["era"]["trainSeasons"] == ["1980-81", "1981-82"]
+
+
+@real
+def test_real_team_names_are_the_latest_season_game_log_names(real_export: Path) -> None:
+    """Each team's abbreviation and full name in teams.json are the game logs' 2025-26 names,
+    compared with the source directly rather than through the exporter's own helpers."""
+    assert REAL_MAIN is not None
+    teams = json.loads((real_export / "teams.json").read_text())["teams"]
+    con = duckdb.connect(str(Path(REAL_MAIN) / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT DISTINCT team_id, team_abbreviation, team_name FROM raw_leaguegamelog__t "
+            "WHERE season = '2025-26'"
+        ).fetchall()
+    finally:
+        con.close()
+    expected = {int(tid): (str(abbr), str(name)) for tid, abbr, name in rows}
+    got = {t["id"]: (t["abbr"], f"{t['city']} {t['name']}") for t in teams}
+    assert got == expected
+
+
+@real
+def test_real_last_season_is_never_earlier_than_the_last_season_with_minutes(
+    real_export: Path,
+) -> None:
+    """No player's lastSeason is earlier than his last game-log season with minutes up to
+    2025-26; the export may only add a later on-court season, never drop one."""
+    assert REAL_MAIN is not None
+    players = json.loads((real_export / "players.json").read_text())["players"]
+    con = duckdb.connect(str(Path(REAL_MAIN) / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT player_id, MAX(season) FROM raw_leaguegamelog__p "
+            "WHERE min > 0 AND season <= '2025-26' GROUP BY player_id"
+        ).fetchall()
+    finally:
+        con.close()
+    last = {int(pid): str(season) for pid, season in rows}
+    behind = [p["id"] for p in players if p["id"] in last and p["lastSeason"] < last[p["id"]]]
+    assert behind == []
