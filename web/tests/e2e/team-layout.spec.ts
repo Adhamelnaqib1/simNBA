@@ -419,3 +419,14 @@ test.describe("copy refused on a narrow screen", () => {
     expect(box.x + box.width).toBeLessThanOrEqual(320);
   });
 });
+
+test.describe("team builder, engine failed", () => {
+  test("a failed answer says so, Retry asks again, and the result comes", async ({ page }) => {
+    await page.goto(`${TEAM}?case=failed`);
+    const retry = buttonNamed(page, "Retry");
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await waitForRating(page);
+    await expect(retry).toHaveCount(0);
+  });
+});
