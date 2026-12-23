@@ -257,3 +257,5 @@ Task T23: Opus review 1: changes needed (1 critical, 10 important, 15 minor). Cr
 Decision: no limit on the number of players; the 240 minutes are the rule — the limit of 15 was the orchestrator's mistake in the brief — cost if wrong: very long benches
 Decision: commit trailers written by implementers stay as they are; history is not rewritten
 Finding: three reviews found the same kind of fault: the made-up sample data differ from the real export (sign, team size, texts). T15 therefore runs every page's tests on the real export as well
+Task T25: fix round 1 done except tests for Retry, marks, long name and the break list (b362269..e123d5c), builder reports 802 unit and 593 browser tests passed; short round 2 for the rest
+Decision: choices on a page replace the address; Back leaves the page and coming back shows the last choice; Undo is the way back within a page — cost if wrong: Back feels abrupt to some visitors
