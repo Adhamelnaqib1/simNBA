@@ -86,6 +86,7 @@
 
 .playersHead h2 {
   font-size: var(--size-section);
+  text-wrap: balance;
 }
 
 .small {

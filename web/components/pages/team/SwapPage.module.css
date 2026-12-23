@@ -1,3 +1,4 @@
+/* Hallmark · waive 26b · guard: seats are buttons, not form controls, with no aria-disabled · the coming-in seat is never disabled, so choosing someone is always open */
 /* The player swap's own parts. Colours, type and space come from tokens.css. */
 
 .side {
@@ -33,6 +34,10 @@
 
 button.seat {
   cursor: pointer;
+}
+
+button.seat:active {
+  background: var(--well);
 }
 
 button.seat:focus-visible {
