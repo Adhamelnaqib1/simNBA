@@ -248,3 +248,4 @@ Finding: the held-out comparison of the pull (z about -0.49, tie) comes from sav
 Decision: System fit provenance keeps 1985-86 as saved by Phase 3 — it is what the file says — cost if wrong: one date on the testing page
 Task T24: built (1db643c..b78da97), builder reports 797 unit and 584 browser tests passed; orchestrator look: five points (panel widths, zero line, doubled lane text, lane hole, wide minutes list); Opus review dispatched
 Correction: orchestrator check of the pull on held-out data recomputed from saved rows: z -0.49 net, +0.53 ortg (first noted as +0.63), +0.42 drtg; all ties, nothing changes
+Task T5: third export (74595f3, ff6b55e, e1bab74): 50 statements, the two centred team rows right again, no score changed on the 46 older rows, the held-out pull comparison added from saved rows (z -0.49, tie); 2086 Python tests passed (builder); Opus review dispatched
