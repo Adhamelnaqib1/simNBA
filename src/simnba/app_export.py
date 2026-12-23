@@ -686,42 +686,46 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
             "team-net-last-season",
             "B1",
             "Last season's rating carried over",
-            "Team net rating, both test seasons",
+            "Team net rating, both test seasons, given who really played",
         ),
         (
             "net",
             "team-net-base-season",
             "B1s",
             "The 2023-24 rating carried over",
-            "Team net rating, both test seasons",
+            "Team net rating, both test seasons, given who really played",
         ),
         (
             "ortg",
             "team-ortg-last-season",
             "B1",
             "Last season's rating carried over",
-            "Points scored per 100 possessions by a team, both test seasons",
+            "Points scored per 100 possessions by a team, both test seasons, given who really "
+            "played",
         ),
         (
             "drtg",
             "team-drtg-last-season",
             "B1",
             "Last season's rating carried over",
-            "Points allowed per 100 possessions by a team, both test seasons",
+            "Points allowed per 100 possessions by a team, both test seasons, given who really "
+            "played",
         ),
         (
             "ortg_c",
             "team-ortg-last-season-centred",
             "B1",
             "Last season's rating carried over",
-            "Offence of a team, compared with the season's average, both test seasons",
+            "Offence of a team, compared with the season's average, both test seasons, given who "
+            "really played",
         ),
         (
             "drtg_c",
             "team-drtg-last-season-centred",
             "B1",
             "Last season's rating carried over",
-            "Defence of a team, compared with the season's average, both test seasons",
+            "Defence of a team, compared with the season's average, both test seasons, given who "
+            "really played",
         ),
     ]
     out = []
@@ -934,7 +938,7 @@ def shrink_heldout_statement(
         pages=[],
         stat=None,
         model="Team ratings after the pull toward the average",
-        target="Net rating of teams, both test seasons",
+        target="Net rating of teams, both test seasons, given who really played",
         baseline="The same ratings before the pull toward the average",
         metric="Typical miss in net rating, points per 100 possessions (RMSE), lower is better",
         model_score=model,
@@ -965,7 +969,7 @@ def shrink_statements(
         model="Team ratings after the pull toward the average",
         target=(
             f"Net rating of teams, earlier seasons {tested}: {forward_n} forward projections of "
-            f"{team_seasons} team seasons"
+            f"{team_seasons} team seasons, given who really played"
         ),
         baseline="The same ratings before the pull toward the average",
         metric="Typical miss in net rating, points per 100 possessions (RMSE), lower is better",
@@ -982,7 +986,7 @@ def shrink_statements(
         pages=[],
         stat=None,
         model="Simulator with the team ratings, pulled toward the average",
-        target="Home win chance, test games",
+        target="Home win chance, test games, given the real lineups",
         baseline="The same model without the pull toward the average",
         metric="Win chance error (Brier score), lower is better",
         model_score=as_float(both["scaled_brier"]),
@@ -1011,7 +1015,7 @@ def simulator_statements(summary: Mapping[str, Any], heldout: str) -> list[dict[
                 pages=["simulator"],
                 stat=None,
                 model="Simulator with the team ratings, pulled toward the average",
-                target="Home win chance, test games",
+                target="Home win chance, test games, given the real lineups",
                 baseline=label,
                 metric="Win chance error (Brier score), lower is better",
                 model_score=as_float(both["scaled_brier"]),

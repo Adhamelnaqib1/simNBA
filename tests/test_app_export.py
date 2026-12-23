@@ -819,6 +819,7 @@ def test_shrink_heldout_is_a_paired_team_clustered_comparison_with_no_page() -> 
     stmt = ex.shrink_heldout_statement(rows, proj, range_doc)
     assert stmt["key"] == "shrink-heldout"
     assert stmt["pages"] == []
+    assert stmt["target"] == "Net rating of teams, both test seasons, given who really played"
     assert stmt["modelScore"] == pytest.approx(np.sqrt(np.mean(np.square(scaled_err))))
     assert stmt["baselineScore"] == pytest.approx(np.sqrt(np.mean(np.square(unscaled_err))))
     assert stmt["z"] < 0  # the scaled ratings have the larger error here
@@ -944,6 +945,34 @@ def test_three_target_says_later_era_and_counts_the_saved_test_players() -> None
         assert row["target"] == (
             "3-point percentage of players in a later era; pairs of seasons of 240 test players"
         )
+
+
+def test_team_and_simulator_targets_say_the_test_season_used_the_real_minutes_and_lineups() -> None:
+    """The team projection was given who really played in the test season and the simulator the
+    real lineups and pace, so every row scored on them says so in its target. The rating-only
+    baseline is a different comparison and keeps its own text."""
+    for row in ex.team_statements(_team_range_doc()):
+        assert row["target"].endswith(", given who really played"), row["key"]
+    summary = {
+        "baselines": {
+            key: {
+                "both": {
+                    "scaled_brier": 0.2,
+                    "reference_brier": 0.21,
+                    "z_two_team": -1.0,
+                    "verdict_two_team": "ties",
+                    "n": 1000,
+                }
+            }
+            for key in ("r1", "r2")
+        }
+    }
+    sims = {r["key"]: r for r in ex.simulator_statements(summary, HELD)}
+    for row in sims.values():
+        assert row["target"] == "Home win chance, test games, given the real lineups"
+    assert sims["simulator-rating-only"]["baseline"] == (
+        "Win chance from both teams' net ratings of the season before"
+    )
 
 
 def test_rating_only_simulator_baseline_names_the_season_before_net_ratings() -> None:
@@ -1097,8 +1126,10 @@ def test_forward_shrink_target_counts_projections_and_team_seasons_from_the_save
     train = {s["key"]: s for s in ex.shrink_statements(range_doc, summary)}["shrink-train"]
     assert train["target"] == (
         "Net rating of teams, earlier seasons 2014-15 to 2016-17: 570 forward projections of "
-        "6 team seasons"
+        "6 team seasons, given who really played"
     )
+    sim_shrink = {s["key"]: s for s in ex.shrink_statements(range_doc, summary)}["simulator-shrink"]
+    assert sim_shrink["target"] == "Home win chance, test games, given the real lineups"
     assert train["heldout"] == "Earlier seasons, forward tests 2014-15 to 2016-17"
 
 
