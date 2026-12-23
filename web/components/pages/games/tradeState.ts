@@ -141,12 +141,32 @@ export function clearTrade(history: TradeHistory, loaded: TradeLoaded): TradeHis
   return pushed(history, { trade, layout: layoutFor(trade, loaded) });
 }
 
-/** Sets one player's minutes by hand. Tenths are kept, so a slider never makes a fraction the engine cannot hold. */
-export function setMinute(history: TradeHistory, playerId: number, minutes: number): TradeHistory {
+/** The view with one player's minutes set by hand. Tenths are kept, so a slider never makes a fraction the engine cannot hold. */
+function viewWithMinute(view: TradeView, playerId: number, minutes: number): TradeView {
   const tenths = Math.round(minutes * 10) / 10;
-  const rest = history.now.trade.minutes.filter((s) => s.playerId !== playerId);
-  const trade = { ...history.now.trade, minutes: [...rest, { playerId, minutes: tenths }] };
-  return pushed(history, { trade, layout: history.now.layout });
+  const rest = view.trade.minutes.filter((s) => s.playerId !== playerId);
+  return { trade: { ...view.trade, minutes: [...rest, { playerId, minutes: tenths }] }, layout: view.layout };
+}
+
+/** Sets one player's minutes by hand, as one undo step. */
+export function setMinute(history: TradeHistory, playerId: number, minutes: number): TradeHistory {
+  return pushed(history, viewWithMinute(history.now, playerId, minutes));
+}
+
+/**
+ * Shows a slider's value while it is dragged. The undo history does not change, so a drag that
+ * passes many ticks is still one step.
+ */
+export function previewMinute(history: TradeHistory, playerId: number, minutes: number): TradeHistory {
+  return { past: history.past, now: viewWithMinute(history.now, playerId, minutes) };
+}
+
+/**
+ * Ends a drag: the view from before the drag is the one undo step, and the final value is the
+ * view now. `start` is the history from when the drag began.
+ */
+export function commitMinute(start: TradeHistory, playerId: number, minutes: number): TradeHistory {
+  return pushed(start, viewWithMinute(start.now, playerId, minutes));
 }
 
 /** Clears every manual minute. */

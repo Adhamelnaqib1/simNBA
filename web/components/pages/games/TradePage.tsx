@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type BoardPlayer, Court, MagnetTable, Tray, applyMove, useBoard } from "@/components/board";
 import type { Move, Placement, Zone } from "@/components/board";
@@ -18,7 +18,8 @@ import {
   commitLayout,
   minutesAfter,
   resetMinutes,
-  setMinute,
+  commitMinute,
+  previewMinute,
   startTrade,
   undoTrade,
 } from "@/components/pages/games/tradeState";
@@ -127,6 +128,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const [picking, setPicking] = useState<TradeSide | null>(null);
   const [sending, setSending] = useState<TradeSide | null>(null);
   const [minutesOpen, setMinutesOpen] = useState<TradeSide | null>(null);
+  const dragStart = useRef<TradeHistory | null>(null);
 
   const cityOf = (id: number | null): string => loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
   const aName = cityOf(trade.a) || "First team";
@@ -282,7 +284,16 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
               key={slot.playerId}
               playerName={nameOf(slot.playerId)}
               minutes={slot.minutes}
-              onChange={(value) => setHistory(setMinute(history, slot.playerId, value))}
+              onChange={(value) => {
+                // One undo step per drag: the history from the drag's start is kept until it ends.
+                dragStart.current ??= history;
+                setHistory(previewMinute(history, slot.playerId, value));
+              }}
+              onChangeEnd={(value) => {
+                const start = dragStart.current ?? history;
+                dragStart.current = null;
+                setHistory(commitMinute(start, slot.playerId, value));
+              }}
             />
           ))}
         </section>

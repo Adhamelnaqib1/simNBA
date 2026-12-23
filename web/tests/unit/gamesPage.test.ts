@@ -26,6 +26,8 @@ import {
   clearTrade,
   commitLayout,
   minutesAfter,
+  commitMinute,
+  previewMinute,
   setMinute,
   startTrade,
   undoTrade,
@@ -329,6 +331,23 @@ describe("trade history", () => {
     const cleared = clearTrade(setMinute(h2, 5, 30), tradeLoaded);
     expect(cleared.now.trade.minutes).toEqual([]);
     expect(cleared.now.trade.a).toBe(4);
+  });
+});
+
+describe("one undo step per slider drag", () => {
+  it("a drag that moves through many ticks is one step back, not one per tick", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+    const start = h2;
+    let during = previewMinute(start, 5, 20);
+    during = previewMinute(during, 5, 25);
+    during = previewMinute(during, 5, 31.5);
+    const done = commitMinute(start, 5, 31.5);
+    expect(done.now.trade.minutes).toEqual([{ playerId: 5, minutes: 31.5 }]);
+    expect(done.past).toHaveLength(start.past.length + 1);
+    expect(undoTrade(done).now.trade.minutes).toEqual(start.now.trade.minutes);
+    // The preview is the same view the drag shows, with no extra history.
+    expect(during.past).toEqual(start.past);
   });
 });
 
