@@ -16,7 +16,7 @@ import {
   type Draws,
   createDataLoaders,
 } from "@/lib/data/load";
-import type { League, PlayersFile, Slot } from "@/lib/data/types";
+import type { League, Meta, PlayersFile, Slot } from "@/lib/data/types";
 import { changeBetween, projectTeam, type RatingTable } from "@/lib/model/project";
 import { usageOfFive } from "@/lib/model/usage";
 import { replaceSlots } from "@/lib/state/minutes";
@@ -77,6 +77,15 @@ function fixtureJson<T>(file: string): T {
 
 const PLAYERS = fixtureJson<PlayersFile>("players.json");
 const LEAGUE = fixtureJson<League>("league.json");
+
+/** The fixture meta with each page's tiers made different, so each answer shows its own. */
+function tieredMeta(): Meta {
+  const meta = fixtureJson<Meta>("meta.json");
+  meta.provenance.projection.tiers = ["pbp"];
+  meta.provenance.fit.tiers = ["shot zones"];
+  meta.provenance.era.tiers = ["box"];
+  return meta;
+}
 
 function slotsOf(ids: readonly number[], minutes = 48): Slot[] {
   return ids.map((playerId) => ({ playerId, minutes }));
@@ -195,12 +204,11 @@ describe("the team answer", () => {
     expect(answer.players[4]?.impact).toBeNull();
   });
 
-  it("names the tiers of the projection", async () => {
-    const { data } = fixtureData();
+  it("names the tiers of the projection's own meta, not another page's", async () => {
+    const { data } = fixtureData({ files: { "meta.json": tieredMeta() } });
     const engine = createTeamEngine(data);
     const answer = valueOf(await engine.team(teamState(slotsOf(FIVE)), new AbortController().signal));
-    const meta = await data.loadMeta();
-    expect(answer.tiers).toEqual(meta.provenance.projection.tiers);
+    expect(answer.tiers).toEqual(["pbp"]);
   });
 
   describe("fiveUsage", () => {
@@ -325,6 +333,37 @@ describe("the swap answer", () => {
     expectProblem(outcome, { kind: "duplicate_player", playerId: 102 });
   });
 
+  it("names the minutes total before an unknown player out and in together", async () => {
+    const { data } = fixtureData();
+    const engine = createTeamEngine(data);
+    const outcome = await engine.swap(
+      swapState({ slots: slotsOf(FIVE, 47), out: 106, in: 9999 }),
+      new AbortController().signal,
+    );
+    expectProblem(outcome, { kind: "minutes_total", total: 235 });
+  });
+
+  it("names the player out before the player in when both are unknown to the team", async () => {
+    const { data } = fixtureData();
+    const engine = createTeamEngine(data);
+    const outcome = await engine.swap(
+      swapState({ out: 106, in: 9999 }),
+      new AbortController().signal,
+    );
+    expectProblem(outcome, { kind: "unknown_player", playerId: 106 });
+  });
+
+  it("names an unrated player who goes out as unrated", async () => {
+    // 108 is unrated and has 48 minutes, so he is on the before roster and leaves; 105 joins.
+    const { data } = fixtureData();
+    const engine = createTeamEngine(data);
+    const slots = slotsOf([101, 102, 103, 104, 108]);
+    const answer = valueOf(
+      await engine.swap(swapState({ slots, out: 108, in: 105 }), new AbortController().signal),
+    );
+    expect(answer.unrated).toEqual([108]);
+  });
+
   it("gives the change of the swap: after minus before, with the hand-worked numbers", async () => {
     // Before: net -1.546 (see the team answer). After 108 takes 105's 48 minutes and counts as 0:
     // sum o = 0.575, sum d = 3.607. ortg = 114.8 + 0.575 - 1.09 = 114.285; drtg = 115.92 - 3.607 =
@@ -392,13 +431,13 @@ describe("the swap answer", () => {
     expect(back.change.drtg.point).toBeCloseTo(-there.change.drtg.point, 9);
   });
 
-  it("names the tiers of the projection", async () => {
-    const { data } = fixtureData();
+  it("names the tiers of the projection's own meta on a swap too", async () => {
+    const { data } = fixtureData({ files: { "meta.json": tieredMeta() } });
     const engine = createTeamEngine(data);
     const answer = valueOf(
       await engine.swap(swapState({ out: 105, in: 108 }), new AbortController().signal),
     );
-    expect(answer.tiers).toEqual((await data.loadMeta()).provenance.projection.tiers);
+    expect(answer.tiers).toEqual(["pbp"]);
   });
 });
 
@@ -412,7 +451,7 @@ describe("abort and loading", () => {
       name: "AbortError",
     });
     expect(requests).toEqual([]);
-  });
+  }, 1000);
 
   it("rejects with an AbortError while the files are still loading, and never answers", async () => {
     const { data } = fixtureData({ gate: NEVER });
@@ -421,7 +460,7 @@ describe("abort and loading", () => {
     const question = engine.team(teamState(slotsOf(FIVE)), controller.signal);
     controller.abort();
     await expect(question).rejects.toMatchObject({ name: "AbortError" });
-  });
+  }, 1000);
 
   it("removes its abort listener once the answer is given", async () => {
     const { data } = fixtureData();
@@ -430,7 +469,7 @@ describe("abort and loading", () => {
     const remove = vi.spyOn(controller.signal, "removeEventListener");
     await engine.team(teamState(slotsOf(FIVE)), controller.signal);
     expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
-  });
+  }, 1000);
 
   it("aborting one question leaves another that waits for the same file untouched", async () => {
     let release: () => void = () => undefined;
@@ -449,7 +488,7 @@ describe("abort and loading", () => {
     const answer = valueOf(await second);
     expect(answer.ratings.net.point).toBeCloseTo(-1.546, 9);
     expect(requests.filter((file) => file === "players.json")).toHaveLength(1);
-  });
+  }, 1000);
 
   it("a file that fails is a DataError, and the next question that asks for it succeeds", async () => {
     const { data } = fixtureData({ failFirst: "players.json" });
@@ -458,7 +497,7 @@ describe("abort and loading", () => {
     await expect(engine.team(teamState(slotsOf(FIVE)), signal)).rejects.toBeInstanceOf(DataError);
     const answer = valueOf(await engine.team(teamState(slotsOf(FIVE)), signal));
     expect(answer.ratings.net.point).toBeCloseTo(-1.546, 9);
-  });
+  }, 1000);
 });
 
 /**
@@ -502,7 +541,10 @@ describe.skipIf(REAL_DIR === undefined)("the real export", () => {
           signal(),
         ),
       );
-      expect(Number.isFinite(swap.change.net.point)).toBe(true);
+      for (const r of [swap.change.net, swap.change.ortg, swap.change.drtg]) {
+        expect(Number.isFinite(r.point) && Number.isFinite(r.lo) && Number.isFinite(r.hi)).toBe(true);
+        expect(r.lo).toBeLessThanOrEqual(r.hi);
+      }
     }
   });
 });

@@ -7,7 +7,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import { DATA_BASE, DataError, type DataIo, type DataLoaders, createDataLoaders } from "@/lib/data/load";
-import { ERA_STATS, type EraIndex, type EraPlayersFile, type EraSeason, type FitFile } from "@/lib/data/types";
+import {
+  ERA_STATS,
+  type EraIndex,
+  type EraPlayersFile,
+  type EraSeason,
+  type FitFile,
+  type Meta,
+} from "@/lib/data/types";
 import { createErasEngine } from "@/lib/engine/eras";
 import type { Outcome, Problem } from "@/lib/results/types";
 import { fitFactors } from "@/lib/model/fit";
@@ -24,6 +31,8 @@ interface FixtureOptions {
   readonly files?: Readonly<Record<string, unknown>>;
   readonly gate?: Promise<void>;
   readonly failFirst?: string;
+  /** One file waits for `gate` once it is asked for; `requested` is called as it is asked for. */
+  readonly hold?: { readonly file: string; readonly gate: Promise<void>; readonly requested: () => void };
 }
 
 interface Fixture {
@@ -42,6 +51,10 @@ function fixtureData(options: FixtureOptions = {}): Fixture {
       const file = url.startsWith(DATA_BASE) ? url.slice(DATA_BASE.length) : url;
       requests.push(file);
       if (options.gate !== undefined) await options.gate;
+      if (options.hold?.file === file) {
+        options.hold.requested();
+        await options.hold.gate;
+      }
       if (file === options.failFirst && !failed.has(file)) {
         failed.add(file);
         throw new TypeError("Failed to fetch");
@@ -69,6 +82,15 @@ const FIT = fixtureJson<FitFile>("fit.json");
 const ERA_INDEX = fixtureJson<EraIndex>("eras/index.json");
 const ERA_PLAYERS = fixtureJson<EraPlayersFile>("eras/players.json");
 const ERA_1995 = fixtureJson<EraSeason>("eras/1995-96.json");
+
+/** The fixture meta with each page's tiers made different, so each answer shows its own. */
+function tieredMeta(): Meta {
+  const meta = fixtureJson<Meta>("meta.json");
+  meta.provenance.projection.tiers = ["pbp"];
+  meta.provenance.fit.tiers = ["shot zones"];
+  meta.provenance.era.tiers = ["box"];
+  return meta;
+}
 
 const NEVER = new Promise<void>(() => undefined);
 
@@ -134,12 +156,21 @@ describe("the system fit answer", () => {
     await expect(engine.fit(fitState({}), new AbortController().signal)).rejects.toThrow(/team 1/);
   });
 
-  it("equals a direct fitFactors call, with the fit tiers", async () => {
-    const { data } = fixtureData();
+  it("equals a direct fitFactors call, with the fit tiers of its own meta", async () => {
+    const { data } = fixtureData({ files: { "meta.json": tieredMeta() } });
     const engine = createErasEngine(data);
     const answer = valueOf(await engine.fit(fitState({}), new AbortController().signal));
     expect(answer.stats).toEqual(fitFactors(FIT, 101, 1));
-    expect(answer.tiers).toEqual((await data.loadMeta()).provenance.fit.tiers);
+    expect(answer.tiers).toEqual(["shot zones"]);
+  });
+
+  it("names no_player_data before an unknown team", async () => {
+    const fit = structuredClone(FIT);
+    fit.players = fit.players.filter((p) => p.playerId !== 101);
+    const { data } = fixtureData({ files: { "fit.json": fit } });
+    const engine = createErasEngine(data);
+    const outcome = await engine.fit(fitState({ team: 9 }), new AbortController().signal);
+    expectProblem(outcome, { kind: "no_player_data", playerId: 101 });
   });
 
   it("names an unknown player before a missing fit entry", async () => {
@@ -156,7 +187,7 @@ describe("the system fit answer", () => {
     const question = engine.fit(fitState({}), controller.signal);
     controller.abort();
     await expect(question).rejects.toMatchObject({ name: "AbortError" });
-  });
+  }, 1000);
 
   it("removes its abort listener once the answer is given", async () => {
     const { data } = fixtureData();
@@ -229,14 +260,27 @@ describe("the era answer", () => {
     expectProblem(outcome, { kind: "did_not_play", playerId: 1001, season: "1995-96" });
   });
 
-  it("equals a direct translateSeason call, with the era tiers", async () => {
-    const { data } = fixtureData();
+  it("equals a direct translateSeason call, with the era tiers of its own meta", async () => {
+    const { data } = fixtureData({ files: { "meta.json": tieredMeta() } });
     const engine = createErasEngine(data);
     const answer = valueOf(await engine.era(eraState({}), new AbortController().signal));
-    const direct = translateSeason(ERA_1995, 1001, "2023-24", ERA_INDEX);
-    expect(answer.rows).toEqual(direct);
-    expect(answer.tiers).toEqual((await data.loadMeta()).provenance.era.tiers);
+    expect(answer.rows).toEqual(translateSeason(ERA_1995, 1001, "2023-24", ERA_INDEX));
+    expect(answer.tiers).toEqual(["box"]);
   });
+
+  it("aborting while only the season file is loading rejects with an AbortError", async () => {
+    let requested: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      requested = resolve;
+    });
+    const { data } = fixtureData({ hold: { file: "eras/1995-96.json", gate: NEVER, requested } });
+    const engine = createErasEngine(data);
+    const controller = new AbortController();
+    const question = engine.era(eraState({}), controller.signal);
+    await reached;
+    controller.abort();
+    await expect(question).rejects.toMatchObject({ name: "AbortError" });
+  }, 1000);
 
   it("gives one row per era stat, then the three-point percentage", async () => {
     const { data } = fixtureData();
@@ -252,7 +296,7 @@ describe("the era answer", () => {
     const question = engine.era(eraState({}), controller.signal);
     controller.abort();
     await expect(question).rejects.toMatchObject({ name: "AbortError" });
-  });
+  }, 1000);
 
   it("aborting one question leaves another that waits for the same file untouched", async () => {
     let release: () => void = () => undefined;
@@ -270,7 +314,7 @@ describe("the era answer", () => {
     await expect(first).rejects.toMatchObject({ name: "AbortError" });
     expect(valueOf(await second).rows.length).toBe(ERA_STATS.length + 1);
     expect(requests.filter((file) => file === "eras/players.json")).toHaveLength(1);
-  });
+  }, 1000);
 
   it("a file that fails is a DataError, and the next question that asks for it succeeds", async () => {
     const { data } = fixtureData({ failFirst: "eras/1995-96.json" });

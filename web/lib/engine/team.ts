@@ -1,7 +1,8 @@
 /**
  * The team and swap answers: a roster projected with the lib/model maths, and a one-for-one swap
- * with its change. Every check runs before any number is worked out, in the order the sample
- * engine uses (see tests/fixtures/sampleEngine.ts). Nothing here is a formula of its own.
+ * with its change. Every check runs before any number is worked out: the roster checks of
+ * slotsProblem first, then the swap's own (out on the roster, in known, in new). Nothing here is a
+ * formula of its own.
  */
 import type { DataLoaders } from "@/lib/data/load";
 import type { League, Player, Slot } from "@/lib/data/types";
