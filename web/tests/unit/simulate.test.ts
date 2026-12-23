@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import tiltGolden from "../golden/tilt.json";
 import { createRng } from "@/lib/model/rng";
+import { tilt } from "@/lib/model/simulate";
 
 describe("seeded generator (xoshiro128**)", () => {
   it("gives the same stream for the same seed and stream", () => {
@@ -62,5 +64,42 @@ describe("seeded generator (xoshiro128**)", () => {
     expect(() => createRng(-1, 0)).toThrow(RangeError);
     expect(() => createRng(1.5, 0)).toThrow(RangeError);
     expect(() => createRng(2 ** 32, 0)).toThrow(RangeError);
+  });
+});
+
+describe("exponential tilt", () => {
+  it("matches the golden tilted distributions to 1e-9", () => {
+    tiltGolden.mu.forEach((mu, row) => {
+      const p = tilt(tiltGolden.pi, mu);
+      tiltGolden.p[row]?.forEach((expected, k) => {
+        expect(Math.abs((p[k] ?? NaN) - expected)).toBeLessThan(1e-9);
+      });
+    });
+  });
+
+  it("gives probabilities that sum to 1 and a mean equal to mu", () => {
+    for (const mu of tiltGolden.mu) {
+      const p = tilt(tiltGolden.pi, mu);
+      const total = p.reduce((a, b) => a + b, 0);
+      const mean = p.reduce((a, b, k) => a + k * b, 0);
+      expect(Math.abs(total - 1)).toBeLessThan(1e-9);
+      expect(Math.abs(mean - mu)).toBeLessThan(1e-9);
+    }
+  });
+
+  it("returns pi itself when mu is the mean of pi", () => {
+    const pi = tiltGolden.pi;
+    const mean = pi.reduce((a, b, k) => a + k * b, 0);
+    const p = tilt(pi, mean);
+    pi.forEach((value, k) => expect(Math.abs((p[k] ?? NaN) - value)).toBeLessThan(1e-9));
+  });
+
+  it("rejects a mu outside the open support", () => {
+    expect(() => tilt(tiltGolden.pi, 0)).toThrow(RangeError);
+    expect(() => tilt(tiltGolden.pi, 4)).toThrow(RangeError);
+  });
+
+  it("rejects a pi that does not sum to 1", () => {
+    expect(() => tilt([0.5, 0.5, 0.5, 0, 0], 1)).toThrow(RangeError);
   });
 });
