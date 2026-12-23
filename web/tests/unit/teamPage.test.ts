@@ -17,7 +17,7 @@ import {
   topFive,
   untouched,
 } from "@/components/pages/team/rosterState";
-import { changeWords, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
+import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
 import type { FieldFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
 
 const POS: Record<number, Position | null> = {
@@ -329,5 +329,25 @@ describe("the player swap", () => {
     expect(minutesSentence("Jrue Holiday", "Cason Wallace", 24.8)).toBe(
       "Jrue Holiday takes the 24.8 minutes of Cason Wallace.",
     );
+  });
+});
+
+describe("a swap link", () => {
+  const onTeam = new Set([1, 2, 3]);
+
+  it("keeps both players when the one going out is on the team and the one coming in is not", () => {
+    expect(checkSwapLink(1, 9, onTeam)).toEqual({ out: 1, incoming: 9 });
+  });
+
+  it("drops the one coming in when he is already on the team", () => {
+    expect(checkSwapLink(1, 2, onTeam)).toEqual({ out: 1, incoming: null });
+  });
+
+  it("drops the one going out when he is not on the team", () => {
+    expect(checkSwapLink(9, 10, onTeam)).toEqual({ out: null, incoming: 10 });
+  });
+
+  it("keeps nothing that is not a player", () => {
+    expect(checkSwapLink(null, null, onTeam)).toEqual({ out: null, incoming: null });
   });
 });

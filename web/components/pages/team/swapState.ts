@@ -58,3 +58,19 @@ export function unratedSentence(names: readonly string[]): string | null {
 export function minutesSentence(incoming: string, outgoing: string, minutes: number): string {
   return `${incoming} takes the ${plain(minutes, 1)} minutes of ${outgoing}.`;
 }
+
+/**
+ * Checks a shared swap link against the team it names: the one going out must be on the team, and
+ * the one coming in must not be. A part that fails comes back as null, so the page can say which
+ * part was left out.
+ */
+export function checkSwapLink(
+  out: number | null,
+  incoming: number | null,
+  onTeam: ReadonlySet<number>,
+): { readonly out: number | null; readonly incoming: number | null } {
+  return {
+    out: out === null || onTeam.has(out) ? out : null,
+    incoming: incoming === null || !onTeam.has(incoming) ? incoming : null,
+  };
+}

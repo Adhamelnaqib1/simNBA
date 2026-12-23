@@ -17,7 +17,7 @@ import {
   WithData,
 } from "@/components/pages/frame";
 import { BENCH, FLOOR } from "@/components/pages/team/rosterState";
-import { changeWords, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
+import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
 import {
   type FileIndex,
   type TeamFiles,
@@ -58,6 +58,8 @@ export interface SwapView {
   readonly out: number | null;
   readonly incoming: number | null;
   readonly message: string;
+  /** True only after "Keep this swap": the line that offers to swap again or open the team follows it. */
+  readonly kept: boolean;
 }
 
 export interface SwapPageProps {
@@ -78,25 +80,44 @@ function SwapLink({ files, source }: { readonly files: TeamFiles; readonly sourc
   const known = useMemo(() => knownIds(files), [files]);
   const index = useMemo(() => indexFiles(files), [files]);
   const link = useLinkState(decodeSwap, encodeSwap, known);
-  const opening = useMemo(() => swapOpening(files, link.initial), [files, link.initial]);
-  const dropped: DroppedItem[] = link.dropped.map((d) => ({
-    text: d.text,
-    playerName: d.playerId === null ? undefined : nameOf(index, d.playerId),
-  }));
-  if (opening === undefined) {
+  const opened = useMemo(() => swapOpening(files, index, link.initial), [files, index, link.initial]);
+  if (opened === undefined) {
     return <LoadState state="empty" title="No team to show" text="The data has no teams to swap in." plain />;
   }
+  const dropped: DroppedItem[] = [
+    ...link.dropped.map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(index, d.playerId) })),
+    ...opened.dropped,
+  ];
   return (
-    <SwapBody key={link.epoch} files={files} source={source} opening={opening} dropped={dropped} write={link.write} />
+    <SwapBody key={link.epoch} files={files} source={source} opening={opened.view} dropped={dropped} write={link.write} />
   );
 }
 
-/** The view a page opens with: the link's team and roster, or the default team's real roster, with nothing chosen. */
-function swapOpening(files: TeamFiles, start: SwapState): SwapView | undefined {
+/**
+ * The view a page opens with: the link's team and roster, or the default team's real roster, with
+ * nothing chosen. A link part the team cannot use is left out, and the note says which one.
+ */
+function swapOpening(
+  files: TeamFiles,
+  index: FileIndex,
+  start: SwapState,
+): { readonly view: SwapView; readonly dropped: DroppedItem[] } | undefined {
   const team = openingTeam(files, start.team);
   if (team === undefined) return undefined;
   const slots = start.slots.length > 0 ? start.slots : rosterOf(team);
-  return { team: team.id, slots, out: start.out, incoming: start.in, message: "" };
+  const link = checkSwapLink(start.out, start.in, new Set(slots.map((s) => s.playerId)));
+  const dropped: DroppedItem[] = [];
+  if (start.out !== null && link.out === null) {
+    dropped.push(droppedPart(index, `${nameOf(index, start.out)} is not on ${team.name}, so that part of the link was left out.`, start.out));
+  }
+  if (start.in !== null && link.incoming === null) {
+    dropped.push(droppedPart(index, `${nameOf(index, start.in)} is already on ${team.name}, so that part of the link was left out.`, start.in));
+  }
+  return { view: { team: team.id, slots, out: link.out, incoming: link.incoming, message: "", kept: false }, dropped };
+}
+
+function droppedPart(index: FileIndex, text: string, playerId: number): DroppedItem {
+  return { text, playerName: nameOf(index, playerId) };
 }
 
 function toSwapState(view: SwapView): SwapState {
@@ -153,11 +174,12 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       out: null,
       incoming: null,
       message: `${incomingName} is on the team now.`,
+      kept: true,
     });
   }
 
   function chooseOut(playerId: number): void {
-    update({ ...view, out: playerId, incoming: view.incoming === playerId ? null : view.incoming });
+    update({ ...view, out: playerId, incoming: view.incoming === playerId ? null : view.incoming, message: "", kept: false });
   }
 
   function changeTeam(teamId: number): void {
@@ -169,6 +191,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       out: null,
       incoming: null,
       message: `${next.city} ${next.name} are on the board now.`,
+      kept: false,
     });
   }
 
@@ -221,7 +244,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
               nameOf={(id) => nameOf(index, id)}
               idle={<p>{view.out === null ? "Tap the player who goes out." : "Choose who comes in."}</p>}
               minHeight={0}
-              canKeep={(key) => key.startsWith(`${view.team}|`)}
+              canKeep={() => false}
             >
               {(change) => (
                 <ChangeFigures
@@ -234,11 +257,16 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
             </Answer>
             {view.message === "" ? null : (
               <p className={teamStyles.note}>
-                {view.message} Swap someone else or{" "}
-                <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
-                  open the team in Team builder
-                </Link>
-                .
+                {view.message}
+                {view.kept ? (
+                  <>
+                    {" Swap someone else or "}
+                    <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
+                      open the team in Team builder
+                    </Link>
+                    .
+                  </>
+                ) : null}
               </p>
             )}
           </Panel>
@@ -254,7 +282,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
         players={pickerPlayers(files.players.players, onTeam)}
         isOpen={picking}
         onOpenChange={setPicking}
-        onPick={(id) => update({ ...view, incoming: id })}
+        onPick={(id) => update({ ...view, incoming: id, message: "", kept: false })}
       />
       <TeamPicker
         heading="Choose a team"
