@@ -352,3 +352,6 @@ Decision: T26c split in two: first the state and test points (4, 5, 6, 8, 11, 12
 Integration gate after T24 and T13 (660ae82, real data): typecheck, lint 0; unit tests, both builds 0; browser 1048 passed, 48 skipped, 0 failed
 Task T26b: round 2 done (2c22e88, 3e2ef7f): a real button beside a bench that scrolls; 419 browser tests of two specs passed; Sonnet review running
 Worktrees and branches of T24 and T13 removed (merged, only build output inside)
+Task T26a: fix round 1 mostly done (8278f4e..38d5437; picker keys, figures level at 8 widths, "Working out" tested), 501 browser tests passed
+Decision: after a problem or a failure the next ready answer is always announced, also when it is the page's first — the reader just heard that it does not work — cost if wrong: one spoken line
+Decision: browser tests that depend on waiting times use Playwright's fake clock — a busy computer made the burst test fail — cost if wrong: none seen
