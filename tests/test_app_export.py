@@ -2149,3 +2149,32 @@ def test_fit_rows_each_read_their_own_predictor_score_and_text() -> None:
     assert pace["baseline"] == "The 2023-24 rates with a pace adjustment"
     assert pace["baselineScore"] == pytest.approx(1.1)
     assert pace["z"] == pytest.approx(1.0)
+
+
+def test_run_refuses_a_mismatched_fit_before_it_writes_anything(tmp_path: Path) -> None:
+    """run() checks that the saved files are one fit before it reads the main folder or writes.
+    Here ratings.json's lam differs from range.json's lambda; the main folder and the database
+    file are absent, so a check moved later would fail with a different error, and a check
+    deleted would fail the same way: the ValueError below is what proves the check ran first."""
+    range_doc, ratings_doc = _fit_docs()
+    range_doc["shrink"] = {"factor": 0.8, "lo": 0.5, "hi": 1.0}
+    ratings_doc["lam"] = 9.0
+    table, players, draws_o, draws_d = _fit_arrays()
+    app = tmp_path / "app"
+    (app / "models" / "app").mkdir(parents=True)
+    (app / "outputs" / "app").mkdir(parents=True)
+    (app / "outputs" / "app_lineups" / "scaled").mkdir(parents=True)
+    (app / ex.RANGE_FILE).write_text(json.dumps(range_doc))
+    (app / ex.RATINGS_FILE).write_text(json.dumps(ratings_doc))
+    (app / ex.SCALED_SUMMARY).write_text(json.dumps({"factor": 0.8}))
+    table.to_parquet(app / "outputs" / "app" / "ratings.parquet")
+    np.savez(
+        app / "outputs" / "app" / "draws.npz", players=players, draws_o=draws_o, draws_d=draws_d
+    )
+    db = tmp_path / "simnba.duckdb"
+    db.write_bytes(b"")
+    out = tmp_path / "out"
+    args = SimpleNamespace(db=db, main=tmp_path / "main", app=app, out=out)
+    with pytest.raises(ValueError, match="lambda"):
+        ex.run(args)
+    assert not out.exists()
