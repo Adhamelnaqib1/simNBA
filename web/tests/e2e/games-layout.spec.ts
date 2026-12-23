@@ -332,8 +332,8 @@ test.describe("trade lab", () => {
     expect(idle.y).toBeLessThan(first.y);
     await expect(page.locator("[data-court]")).toHaveCount(2);
     await expect(page.getByText("Choose both teams first.").and(page.locator(":visible"))).toHaveCount(1);
-    // The tray keeps its name for screen readers; it says nothing in the page.
-    await expect(page.getByRole("list", { name: "To Second team" })).toHaveText("");
+    // The lane trays are hidden until both teams are chosen, so no empty box stands in the page.
+    await expect(page.getByRole("list", { name: "To Second team" })).toHaveCount(0);
   });
 
   test("each lane tray says what to do for its side", async ({ page }) => {
