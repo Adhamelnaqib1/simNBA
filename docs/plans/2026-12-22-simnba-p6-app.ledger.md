@@ -309,3 +309,4 @@ Task T12: Opus review 1: engine right (sweep of about 100,000 real questions: no
 Task T12: fix round 1 complete (ffbb229..cbfed61): tests only, golden file now written by a script in the repository; 883 unit tests passed; scoped re-review by the same Opus reviewer
 Task T12: complete (branch feat/simnba-p6-t12, commits f935b5b..cbfed61, review approved | 1 minor left)
 Merged T12 into feat/simnba-p6 (2837bc8), web gate green: ruff, format, typecheck, lint, 883 unit passed / 8 skipped, builds, 623 browser passed / 45 skipped / 0 failed (pytest not rerun: no Python under src or tests changed, one golden script added)
+Task T23: fix round 2 complete (c00ffd9..7907535 and later): 9 of 10 done, 884 unit and 808 browser tests passed, 0 failed; the spoken status per arrow press sits in frame/Answer.tsx and moves to T26; "mouse click does not pick an unrated player" checked by the orchestrator in 4 runs: it does pick; scoped re-review by the same Opus reviewer
