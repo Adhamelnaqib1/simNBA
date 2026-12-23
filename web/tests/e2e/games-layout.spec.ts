@@ -239,6 +239,35 @@ test.describe("trade lab", () => {
     expect(firstBar.y - (figure.y + figure.height)).toBeGreaterThanOrEqual(16);
   });
 
+  test("on a wide screen the first team, the lane and the second team sit left to right, the courts the same width", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const first = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
+    const lane = await page.getByRole("list", { name: "To Northfield" }).boundingBox();
+    const second = await page.getByRole("region", { name: "Northfield players" }).boundingBox();
+    expect(first).not.toBeNull();
+    expect(lane).not.toBeNull();
+    expect(second).not.toBeNull();
+    if (first === null || lane === null || second === null) return;
+    expect(first.x + first.width).toBeLessThanOrEqual(lane.x);
+    expect(lane.x + lane.width).toBeLessThanOrEqual(second.x);
+    expect(Math.abs(first.width - second.width)).toBeLessThan(1);
+    expect(lane.width).toBeLessThan(first.width);
+  });
+
+  test("on a phone the first team, the lane and the second team stack in that order", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const first = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
+    const lane = await page.getByRole("list", { name: "To Northfield" }).boundingBox();
+    const second = await page.getByRole("region", { name: "Northfield players" }).boundingBox();
+    if (first === null || lane === null || second === null) {
+      throw new Error("a team or the lane is not drawn");
+    }
+    expect(first.y + first.height).toBeLessThanOrEqual(lane.y);
+    expect(lane.y + lane.height).toBeLessThanOrEqual(second.y);
+  });
+
   test("the minutes sliders open for one team after the trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();

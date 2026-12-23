@@ -51,6 +51,14 @@ const OTHER_SIDE_TEXT = "already on the other side";
 const SYSTEM_FIT_TEXT = "System fit is not counted, because it did not improve the predictions.";
 const LANE: Record<TradeSide, string> = { a: "to-b", b: "to-a" };
 
+/** One team's place on the boards: its side, its name and its court and bench zones. */
+interface TeamSlot {
+  readonly side: TradeSide;
+  readonly name: string;
+  readonly floor: Zone;
+  readonly bench: Zone;
+}
+
 interface Loaded extends TradeLoaded {
   readonly teams: TeamsFile;
   readonly players: PlayersFile;
@@ -206,13 +214,32 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       .map((s) => ({ id: s.playerId, name: nameOf(s.playerId), detail: loaded.players.players.find((p) => p.id === s.playerId)?.pos ?? "no position" }));
   };
 
+  const teamA: TeamSlot = { side: "a", name: aName, floor: aZone, bench: aBench };
+  const teamB: TeamSlot = { side: "b", name: bName, floor: bZone, bench: bBench };
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
   const laneText = bothChosen ? LANE_EMPTY_TEXT : NO_TEAMS_TEXT;
   const summary = laneSummary(trade, aName, bName);
-  const sides: { side: TradeSide; name: string; floor: Zone; bench: Zone }[] = [
-    { side: "a", name: aName, floor: aZone, bench: aBench },
-    { side: "b", name: bName, floor: bZone, bench: bBench },
-  ];
+  /** One team's court, bench and buttons. The lane sits between the two teams in the DOM too. */
+  const teamSection = ({ side, name, floor, bench }: TeamSlot) => (
+          <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
+            <div className={styles.head}>
+              <h2 className={styles.name}>{name}</h2>
+              <div className={styles.change}>
+                <Button onPress={() => setPicking(side)}>{(side === "a" ? trade.a : trade.b) === null ? "Choose team" : "Change team"}</Button>
+              </div>
+            </div>
+            {(side === "a" ? trade.a : trade.b) === null ? null : (
+              <>
+                <Court zone={floor} />
+                <Tray zone={bench} emptyText="Nobody on the bench" />
+                <div className={styles.quietRow}>
+                  <Button onPress={() => setSending(side)}>Send a player</Button>
+                  <Button onPress={() => setMinutesOpen(minutesOpen === side ? null : side)}>Change minutes</Button>
+                </div>
+              </>
+            )}
+          </section>
+  );
 
   return (
     <>
@@ -230,31 +257,13 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       />
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
-          {sides.map(({ side, name, floor, bench }) => (
-            <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
-              <div className={styles.head}>
-                <h2 className={styles.name}>{name}</h2>
-                <div className={styles.change}>
-                  <Button onPress={() => setPicking(side)}>{(side === "a" ? trade.a : trade.b) === null ? "Choose team" : "Change team"}</Button>
-                </div>
-              </div>
-              {(side === "a" ? trade.a : trade.b) === null ? null : (
-                <>
-                  <Court zone={floor} />
-                  <Tray zone={bench} emptyText="Nobody on the bench" />
-                  <div className={styles.quietRow}>
-                    <Button onPress={() => setSending(side)}>Send a player</Button>
-                    <Button onPress={() => setMinutesOpen(minutesOpen === side ? null : side)}>Change minutes</Button>
-                  </div>
-                </>
-              )}
-            </section>
-          ))}
+          {teamSection(teamA)}
           <div className={styles.lane}>
             <p className={styles.summary} aria-hidden="true">{summary}</p>
             <Tray zone={toB} emptyText={laneText} showLabel />
             <Tray zone={toA} emptyText={laneText} showLabel />
           </div>
+          {teamSection(teamB)}
         </div>
       </MagnetTable>
       {picking === null ? null : (
