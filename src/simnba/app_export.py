@@ -814,6 +814,11 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
         ("system-fit-last-season", "B1", "Last season's rates carried over"),
         ("system-fit-pace", "B2", "Last season's rates with a pace adjustment"),
     )
+    players = as_int(by.loc["model", "n_players"])
+    target = (
+        "Per-possession stats of players who changed team or head coach: player, team and stat "
+        f"rates of {players} players"
+    )
     out = []
     for key, predictor, baseline in specs:
         z = as_float(by.loc[predictor, "dev_diff_vs_model"]) / as_float(
@@ -825,7 +830,7 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
                 pages=["fit"],
                 stat=None,
                 model="With team style",
-                target="Pooled per-possession stat rates, test seasons",
+                target=target,
                 baseline=baseline,
                 metric="Average miss score for counts (Poisson deviance), lower is better",
                 model_score=as_float(by.loc["model", "mean_dev"]),

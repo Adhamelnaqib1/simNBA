@@ -577,6 +577,7 @@ def _fit_frame() -> pd.DataFrame:
                 "dev_diff_vs_model": d,
                 "se_dev_diff": se,
                 "n": n,
+                "n_players": 123,
             }
             for p, m, d, se, n in rows
         ]
@@ -849,3 +850,14 @@ def test_system_fit_metric_is_the_poisson_deviance_not_a_squared_deviation() -> 
     fit = ex.fit_statements(_fit_frame())
     for row in fit:
         assert row["metric"] == "Average miss score for counts (Poisson deviance), lower is better"
+
+
+def test_system_fit_target_names_who_was_tested_and_counts_the_saved_players() -> None:
+    """The target names the tested players and their count is the saved n_players (123 here,
+    not the real 347), so the text cannot drift from the data."""
+    fit = ex.fit_statements(_fit_frame())
+    for row in fit:
+        assert row["target"] == (
+            "Per-possession stats of players who changed team or head coach: player, team and "
+            "stat rates of 123 players"
+        )
