@@ -1,13 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import normalGolden from "../golden/normal.json";
+import usageGolden from "../golden/usage.json";
+import usageAdjustGolden from "../golden/usage_adjust.json";
 import { mixtureEnds } from "@/lib/model/mixture";
 import { normalCdf, normalPpf } from "@/lib/model/normal";
+import { usageGain, usageOfFive } from "@/lib/model/usage";
+import type { UsageCurve } from "@/lib/data/types";
 
 /** Relative error against a reference value (absolute error when the reference is 0). */
 function relErr(actual: number, expected: number): number {
   const scale = Math.abs(expected) === 0 ? 1 : Math.abs(expected);
   return Math.abs(actual - expected) / scale;
+}
+
+/**
+ * Absolute error relative to max(1, |expected|). Used where the golden value can be near zero
+ * (g at the anchor, a fitted effect), where a purely relative error would not be meaningful.
+ */
+function mixedErr(actual: number, expected: number): number {
+  return Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
 }
 
 describe("normal cdf and ppf against scipy", () => {
@@ -86,5 +98,60 @@ describe("mixtureEnds", () => {
     expect(() => mixtureEnds(new Float64Array(0), 1)).toThrow(RangeError);
     expect(() => mixtureEnds(Float64Array.of(1), 0)).toThrow(RangeError);
     expect(() => mixtureEnds(Float64Array.of(Number.NaN), 1)).toThrow(RangeError);
+  });
+});
+
+describe("usage curve g and the usage rescale U", () => {
+  const bases = ["linear", "quadratic", "spline"] as const;
+  const curveOf = (basis: (typeof bases)[number]): UsageCurve => {
+    const record = usageGolden.curves[basis];
+    return {
+      basis,
+      center: record.center,
+      scale: record.scale,
+      knots: [...record.knots],
+      coef: [...record.coef],
+    };
+  };
+
+  it.each(bases)("g matches the Python curve on the 41-usage grid (%s basis)", (basis) => {
+    const record = usageGolden.curves[basis];
+    const curve = curveOf(basis);
+    record.usage.forEach((u, i) => {
+      expect(mixedErr(usageGain(curve, u), record.g[i] ?? NaN), `u=${u}`).toBeLessThanOrEqual(1e-9);
+    });
+  });
+
+  it("g is zero at the centre (the anchor)", () => {
+    expect(usageGain(curveOf("spline"), usageGolden.curves.spline.center)).toBeCloseTo(0, 12);
+  });
+
+  it("U matches the Python rescale for ten fives, a missing usage giving null", () => {
+    const curve = {
+      basis: usageAdjustGolden.curve.basis,
+      center: usageAdjustGolden.curve.center,
+      scale: usageAdjustGolden.curve.scale,
+      knots: [...usageAdjustGolden.curve.knots],
+      coef: [...usageAdjustGolden.curve.coef],
+    } as UsageCurve;
+    usageAdjustGolden.fives.forEach((five, k) => {
+      const answer = usageOfFive(curve, five.players);
+      const missing = five.players.some((p) => p.usg === null || p.shot === null);
+      if (missing) {
+        expect(answer, `five ${k}`).toBeNull();
+        expect(five.u, `five ${k}`).toBe(0);
+        return;
+      }
+      expect(answer, `five ${k}`).not.toBeNull();
+      expect(mixedErr(answer?.effect ?? NaN, five.u), `five ${k}`).toBeLessThanOrEqual(1e-9);
+      const total = five.players.reduce((sum, p) => sum + (p.usg ?? 0), 0);
+      expect(mixedErr(answer?.total ?? NaN, total), `five ${k} total`).toBeLessThanOrEqual(1e-9);
+    });
+  });
+
+  it("refuses a five that is not five players", () => {
+    const curve = curveOf("linear");
+    const four = [0.2, 0.2, 0.2, 0.2].map((usg) => ({ usg, shot: 0.2 }));
+    expect(() => usageOfFive(curve, four)).toThrow(RangeError);
   });
 });
