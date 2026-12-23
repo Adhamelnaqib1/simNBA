@@ -283,3 +283,6 @@ Finding: System fit was labelled "box scores" only; its player roles also use sh
 Decision: the web data contract (Tier) is extended by two values — cost if wrong: none, no published file uses it yet
 Task T25: Opus review 3: links proven (14,049 round trips with all real players and teams), no critical; changes needed: System fit's note still vanishes while a team loads, 3 page changes without a page test, 4 minor. Third failed review: escalated to an Opus implementer (CLAUDE.md section 1)
 Decision: fit.json (266 KB) loads in the background after the first view, not when the picker opens, so rows do not change under a finger — cost if wrong: 266 KB for a visitor who never opens the picker
+Task T24: fix round 1 complete (a706dc0..032137f): builder reports 822 unit and 662 browser tests passed (46 skipped), break list for nearly every test; Opus re-review dispatched
+Decision: a late simulator answer is shown dimmed under the names of the teams that played, not hidden — cost if wrong: a visitor sees an old result a moment longer, clearly marked
+Decision: the "late answer" rule of the Trade lab is held by lib/results/useAnswer, which has its own tests; the page test stays although no page break can fail it
