@@ -102,10 +102,10 @@ test.describe("simulator page, controls and states", () => {
     await expect(resultHeading(page, "Halvard wins")).toBeVisible();
     await expect(resultHeading(page, "Northfield wins")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
-    const opacity = await resultHeading(page, "Halvard wins").evaluate(
-      (el) => getComputedStyle(el.parentElement as HTMLElement).opacity,
-    );
-    expect(Number(opacity)).toBeLessThan(1);
+    // The dimming fades in over the short transition, so the opacity is read until it settles.
+    await expect
+      .poll(() => resultHeading(page, "Halvard wins").evaluate((el) => Number(getComputedStyle(el.parentElement as HTMLElement).opacity)))
+      .toBeLessThan(1);
   });
 
   test("after Change team the old result keeps the teams it was played with", async ({ page }) => {
@@ -257,7 +257,7 @@ test.describe("trade lab", () => {
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
     await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
     await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
-    await expect(page.getByText("1 to Northfield")).toBeVisible();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
     await expect(page.getByRole("region", { name: "Halvard after the trade" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Northfield after the trade" })).toBeVisible();
   });
@@ -274,9 +274,9 @@ test.describe("trade lab", () => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
     await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
-    await expect(page.getByText("1 to Northfield")).toBeVisible();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByText("Nobody in the lane yet")).toBeVisible();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toHaveCount(0);
   });
 
   test("the change in net rating is a big figure with its sentence beside it, and space before the bars", async ({ page }) => {
@@ -357,7 +357,8 @@ test.describe("trade lab", () => {
     if (idle === null || first === null) return;
     expect(idle.y).toBeLessThan(first.y);
     await expect(page.locator("[data-court]")).toHaveCount(2);
-    await expect(page.getByText("Choose both teams first.").and(page.locator(":visible"))).toHaveCount(1);
+    // One reason under each team's Send button; the lane has no summary until both teams are chosen.
+    await expect(page.getByText("Choose both teams first.").and(page.locator(":visible"))).toHaveCount(2);
     // The lane trays are hidden until both teams are chosen, so no empty box stands in the page.
     await expect(page.getByRole("list", { name: "To Second team" })).toHaveCount(0);
   });
@@ -486,3 +487,145 @@ test.describe("fifteen players on the site", () => {
   });
 });
 
+
+const WIDTHS = [320, 768, 1024, 1920];
+const GIANNIS = "Giannis Antetokounmpo";
+const RETRY = "Retry";
+
+test.describe("games pages: width, states and long rosters", () => {
+  for (const width of WIDTHS) {
+    test(`the simulator and the trade lab have no sideways scroll at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      for (const path of [SIMULATOR, TRADE]) {
+        await page.goto(path);
+        await expectNoSidewaysScroll(page);
+      }
+    });
+  }
+
+  test("the simulator says the files are loading, then shows the page", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?case=loading`);
+    await expect(page.getByText("Loading the data")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
+  });
+
+  test("when the files fail, Retry loads the simulator", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?case=firstFails`);
+    await page.getByRole("button", { name: RETRY }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
+  });
+
+  test("an engine failure says so, and Retry asks again and shows the result", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?case=failed`);
+    await playButton(page).click();
+    await expect(page.getByRole("button", { name: RETRY })).toBeVisible();
+    await page.getByRole("button", { name: RETRY }).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+  });
+
+  test("a problem on the simulator names the team", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?case=problem`);
+    await playButton(page).click();
+    await expect(page.getByText("A team needs five players, and Halvard has 3", { exact: false })).toBeVisible();
+  });
+
+  test("the simulator with a fifteen-player roster draws the result with a long name, at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`${SIMULATOR}?case=roster21`);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await expect(page.getByText(GIANNIS).first()).toBeAttached();
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("a trade with a 33-player roster keeps the long name on the page, without sideways scroll at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.goto(`${TRADE}?case=roster33&a=4&b=1`);
+    await expect(page.getByText(GIANNIS).first()).toBeAttached();
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("a trade's engine failure says so, and Retry asks again", async ({ page }) => {
+    await page.goto(`${TRADE}?case=failed&a=4&b=1`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    await expect(page.getByRole("button", { name: RETRY })).toBeVisible();
+    await page.getByRole("button", { name: RETRY }).click();
+    await expect(page.getByRole("region", { name: "Halvard after the trade" })).toBeVisible();
+  });
+
+  test("a trade problem names the team", async ({ page }) => {
+    await page.goto(`${TRADE}?case=problem&a=4&b=1`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    await expect(page.getByText("A team needs five players, and Halvard has 3", { exact: false })).toBeVisible();
+  });
+
+  test("the trade lab says the files are loading, then shows the page", async ({ page }) => {
+    await page.goto(`${TRADE}?case=loading`);
+    await expect(page.getByText("Loading the data")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
+  });
+});
+
+test.describe("trade lab fixes", () => {
+  test("with one team chosen, Send a player is off and says why", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4`);
+    const halvard = page.getByRole("region", { name: "Halvard players" });
+    await expect(halvard.getByRole("button", { name: "Send a player" })).toBeDisabled();
+    await expect(halvard.getByText("Choose both teams first.")).toBeVisible();
+  });
+
+  test("the summary line stays in view on a phone, and only it is sticky", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${TRADE}?a=4&b=1`);
+    const summary = page.getByText("Nobody in the lane yet");
+    await expect(summary).toBeVisible();
+    expect(await summary.evaluate((el) => getComputedStyle(el).position)).toBe("sticky");
+    const tray = page.getByRole("list", { name: "To Northfield" });
+    expect(await tray.evaluate((el) => getComputedStyle(el).position)).not.toBe("sticky");
+  });
+
+  test("from 1100px the summary line is hidden once both teams are chosen", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await expect(page.getByText("Nobody in the lane yet")).toBeHidden();
+  });
+
+  test("a change to the same two teams keeps the old result on the page", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
+    await page.getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+  });
+
+  test("the two result panels are the same width on a wide screen", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const left = await page.getByRole("region", { name: "Halvard after the trade" }).boundingBox();
+    const right = await page.getByRole("region", { name: "Northfield after the trade" }).boundingBox();
+    expect(left?.width).toBeCloseTo(right?.width ?? 0, 0);
+  });
+
+  test("the trade's minutes open under their team, with a Reset minutes button first", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    const halvard = page.getByRole("region", { name: "Halvard players" });
+    await halvard.getByRole("button", { name: "Change minutes" }).click();
+    await expect(halvard.getByRole("button", { name: "Change minutes" })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("heading", { level: 3, name: "Minutes for Halvard after the trade" })).toBeVisible();
+  });
+
+  test("the trade lab's Back brings the same trade back after a visit to the simulator", async ({ page }) => {
+    await serveFixtureData(page);
+    await page.goto("/trade/?a=4&b=1");
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
+    await page.getByRole("link", { name: "Simulator" }).first().click();
+    await expect(page).toHaveURL(/\/simulator\//);
+    await page.goBack();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
+  });
+});

@@ -302,8 +302,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
           {/* First in the page, so a phone keeps it in view above both teams. */}
-          <p className={styles.summary} data-chosen={bothChosen ? "yes" : "no"} aria-hidden={bothChosen ? "true" : undefined}>
-            {bothChosen ? summary : NO_TEAMS_TEXT}
+          <p className={styles.summary} data-chosen={bothChosen ? "yes" : "no"} aria-hidden={bothChosen ? "true" : undefined} hidden={!bothChosen}>
+            {summary}
           </p>
           {teamSection(teamA)}
           <div className={styles.lane}>
