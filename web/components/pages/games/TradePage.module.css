@@ -27,9 +27,24 @@
     row-gap: var(--space-2);
   }
 
-  .team,
-  .lane {
+  .team {
     grid-row: 1 / span 4;
+  }
+
+  /* The summary is the lane's first line; once both teams are chosen the lane needs no summary. */
+  .summary {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .summary[data-chosen="yes"] {
+    display: none;
+  }
+
+  .lane {
+    grid-column: 2;
+    grid-row: 2 / span 3;
+    --board-tray-min: 160px;
   }
 
   .team {
@@ -82,13 +97,27 @@
   min-width: 0;
 }
 
-@media (max-width: 719px) {
-  .lane {
+/* Below 1100px only the summary line stays in view, at the top of the boards. The trays scroll away. */
+@media (max-width: 1099px) {
+  .summary {
     position: sticky;
     top: 0;
     z-index: 1;
     background: var(--paper);
     padding-block: var(--space-2);
+  }
+}
+
+.results {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+@media (min-width: 720px) {
+  .results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
   }
 }
 
@@ -107,7 +136,34 @@
 .minutes {
   display: grid;
   gap: var(--space-3);
-  margin-top: var(--space-4);
+}
+
+.minutesHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.minutesTitle {
+  font-family: var(--body);
+  font-size: var(--size-lead);
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.minutesList {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@media (min-width: 720px) {
+  .minutesList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 44rem;
+  }
 }
 
 .teamName {

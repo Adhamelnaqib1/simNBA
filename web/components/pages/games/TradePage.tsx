@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type BoardPlayer, Court, MagnetTable, Tray, applyMove, useBoard } from "@/components/board";
 import type { Move, Placement, Zone } from "@/components/board";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
-import { Answer, Columns, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
+import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
 import { samePlacement } from "@/components/pages/games/placement";
 import { changeSentence, unratedSentence } from "@/components/pages/games/words";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
@@ -124,7 +124,7 @@ function TeamResult({ name, side, answer, scales, nameOf }: TeamResultProps) {
           rangeWords={() => changeSentence(answer.change.net)}
         />
       </div>
-      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} tone={tone} />
+      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} reference={0} tone={tone} />
       <BeforeAfter label="Offence, points scored" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
       <BeforeAfter label="Defence, points allowed (fewer is better)" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
@@ -216,6 +216,35 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       .map((s) => ({ id: s.playerId, name: nameOf(s.playerId), detail: loaded.players.players.find((p) => p.id === s.playerId)?.pos ?? "no position" }));
   };
 
+  /** The sliders for one team after the trade: the reset sits first, quiet, and the list follows. */
+  const minutesBlock = (side: TradeSide, name: string) => (
+    <section className={styles.minutes} aria-labelledby={`minutes-${side}`}>
+      <div className={styles.minutesHead}>
+        <h3 id={`minutes-${side}`} className={styles.minutesTitle}>{`Minutes for ${name} after the trade`}</h3>
+        <Button onPress={() => setHistory(resetMinutes(history))}>Reset minutes</Button>
+      </div>
+      <div className={styles.minutesList}>
+        {minutesAfterTrade(loaded.teams, trade, side).map((slot) => (
+          <MinutesSlider
+            key={slot.playerId}
+            playerName={nameOf(slot.playerId)}
+            minutes={slot.minutes}
+            onChange={(value) => {
+              // One undo step per drag: the history from the drag's start is kept until it ends.
+              dragStart.current ??= history;
+              setHistory(previewMinute(history, slot.playerId, value));
+            }}
+            onChangeEnd={(value) => {
+              const start = dragStart.current ?? history;
+              dragStart.current = null;
+              setHistory(commitMinute(start, slot.playerId, value));
+            }}
+          />
+        ))}
+      </div>
+    </section>
+  );
+
   const teamA: TeamSlot = { side: "a", name: aName, floor: aZone, bench: aBench };
   const teamB: TeamSlot = { side: "b", name: bName, floor: bZone, bench: bBench };
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
@@ -239,12 +268,14 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         </Button>
         <Button
           isDisabled={(side === "a" ? trade.a : trade.b) === null}
+          aria-expanded={minutesOpen === side}
           onPress={() => setMinutesOpen(minutesOpen === side ? null : side)}
         >
           Change minutes
         </Button>
       </div>
       {bothChosen ? null : <p className={styles.quiet}>{NO_TEAMS_TEXT}</p>}
+      {minutesOpen === side && (side === "a" ? trade.a : trade.b) !== null ? minutesBlock(side, name) : null}
     </section>
   );
 
@@ -265,13 +296,12 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       {inLane ? null : <p className={styles.idle}>{idleText}</p>}
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
+          {/* First in the page, so a phone keeps it in view above both teams. */}
+          <p className={styles.summary} data-chosen={bothChosen ? "yes" : "no"} aria-hidden={bothChosen ? "true" : undefined}>
+            {bothChosen ? summary : NO_TEAMS_TEXT}
+          </p>
           {teamSection(teamA)}
           <div className={styles.lane}>
-            {bothChosen ? (
-              <p className={styles.summary} aria-hidden="true">{summary}</p>
-            ) : (
-              <p className={styles.summary}>{NO_TEAMS_TEXT}</p>
-            )}
             {/* Hidden, not removed, until both teams are chosen: the zones stay on the board. */}
             <div hidden={!bothChosen}>
               <Tray zone={toB} emptyText={`Tap or drag a ${aName} player here.`} showLabel />
@@ -312,28 +342,6 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
           onPick={(id) => sendPlayer(sending, id)}
         />
       )}
-      {minutesOpen === null || (minutesOpen === "a" ? trade.a : trade.b) === null ? null : (
-        <section className={styles.minutes} aria-label={`Minutes after the trade, ${minutesOpen === "a" ? aName : bName}`}>
-          <Button onPress={() => setHistory(resetMinutes(history))}>Reset minutes</Button>
-          {minutesAfterTrade(loaded.teams, trade, minutesOpen).map((slot) => (
-            <MinutesSlider
-              key={slot.playerId}
-              playerName={nameOf(slot.playerId)}
-              minutes={slot.minutes}
-              onChange={(value) => {
-                // One undo step per drag: the history from the drag's start is kept until it ends.
-                dragStart.current ??= history;
-                setHistory(previewMinute(history, slot.playerId, value));
-              }}
-              onChangeEnd={(value) => {
-                const start = dragStart.current ?? history;
-                dragStart.current = null;
-                setHistory(commitMinute(start, slot.playerId, value));
-              }}
-            />
-          ))}
-        </section>
-      )}
       <p role="status" className={sr.srOnly}>
         {result === null ? "" : `${aName}: ${changeSentence(result.a.change.net)} ${bName}: ${changeSentence(result.b.change.net)}`}
       </p>
@@ -366,14 +374,14 @@ interface ResultPanelsProps {
 function ResultPanels({ answer, aName, bName, nameOf }: ResultPanelsProps) {
   const scales = resultScales(answer);
   return (
-    <Columns>
+    <div className={styles.results}>
       <Panel label={`${aName} after the trade`}>
         <TeamResult name={aName} side="a" answer={answer.a} scales={scales} nameOf={nameOf} />
       </Panel>
       <Panel label={`${bName} after the trade`}>
         <TeamResult name={bName} side="b" answer={answer.b} scales={scales} nameOf={nameOf} />
       </Panel>
-    </Columns>
+    </div>
   );
 }
 
