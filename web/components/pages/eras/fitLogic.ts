@@ -60,6 +60,15 @@ export function rangeReading(range: Estimate): string | null {
   return range.lo <= 1 && range.hi >= 1 ? "no clear change" : null;
 }
 
+/**
+ * Whether an answer still on screen may stay dimmed while a new one loads: only for the same
+ * player and the same team, so the old numbers never sit under another team's or player's name.
+ */
+export function keepsFitAnswer(previousKey: string, state: { readonly player: number | null; readonly team: number | null }): boolean {
+  const parts = previousKey.split("&");
+  return parts.includes(`p=${state.player}`) && parts.includes(`t=${state.team}`);
+}
+
 /** A display margin above the widest deviation, so no end sits on the edge of the scale. */
 const SCALE_HEADROOM = 1.15;
 /** The half-width of a scale with no deviation at all: a small, visible one. */

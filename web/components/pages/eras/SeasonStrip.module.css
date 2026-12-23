@@ -46,6 +46,8 @@
   line-height: 18px;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
+  /* The box is as wide as the label estimate, so centring the text centres it under its mark. */
+  text-align: center;
 }
 
 .track {
@@ -69,6 +71,7 @@
 
 .tick {
   display: block;
+  flex: none;
   width: 2px;
   height: 6px;
   border-radius: 1px;
@@ -115,5 +118,26 @@
 @media (prefers-reduced-motion: reduce) {
   .tick {
     transition: none;
+  }
+}
+
+/* Forced colours replace the tokens, so the ticks, ring, dot and line keep their shape in system colours. */
+@media (forced-colors: active) {
+  .tick,
+  .played,
+  .from,
+  .to,
+  .line {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .from {
+    background: Canvas;
+    border: 2px solid CanvasText;
+  }
+
+  .to {
+    background: Highlight;
   }
 }

@@ -4,12 +4,14 @@ import {
   type EraBand,
   type PlacedLabel,
   STAT_ROWS,
+  eraCaption,
   headNote,
   headTitle,
   placeEraLabels,
   defaultsFor,
   eraBands,
   marksFor,
+  chosenLabels,
   nextTarget,
   placeLabels,
   playerSpan,
@@ -18,7 +20,14 @@ import {
   statName,
   swapAllowed,
 } from "@/components/pages/eras/eraLogic";
-import { fitDomain, fitLead, fitVerdict, fitValue, rangeReading } from "@/components/pages/eras/fitLogic";
+import {
+  fitDomain,
+  fitLead,
+  fitValue,
+  fitVerdict,
+  keepsFitAnswer,
+  rangeReading,
+} from "@/components/pages/eras/fitLogic";
 import {
   coverageWords,
   countSentence,
@@ -118,6 +127,8 @@ describe("season strip", () => {
     expect(nextTarget(1, "Home", 3)).toBe(0);
     expect(nextTarget(1, "End", 3)).toBe(2);
     expect(nextTarget(1, "a", 3)).toBeNull();
+    expect(nextTarget(1, "ArrowRight", 3, true)).toBeNull();
+    expect(nextTarget(1, "Home", 3, true)).toBeNull();
   });
 
   it("places labels, moving a clashing one to a second row", () => {
@@ -316,6 +327,39 @@ describe("system fit lead and readings", () => {
   it("says no clear change when a range covers no change", () => {
     expect(rangeReading({ point: 1.02, lo: 0.99, hi: 1.05 })).toBe("no clear change");
     expect(rangeReading({ point: 1.06, lo: 1.02, hi: 1.1 })).toBeNull();
+  });
+});
+
+describe("season strip labels and caption", () => {
+  const seasons = ["2014-15", "2019-20", "2023-24"];
+  const wide = (text: string) => text.length * 7 + 8;
+
+  it("draws one label for two chosen seasons whose labels would touch", () => {
+    expect(chosenLabels(seasons, 0, 1, 40, wide)).toEqual([
+      { index: 0.5, text: "2014-15 to 2019-20", priority: 1 },
+    ]);
+  });
+
+  it("draws two labels when the chosen seasons are far enough apart", () => {
+    expect(chosenLabels(seasons, 2, 0, 300, wide)).toEqual([
+      { index: 2, text: "2023-24", priority: 1 },
+      { index: 0, text: "2014-15", priority: 1 },
+    ]);
+  });
+
+  it("writes the caption from the key the numbers were asked for, never the current choice", () => {
+    const nameOf = (id: number) => (id === 1001 ? "Marlo Quill" : "A player");
+    expect(eraCaption("p=1001&from=2023-24&to=1995-96", nameOf)).toBe(
+      "Marlo Quill in 2023-24, moved to 1995-96",
+    );
+  });
+});
+
+describe("system fit kept answer", () => {
+  it("keeps an old answer only for the same player and the same team", () => {
+    expect(keepsFitAnswer("p=1&t=5", { player: 1, team: 5 })).toBe(true);
+    expect(keepsFitAnswer("p=1&t=6", { player: 1, team: 5 })).toBe(false);
+    expect(keepsFitAnswer("p=2&t=5", { player: 1, team: 5 })).toBe(false);
   });
 });
 

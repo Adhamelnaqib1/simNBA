@@ -31,6 +31,10 @@
   margin-bottom: var(--space-4);
 }
 
+.choices:last-child {
+  margin-bottom: 0;
+}
+
 .choices > button {
   flex: 1 1 0;
   min-width: 160px;
@@ -70,6 +74,20 @@
 .note {
   color: var(--ink-2);
   font-size: var(--size-small);
+}
+
+/* Both tables share one fixed layout, so the "no change" line sits at the same place in each. */
+.result table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.result :is(th, td):first-child {
+  width: 40%;
+}
+
+.result :is(th, td):nth-child(2) {
+  width: 20%;
 }
 
 /* A word under a stat that says the range covers no change. Never colour alone. */

@@ -9,6 +9,7 @@ import {
   fitLead,
   fitValue,
   fitVerdict,
+  keepsFitAnswer,
   rangeReading,
 } from "@/components/pages/eras/fitLogic";
 import { statName } from "@/components/pages/eras/eraLogic";
@@ -180,7 +181,7 @@ function FitTool({
           nameOf={nameOf}
           idle={<p>Choose a player and a team to see the numbers.</p>}
           minHeight={320}
-          canKeep={(previous) => previous.split("&").includes(`p=${state.player}`)}
+          canKeep={(previous) => keepsFitAnswer(previous, state)}
         >
           {(value) => <FitResult answer={value} title={resultTitle} />}
         </Answer>

@@ -10,6 +10,7 @@ import { TestNote } from "@/components/ui/TestNote";
 import {
   defaultsFor,
   eraBands,
+  eraCaption,
   headNote,
   headTitle,
   playerSpan,
@@ -63,6 +64,15 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     complete ? (signal) => source.engine.era(state, signal) : null,
     key,
   );
+  // An old answer stays on screen only for the same player; its key says which seasons it is for.
+  const keepsSamePlayer = (previousKey: string): boolean =>
+    previousKey.split("&").includes(`p=${state.player}`);
+  const shown =
+    answer.status === "ready"
+      ? { key, value: answer.value }
+      : answer.status === "working" && answer.previous !== null && keepsSamePlayer(answer.previous.key)
+        ? answer.previous
+        : null;
 
   function update(next: EraState): void {
     setState(next);
@@ -106,7 +116,7 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
       <div className={styles.stack}>
       <PageHead
         title={headTitle(player === undefined ? null : name, state.from, state.to)}
-        note={headNote(state.from, state.to)}
+        note={headNote(complete ? state.from : null, complete ? state.to : null)}
       >
         <ShareButton />
         {canSwap ? <Button onPress={swapSeasons}>Swap seasons</Button> : null}
@@ -151,19 +161,19 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
           state={answer}
           nameOf={nameOf}
           idle={<p>Choose a player and two seasons.</p>}
-          minHeight={240}
-          canKeep={(previous) => previous.split("&").includes(`p=${state.player}`)}
+          minHeight={160}
+          canKeep={keepsSamePlayer}
         >
           {(value) => (
             <EraResult
               answer={value}
               tests={files.meta.tests}
-              caption={`${name} in ${state.from ?? ""}, moved to ${state.to ?? ""}`}
+              caption={shown === null ? "" : eraCaption(shown.key, nameOf)}
             />
           )}
         </Answer>
       </Panel>
-      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
+      {shown === null ? null : <TestNote tiers={shown.value.tiers} />}
       </div>
       <PlayerPicker
         heading="Choose a player"

@@ -96,8 +96,12 @@ export function eraBands(index: EraIndex): EraBand[] {
   });
 }
 
-/** The strip's arrow keys: where the target moves to, or null for a key the strip does not use. */
-export function nextTarget(current: number, key: string, count: number): number | null {
+/**
+ * The strip's arrow keys: where the target moves to, or null for a key the strip does not use.
+ * A key pressed with Cmd, Ctrl or Alt is a shortcut for the browser or the system, so it is ignored.
+ */
+export function nextTarget(current: number, key: string, count: number, modified = false): number | null {
+  if (modified) return null;
   const last = count - 1;
   switch (key) {
     case "ArrowRight":
@@ -162,6 +166,35 @@ export function placeLabels(
 }
 
 /**
+ * The labels of the two chosen seasons: two when they fit side by side, otherwise one label that
+ * spans both, older season first, centred between their marks. `gapPx` is the distance between
+ * the two marks.
+ */
+export function chosenLabels(
+  seasons: readonly string[],
+  from: number | null,
+  to: number | null,
+  gapPx: number,
+  labelWidth: (text: string) => number,
+): LabelInput[] {
+  if (from === null || to === null) return [];
+  const older = Math.min(from, to);
+  const newer = Math.max(from, to);
+  const olderText = seasons[older];
+  const newerText = seasons[newer];
+  if (olderText === undefined || newerText === undefined) return [];
+  if (older === newer) return [{ index: older, text: olderText, priority: 1 }];
+  const needed = (labelWidth(olderText) + labelWidth(newerText)) / 2 + LABEL_GAP;
+  if (gapPx >= needed) {
+    return [
+      { index: from, text: seasons[from] ?? "", priority: 1 },
+      { index: to, text: seasons[to] ?? "", priority: 1 },
+    ];
+  }
+  return [{ index: (older + newer) / 2, text: `${olderText} to ${newerText}`, priority: 1 }];
+}
+
+/**
  * The labels of the league eras, placed in one row above the seasons. An era's years are dropped
  * when they are wider than the era's own segment, or when they would touch another label. Only
  * the first row is used, so the band stays one line tall.
@@ -183,6 +216,16 @@ export function placeEraLabels(
   return placeLabels(inputs, (index) => ((index + 0.5) / count) * width, width, labelWidth).filter(
     (label) => label.row === 0,
   );
+}
+
+/**
+ * The caption of the Era table: the player and the two seasons the numbers were asked for, read
+ * from the key of the answer on screen, so an old answer kept while a new one loads says its own.
+ */
+export function eraCaption(key: string, nameOf: (id: number) => string): string {
+  const params = new URLSearchParams(key);
+  const player = Number(params.get("p"));
+  return `${nameOf(player)} in ${params.get("from") ?? ""}, moved to ${params.get("to") ?? ""}`;
 }
 
 /**

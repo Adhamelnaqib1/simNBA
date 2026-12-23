@@ -5,8 +5,8 @@ import { type KeyboardEvent, useId, useRef } from "react";
 import { useWidth } from "@/components/charts/useWidth";
 import {
   type EraBand,
-  type LabelInput,
   type PlacedLabel,
+  chosenLabels,
   nextTarget,
   placeEraLabels,
   placeLabels,
@@ -43,22 +43,6 @@ function share(index: number, count: number): number {
   return (index + 0.5) / count;
 }
 
-/** The labels of the chosen seasons, under the track. The list ends are not labelled, so no year is printed twice. */
-function seasonLabels(
-  seasons: readonly string[],
-  from: number | null,
-  to: number | null,
-): LabelInput[] {
-  const labels: LabelInput[] = [];
-  for (const index of [from, to]) {
-    const text = index === null ? undefined : seasons[index];
-    if (index !== null && text !== undefined && !labels.some((l) => l.index === index)) {
-      labels.push({ index, text, priority: 1 });
-    }
-  }
-  return labels;
-}
-
 /** Plain words for the eras, so a screen reader hears the years the visible band shows. */
 function erasDescription(bands: readonly EraBand[]): string {
   return `League eras: ${bands.map((band) => band.text).join("; ")}.`;
@@ -78,12 +62,16 @@ export function SeasonStrip({ seasons, bands, played, from, to, onTarget }: Seas
   const eraNote = useId();
   const center = (index: number): number => share(index, count) * width;
 
+  const gapPx = from === null || to === null ? 0 : Math.abs(center(from) - center(to));
   const placed: PlacedLabel[] =
-    width > 0 ? placeLabels(seasonLabels(seasons, from, to), center, width, labelWidth) : [];
+    width > 0
+      ? placeLabels(chosenLabels(seasons, from, to, gapPx, labelWidth), center, width, labelWidth)
+      : [];
   const bandPlaced: PlacedLabel[] = width > 0 ? placeEraLabels(bands, count, width, labelWidth) : [];
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    const next = nextTarget(stop, event.key, count);
+    const modified = event.metaKey || event.ctrlKey || event.altKey;
+    const next = nextTarget(stop, event.key, count, modified);
     if (next === null) return;
     event.preventDefault();
     onTarget(next);
@@ -110,7 +98,11 @@ export function SeasonStrip({ seasons, bands, played, from, to, onTarget }: Seas
           />
         ))}
         {bandPlaced.map((label) => (
-          <span key={label.text} className={styles.label} style={{ left: `${label.left}px` }}>
+          <span
+            key={label.text}
+            className={styles.label}
+            style={{ left: `${label.left}px`, width: `${labelWidth(label.text)}px` }}
+          >
             {label.text}
           </span>
         ))}
@@ -121,6 +113,7 @@ export function SeasonStrip({ seasons, bands, played, from, to, onTarget }: Seas
       <div
         ref={measureRef}
         role="listbox"
+        aria-orientation="horizontal"
         aria-label="Season to move to"
         aria-describedby={eraNote}
         className={styles.track}
@@ -184,7 +177,11 @@ export function SeasonStrip({ seasons, bands, played, from, to, onTarget }: Seas
           <span
             key={label.index}
             className={styles.label}
-            style={{ left: `${label.left}px`, top: `${label.row * ROW_PX}px` }}
+            style={{
+              left: `${label.left}px`,
+              top: `${label.row * ROW_PX}px`,
+              width: `${labelWidth(label.text)}px`,
+            }}
           >
             {label.text}
           </span>

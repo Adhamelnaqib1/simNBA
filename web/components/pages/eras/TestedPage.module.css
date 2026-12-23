@@ -128,12 +128,18 @@
     border-bottom: 1px solid var(--rule);
   }
 
+  /* A value sits right after its label; numbers and small notes are pushed to the end. */
   .table td {
     display: flex;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: var(--space-3);
     border-bottom: 0;
     padding-block: var(--space-1);
+  }
+
+  .table td.num,
+  .table td .small {
+    margin-inline-start: auto;
   }
 
   .table td::before {
