@@ -224,3 +224,6 @@ Task T27: complete (branch feat/simnba-p6-t27, commits 2125262..06a239b, review 
 Task T18: complete (branch feat/simnba-p6-t18, commits f3139c4..b866620, review clean | 2 minor left as they are); saved games rescored once more, no simulation: only the missing column came back, every number identical
 Integration gate after T27 + T18 (also covers T6): green. ruff, format, mypy clean; pytest 1999 passed, 25 skipped; web typecheck, lint, build, build:e2e clean; 754 unit passed, 5 skipped; 506 browser passed, 44 skipped
 Wave: dispatched T23, T24, T25, T5
+Note: the four builders were cut off by the usage limit before writing anything; resumed at 13:55 with the same briefs
+Decision: T24 is built in three steps by the same implementer (logic + Simulator, Trade lab, full checks and look), one review at the end — cost if wrong: none, same files and acceptance criteria
+Decision (T24): a starter may be moved to the bench and leave an empty place, as in the Team builder; it changes no minutes — cost if wrong: small wording change
