@@ -26,7 +26,7 @@ import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
 import { insideRange, isInside, PLOT_INSET, stackDots, type StackLayout } from "@/components/charts/stack";
 import type { Estimate, Problem, Side } from "@/lib/results/types";
 import type { FieldPoint, Player } from "@/lib/data/types";
-import { Answer } from "@/components/pages/frame/Answer";
+import { Answer, type AnswerProps } from "@/components/pages/frame/Answer";
 import type { AnswerState } from "@/lib/results/useAnswer";
 const MINUS = "\u2212";
 
@@ -1083,17 +1083,17 @@ describe("Answer status line", () => {
     count: 3,
     side: undefined,
   };
-  const draw = (state: AnswerState<number>) =>
-    renderToStaticMarkup(
-      createElement(Answer<number>, {
-        state,
-        nameOf,
-        idle: createElement("p", null, "Choose a team."),
-        minHeight: 100,
-        canKeep: () => true,
-        children: (value: number) => createElement("p", null, `Value ${value}`),
-      }),
-    );
+  const draw = (state: AnswerState<number>) => {
+    const props: AnswerProps<number> = {
+      state,
+      nameOf,
+      idle: createElement("p", null, "Choose a team."),
+      minHeight: 100,
+      canKeep: () => true,
+      children: (value: number) => createElement("p", null, `Value ${value}`),
+    };
+    return renderToStaticMarkup(createElement(Answer<number>, props));
+  };
 
   it("writes a problem sentence once, in the only live region", () => {
     const markup = draw({ status: "problem", problem });
