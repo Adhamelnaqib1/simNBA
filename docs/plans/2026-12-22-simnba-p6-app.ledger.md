@@ -349,3 +349,4 @@ Decision: questions replaced every 400 ms for more than 1 s keep saying "Working
 Task T24: complete (branch feat/simnba-p6-t24, commits eadaaa5..1a6b8e2, Opus re-review approved | 1 minor goes to T26c: withTeam with an edited link)
 T24 and T13 merged into feat/simnba-p6 (d3592ba, 660ae82); integration gate running
 Decision: T26c split in two: first the state and test points (4, 5, 6, 8, 11, 12, 13), then the visible page points (1, 2, 3, 7, 9, 10) once T26a is merged — Haiku runs out of context on 13 points, and point 3 needs T26a — cost if wrong: one more small review
+Integration gate after T24 and T13 (660ae82, real data): typecheck, lint 0; unit tests, both builds 0; browser 1048 passed, 48 skipped, 0 failed
