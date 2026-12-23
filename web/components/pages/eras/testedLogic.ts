@@ -66,15 +66,15 @@ export function groupByTool(tests: readonly TestResult[]): ToolGroup[] {
   return ordered.map(([tool, list]) => ({ tool, tests: list }));
 }
 
-/** Decimals that show two significant figures of a score, at least 2 and at most 6. */
+/** Decimals that show three significant figures of a score, at least 2 and at most 6. */
 function scoreDecimals(x: number): number {
   if (x === 0) return 2;
-  const figures = -Math.floor(Math.log10(Math.abs(x))) + 1;
+  const figures = -Math.floor(Math.log10(Math.abs(x))) + 2;
   return Math.min(6, Math.max(2, figures));
 }
 
 /**
- * Two scores with enough decimals to tell them apart: two significant figures at least, so a
+ * Two scores with enough decimals to tell them apart: three significant figures at least, so a
  * small rate never reads as 0.00, and one more decimal while the two still look equal.
  */
 export function scorePair(model: number, baseline: number): [string, string] {
@@ -87,16 +87,26 @@ export function scorePair(model: number, baseline: number): [string, string] {
 
 /**
  * The pull toward the average, in one sentence: the typical net rating miss in the test seasons,
- * with and without it. Better, worse and equal are each worded; two different numbers that look
- * equal at two decimals get one decimal more.
+ * with and without it. The verdict comes from the file's own row for the pull; with no row, the
+ * sentence gives the two numbers and no judgement. Two different numbers that look equal at two
+ * decimals get one decimal more.
  */
-export function shrinkErrorSentence(error: { readonly before: number; readonly after: number }): string {
-  const { before, after } = error;
-  const [shownBefore, shownAfter] = scorePair(before, after);
+export function shrinkErrorSentence(
+  error: { readonly before: number; readonly after: number },
+  verdict: Verdict | null,
+): string {
+  const [shownBefore, shownAfter] = scorePair(error.before, error.after);
   const start = `In the test seasons the typical miss for net rating went from ${shownBefore} to ${shownAfter} points per 100 possessions`;
-  if (after > before) return `${start}, so it did not help there.`;
-  if (after < before) return `${start}, so it helped there.`;
-  return `In the test seasons the typical miss for net rating stayed at ${shownBefore} points per 100 possessions, so it made no difference there.`;
+  switch (verdict) {
+    case "beats":
+      return `${start}, so it helped there.`;
+    case "loses":
+      return `${start}, so it hurt there.`;
+    case "ties":
+      return `${start}. A gap that small can be luck.`;
+    case null:
+      return `${start}.`;
+  }
 }
 
 /** The pull on each rating, in words: the share kept, its likely range and the team seasons behind it. */
@@ -111,7 +121,7 @@ export function learnedPullSentence(shrink: {
 
 /** The share of simulator possessions whose five got no usage adjustment, as the contract defines it. */
 export function usageMissingSentence(share: number): string {
-  return `In the test games, ${percent(share, 0)} of possessions had a five that got no usage adjustment.`;
+  return `In the simulator's test games, ${percent(share, 0)} of possessions had a five that got no usage adjustment.`;
 }
 
 /**
@@ -170,11 +180,11 @@ function unique(values: readonly string[]): string[] {
  */
 export function shrinkSimulatorSentence(test: TestResult | null | undefined): string | null {
   if (test === null || test === undefined) return null;
-  const scores = `${plain(test.modelScore, 4)} with it, ${plain(test.baselineScore, 4)} without, lower is better.`;
-  const lead = {
-    beats: "It made the simulator better on the test games:",
-    ties: "In the simulator it made no clear difference on the test games:",
-    loses: "It made the simulator slightly worse on the test games:",
-  }[test.verdict];
-  return `${lead} ${scores} The rule was set before we saw that score.`;
+  const [withIt, without] = scorePair(test.modelScore, test.baselineScore);
+  const scores = `${withIt} with it, ${without} without, lower is better.`;
+  if (test.verdict === "ties") {
+    return `In the simulator it made no clear difference on the test games: ${scores} A gap that small can be luck.`;
+  }
+  const lead = test.verdict === "beats" ? "It made the simulator better" : "It made the simulator worse";
+  return `${lead} on the test games: ${scores} The rule was set before we saw that score.`;
 }

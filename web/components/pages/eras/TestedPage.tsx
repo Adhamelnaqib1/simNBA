@@ -49,7 +49,7 @@ const COVERAGE_WORDS: Record<keyof Meta["coverage"], string> = {
   margin: "Final margin",
   change: "Change in net between seasons, whole teams",
   changeWithSeason: "Change in net with a season's drift",
-  netBefore: "Before we widened the ranges",
+  netBefore: "First published version: narrower ranges, no pull toward the average",
 };
 
 const COVERAGE_ORDER: (keyof Meta["coverage"])[] = [
@@ -209,14 +209,18 @@ function CoverageTable({ coverage }: { readonly coverage: Meta["coverage"] }) {
   );
 }
 
-/** One group of results: the Era machine's grid and its leftovers, or a plain table. */
-function TestGroup({ group }: { readonly group: ToolGroup }) {
+/**
+ * One group of results: the Era machine's grid and its leftovers, or a plain table. A note, when
+ * given, sits directly under the group's table.
+ */
+function TestGroup({ group, note }: { readonly group: ToolGroup; readonly note?: string }) {
   const name = groupName(group.tool);
   if (group.tool !== "eras") {
     return (
       <section aria-label={name} className={styles.group}>
         <h3>{name}</h3>
         <ResultTable tests={group.tests} name={name} />
+        {note === undefined ? null : <p>{note}</p>}
       </section>
     );
   }
@@ -244,6 +248,9 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
   const simulatorSentence = shrinkSimulatorSentence(
     meta.tests.find((t) => t.key === "simulator-shrink"),
   );
+  const usageSentence = usageMissingSentence(meta.simulatorUsageMissing);
+  const hasSimulator = groups.some((group) => group.tool === "simulator");
+  const pullVerdict = meta.tests.find((t) => t.key === "shrink-heldout")?.verdict ?? null;
   const { shrink, ratings } = meta;
   return (
     <article className={styles.page}>
@@ -258,9 +265,13 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
         <p>{countSentence(counts)}</p>
         <p>With {meta.tests.length} comparisons a few can come out well or badly by luck.</p>
         {groups.map((group) => (
-          <TestGroup key={group.tool ?? "shown-only-here"} group={group} />
+          <TestGroup
+            key={group.tool ?? "shown-only-here"}
+            group={group}
+            note={group.tool === "simulator" ? usageSentence : undefined}
+          />
         ))}
-        <p>{usageMissingSentence(meta.simulatorUsageMissing)}</p>
+        {hasSimulator ? null : <p>{usageSentence}</p>}
       </section>
 
       <section id="coverage" aria-labelledby="coverage-title">
@@ -283,7 +294,12 @@ function TestedBody({ meta }: { readonly meta: Meta }) {
       <section id="pulled" aria-labelledby="pulled-title">
         <h2 id="pulled-title">Pulled toward the average</h2>
         <p>{learnedPullSentence(shrink)}</p>
-        <p>{shrinkErrorSentence({ before: shrink.heldout.before, after: shrink.heldout.after })}</p>
+        <p>
+          {shrinkErrorSentence(
+            { before: shrink.heldout.before, after: shrink.heldout.after },
+            pullVerdict,
+          )}
+        </p>
         {simulatorSentence === null ? null : <p>{simulatorSentence}</p>}
       </section>
 

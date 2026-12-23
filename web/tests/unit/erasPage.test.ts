@@ -412,20 +412,27 @@ describe("testing page wording", () => {
   });
 
   it("shows one decimal more when two different errors look equal at two decimals", () => {
-    expect(shrinkErrorSentence({ before: 4.421, after: 4.424 })).toBe(
-      "In the test seasons the typical miss for net rating went from 4.421 to 4.424 points per 100 possessions, so it did not help there.",
+    expect(shrinkErrorSentence({ before: 4.421, after: 4.424 }, "ties")).toBe(
+      "In the test seasons the typical miss for net rating went from 4.421 to 4.424 points per 100 possessions. A gap that small can be luck.",
     );
   });
 
-  it("names the net rating error as better, worse or equal, from the two numbers", () => {
-    expect(shrinkErrorSentence({ before: 4.424155182, after: 4.5083 })).toBe(
-      "In the test seasons the typical miss for net rating went from 4.42 to 4.51 points per 100 possessions, so it did not help there.",
+  it("takes the net rating verdict from its own row, never from the two numbers", () => {
+    const error = { before: 4.42, after: 4.51 };
+    expect(shrinkErrorSentence(error, "ties")).toBe(
+      "In the test seasons the typical miss for net rating went from 4.42 to 4.51 points per 100 possessions. A gap that small can be luck.",
     );
-    expect(shrinkErrorSentence({ before: 4.5083, after: 4.424155182 })).toBe(
+    expect(shrinkErrorSentence(error, "loses")).toBe(
+      "In the test seasons the typical miss for net rating went from 4.42 to 4.51 points per 100 possessions, so it hurt there.",
+    );
+    expect(shrinkErrorSentence({ before: 4.51, after: 4.42 }, "beats")).toBe(
       "In the test seasons the typical miss for net rating went from 4.51 to 4.42 points per 100 possessions, so it helped there.",
     );
-    expect(shrinkErrorSentence({ before: 4.424155182, after: 4.424155182 })).toBe(
-      "In the test seasons the typical miss for net rating stayed at 4.42 points per 100 possessions, so it made no difference there.",
+  });
+
+  it("gives the numbers only, with no judgement, when the file has no row for the pull", () => {
+    expect(shrinkErrorSentence({ before: 4.42, after: 4.51 }, null)).toBe(
+      "In the test seasons the typical miss for net rating went from 4.42 to 4.51 points per 100 possessions.",
     );
   });
 
@@ -437,17 +444,24 @@ describe("testing page wording", () => {
     );
   });
 
-  it("gives the share of test-game possessions with no usage adjustment", () => {
+  it("gives the share of simulator test-game possessions with no usage adjustment", () => {
     expect(usageMissingSentence(0.5410841666666667)).toBe(
-      "In the test games, 54% of possessions had a five that got no usage adjustment.",
+      "In the simulator's test games, 54% of possessions had a five that got no usage adjustment.",
     );
   });
 
-  it("writes a pair of scores with enough decimals to tell them apart", () => {
-    expect(scorePair(0.0034, 0.0031)).toEqual(["0.0034", "0.0031"]);
-    expect(scorePair(0.0041, 0.0052)).toEqual(["0.0041", "0.0052"]);
+  it("writes a pair of scores with at least three significant figures", () => {
+    expect(scorePair(0.0034, 0.0031)).toEqual(["0.00340", "0.00310"]);
     expect(scorePair(4.1, 3.6)).toEqual(["4.10", "3.60"]);
-    expect(scorePair(0.5, 0.5)).toEqual(["0.50", "0.50"]);
+    expect(scorePair(0.5, 0.5)).toEqual(["0.500", "0.500"]);
+  });
+
+  it("adds decimals while two different scores would read the same", () => {
+    expect(scorePair(0.2264, 0.234)).toEqual(["0.226", "0.234"]);
+    expect(scorePair(0.2264, 0.2247)).toEqual(["0.226", "0.225"]);
+    expect(scorePair(0.0027132, 0.0027608)).toEqual(["0.00271", "0.00276"]);
+    expect(scorePair(4.5083, 5.5341)).toEqual(["4.51", "5.53"]);
+    expect(scorePair(0.12344, 0.12349)).toEqual(["0.1234", "0.1235"]);
   });
 
   it("splits the era tests into the grid and the table below it, and counts every one", () => {
@@ -482,14 +496,17 @@ describe("testing page wording", () => {
     ).toBe("Mean squared error, 300 cases.");
   });
 
-  it("words the simulator's pull by the verdict and gives both scores", () => {
+  it("words the simulator's pull by the verdict and gives both scores with enough decimals", () => {
     const shrink = (verdict: "beats" | "ties" | "loses") =>
-      test({ key: "simulator-shrink", pages: ["simulator"], verdict, modelScore: 0.2264351, baselineScore: 0.234 });
+      test({ key: "simulator-shrink", pages: ["simulator"], verdict, modelScore: 0.2264, baselineScore: 0.234 });
     expect(shrinkSimulatorSentence(shrink("ties"))).toBe(
-      "In the simulator it made no clear difference on the test games: 0.2264 with it, 0.2340 without, lower is better. The rule was set before we saw that score.",
+      "In the simulator it made no clear difference on the test games: 0.226 with it, 0.234 without, lower is better. A gap that small can be luck.",
     );
     expect(shrinkSimulatorSentence(shrink("loses"))).toBe(
-      "It made the simulator slightly worse on the test games: 0.2264 with it, 0.2340 without, lower is better. The rule was set before we saw that score.",
+      "It made the simulator worse on the test games: 0.226 with it, 0.234 without, lower is better. The rule was set before we saw that score.",
+    );
+    expect(shrinkSimulatorSentence(shrink("beats"))).toBe(
+      "It made the simulator better on the test games: 0.226 with it, 0.234 without, lower is better. The rule was set before we saw that score.",
     );
     expect(shrinkSimulatorSentence(null)).toBeNull();
   });
