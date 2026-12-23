@@ -31,6 +31,31 @@ const TIME_LOADING = `
   new MutationObserver(mark).observe(document, { subtree: true, childList: true, characterData: true });
 `;
 
+/** Records every text the named panel's status line takes, with the time it took it. */
+const RECORD_STATUS = (label: string) => `
+  window.__statusHistory = [];
+  const read = () => {
+    const status = document.querySelector('[aria-label="${label}"] [role="status"]');
+    if (status === null) return;
+    const text = status.textContent ?? "";
+    const last = window.__statusHistory.at(-1);
+    if (last === undefined || last.text !== text) {
+      window.__statusHistory.push({ text, at: performance.now() });
+    }
+  };
+  new MutationObserver(read).observe(document, { subtree: true, childList: true, characterData: true });
+  read();
+`;
+
+type StatusEntry = { text: string; at: number };
+
+/** The texts a status line took, in order, without the empty ones: what a reader hears. */
+const spoken = (history: StatusEntry[]) =>
+  history.map((entry) => entry.text).filter((text) => text !== "");
+
+const statusHistory = (page: Page) =>
+  page.evaluate(() => (window as Window & { __statusHistory?: StatusEntry[] }).__statusHistory ?? []);
+
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
 const CHANGE_FIRST = "Change the first player's minutes by 6";
@@ -190,7 +215,8 @@ test("ten answers one after another are announced once, as Numbers updated, afte
     window_.__working = 0;
     const last = new WeakMap<Element, string>();
     new MutationObserver(() => {
-      for (const node of document.querySelectorAll('[role="status"]')) {
+      // Only the Team answer panel: the slow panel announces too, and is not part of this burst.
+      for (const node of document.querySelectorAll('[aria-label="Team answer"] [role="status"]')) {
         const text = node.textContent ?? "";
         if (last.get(node) === text) continue;
         last.set(node, text);
@@ -218,6 +244,97 @@ test("ten answers one after another are announced once, as Numbers updated, afte
     return { announced: window_.__announced, working: window_.__working };
   });
   expect(counts).toEqual({ announced: 1, working: 0 });
+});
+
+test("a change after an answer that has rested does not keep Numbers updated on screen", async ({
+  page,
+}) => {
+  await page.goto(FRAME);
+  const panel = region(page, "Slow answer");
+  await expect(panel.getByText("Net rating")).toBeVisible();
+  await scriptClick(page, CHANGE_FIRST);
+  await expect(panel.getByText("Numbers updated")).toBeVisible();
+
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  const busy = panel.locator('[aria-busy="true"]');
+  await expect(busy).toBeVisible();
+  // Read at once, while the new question still works: the old announcement must be gone.
+  const during = await panel.getByRole("status").textContent();
+  expect(during).not.toBe("Numbers updated");
+  await expect(busy).toHaveCount(0);
+});
+
+test("a question slower than 1,000 ms says Working out once, then Numbers updated once", async ({
+  page,
+}) => {
+  await page.addInitScript(RECORD_STATUS("Slow answer"));
+  await page.goto(FRAME);
+  const panel = region(page, "Slow answer");
+  await expect(panel.getByText("Net rating")).toBeVisible();
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  await expect(panel.getByText("Numbers updated")).toBeVisible();
+
+  expect(spoken(await statusHistory(page))).toEqual([
+    "Working out the new numbers",
+    "Numbers updated",
+  ]);
+});
+
+test("a question started within 1 s of an answer is said as Working out, then Numbers updated", async ({
+  page,
+}) => {
+  await page.addInitScript(RECORD_STATUS("Slow answer"));
+  await page.goto(FRAME);
+  const panel = region(page, "Slow answer");
+  await expect(panel.getByText("Net rating")).toBeVisible();
+  // The first answer has just arrived: the next question starts well under a second later.
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  await expect(panel.getByText("Numbers updated")).toBeVisible();
+
+  expect(spoken(await statusHistory(page))).toEqual([
+    "Working out the new numbers",
+    "Numbers updated",
+  ]);
+});
+
+test("a single change is said once, as Numbers updated", async ({ page }) => {
+  await page.addInitScript(RECORD_STATUS("Team answer"));
+  await page.goto(FRAME);
+  const answer = region(page, "Team answer");
+  await expect(answer.getByText("Net rating")).toBeVisible();
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  await expect(answer.getByText("Numbers updated")).toBeVisible();
+  await page.waitForTimeout(1500);
+
+  expect(spoken(await statusHistory(page))).toEqual(["Numbers updated"]);
+});
+
+test("presses 800 ms apart are said once, 1,000 ms after the last answer", async ({ page }) => {
+  await page.addInitScript(RECORD_STATUS("Team answer"));
+  await page.goto(FRAME);
+  const answer = region(page, "Team answer");
+  await expect(answer.getByText("Net rating")).toBeVisible();
+  // Three presses, 800 ms apart. The sample answer takes 600 ms, so each one is drawn before the next.
+  await page.evaluate((label) => {
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+    const window_ = window as Window & { __lastPressAt?: number };
+    for (let press = 0; press < 3; press += 1) {
+      setTimeout(() => {
+        window_.__lastPressAt = performance.now();
+        button?.click();
+      }, press * 800);
+    }
+  }, CHANGE_FIRST);
+  await expect(answer.getByText("Numbers updated")).toBeVisible();
+
+  const history = await statusHistory(page);
+  expect(spoken(history)).toEqual(["Numbers updated"]);
+  const lastPress = await page.evaluate(
+    () => (window as Window & { __lastPressAt?: number }).__lastPressAt ?? 0,
+  );
+  // The last answer comes about 600 ms after its press; the rest time is counted from there.
+  const announcedAt = history.find((entry) => entry.text === "Numbers updated")?.at ?? 0;
+  expect(announcedAt - lastPress).toBeGreaterThanOrEqual(1500);
 });
 
 test("the loading text appears only after 150 ms, not at once", async ({ page }) => {

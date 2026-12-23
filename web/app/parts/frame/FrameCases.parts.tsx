@@ -27,6 +27,8 @@ import { sampleSource } from "@/tests/fixtures/sampleSource";
 
 const quick = sampleSource();
 const slow = sampleSource({ delayMs: 600 });
+// Slower than the 1,000 ms a question must take before it is said to be working out.
+const slower = sampleSource({ delayMs: 1400 });
 const broken = sampleSource({ fail: true });
 const firstFails = sampleSource({ dataFails: true });
 
@@ -202,6 +204,13 @@ function FrameBody({
         <TeamAnswerPanel
           label="Team answer"
           engine={slow.engine}
+          state={state}
+          names={known.names}
+          askOn
+        />
+        <TeamAnswerPanel
+          label="Slow answer"
+          engine={slower.engine}
           state={state}
           names={known.names}
           askOn
