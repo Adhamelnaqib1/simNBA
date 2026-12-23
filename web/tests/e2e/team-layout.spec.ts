@@ -781,3 +781,63 @@ test.describe("team builder, actions", () => {
     await expect(buttonNamed(page, "Change minutes")).toBeVisible();
   });
 });
+
+test.describe("player swap, actions", () => {
+  const RESULT = /^(Better|Worse) by |^No change, likely/;
+
+  test("a player on the floor and a player on the bench can each go out", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    const board = teamBoard(page);
+    const floorName = await spokenName(board.getByRole("button", { name: /Tap to take out\.$/ }).first());
+    await board.getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await expect(page.getByRole("status").filter({ hasText: "goes out." })).toHaveText(`${floorName} goes out.`);
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    const benchMagnet = page.locator('[data-tray="bench"]').getByRole("button", { name: /Tap to take out\.$/ }).first();
+    const benchName = await spokenName(benchMagnet);
+    await benchMagnet.click();
+    await expect(page.getByRole("status").filter({ hasText: "goes out." })).toHaveText(`${benchName} goes out.`);
+  });
+
+  test("another player coming in shows no old result while the new one is worked out", async ({ page }) => {
+    await page.goto(`${SWAP}?case=slow`);
+    await waitForPanel(page);
+    await teamBoard(page).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await page.getByRole("button", { name: /^Coming in/ }).click();
+    const incoming = page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" });
+    await incoming.nth(0).click();
+    const headline = page.getByText(RESULT).first();
+    await expect(headline).toBeVisible();
+    const oldHeadline = await headline.textContent();
+    await page.getByRole("button", { name: /^Coming in/ }).click();
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).nth(1).click();
+    // The answer takes 600 ms in this case, so the old result must already be gone from the screen.
+    const shown = (await headline.count()) === 0 ? null : await headline.textContent();
+    expect(shown).not.toBe(oldHeadline);
+    await expect(headline).toBeVisible();
+  });
+
+  test("Keep this swap puts the incoming player on the team", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await buttonNamed(page, "Keep this swap").click();
+    await expect(page.getByText("is on the team now.")).toBeVisible();
+    const said = (await page.getByText("is on the team now.").textContent()) ?? "";
+    const name = said.replace(" is on the team now.", "");
+    await expect(magnetNamed(teamBoard(page), name)).toHaveCount(1);
+  });
+
+  test("open the team in Team builder goes to the team builder with the swap's team", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await buttonNamed(page, "Keep this swap").click();
+    await expect(page.getByText("is on the team now.")).toBeVisible();
+    await page.getByRole("link", { name: "open the team in Team builder" }).click();
+    await expect(page).toHaveURL(/\/\?t=\d+/);
+  });
+});
