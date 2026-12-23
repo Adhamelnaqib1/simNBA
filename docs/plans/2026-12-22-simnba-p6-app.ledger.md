@@ -355,3 +355,4 @@ Worktrees and branches of T24 and T13 removed (merged, only build output inside)
 Task T26a: fix round 1 mostly done (8278f4e..38d5437; picker keys, figures level at 8 widths, "Working out" tested), 501 browser tests passed
 Decision: after a problem or a failure the next ready answer is always announced, also when it is the page's first — the reader just heard that it does not work — cost if wrong: one spoken line
 Decision: browser tests that depend on waiting times use Playwright's fake clock — a busy computer made the burst test fail — cost if wrong: none seen
+Task T26c part 1: done (ce9aa61..e1fd073; points 4, 5, 6, 8, 11, 12, 13), 1129 unit and 548 browser tests of three specs passed; reviewed together with part 2
