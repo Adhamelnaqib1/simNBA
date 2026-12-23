@@ -80,6 +80,7 @@ export interface ChangeAnswer extends Sourced {
   readonly unrated: readonly number[];
   readonly before: Ratings;
   readonly after: Ratings;
+  /** after minus before; a positive net or offence is better, a negative defence is better. */
   readonly change: Ratings;
 }
 

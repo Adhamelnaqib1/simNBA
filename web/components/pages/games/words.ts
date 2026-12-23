@@ -1,0 +1,120 @@
+import { plain } from "@/components/ui/format";
+import { joinWords } from "@/components/ui/words";
+import type { SharedPlayer } from "@/lib/state/pairRosters";
+import type { Estimate } from "@/lib/results/types";
+
+/** How many unrated players are named by name before the rest are counted. */
+const NAMED_LIMIT = 5;
+
+/** A change that rounds to 0.0 is no clear change, so no minus sign ever shows for it. */
+function isLevel(x: number): boolean {
+  return plain(Math.abs(x), 1) === "0.0";
+}
+
+/** The change in words, with the sign only as a word: "Better by 1.8", "Worse by 0.4". */
+function headline(point: number): string {
+  const shown = plain(Math.abs(point), 1);
+  return point > 0 ? `Better by ${shown}` : `Worse by ${shown}`;
+}
+
+/** One end of a range in words: "2.0 worse", "5.6 better". Zero is said as "level". */
+function endWords(x: number): string {
+  const shown = plain(Math.abs(x), 1);
+  if (shown === "0.0") return "level";
+  return x > 0 ? `${shown} better` : `${shown} worse`;
+}
+
+/** Closes a sentence. A name such as "Tim Hardaway Jr." at its end already has the full stop. */
+function closed(sentence: string): string {
+  return sentence.endsWith(".") ? sentence : `${sentence}.`;
+}
+
+/**
+ * A change in net rating as one plain sentence: the size and its direction in words, then the
+ * likely range. The sign is never the only clue, and a minus is never shown as a hyphen.
+ */
+export function changeSentence(change: Estimate): string {
+  if (isLevel(change.point) && isLevel(change.lo) && isLevel(change.hi)) return "No change.";
+  if (isLevel(change.point)) {
+    return `No clear change, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
+  }
+  return `${headline(change.point)}, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
+}
+
+/**
+ * The line naming players with no rating, who count as 0. Five names at most, then how many more.
+ * Null when every player has a rating, so the page has no line to show.
+ */
+export function unratedSentence(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const named = names.slice(0, NAMED_LIMIT);
+  const more = names.length - named.length;
+  const items = more > 0 ? [...named, `${more} more`] : [...named];
+  return closed(`No rating yet, counted as 0: ${joinWords(items)}`);
+}
+
+/**
+ * The line for players who came in with the trade and get 0 minutes here: the fix is named, so a
+ * reader knows where to set them. Null when no incoming player is at 0.
+ */
+export function zeroMinutesSentence(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const subject = names.length === 1 ? `${names[0]} has` : `${joinWords([...names])} have`;
+  return `${subject} 0 minutes here. Set them with Change minutes.`;
+}
+
+/** A team as a page names it: its place (the city) and its nickname. */
+export interface TeamPlace {
+  readonly city: string;
+  readonly name: string;
+}
+
+/** Two spellings of one place: the Los Angeles teams are "LA" in some data and "Los Angeles" in others. */
+function placeKey(city: string): string {
+  return city === "LA" ? "Los Angeles" : city;
+}
+
+/**
+ * The two teams' names on a page: their place alone, or place and name when both would show the same
+ * place, so "LA Clippers against Los Angeles Lakers" never reads "LA against Los Angeles". An empty
+ * string for a team not chosen yet.
+ */
+export function pageNames(a: TeamPlace | null, b: TeamPlace | null): readonly [string, string] {
+  const same = a !== null && b !== null && placeKey(a.city) === placeKey(b.city);
+  const label = (team: TeamPlace | null): string => {
+    if (team === null) return "";
+    return same ? `${team.city} ${team.name}` : team.city;
+  };
+  return [label(a), label(b)];
+}
+
+/**
+ * The line under a page's heads when players are shared: each one counts for the later team only.
+ * Names keep the roster order of the first team; one player gets a sentence alone.
+ */
+export function sharedSentence(
+  shared: readonly SharedPlayer[],
+  season: string,
+  nameOf: (id: number) => string,
+  labelOf: (teamId: number) => string,
+): string | null {
+  if (shared.length === 0) return null;
+  if (shared.length === 1) {
+    const [only] = shared;
+    if (only === undefined) return null;
+    return `${nameOf(only.playerId)} played for both teams in ${season} and counts for ${labelOf(only.keptBy)} here, the later one.`;
+  }
+  const groups = new Map<number, string[]>();
+  for (const s of shared) {
+    groups.set(s.keptBy, [...(groups.get(s.keptBy) ?? []), nameOf(s.playerId)]);
+  }
+  const lists = [...groups].map(([teamId, names]) => `${labelOf(teamId)} has ${joinWords(names)}`);
+  return closed(
+    `${shared.length} players played for both teams in ${season}. Each counts only for the later one: ${lists.join("; ")}`,
+  );
+}
+
+/** A link sends a player who counts for the other team of the pair; the sentence says which one. */
+export function sharedLinkSentence(name: string, keptLabel: string): string {
+  return `${name} now counts for ${keptLabel}, so that part of the link was left out.`;
+}

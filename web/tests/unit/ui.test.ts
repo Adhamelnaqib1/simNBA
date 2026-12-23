@@ -712,15 +712,11 @@ describe("MarginHistogram markup", () => {
     expect(markup.split('data-sign="level"').length - 1).toBe(1);
   });
 
-  it("says the average and the middle 95% of games in one whole sentence", () => {
+  it("says the count, the average and the middle 95% of games once, in signed team words", () => {
     expect(markup).toContain(
-      ` The average margin is +0.5 points, and the middle 95% of games fall between ${MINUS}20.0 and +21.0.</p>`,
+      "<p>90 games. Average margin: Kestrels by 0.5. Most games land between Lanterns by 20 and Kestrels by 21.</p>",
     );
-  });
-
-  it("writes the game count with thousands separators and calls the range the middle 95% of games", () => {
-    expect(markup).toContain("90 simulated games");
-    expect(markup).toContain("Middle 95% of games");
+    expect(markup).not.toContain("Middle 95% of games:");
     expect(markup).not.toContain("Likely");
   });
 });
@@ -737,10 +733,10 @@ describe("MarginHistogram wording", () => {
       }),
     );
 
-  it("says each team's share of wins in its summary, rounded and adding to 100", () => {
-    expect(render([{ margin: 2, games: 10 }, { margin: -2, games: 10 }], 0.262)).toContain(
-      "Kestrels won 26% and Lanterns won 74%",
-    );
+  it("keeps each team's share of wins in the chart's accessible name, not the visible text", () => {
+    const markup = render([{ margin: 2, games: 10 }, { margin: -2, games: 10 }], 0.262);
+    expect(markup).toContain("Kestrels won 26%, Lanterns won 74%.");
+    expect(markup).not.toMatch(/<p>[^<]*won \d+%/);
   });
 
   it("labels only the sides that have games", () => {
@@ -833,6 +829,17 @@ describe("BeforeAfter markup", () => {
 
   it("shows its visible name", () => {
     expect(render()).toContain("Change in net");
+  });
+
+  it("writes whole ticks without a .0 and keeps the decimals of other ticks", () => {
+    const whole = render({ domain: [-10, 10] });
+    expect(whole).toContain(">+10<");
+    expect(whole).toContain(`>${MINUS}10<`);
+    expect(whole).not.toContain(`>${MINUS}10.0<`);
+    expect(whole).not.toContain(">0.0<");
+    const fractional = render({ domain: [0, 0.5], format: plain });
+    expect(fractional).toContain(">0.2<");
+    expect(fractional).toContain(">0<");
   });
 });
 

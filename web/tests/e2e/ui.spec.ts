@@ -152,7 +152,7 @@ test("the margin histogram table lists the margins", async ({ page }) => {
   await page.goto(PAGE);
   await page
     .getByRole("figure")
-    .filter({ hasText: "simulated games" })
+    .filter({ hasText: "games. Average margin:" })
     .getByText("Show as table")
     .click();
   const table = page.getByRole("table", { name: "Games by final margin" });

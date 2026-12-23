@@ -224,11 +224,21 @@ describe("bad parts are dropped and reported", () => {
     expect(dropped).toHaveLength(1);
   });
 
-  it("drops a player on both teams of the simulator", () => {
-    const { state, dropped } = decodeSim("h=1&hs=101:300&a=2&as=101:300", KNOWN);
+  it("keeps a player on both sides of the simulator: the page settles which side the player leaves", () => {
+    const { state, dropped } = decodeSim("h=1&hs=101:300&a=2&as=101:250", KNOWN);
     expect(state.home.slots).toEqual([slot(101, 30)]);
-    expect(state.away.slots).toEqual([]);
-    expect(dropped).toHaveLength(1);
+    expect(state.away.slots).toEqual([slot(101, 25)]);
+    expect(dropped).toEqual([]);
+  });
+
+  it("drops a player listed twice on one side of the simulator, on either side", () => {
+    const text = "A player is already placed, so this place was left out.";
+    const home = decodeSim("h=1&hs=101:300,101:200&a=2&as=102:300", KNOWN);
+    expect(home.state.home.slots).toEqual([slot(101, 30)]);
+    expect(home.dropped).toEqual([{ text, playerId: 101 }]);
+    const away = decodeSim("h=1&hs=102:300&a=2&as=101:300,101:200", KNOWN);
+    expect(away.state.away.slots).toEqual([slot(101, 30)]);
+    expect(away.dropped).toEqual([{ text, playerId: 101 }]);
   });
 
   it("drops minutes of 60 and -1, each with a sentence", () => {

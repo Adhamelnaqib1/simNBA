@@ -1,21 +1,17 @@
+/* One grid: the name, the mark and the ends in three columns; the axis sits under the mark column,
+   so its ticks line up with the marks at any width. The mark column takes what is left. */
 .figure {
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
 }
 
 .label {
+  grid-column: 1 / -1;
   color: var(--ink-2);
   font-size: var(--size-small);
-}
-
-.wrap {
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: start;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
 }
 
 .name {
@@ -24,10 +20,24 @@
   text-align: end;
 }
 
+/* The track fills what the name and the end values leave. */
+.mark {
+  min-width: 0;
+}
+
+.ends {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  width: max-content;
+  text-align: end;
+}
+
 .axis {
   position: relative;
+  grid-column: 2;
   display: block;
-  width: 160px;
   height: 20px;
 }
 
@@ -39,4 +49,24 @@
   font-size: var(--size-min);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.tick:first-child {
+  transform: none;
+}
+
+.tick:last-child {
+  transform: translateX(-100%);
+}
+
+/* Under 480px the numbers move under their track, so the track keeps its width and nothing overlaps. */
+@media (max-width: 479px) {
+  .figure {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .ends {
+    grid-column: 2;
+    justify-self: end;
+  }
 }

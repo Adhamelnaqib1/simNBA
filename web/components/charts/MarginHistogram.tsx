@@ -2,11 +2,12 @@
 
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { count, signed, span } from "@/components/ui/format";
+import { count, signed } from "@/components/ui/format";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { useWidth } from "@/components/charts/useWidth";
 import { TableSwitch } from "@/components/charts/TableSwitch";
 import { linearScale, niceTicks } from "@/components/charts/scale";
+import { marginSummary, tickWord } from "@/components/charts/marginWords";
 import { homeAwayShares } from "@/components/charts/shares";
 import type { Estimate } from "@/lib/results/types";
 
@@ -115,10 +116,7 @@ export function MarginHistogram({
     setActive(active === null ? nearest(margin.point) : target);
   };
 
-  const summary =
-    `${count(games)} simulated games. ${homeName} won ${shares.home} and ${awayName} won ` +
-    `${shares.away}. The average margin is ${signed(margin.point)} points, and the middle 95% ` +
-    `of games fall between ${signed(margin.lo)} and ${signed(margin.hi)}.`;
+  const summary = marginSummary({ games, homeName, awayName, margin });
 
   return (
     <figure className={styles.figure}>
@@ -173,7 +171,7 @@ export function MarginHistogram({
             className={styles.plot}
             role="group"
             tabIndex={0}
-            aria-label="Games by final margin. Use the arrow keys to read out one bar at a time."
+            aria-label={`Games by final margin. ${homeName} won ${shares.home}, ${awayName} won ${shares.away}. Use the arrow keys to read out one bar at a time.`}
             aria-describedby={readoutId}
             onPointerDown={readAt}
             onPointerMove={(event) => {
@@ -214,21 +212,18 @@ export function MarginHistogram({
           <div className={styles.axis} aria-hidden="true">
             {ticks.map((tick) => (
               <span key={tick} className={styles.tick} style={{ left: `${(x(tick) / width) * 100}%` }}>
-                {signed(tick, 0)}
+                {tickWord(tick)}
               </span>
             ))}
           </div>
           <div className={styles.range}>
-            <p className={styles.rangeLabel}>
-              {`Middle 95% of games: ${span(margin.lo, margin.hi, signed)}`}
-            </p>
             <RangeMark
               estimate={margin}
               domain={domain}
               format={signed}
               reference={0}
               showEnds={false}
-              srText={`Average ${signed(margin.point)}, middle 95% of games between ${signed(margin.lo)} and ${signed(margin.hi)}`}
+              srText={marginSummary({ games, homeName, awayName, margin })}
               fill
             />
           </div>

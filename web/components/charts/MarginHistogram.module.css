@@ -63,11 +63,6 @@
   gap: var(--space-1);
 }
 
-.rangeLabel {
-  color: var(--ink-2);
-  font-size: var(--size-small);
-}
-
 .plot {
   position: relative;
   border-bottom: 1px solid var(--rule-2);
