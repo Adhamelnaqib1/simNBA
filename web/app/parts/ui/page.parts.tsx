@@ -34,7 +34,7 @@ const SCALE: readonly [number, number] = [-25, 25];
 const SEASONS = ["2025-26", "2024-25", "2023-24", "2022-23"];
 
 function nameOf(playerId: number): string {
-  return players.find((player) => player.id === playerId)?.name ?? "this player";
+  return players.find((player) => player.id === playerId)?.name ?? "Unknown player";
 }
 
 /** The two teams of the sample game, as the problem notes name them. */
