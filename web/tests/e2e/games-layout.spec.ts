@@ -126,6 +126,17 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByText(/changed places, so their minutes swapped\./)).toBeVisible();
   });
 
+  test("after Change team on the home side the old result still names the team that played", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose the home team" }).getByText("Cold River Foxes").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Cold River against Northfield" })).toBeVisible();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await expect(resultHeading(page, "Cold River wins")).toHaveCount(0);
+  });
+
   test("a player may not move across to the other team", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
