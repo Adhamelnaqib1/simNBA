@@ -32,10 +32,12 @@ import { TestNote } from "@/components/ui/TestNote";
 import { plain } from "@/components/ui/format";
 import type { PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
-import type { TradeAnswer } from "@/lib/results/types";
+import type { Estimate, TradeAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
 import { decodeTrade, encodeTrade, type KnownIds, type TradeState } from "@/lib/state/url";
 import { type LinkState, useLinkState } from "@/lib/state/useLinkState";
+
+import { measureDomains, type MeasureDomains } from "./measureScale";
 
 import styles from "./TradePage.module.css";
 
@@ -76,25 +78,27 @@ function laneSummary(trade: TradeState, aName: string, bName: string): string {
 }
 
 /** The shared scale of every rating either team shows, so the two teams read on one ruler. */
-function sharedDomain(answer: TradeAnswer): [number, number] {
-  const values = [answer.a, answer.b].flatMap((side) =>
-    [side.before, side.after].flatMap((r) => [r.net, r.ortg, r.drtg].flatMap((e) => [e.lo, e.hi])),
-  );
-  const lo = Math.floor(Math.min(...values)) - 1;
-  const hi = Math.ceil(Math.max(...values)) + 1;
-  return [lo, hi];
+/** One scale per measure, shared by both teams: net rating, and offence and defence together. */
+function resultScales(answer: TradeAnswer): MeasureDomains {
+  const ratings = [answer.a.before, answer.a.after, answer.b.before, answer.b.after];
+  const values = (pick: (r: (typeof ratings)[number]) => Estimate[]): number[] =>
+    ratings.flatMap(pick).flatMap((e) => [e.point, e.lo, e.hi]);
+  return measureDomains({
+    net: values((r) => [r.net]),
+    rating: values((r) => [r.ortg, r.drtg]),
+  });
 }
 
 interface TeamResultProps {
   readonly name: string;
   readonly side: TradeSide;
   readonly answer: TradeAnswer["a"];
-  readonly domain: [number, number];
+  readonly scales: MeasureDomains;
   readonly nameOf: (id: number) => string;
 }
 
 /** One team after the trade: its net change in words, and its ratings before and after on the shared scale. */
-function TeamResult({ name, side, answer, domain, nameOf }: TeamResultProps) {
+function TeamResult({ name, side, answer, scales, nameOf }: TeamResultProps) {
   const tone = side === "a" ? "accent" : "other";
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   const format = (x: number) => plain(x, 1);
@@ -102,9 +106,9 @@ function TeamResult({ name, side, answer, domain, nameOf }: TeamResultProps) {
     <>
       <h2 className={styles.teamName}>{`${name} after the trade`}</h2>
       <p className={styles.verdict}>{changeSentence(answer.change.net)}</p>
-      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={domain} format={format} tone={tone} />
-      <BeforeAfter label="Offence" before={answer.before.ortg} after={answer.after.ortg} domain={domain} format={format} tone={tone} />
-      <BeforeAfter label="Defence" before={answer.before.drtg} after={answer.after.drtg} domain={domain} format={format} tone={tone} />
+      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} tone={tone} />
+      <BeforeAfter label="Offence" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
+      <BeforeAfter label="Defence" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
     </>
   );
@@ -312,14 +316,14 @@ interface ResultPanelsProps {
 
 /** The two teams' results, side by side, on one shared scale. */
 function ResultPanels({ answer, aName, bName, nameOf }: ResultPanelsProps) {
-  const domain = sharedDomain(answer);
+  const scales = resultScales(answer);
   return (
     <Columns>
       <Panel label={`${aName} after the trade`}>
-        <TeamResult name={aName} side="a" answer={answer.a} domain={domain} nameOf={nameOf} />
+        <TeamResult name={aName} side="a" answer={answer.a} scales={scales} nameOf={nameOf} />
       </Panel>
       <Panel label={`${bName} after the trade`}>
-        <TeamResult name={bName} side="b" answer={answer.b} domain={domain} nameOf={nameOf} />
+        <TeamResult name={bName} side="b" answer={answer.b} scales={scales} nameOf={nameOf} />
       </Panel>
     </Columns>
   );
