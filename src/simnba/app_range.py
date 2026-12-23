@@ -729,7 +729,7 @@ def learn_shrink(rows: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def _targets(origin: str, last: str) -> tuple[str, ...]:
+def backtest_targets(origin: str, last: str) -> tuple[str, ...]:
     """The two seasons after ``origin`` that exist up to ``last``."""
     start, end = season_start_year(origin), season_start_year(last)
     return tuple(season_str(y) for y in (start + 1, start + 2) if y <= end)
@@ -942,7 +942,10 @@ def run_backtest(
     """
     if not 1 <= workers <= MAX_WORKERS:
         raise ValueError(f"workers must be between 1 and {MAX_WORKERS}, got {workers}")
-    jobs = [BacktestJob(processed_dir, first, o, _targets(o, last), lam, B, seed) for o in origins]
+    jobs = [
+        BacktestJob(processed_dir, first, o, backtest_targets(o, last), lam, B, seed)
+        for o in origins
+    ]
     for job in jobs:
         require_learning_seasons([*season_range(first, job.origin), *job.targets])
     with (

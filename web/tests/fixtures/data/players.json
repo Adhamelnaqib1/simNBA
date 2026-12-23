@@ -5,6 +5,9 @@
       "name": "Dario Velasquez",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 0,
       "o": 0.802,
       "d": 0.788,
@@ -17,6 +20,9 @@
       "name": "Pell Ostrander",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 1,
       "o": -0.787,
       "d": 0.478,
@@ -29,6 +35,9 @@
       "name": "Mateo Ñúñez-Ruiz",
       "pos": "C-F",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 2,
       "o": -0.193,
       "d": 1.037,
@@ -41,6 +50,9 @@
       "name": "Ben Harlow",
       "pos": "G-F",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 3,
       "o": 0.753,
       "d": 1.304,
@@ -53,6 +65,9 @@
       "name": "Ty Harlow",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 4,
       "o": -2.242,
       "d": -1.276,
@@ -65,6 +80,9 @@
       "name": "Thaddeus Montgomery-Okonkwo-Lindqvist III",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 5,
       "o": 1.234,
       "d": 0.604,
@@ -77,6 +95,10 @@
       "name": "Ilse Brannock",
       "pos": null,
       "lastSeason": "2025-26",
+      "teams": [
+        1,
+        3
+      ],
       "draw": 6,
       "o": -0.062,
       "d": 0.337,
@@ -89,6 +111,9 @@
       "name": "Ravi Chandrasekar-Holt",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 7,
       "o": 1.035,
       "d": -0.872,
@@ -101,6 +126,9 @@
       "name": "Owen Pike",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 8,
       "o": -0.494,
       "d": 1.779,
@@ -113,6 +141,9 @@
       "name": "Joaquín Ferreira-Díaz",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": 9,
       "o": -0.134,
       "d": 0.255,
@@ -125,6 +156,9 @@
       "name": "Keanu Abara",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 10,
       "o": -1.16,
       "d": 0.499,
@@ -137,6 +171,9 @@
       "name": "Lou Gittens",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 11,
       "o": 0.991,
       "d": -0.434,
@@ -149,6 +186,9 @@
       "name": "Hollis Rennick",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 12,
       "o": -1.119,
       "d": 0.497,
@@ -161,6 +201,9 @@
       "name": "Sami Kowal",
       "pos": "G-F",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 13,
       "o": 0.694,
       "d": 1.267,
@@ -173,6 +216,9 @@
       "name": "Noor Vashti",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 14,
       "o": 1.125,
       "d": -0.202,
@@ -185,6 +231,9 @@
       "name": "Piet Aalders",
       "pos": "C-F",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 15,
       "o": 0.486,
       "d": 1.568,
@@ -197,6 +246,9 @@
       "name": "Gus Mellor",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 16,
       "o": -0.471,
       "d": 1.241,
@@ -209,6 +261,9 @@
       "name": "Eli Sorrow",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 17,
       "o": 2.811,
       "d": 1.296,
@@ -221,6 +276,9 @@
       "name": "Arlo Brisbane",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 18,
       "o": 0.4,
       "d": 2.381,
@@ -233,6 +291,9 @@
       "name": "Vic Oyelaran",
       "pos": "G-F",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": 19,
       "o": 0.607,
       "d": 0.144,
@@ -245,6 +306,9 @@
       "name": "Rosa Ibarra",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 20,
       "o": 0.09,
       "d": 1.916,
@@ -257,6 +321,9 @@
       "name": "Dev Tanaka-Osei",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 21,
       "o": 0.256,
       "d": 1.768,
@@ -269,6 +336,9 @@
       "name": "Cal Winterbourne",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 22,
       "o": -1.265,
       "d": 0.851,
@@ -281,6 +351,9 @@
       "name": "Jonah Prell",
       "pos": "G-F",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 23,
       "o": -0.64,
       "d": 0.613,
@@ -293,6 +366,9 @@
       "name": "Adrian Falk",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 24,
       "o": -0.198,
       "d": 0.667,
@@ -305,6 +381,9 @@
       "name": "Yusuf Okafor",
       "pos": "C-F",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 25,
       "o": 1.924,
       "d": 1.076,
@@ -317,6 +396,9 @@
       "name": "Bea Castellanos",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 26,
       "o": 0.856,
       "d": -0.971,
@@ -329,6 +411,9 @@
       "name": "Ferris Lund",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 27,
       "o": 1.108,
       "d": 0.516,
@@ -341,6 +426,9 @@
       "name": "Nico Brandt",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": 28,
       "o": -2.396,
       "d": -1.071,
@@ -353,6 +441,9 @@
       "name": "Quincy Aldous",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 29,
       "o": -1.994,
       "d": 1.384,
@@ -365,6 +456,9 @@
       "name": "Hugo Teague",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 30,
       "o": 1.01,
       "d": -1.598,
@@ -377,6 +471,9 @@
       "name": "Ines Varga",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 31,
       "o": 0.362,
       "d": 0.192,
@@ -389,6 +486,9 @@
       "name": "Milo Stanhope",
       "pos": "G-F",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 32,
       "o": -0.069,
       "d": 0.333,
@@ -401,6 +501,9 @@
       "name": "Frankie Doyle",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 33,
       "o": 2.811,
       "d": 0.2,
@@ -413,6 +516,9 @@
       "name": "Kenji Adeyemi",
       "pos": "C-F",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 34,
       "o": -0.311,
       "d": -0.025,
@@ -425,6 +531,9 @@
       "name": "Pia Lindqvist",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 35,
       "o": 0.813,
       "d": -0.088,
@@ -437,6 +546,9 @@
       "name": "Remy Okoye",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 36,
       "o": -0.491,
       "d": 2.55,
@@ -449,6 +561,9 @@
       "name": "Wren Haskell",
       "pos": "C",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 37,
       "o": -0.421,
       "d": 2.229,
@@ -461,6 +576,9 @@
       "name": "Yara Moreau",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": 38,
       "o": -0.211,
       "d": -1.889,
@@ -473,6 +591,9 @@
       "name": "Marek Solheim",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        1
+      ],
       "draw": null,
       "o": null,
       "d": null,
@@ -485,6 +606,9 @@
       "name": "Tomas Lindahl",
       "pos": "F",
       "lastSeason": "2025-26",
+      "teams": [
+        2
+      ],
       "draw": null,
       "o": null,
       "d": null,
@@ -497,6 +621,9 @@
       "name": "Sol Marr",
       "pos": "G-F",
       "lastSeason": "2025-26",
+      "teams": [
+        3
+      ],
       "draw": null,
       "o": null,
       "d": null,
@@ -509,6 +636,9 @@
       "name": "Tobin Greaves",
       "pos": "G",
       "lastSeason": "2025-26",
+      "teams": [
+        4
+      ],
       "draw": null,
       "o": null,
       "d": null,

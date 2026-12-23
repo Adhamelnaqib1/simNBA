@@ -213,9 +213,9 @@ def test_heldout_coverage_without_benchmark_rows_is_nan() -> None:
 @real
 def test_real_2023_24_team_season_stats() -> None:
     assert REAL_DB is not None
-    coef = json.loads(Path("/Users/a/simNBA/outputs/phase2/systems_summary.json").read_text())[
-        "possession_coef"
-    ]
+    coef = json.loads(
+        (Path(REAL_DB).resolve().parents[1] / "outputs/phase2/systems_summary.json").read_text()
+    )["possession_coef"]
     con = duckdb.connect(REAL_DB, read_only=True)
     out = team_season_stats(con, [SEASON], coef)
     assert len(out) == 30
