@@ -33,6 +33,7 @@ import {
   teamOptions,
 } from "@/components/pages/team/teamFiles";
 import { BigFigure } from "@/components/ui/BigFigure";
+import srOnly from "@/components/ui/srOnly.module.css";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
 import { plain, signed } from "@/components/ui/format";
@@ -140,6 +141,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   const edited = useRef(false);
   const [picking, setPicking] = useState(false);
   const [choosingTeam, setChoosingTeam] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const comingIn = useRef<HTMLButtonElement>(null);
+  const statusLine = useRef<HTMLParagraphElement>(null);
+  const focusResultAfterKeep = useRef(false);
   const team = index.teamById.get(view.team);
 
   function update(next: SwapView): void {
@@ -150,6 +155,14 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   useEffect(() => {
     if (edited.current) write(toSwapState(view));
   }, [view, write]);
+
+  // After Keep the focus goes to the line that says so. Only Keep sets the flag, so opening a
+  // link never moves the focus.
+  useEffect(() => {
+    if (!focusResultAfterKeep.current) return;
+    focusResultAfterKeep.current = false;
+    statusLine.current?.focus();
+  });
 
   const onTeam = new Set(view.slots.map((s) => s.playerId));
   const ready = view.out !== null && view.incoming !== null;
@@ -172,6 +185,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
     if (view.out === null || view.incoming === null) return;
     const change = replaceSlots(view.slots, [view.out], [view.incoming]);
     const incomingName = nameOf(index, view.incoming);
+    focusResultAfterKeep.current = true;
     update({
       team: view.team,
       slots: change.slots,
@@ -184,6 +198,9 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
 
   function chooseOut(playerId: number): void {
     update({ ...view, out: playerId, incoming: view.incoming === playerId ? null : view.incoming, message: "", kept: false });
+    setAnnouncement(`${nameOf(index, playerId)} goes out.`);
+    // The next step is who comes in, so the focus moves there and a screen reader is told who left.
+    comingIn.current?.focus();
   }
 
   function changeTeam(teamId: number): void {
@@ -235,10 +252,13 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
             <div className={styles.seat}>
               <Seat label="Going out" player={outgoing} minutes={minutesOf(view.slots, view.out)} unrated={outUnrated} />
             </div>
-            <AriaButton className={styles.seat} onPress={() => setPicking(true)}>
+            <AriaButton ref={comingIn} className={styles.seat} onPress={() => setPicking(true)}>
               <Seat label="Coming in" player={incomingPlayer} minutes={minutesOf(view.slots, view.out)} unrated={inUnrated} />
             </AriaButton>
           </div>
+          <span className={srOnly.srOnly} role="status" aria-live="polite">
+            {announcement}
+          </span>
           {outgoing !== null && incomingPlayer !== null ? (
             <p className={teamStyles.note}>
               {minutesSentence(incomingPlayer.name, outgoing.name, (minutesOf(view.slots, view.out) ?? 0))}
@@ -264,19 +284,19 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
               )}
             </Answer>
             {view.message === "" ? null : (
-              <p className={teamStyles.note}>
+              <p ref={statusLine} role="status" tabIndex={-1} className={teamStyles.note}>
                 {view.message}
-                {view.kept ? (
-                  <>
-                    {" Swap someone else or "}
-                    <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
-                      open the team in Team builder
-                    </Link>
-                    .
-                  </>
-                ) : null}
               </p>
             )}
+            {view.kept ? (
+              <p className={teamStyles.note}>
+                Swap someone else or{" "}
+                <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
+                  open the team in Team builder
+                </Link>
+                .
+              </p>
+            ) : null}
           </Panel>
         </div>
       </Columns>

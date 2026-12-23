@@ -284,3 +284,34 @@ test.describe("player swap, sample numbers", () => {
     await expect(page.getByRole("link", { name: "open the team in Team builder" })).toHaveAttribute("href", /^\/\?/);
   });
 });
+
+/** The spoken name of a magnet: its label starts with the player's name, then the position. */
+async function spokenName(magnet: Locator): Promise<string> {
+  const label = await magnet.evaluate((el) => el.querySelector("span")?.textContent ?? "");
+  return label.split(", position")[0] ?? "";
+}
+
+test.describe("player swap, focus and announcements", () => {
+  test("a tap on a player who goes out moves focus to Coming in, and says who goes out", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForChange(page);
+    const magnet = page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first();
+    const name = await spokenName(magnet);
+    await magnet.click();
+    await expect(page.getByRole("button", { name: /^Coming in/ })).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: "goes out." })).toHaveText(`${name} goes out.`);
+  });
+
+  test("Keep this swap moves focus to the line that says who is on the team now", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForChange(page);
+    await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await page.getByRole("button", { name: /^Coming in/ }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await buttonNamed(page, "Keep this swap").click();
+    const status = page.getByRole("status").filter({ hasText: "is on the team now." });
+    await expect(status).toBeFocused();
+    await expect(status).toHaveText(/^[^.]+ is on the team now\.$/);
+  });
+});
