@@ -162,6 +162,13 @@ function seasonSpan(heldout: string): string | null {
   return first === last ? first : `${first} to ${last}`;
 }
 
+/** The seasons a test covers in words, or else the file's own wording for them, as it is. */
+function coverage(heldout: string): string | null {
+  const text = heldout.trim();
+  if (text === "") return null;
+  return seasonSpan(text) ?? text;
+}
+
 /**
  * The line above the era grid: for each metric, its cases and seasons, in words. The grid can mix
  * metrics, so each one keeps its own case count rather than sharing one line of counts.
@@ -171,7 +178,7 @@ export function gridCaption(tests: readonly TestResult[]): string {
     .map((metric) => {
       const own = tests.filter((t) => t.metric === metric);
       const cases = unique(own.map((t) => count(t.n))).join(" and ");
-      const spans = unique(own.map((t) => seasonSpan(t.heldout)).filter((s): s is string => s !== null));
+      const spans = unique(own.map((t) => coverage(t.heldout)).filter((s): s is string => s !== null));
       return `${[metric, `${cases} cases`, ...spans].join(", ")}.`;
     })
     .join(" ");

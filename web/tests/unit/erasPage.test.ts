@@ -524,16 +524,20 @@ describe("testing page wording", () => {
   it("captions each metric with its own cases when the grid mixes two metrics", () => {
     expect(
       gridCaption([
-        test({ key: "a", metric: "Typical miss", n: 6444, heldout: "Phase 5 held-out players" }),
-        test({ key: "b", metric: "Squared error", n: 5781, heldout: "Phase 5 held-out pairs" }),
+        test({ key: "a", metric: "Typical miss", n: 6444, heldout: "Test players, held back from the fit" }),
+        test({ key: "b", metric: "Squared error", n: 5781, heldout: "Test pairs, held back from the fit" }),
       ]),
-    ).toBe("Typical miss, 6,444 cases. Squared error, 5,781 cases.");
+    ).toBe(
+      "Typical miss, 6,444 cases, Test players, held back from the fit. Squared error, 5,781 cases, Test pairs, held back from the fit.",
+    );
   });
 
-  it("leaves out a season span the file does not give as seasons, rather than print its wording", () => {
+  it("prints the file's own wording for the held-out players when it names no season", () => {
     expect(
-      gridCaption([test({ metric: "Mean squared error", n: 300, heldout: "Phase 5 held-out players" })]),
-    ).toBe("Mean squared error, 300 cases.");
+      gridCaption([
+        test({ metric: "Mean squared error", n: 300, heldout: "Test players, held back from the fit" }),
+      ]),
+    ).toBe("Mean squared error, 300 cases, Test players, held back from the fit.");
   });
 
   it("words the simulator's pull by the verdict and gives both scores with enough decimals", () => {
