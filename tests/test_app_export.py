@@ -16,11 +16,10 @@ import pytest
 
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
-
-LATEST = "2025-26"
 from simnba.app_model import AppRatings
 
 LATEST = "2025-26"
+
 REAL_MAIN = os.environ.get("SIMNBA_MAIN")
 REAL_APP = os.environ.get("SIMNBA_APP")
 real = pytest.mark.skipif(
