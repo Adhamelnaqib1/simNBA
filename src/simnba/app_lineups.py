@@ -31,6 +31,7 @@ import pandas as pd
 from simnba.app_model import AppRatings
 from simnba.app_range import (
     Coverage,
+    _tree_state,
     append_heldout_log,
     coverage,
     require_learning_seasons,
@@ -362,16 +363,19 @@ def score_comparison(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]
     realised home margin), the two probabilities ``actual`` and ``sampled``, and each source's
     simulated margin in its own columns (``<source>_margin_mean``, ``_margin_lo``, ``_margin_hi``).
     Returns the score table (per season and pooled) and the summary statistics. The difference is
-    sampled minus actual, so positive means sampled is worse; z uses the home-team-clustered SE.
+    sampled minus actual, so positive means sampled is worse; z uses the home-team-clustered SE,
+    and the two-team fields use the two-way (dyadic) SE of ``two_way_se``.
     """
     scores = score_probs(frame, list(_SOURCES), reference="actual")
     pooled = _row(scores, "both", "sampled")
     pooled_actual = _row(scores, "both", "actual")
     z_clustered = float(pooled["brier_diff"] / pooled["se_team"])
+    two = two_way_table(frame, "sampled", "actual").set_index("season")
     per_season: dict[str, Any] = {}
     for season, rows in frame.groupby("season", sort=True):
         gap = np.abs(rows["sampled"].to_numpy() - rows["actual"].to_numpy())
         per_season[str(season)] = {
+            **_two_way_fields(two.loc[str(season)]),
             "n_games": len(rows),
             "mean_abs_prob_diff": float(gap.mean()),
             "p97_5_abs_prob_diff": float(np.percentile(gap, 97.5)),
@@ -393,6 +397,7 @@ def score_comparison(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]
         "z_clustered": z_clustered,
         "z_iid": float(pooled["z"]),
         "verdict": verdict(z_clustered),
+        **_two_way_fields(two.loc["both"]),
         "brier_actual": float(pooled_actual["brier"]),
         "brier_sampled": float(pooled["brier"]),
         "per_season": per_season,
@@ -427,15 +432,17 @@ class _Tables:
     n_missing_sampled: int
 
 
-def _tables(con: duckdb.DuckDBPyConnection, inp: _Inputs, args: argparse.Namespace) -> _Tables:
+def _tables(
+    con: duckdb.DuckDBPyConnection, held: pd.DataFrame, args: argparse.Namespace
+) -> _Tables:
     curve = UsageCurve.load(args.phase3_models_dir / "usage_curve.json")
     usage = _usage(con, curve)
-    actual, n_missing_actual = _with_usage(lineup_table(inp.held), usage, curve)
-    shares = oncourt_shares(inp.held)
+    actual, n_missing_actual = _with_usage(lineup_table(held), usage, curve)
+    shares = oncourt_shares(held)
     sampled_raw = sampled_lineup_table(shares, n=args.n_lineups, seed=args.seed)
     sampled, n_missing_sampled = _with_usage(sampled_raw, usage, curve)
     return _Tables(
-        games=games_from_stints(inp.held),
+        games=games_from_stints(held),
         shares=shares,
         actual=actual,
         sampled=sampled,
@@ -486,6 +493,14 @@ def _unscaled_frame(
 
 
 def _missing_usage_summary(tables: _Tables) -> dict[str, Any]:
+    by_season = {}
+    for season in sorted(tables.games["season"].astype(str).unique()):
+        act = tables.actual[tables.actual["season"].astype(str) == season]
+        smp = tables.sampled[tables.sampled["season"].astype(str) == season]
+        by_season[season] = {
+            "actual": missing_usage_share(act, tables.usage),
+            "sampled": missing_usage_share(smp, tables.usage),
+        }
     return {
         "lineups_missing_usage": {
             "actual": tables.n_missing_actual,
@@ -495,6 +510,7 @@ def _missing_usage_summary(tables: _Tables) -> dict[str, Any]:
             "actual": missing_usage_share(tables.actual, tables.usage),
             "sampled": missing_usage_share(tables.sampled, tables.usage),
         },
+        "missing_usage_possession_share_by_season": by_season,
     }
 
 
@@ -519,7 +535,7 @@ def run_comparison(
 ) -> dict[str, Any]:
     """Score the actual and sampled lineup tables on the held-out games and write the outputs."""
     start = datetime.now(UTC)
-    tables = _tables(con, inp, args)
+    tables = _tables(con, inp.held, args)
     frame, proof = _unscaled_frame(inp, tables, args)
     scores, stats = score_comparison(frame)
     summary: dict[str, Any] = {
@@ -561,7 +577,7 @@ def load_factor(path: Path) -> float:
 
 
 def scaled_season_ratings(
-    inp: _Inputs, shares: pd.DataFrame, factor: float
+    inp: _Inputs, shares: pd.DataFrame, factor: float, seed: int
 ) -> dict[str, SeasonRatings]:
     """Each held-out season's draws, level and home after ``scale_ratings`` (M8), applied once.
 
@@ -578,7 +594,7 @@ def scaled_season_ratings(
         draws_d=fill_draws(inp.draws_d, table["d_rapm"].to_numpy(dtype="float64")),
         seasons=tuple(inp.heldout),
         lam=inp.lam,
-        seed=SEED,
+        seed=seed,
         n_games=int(inp.train["game_id"].nunique()),
     )
     out: dict[str, SeasonRatings] = {}
@@ -653,37 +669,137 @@ def with_clustered_z(scores: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def baseline_scores(frame: pd.DataFrame, references: Sequence[str]) -> pd.DataFrame:
-    """The scaled model (``actual`` column) against each reference, per season and pooled.
+def two_way_se(d: FloatArray, home: npt.NDArray[Any], away: npt.NDArray[Any]) -> float:
+    """SE of the mean of ``d`` when each game is a pair of teams and each team's error is shared.
 
-    Each block is score_probs with that reference, so brier_diff is actual minus the reference:
-    positive means the reference is better. The reference rows are kept for their own Brier.
+    Dyadic-robust variance. With e = d - mean(d) and S[i, j] = 1 when games i and j have a team in
+    common (S[i, i] = 1), the variance of the sum of e is e' S e. That is the diagonal once per game
+    plus every pair of games that share a team, counted in both orders: each unordered pair once,
+    doubled by symmetry. G is the number of distinct teams (30 across the held-out seasons), and
+    G / (G - 1) is the small-sample factor of clustered_se. SE = sqrt(G / (G - 1) * e'Se) / n.
+    Raises ValueError when the variance is not positive, rather than returning a zero SE.
     """
-    blocks = []
-    for ref in references:
-        block = score_probs(frame, ["actual", ref], reference=ref)
-        blocks.append(block.assign(reference=ref))
-    return with_clustered_z(pd.concat(blocks, ignore_index=True))
+    n = len(d)
+    if len(home) != n or len(away) != n:
+        raise ValueError("d, home and away need one entry per game")
+    teams, inv = np.unique(np.concatenate([home, away]), return_inverse=True)
+    g = len(teams)
+    if g < 2:
+        raise ValueError("a two-way SE needs at least two teams")
+    incidence = np.zeros((n, g))
+    rows = np.arange(n)
+    incidence[rows, inv[:n]] = 1.0  # the home team of each game
+    incidence[rows, inv[n:]] = 1.0  # and its away team
+    shared = (incidence @ incidence.T > 0).astype(np.float64)
+    e = d - d.mean()
+    variance = g / (g - 1) * float(e @ shared @ e)
+    if not variance > 0:
+        raise ValueError(f"two-way variance is not positive ({variance!r}); SE is undefined")
+    return float(np.sqrt(variance) / n)
 
 
-def _season_rows(scores: pd.DataFrame, reference: str) -> dict[str, Any]:
-    """Per season and pooled: the scaled model against one reference, as plain numbers."""
+def two_way_table(frame: pd.DataFrame, candidate: str, reference: str) -> pd.DataFrame:
+    """Per season and pooled: the Brier difference candidate minus reference, with its two-way SE.
+
+    Columns: season, predictor, reference, se_two_team, z_two_team, verdict_two_team. The z is
+    the mean difference over the two-way SE; the verdict follows comparison_verdict.
+    """
+    y = frame["home_win"].to_numpy(dtype="float64")
+    d = (frame[candidate].to_numpy(dtype="float64") - y) ** 2 - (
+        frame[reference].to_numpy(dtype="float64") - y
+    ) ** 2
+    home = frame["home_team_id"].to_numpy()
+    away = frame["away_team_id"].to_numpy()
+    seasons = frame["season"].astype(str).to_numpy()
+    groups = [(str(s), np.flatnonzero(seasons == s)) for s in sorted(set(seasons))]
+    groups.append(("both", np.arange(len(frame))))
+    rows = []
+    for season, idx in groups:
+        se = two_way_se(d[idx], home[idx], away[idx])
+        z = float(d[idx].mean() / se)
+        rows.append(
+            {
+                "season": season,
+                "predictor": candidate,
+                "reference": reference,
+                "se_two_team": se,
+                "z_two_team": z,
+                "verdict_two_team": comparison_verdict(z),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _two_way_fields(row: Any) -> dict[str, Any]:
+    return {
+        "se_two_team": float(row["se_two_team"]),
+        "z_two_team": float(row["z_two_team"]),
+        "verdict_two_team": str(row["verdict_two_team"]),
+    }
+
+
+def pair_scores(frame: pd.DataFrame, pairs: Sequence[tuple[str, str]]) -> pd.DataFrame:
+    """Score table for each (candidate, reference) pair, per season and pooled.
+
+    Each pair is score_probs with that reference, so brier_diff is candidate minus reference:
+    positive means the reference is better. Both rows of a pair are kept (the reference's own
+    Brier is needed), and a row shared by two pairs is kept once. Each non-reference row carries
+    the home-team SE and z (z_clustered) and the two-way SE and z (se_two_team, z_two_team).
+    """
+    blocks = [score_probs(frame, [c, r], reference=r).assign(reference=r) for c, r in pairs]
+    table = pd.concat(blocks, ignore_index=True).drop_duplicates(
+        ["reference", "predictor", "season"], keep="first", ignore_index=True
+    )
+    table = with_clustered_z(table)
+    two = pd.concat([two_way_table(frame, c, r) for c, r in pairs], ignore_index=True)
+    return table.merge(
+        two, on=["season", "predictor", "reference"], how="left", validate="many_to_one"
+    )
+
+
+def baseline_scores(frame: pd.DataFrame, references: Sequence[str]) -> pd.DataFrame:
+    """The scaled model (``actual`` column) against each reference, per season and pooled."""
+    return pair_scores(frame, [("actual", ref) for ref in references])
+
+
+# The pairs the scaled run scores (candidate, reference). Phase 4 published unscaled against the
+# two baselines, so those pairs are here too, next to the scaled model's own comparisons.
+REFERENCES = ("r1", "r2", "unscaled")
+SCALED_PAIRS = (
+    ("actual", "r1"),
+    ("actual", "r2"),
+    ("actual", "unscaled"),
+    ("unscaled", "r1"),
+    ("unscaled", "r2"),
+    ("sampled", "actual"),
+    ("unscaled_sampled", "unscaled"),
+)
+
+
+def _season_rows(
+    scores: pd.DataFrame, candidate: str, reference: str, prefix: str
+) -> dict[str, Any]:
+    """Per season and pooled: one candidate against one reference, as plain numbers.
+
+    ``prefix`` names the candidate's Brier and log loss keys (``scaled`` or ``unscaled``).
+    """
     block = scores[scores["reference"] == reference]
-    cand = block[block["predictor"] == "actual"].set_index("season")
+    cand = block[block["predictor"] == candidate].set_index("season")
     ref = block[block["predictor"] == reference].set_index("season")
     out: dict[str, Any] = {}
     for season in cand.index:
         c, r = cand.loc[season], ref.loc[season]
         out[str(season)] = {
-            "scaled_brier": float(c["brier"]),
+            f"{prefix}_brier": float(c["brier"]),
             "reference_brier": float(r["brier"]),
-            "scaled_log_loss": float(c["log_loss"]),
+            f"{prefix}_log_loss": float(c["log_loss"]),
             "reference_log_loss": float(r["log_loss"]),
             "difference": float(c["brier_diff"]),
             "se_clustered": float(c["se_team"]),
             "z_clustered": float(c["z_clustered"]),
             "verdict": str(c["verdict"]),
             "n": int(c["n"]),
+            **_two_way_fields(c),
         }
     return out
 
@@ -695,12 +811,18 @@ def _coverage_by_season(frame: pd.DataFrame, source: str) -> dict[str, Any]:
     return out
 
 
-def _record_run(out: Path, args: argparse.Namespace, factor: float) -> None:
-    """Append this run to the held-out log before any simulation, as app_range does."""
+def _record_run(out: Path, args: argparse.Namespace, factor: float, kind: str) -> None:
+    """Append one line to the held-out log: a held-out run, or a rescore of a finished run.
+
+    Written before the simulations of a run, as app_range does. The tree state is recorded
+    because a run's numbers depend on the code that produced them.
+    """
     arguments = {k: str(v) if isinstance(v, Path) else v for k, v in sorted(vars(args).items())}
     record = {
+        "kind": kind,
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
         "commit": git_commit(),
+        "tree": _tree_state(),
         "factor": factor,
         "arguments": arguments,
     }
@@ -712,6 +834,30 @@ def _write_atomic(path: Path, write: Callable[[Path], object]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     write(tmp)
     os.replace(tmp, path)
+
+
+def scaled_summary_parts(
+    frame: pd.DataFrame, unscaled: pd.DataFrame
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """The scores table and the summary parts of a scaled run, from its games and the unscaled
+    run's games (same games, same order). Used by the run and by ``--rescore``."""
+    scores = pair_scores(frame, SCALED_PAIRS)
+    _, sampled_stats = score_comparison(frame)
+    _, unscaled_stats = score_comparison(unscaled)
+    parts: dict[str, Any] = {
+        "sampled_check": sampled_stats,
+        "unscaled_sampled_check": unscaled_stats,
+        "baselines": {r: _season_rows(scores, "actual", r, "scaled") for r in REFERENCES},
+        "unscaled_baselines": {
+            r: _season_rows(scores, "unscaled", r, "unscaled") for r in ("r1", "r2")
+        },
+        "coverage": {
+            "scaled_actual": _coverage_by_season(frame, "actual"),
+            "scaled_sampled": _coverage_by_season(frame, "sampled"),
+            "unscaled_actual": _coverage_by_season(frame, "unscaled"),
+        },
+    }
+    return scores, parts
 
 
 def run_scaled_comparison(
@@ -726,44 +872,38 @@ def run_scaled_comparison(
     start = datetime.now(UTC)
     out = args.outputs_dir / SCALED_DIR
     out.mkdir(parents=True, exist_ok=True)
-    _record_run(out, args, factor)
-    tables = _tables(con, inp, args)
+    _record_run(out, args, factor, kind="heldout")
+    tables = _tables(con, inp.held, args)
     unscaled, proof = _unscaled_frame(inp, tables, args)
-    ratings = scaled_season_ratings(inp, tables.shares, factor)
+    ratings = scaled_season_ratings(inp, tables.shares, factor, args.seed)
     sim_actual = simulate_scaled(inp, tables.actual, tables.games, args, ratings)
     sim_sampled = simulate_scaled(inp, tables.sampled, tables.games, args, ratings)
     frame = _sim_frame(tables.games, sim_actual, sim_sampled)
     frame["unscaled"] = unscaled["actual"].to_numpy()
+    frame["unscaled_sampled"] = unscaled["sampled"].to_numpy()
     for stat in ("mean", "lo", "hi"):
         frame[f"unscaled_margin_{stat}"] = unscaled[f"actual_margin_{stat}"].to_numpy()
     saved = _saved_matched(args, tables.games, ["r1", "r2"])
     frame["r1"] = saved["r1"].to_numpy()
     frame["r2"] = saved["r2"].to_numpy()
 
-    refs = ("r1", "r2", "unscaled")
-    lineup_scores, sampled_stats = score_comparison(frame)
-    scores = pd.concat(
-        [with_clustered_z(lineup_scores.assign(reference="actual")),
-         baseline_scores(frame, refs)],
-        ignore_index=True,
-    )  # fmt: skip
-    _, unscaled_stats = score_comparison(unscaled)
+    scores, parts = scaled_summary_parts(frame, unscaled)
     summary: dict[str, Any] = {
         "factor": factor,
         "range": str(range_path),
-        "sampled_check": sampled_stats,
-        "unscaled_sampled_check": unscaled_stats,
-        "baselines": {ref: _season_rows(scores, ref) for ref in refs},
-        "coverage": {
-            "scaled_actual": _coverage_by_season(frame, "actual"),
-            "scaled_sampled": _coverage_by_season(frame, "sampled"),
-            "unscaled_actual": _coverage_by_season(frame, "unscaled"),
-        },
+        **parts,
         "proof_difference_unscaled": proof,
         **_common_summary(inp, args, len(frame)),
         **_missing_usage_summary(tables),
         "wall_seconds": (datetime.now(UTC) - start).total_seconds(),
     }
+    _write_scaled(out, frame, scores, summary)
+    return summary
+
+
+def _write_scaled(
+    out: Path, frame: pd.DataFrame, scores: pd.DataFrame, summary: dict[str, Any]
+) -> None:
     _write_atomic(out / "games.parquet", lambda p: frame.to_parquet(p, index=False))
     _write_atomic(out / "scores.parquet", lambda p: scores.to_parquet(p, index=False))
     _write_atomic(
@@ -772,6 +912,73 @@ def run_scaled_comparison(
             json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
         ),
     )
+
+
+def _unscaled_games(args: argparse.Namespace, scaled_frame: pd.DataFrame) -> pd.DataFrame:
+    """The unscaled run's games, in the scaled games' order.
+
+    Its probabilities must equal the scaled run's ``unscaled`` column exactly: the same ratings.
+    """
+    base = pd.read_parquet(args.outputs_dir / "games.parquet")
+    joined = scaled_frame[["game_id"]].merge(base, on="game_id", how="left", validate="one_to_one")
+    if joined["actual"].isna().any():
+        raise ValueError("a scaled game is missing from the unscaled run's games.parquet")
+    if not np.array_equal(joined["actual"].to_numpy(), scaled_frame["unscaled"].to_numpy()):
+        raise ValueError("unscaled probabilities differ between the scaled and unscaled runs")
+    return joined
+
+
+def _assert_unchanged(old: Mapping[str, Any], new: Mapping[str, Any], path: str = "") -> None:
+    """Every value the old summary holds, and the rescore recomputes, must be the same exactly."""
+    for key, value in old.items():
+        if key not in new:
+            continue
+        here = f"{path}{key}"
+        if isinstance(value, dict):
+            _assert_unchanged(value, new[key], here + ".")
+        elif value != new[key]:
+            raise ValueError(f"rescore changed {here}: {value!r} -> {new[key]!r}")
+
+
+def _assert_scores_unchanged(old: pd.DataFrame, new: pd.DataFrame) -> None:
+    """Every old score row and column comes back identical (NaN matches NaN)."""
+    keys = ["reference", "predictor", "season"]
+    old_i = old.set_index(keys)
+    new_i = new.set_index(keys).reindex(old_i.index)
+    for col in old_i.columns:
+        a, b = old_i[col].to_numpy(), new_i[col].to_numpy()
+        same = (a == b) | (pd.isna(a) & pd.isna(b))
+        if not np.all(same):
+            raise ValueError(f"rescore changed scores column {col!r}")
+
+
+def rescore_scaled(con: duckdb.DuckDBPyConnection, args: argparse.Namespace) -> dict[str, Any]:
+    """Recompute the scaled run's scores and summary from its saved games, without simulating.
+
+    Every number the run wrote must come back bit for bit; the new fields are added. The unscaled
+    run's games file supplies the unscaled sampled probabilities and margins that the scaled games
+    file does not hold. The missing usage shares come from the lineup tables, which are built
+    without simulation. The log line is kind ``rescore``, not a held-out run.
+    """
+    out = args.outputs_dir / SCALED_DIR
+    old = json.loads((out / "summary.json").read_text())
+    old_scores = pd.read_parquet(out / "scores.parquet")
+    frame = pd.read_parquet(out / "games.parquet")
+    for key, value in (("seed", args.seed), ("n_lineups", args.n_lineups), ("n_sims", args.n_sims),
+                       ("B", args.B)):  # fmt: skip
+        if old[key] != value:
+            raise ValueError(f"the saved run has {key}={old[key]!r}, not {value!r}")
+    unscaled = _unscaled_games(args, frame)
+    frame = frame.assign(unscaled_sampled=unscaled["sampled"].to_numpy())
+    held = pd.concat([_read_stints(args.processed_dir, s) for s in TARGETS], ignore_index=True)
+    tables = _tables(con, held, args)
+    scores, parts = scaled_summary_parts(frame, unscaled)
+    new = {**parts, **_missing_usage_summary(tables)}
+    _assert_unchanged(old, new)
+    _assert_scores_unchanged(old_scores, scores)
+    _record_run(out, args, float(old["factor"]), kind="rescore")
+    summary = {**old, **new}
+    _write_scaled(out, frame.drop(columns=["unscaled_sampled"]), scores, summary)
     return summary
 
 
@@ -792,6 +999,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--B", type=int, default=B_DRAWS)
     p.add_argument("--seed", type=int, default=SEED)
     p.add_argument(
+        "--rescore",
+        action="store_true",
+        help="rescore the saved scaled run from its games files; simulates nothing",
+    )
+    p.add_argument(
         "--range",
         type=Path,
         default=None,
@@ -802,7 +1014,18 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the comparison; returns 0 on success. Raises if any input does not match Phase 4."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.rescore:
+        if args.range is not None:
+            parser.error("--rescore reads a saved run; it takes no --range")
+        con = duckdb.connect(str(args.db), read_only=True)
+        try:
+            summary = rescore_scaled(con, args)
+        finally:
+            con.close()
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        return 0
     sim_meta = json.loads((args.phase4_models_dir / "sim.json").read_text())
     _check_settings(args, sim_meta)
     inp = _Inputs(args)
