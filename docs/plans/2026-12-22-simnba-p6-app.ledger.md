@@ -308,3 +308,4 @@ Decision: a traded player joins a team with the sum of his minutes on all his te
 Task T12: Opus review 1: engine right (sweep of about 100,000 real questions: nothing threw, nothing non-finite; 30 teams, 3 swaps, 55 fit factors, 7 era players equal Python; ratings pulled toward the average only once); 4 rules without a test that can fail; fix round 1 with the same implementer
 Task T12: fix round 1 complete (ffbb229..cbfed61): tests only, golden file now written by a script in the repository; 883 unit tests passed; scoped re-review by the same Opus reviewer
 Task T12: complete (branch feat/simnba-p6-t12, commits f935b5b..cbfed61, review approved | 1 minor left)
+Merged T12 into feat/simnba-p6 (2837bc8), web gate green: ruff, format, typecheck, lint, 883 unit passed / 8 skipped, builds, 623 browser passed / 45 skipped / 0 failed (pytest not rerun: no Python under src or tests changed, one golden script added)
