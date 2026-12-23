@@ -897,6 +897,21 @@ describe("RangeTable markup", () => {
   it("says a row's own text for a missing value", () => {
     expect(markup).toContain("not recorded");
   });
+
+  it("gives a plain cell no class attribute when no class applies", () => {
+    const plainMarkup = renderToStaticMarkup(
+      createElement(RangeTable, {
+        caption: "Plain cells",
+        columns: [
+          { id: "name", label: "Player", rowHeader: true },
+          { id: "team", label: "Team" },
+        ],
+        rows: [{ key: "a", cells: { name: "Ana", team: "Cold River Foxes" } }],
+      }),
+    );
+    expect(plainMarkup).toContain("<td>Cold River Foxes</td>");
+    expect(plainMarkup).not.toContain('class=" "');
+  });
 });
 
 describe("how the words of a table cell wrap", () => {

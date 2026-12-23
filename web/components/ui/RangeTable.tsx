@@ -43,6 +43,12 @@ export interface RangeTableProps {
   readonly range?: RangeScale & { readonly label: string };
 }
 
+/** The classes of a plain cell; none at all when no class applies, so the markup has no empty class. */
+function plainCellClass(cell: ReactNode, numeric: boolean): string | undefined {
+  const classes = [numeric ? styles.num : "", staysWhole(cell, numeric) ? styles.whole : ""];
+  return classes.filter(Boolean).join(" ") || undefined;
+}
+
 /** A real table: one row header, tabular figures and an optional column of range marks. */
 export function RangeTable({ caption, columns, rows, range }: RangeTableProps) {
   const headers = columns.filter((column) => column.rowHeader === true);
@@ -82,10 +88,7 @@ export function RangeTable({ caption, columns, rows, range }: RangeTableProps) {
                 ) : (
                   <td
                     key={column.id}
-                    className={[
-                      column.numeric === true ? styles.num : "",
-                      staysWhole(row.cells[column.id], column.numeric === true) ? styles.whole : "",
-                    ].join(" ")}
+                    className={plainCellClass(row.cells[column.id], column.numeric === true)}
                   >
                     {row.cells[column.id]}
                   </td>
