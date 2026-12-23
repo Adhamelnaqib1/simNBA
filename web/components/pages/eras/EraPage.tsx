@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 
 import { WithData } from "@/components/pages/frame";
+import { eraExample, opensWithExample } from "@/components/pages/eras/example";
 import { type EraFiles, EraTool } from "@/components/pages/eras/EraTool";
 import type { PageSource } from "@/lib/results/source";
 import { decodeEra, encodeEra, type KnownIds } from "@/lib/state/url";
@@ -35,7 +36,9 @@ function knownFor(files: EraFiles): KnownIds {
 /** The address is read once the files are here, so the first read happens on the client. */
 function EraRoute({ source, files }: { readonly source: PageSource; readonly files: EraFiles }) {
   const known = useMemo(() => knownFor(files), [files]);
-  const link = useLinkState(decodeEra, encodeEra, known);
+  const example = useMemo(() => eraExample(files.players.players, files.index.seasons), [files]);
+  const decode = (text: string, keys: KnownIds) => opensWithExample(decodeEra(text, keys), text, example);
+  const link = useLinkState(decode, encodeEra, known);
   return (
     <EraTool
       key={link.epoch}

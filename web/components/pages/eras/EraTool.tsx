@@ -163,7 +163,7 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
         <Answer
           state={answer}
           nameOf={nameOf}
-          idle={<p>Choose a player and two seasons.</p>}
+          idle={null}
           minHeight={160}
           canKeep={keepsSamePlayer}
         >
