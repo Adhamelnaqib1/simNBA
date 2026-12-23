@@ -323,7 +323,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       </Columns>
       {value === null ? null : (
         <div className={teamStyles.testNote}>
-          <TestNote tiers={value.tiers} />
+          <TestNote tiers={value.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]} />
         </div>
       )}
       <PlayerPicker

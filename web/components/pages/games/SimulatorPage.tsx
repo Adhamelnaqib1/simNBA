@@ -25,7 +25,7 @@ import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
-import type { FieldFile, PlayersFile, SimFile } from "@/lib/data/types";
+import type { FieldFile, Meta, PlayersFile, SimFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { SimAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -45,6 +45,7 @@ const ANSWER_MIN_HEIGHT = 360;
 interface Loaded extends SimLoaded {
   readonly field: FieldFile;
   readonly sim: SimFile;
+  readonly meta: Meta;
 }
 
 /** A question is about one pair of teams: a result under the same pair may be shown dimmed. */
@@ -314,7 +315,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
           </Panel>
         </div>
       </Columns>
-      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
+      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} ratingFrom={loaded.meta.ratings.trainSeasons[0]} /> : null}
     </div>
   );
 }
@@ -373,13 +374,14 @@ export function SimulatorPage({ source }: SimulatorPageProps) {
   const load = useMemo(
     () =>
       async (): Promise<Loaded> => {
-        const [teams, players, field, sim] = await Promise.all([
+        const [teams, players, field, sim, meta] = await Promise.all([
           source.data.loadTeams(),
           source.data.loadPlayers(),
           source.data.loadField(),
           source.data.loadSim(),
+          source.data.loadMeta(),
         ]);
-        return { teams, players, field, sim };
+        return { teams, players, field, sim, meta };
       },
     [source],
   );

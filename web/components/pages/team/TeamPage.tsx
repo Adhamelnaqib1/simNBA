@@ -401,7 +401,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
       />
       {shown === null ? null : (
         <div className={styles.testNote}>
-          <TestNote tiers={shown.tiers} />
+          <TestNote tiers={shown.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]} />
         </div>
       )}
       <PlayerPicker

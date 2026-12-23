@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ownMinutes, type TeamFiles } from "@/components/pages/team/teamFiles";
-import type { FieldFile, PlayersFile, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Meta, PlayersFile, Slot, Team, TeamsFile } from "@/lib/data/types";
 
 function team(id: number, roster: Slot[]): Team {
   return { id, abbr: `T${id}`, city: `City ${id}`, name: `Team ${id}`, pace: 100, roster };
@@ -11,7 +11,8 @@ function filesWith(teams: Team[]): TeamFiles {
   const teamsFile: TeamsFile = { season: "2025-26", teams };
   const players: PlayersFile = { players: [] } as unknown as PlayersFile;
   const field = {} as FieldFile;
-  return { players, teams: teamsFile, field };
+  const meta = {} as Meta;
+  return { players, teams: teamsFile, field, meta };
 }
 
 describe("a player's own minutes", () => {
