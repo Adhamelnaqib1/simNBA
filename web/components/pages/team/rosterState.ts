@@ -287,12 +287,14 @@ export function fiveSentence(usage: { readonly total: number; readonly effect: n
   const percent = Math.round(usage.total * 100);
   const lead = `The five on the floor would use ${percent}% of the ball together.`;
   // A total that rounds to 100% needs no second sentence: there is nothing to bring to 100%.
-  if (percent === 100) return lead;
+  // Usage comes from box scores, so the sentence says where the ball count came from.
+  const source = "Usage is from box scores.";
+  if (percent === 100) return `${lead} ${source}`;
   const change =
     Math.abs(usage.effect) < SHOWN_CHANGE
       ? "Bringing that to 100% changes almost nothing."
       : usage.effect < 0
         ? `Bringing that to 100% costs about ${plain(-usage.effect, 1)} points per 100 possessions.`
         : `Bringing that to 100% adds about ${plain(usage.effect, 1)} points per 100 possessions.`;
-  return `${lead} ${change} This is not in the rating above.`;
+  return `${lead} ${change} This is not in the rating above. ${source}`;
 }
