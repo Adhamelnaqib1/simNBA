@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import field from "../fixtures/data/field.json";
 import teams from "../fixtures/data/teams.json";
-import type { FieldFile, Position, Slot, TeamsFile } from "@/lib/data/types";
+import players from "../fixtures/data/players.json";
+import type { FieldFile, PlayersFile, Position, Slot, TeamsFile } from "@/lib/data/types";
 import { firstVisitTeams } from "@/components/pages/games/firstVisit";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import {
@@ -11,6 +12,14 @@ import {
   simRule,
 } from "@/components/pages/games/simBoard";
 import { changeSentence, unratedSentence } from "@/components/pages/games/words";
+import {
+  startSim,
+  swapSides,
+  withPlacement,
+  withTeam,
+  type SimLoaded,
+} from "@/components/pages/games/simState";
+import type { SimState } from "@/lib/state/url";
 
 const fieldFile = field as FieldFile;
 const teamsFile = teams as TeamsFile;
@@ -165,5 +174,69 @@ describe("wording", () => {
     expect(unratedSentence(["A", "B", "C", "D", "E", "F", "G"])).toBe(
       "No rating yet, counted as 0: A, B, C, D, E and 2 more.",
     );
+  });
+});
+
+const loaded: SimLoaded = { teams: teamsFile, players: players as PlayersFile };
+const halvard = teamsFile.teams.find((t) => t.abbr === "HAL")?.id ?? -1;
+const northfield = teamsFile.teams.find((t) => t.abbr === "NFK")?.id ?? -1;
+const blank: SimState = { home: { team: null, slots: [] }, away: { team: null, slots: [] }, seed: 42 };
+
+describe("startSim", () => {
+  it("starts on the first-visit teams with their rosters and does not play yet", () => {
+    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
+    expect(start.page.state.home.team).toBe(halvard);
+    expect(start.page.state.away.team).toBe(northfield);
+    expect(start.page.state.home.slots).toHaveLength(11);
+    expect(start.page.placement["home-floor"]).toHaveLength(5);
+    expect(start.played).toBeNull();
+  });
+
+  it("plays at once when a shared link names both teams", () => {
+    const linked: SimState = {
+      home: { team: halvard, slots: [] },
+      away: { team: northfield, slots: [] },
+      seed: 7,
+    };
+    const start = startSim(linked, loaded, null);
+    expect(start.played?.seed).toBe(7);
+    expect(start.played?.home.team).toBe(halvard);
+  });
+});
+
+describe("withPlacement", () => {
+  it("swaps the minutes when a bench player takes a starter's place", () => {
+    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
+    const page = start.page;
+    const floor = page.placement["home-floor"] ?? [];
+    const bench = page.placement["home-bench"] ?? [];
+    const starter = floor[0];
+    const benchman = bench[0];
+    if (starter === null || starter === undefined || benchman === null || benchman === undefined) {
+      throw new Error("no players");
+    }
+    const next = { ...page.placement, "home-floor": [benchman, ...floor.slice(1)], "home-bench": [starter, ...bench.slice(1)] };
+    const after = withPlacement(page, next);
+    const minutesOf = (id: number) => after.state.home.slots.find((s) => s.playerId === id)?.minutes;
+    const before = (id: number) => page.state.home.slots.find((s) => s.playerId === id)?.minutes;
+    expect(minutesOf(benchman)).toBe(before(starter));
+    expect(minutesOf(starter)).toBe(before(benchman));
+  });
+});
+
+describe("withTeam and swapSides", () => {
+  it("gives a newly chosen team its roster", () => {
+    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
+    const page = withTeam(start.page, "away", halvard, loaded);
+    expect(page.state.away.team).toBe(halvard);
+    expect(page.state.away.slots).toHaveLength(11);
+  });
+
+  it("swaps home and away, teams and placement together", () => {
+    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
+    const page = swapSides(start.page);
+    expect(page.state.home.team).toBe(northfield);
+    expect(page.state.away.team).toBe(halvard);
+    expect(page.placement["away-floor"]).toEqual(start.page.placement["home-floor"]);
   });
 });
