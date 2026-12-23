@@ -295,3 +295,5 @@ Task T5: fix round 2 complete (aea7b7b..ac8b827): 2122 Python tests passed in th
 Task T23: fix round 1 complete (58c6611..5d0f5af): builder reports 806 unit and 665 browser tests passed; red: one sentence corrected on T25's branch (2 projects) and one speed test under load; orchestrator looked at four dark pictures: good, one purple link; Opus re-review dispatched
 Decision: T23's test "change team" stays although no page break fails it — cost if wrong: a guard that guards little; the reviewer judges it
 Merged T25 into feat/simnba-p6 (d0dff18), web gate green: typecheck, lint, 826 unit passed / 5 skipped, builds, 623 browser passed / 45 skipped / 0 failed (Python untouched)
+Decision: T12 to T14 re-cut. The pages already ask one Engine, so connecting is a small library (lib/engine) that calls lib/model, not page work: T12 team/swap/fit/era, T13 trade/simulator, T14 connects it and tests every page on the real export. Scope and acceptance values of the approved plan are unchanged — cost if wrong: none, plan_waves.py green
+Task T12: dispatched (branch feat/simnba-p6-t12), brief-t12
