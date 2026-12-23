@@ -109,10 +109,10 @@ function swapOpening(
   const link = checkSwapLink(start.out, start.in, new Set(slots.map((s) => s.playerId)));
   const dropped: DroppedItem[] = [];
   if (start.out !== null && link.out === null) {
-    dropped.push(droppedPart(index, `${nameOf(index, start.out)} is not on ${team.name}, so that part of the link was left out.`, start.out));
+    dropped.push(droppedPart(index, `${nameOf(index, start.out)} is not on the ${team.city} team, so that part of the link was left out.`, start.out));
   }
   if (start.in !== null && link.incoming === null) {
-    dropped.push(droppedPart(index, `${nameOf(index, start.in)} is already on ${team.name}, so that part of the link was left out.`, start.in));
+    dropped.push(droppedPart(index, `${nameOf(index, start.in)} is already on the ${team.city} team, so that part of the link was left out.`, start.in));
   }
   return { view: { team: team.id, slots, out: link.out, incoming: link.incoming, message: "", kept: false }, dropped };
 }
@@ -171,6 +171,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
     ready ? (signal) => source.engine.swap(swapState, signal) : null,
     `${view.team}|${encodeSwap(swapState)}`,
   );
+  const answerWorking = ready && answer.status !== "ready";
   const value = answer.status === "ready" ? answer.value : answer.status === "working" ? answer.previous?.value ?? null : null;
   const court = courtFive(view.slots, view.out, (id) => positionOf(index, id));
   const placement: Placement = { floor: court.floor, bench: court.bench };
@@ -224,7 +225,12 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
         title={title}
         main={
           view.out === null ? null : (
-            <Button variant="main" onPress={ready ? keep : () => setPicking(true)} isDisabled={ready && answer.status !== "ready"}>
+            // aria-disabled, not disabled: a disabled button drops focus, and the visitor is still on it.
+            <Button
+              variant="main"
+              aria-disabled={answerWorking}
+              onPress={() => (ready ? (answerWorking ? undefined : keep()) : setPicking(true))}
+            >
               {ready ? "Keep this swap" : "Choose who comes in"}
             </Button>
           )

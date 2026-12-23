@@ -361,6 +361,27 @@ test.describe("player swap, focus and announcements", () => {
   });
 });
 
+test.describe("player swap, focus while the answer is worked out", () => {
+  test("the green button keeps focus after the visitor picks who comes in, while the answer is worked out", async ({ page }) => {
+    await page.goto(`${SWAP}?case=slow`);
+    await waitForPanel(page);
+    await teamBoard(page).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await buttonNamed(page, "Choose who comes in").focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).nth(0).click();
+    const keep = buttonNamed(page, "Keep this swap");
+    // The answer takes 600 ms in this case: the button is aria-disabled then, so focus stays on it.
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    await expect(keep).toBeFocused();
+    await keep.press("Enter");
+    await expect(page.getByText("is on the team now.")).toHaveCount(0);
+    await expect(keep).toBeFocused();
+    await expect(keep).not.toHaveAttribute("aria-disabled", "true");
+    await keep.press("Enter");
+    await expect(page.getByText("is on the team now.")).toBeVisible();
+  });
+});
+
 test.describe("minutes slider without a drag end", () => {
   test("changes with no drag end are one undo step, and Undo takes them all back", async ({ page }) => {
     await page.goto(TEAM);
@@ -611,8 +632,9 @@ test.describe("links, both pages", () => {
   test("player swap: a stranger going out is left out and named, and nothing is drawn as going out", async ({ page }) => {
     const stranger = rosterIds(2).find((id) => !rosterIds(1).includes(id)) ?? -1;
     await page.goto(`${SWAP}?t=1&o=${stranger}`);
+    const city = teamsFile.teams.find((t) => t.id === 1)?.city ?? "";
     await expect(page.getByRole("region", { name: "Left out of the shared link", exact: true })).toContainText(
-      "so that part of the link was left out.",
+      `is not on the ${city} team, so that part of the link was left out.`,
     );
     await expect(page.getByRole("region", { name: "Change in net rating" })).toContainText("Tap the player who goes out.");
   });
