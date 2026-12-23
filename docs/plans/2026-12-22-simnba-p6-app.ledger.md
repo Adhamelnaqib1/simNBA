@@ -236,3 +236,7 @@ Task T24: steps (a) and (b) done (1db643c..c6dba82); orchestrator look: 15 point
 Decision: shared-part fixes planned for T26 are done now by the page tasks that need them: T23 owns components/board, MinutesSlider, PageHead.module.css, data.spec.ts, board.spec.ts; T24 owns BeforeAfter, MarginHistogram, ui.spec.ts. Disjoint, so still parallel — cost if wrong: a merge conflict, seen at the merge
 Finding: data.spec.ts failed on T23's branch because the front page now loads data itself; the test changes page, not its checks
 Task T24: step (c) partly done (b68a788, 3d51315, 1a7798b), first implementer's context full; a fresh implementer takes over with brief-t24c
+Task T5: export runs end to end on real data (6d1d308..e37d0e0); Oklahoma City 2025-26 rebuilt from the files gives net 7.4018 against 7.4003 in Python. Sent back: three tests on the testing page only, usage through 2025-26, plain words, four provenance questions
+Decision: `pages` may be an empty list in meta.json, meaning "testing page only"; T5 changes readTest for it — the brief asked for it while the loader refused it — cost if wrong: one line in the loader
+Decision: players' usage and attempt share come from their latest season up to 2025-26, not 2023-24 — they are recorded facts used as input, nothing is fitted on them, and the app's ratings already include those seasons — cost if wrong: re-run the export with the older seasons
+Task T25: built (e229b02..2f437e3), all 18 points answered, builder reports 790 unit and 577 browser tests passed; Opus review dispatched
