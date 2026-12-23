@@ -154,6 +154,15 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const [picking, setPicking] = useState<{ readonly spot: number | null } | null>(null);
   const [choosingTeam, setChoosingTeam] = useState(false);
   const [editing, setEditing] = useState(false);
+  // The player the picker just put on the board: the picker's close gives focus back to its trigger,
+  // which is gone once the place is filled, so focus goes to the new magnet after the render.
+  const focusAdded = useRef<number | null>(null);
+  useEffect(() => {
+    const id = focusAdded.current;
+    if (id === null) return;
+    focusAdded.current = null;
+    document.querySelector<HTMLElement>(`[data-player="${id}"]`)?.focus({ preventScroll: true });
+  });
 
   const board = useBoard(ZONES, opening.placement, players);
   const current = log.current;
@@ -399,7 +408,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
           if (!open) setPicking(null);
         }}
         onPick={(playerId) => {
-          if (picking !== null) addAt(playerId, picking.spot);
+          if (picking !== null && addAt(playerId, picking.spot)) focusAdded.current = playerId;
         }}
       />
       <TeamPicker

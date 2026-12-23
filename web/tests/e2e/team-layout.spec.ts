@@ -411,6 +411,21 @@ test.describe("team builder, focus after Remove", () => {
   });
 });
 
+test.describe("team builder, focus after Add player", () => {
+  test("a player added to an empty place of the court leaves focus on the new magnet", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    // The first row is on the floor: taking that player off leaves an empty place there.
+    await buttonNamed(page, "Change minutes").click();
+    await page.getByRole("button", { name: /^Remove / }).first().click();
+    await buttonNamed(page, "Done").click();
+    await teamBoard(page).getByRole("button", { name: /, empty$/ }).first().click();
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await expect(teamBoard(page).locator("[data-player]:focus")).toHaveCount(1);
+  });
+});
+
 test.describe("minutes slider without a drag end", () => {
   test("changes with no drag end are one undo step, and Undo takes them all back", async ({ page }) => {
     await page.goto(TEAM);
