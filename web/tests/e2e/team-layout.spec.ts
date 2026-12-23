@@ -498,6 +498,23 @@ test.describe("minutes slider without a drag end", () => {
     await expect(thumb).toHaveValue(String(before));
     await expect(buttonNamed(page, "Undo")).toHaveAttribute("aria-disabled", "true");
   });
+
+  test("arrow keys on one slider in a row are one undo step, closed by leaving the slider", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const thumb = page.getByRole("slider", { name: /^Minutes for / }).first();
+    const before = Number(await thumb.inputValue());
+    await thumb.focus();
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+    expect(Number(await thumb.inputValue())).toBeGreaterThan(before);
+    // Leaving the slider closes the run; one Undo then takes back all three presses.
+    await page.keyboard.press("Tab");
+    await expect(buttonNamed(page, "Undo")).toBeEnabled();
+    await buttonNamed(page, "Undo").click();
+    await expect(thumb).toHaveValue(String(before));
+    await expect(buttonNamed(page, "Undo")).toHaveAttribute("aria-disabled", "true");
+  });
 });
 
 test.describe("remove on a phone", () => {

@@ -96,6 +96,12 @@ export function PlayersSection({
   // Remove takes the player off the list, so focus would fall to the page: it moves to the row now
   // in the removed row's place, else the last row's Remove, else Add player.
   const list = useRef<HTMLUListElement>(null);
+  // Whether the slider in use was moved by keys, so its run is closed by leaving it, not by each key.
+  const byKey = useRef(false);
+  function endRun(): void {
+    byKey.current = false;
+    onMinutesEnd();
+  }
   const removedRow = useRef<number | null>(null);
   useEffect(() => {
     const row = removedRow.current;
@@ -137,13 +143,25 @@ export function PlayersSection({
                       Remove
                     </Button>
                   </span>
-                  <div className={styles.editSlider}>
+                  <div
+                    className={styles.editSlider}
+                    // Capture, so the flag is set before the slider handles the press and ends a step.
+                    onPointerDownCapture={() => (byKey.current = false)}
+                    onKeyDownCapture={() => (byKey.current = true)}
+                    onBlur={(e) => {
+                      // Leaving the slider closes a run of arrow keys, which is one undo step.
+                      if (!e.currentTarget.contains(e.relatedTarget) && byKey.current) endRun();
+                    }}
+                  >
                     <MinutesSlider
                       playerName={name}
                       minutes={slot.minutes}
                       hideHead
                       onChange={(m) => onMinutes(id, m)}
-                      onChangeEnd={() => onMinutesEnd()}
+                      onChangeEnd={() => {
+                        // Each arrow press ends a slider's step; a run of presses is only closed on leaving.
+                        if (!byKey.current) onMinutesEnd();
+                      }}
                     />
                   </div>
                 </li>
