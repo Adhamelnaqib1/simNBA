@@ -1,7 +1,13 @@
+/*
+ * A figure spans two rows of its parent grid and takes their heights from it, so figures side by
+ * side share the height of their labels: a number then sits on one line even when a label wraps.
+ * Outside a grid the subgrid falls back to plain rows, and the figure stacks as before.
+ */
 .figure {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: var(--space-1);
 }
 
 .label {
@@ -9,9 +15,8 @@
   font-size: var(--size-body);
 }
 
-/* The number row sits at the foot of its figure, so two figures side by side share one line for their numbers. */
+/* The number row starts at the top of its own track: pushed to the foot, a taller row would move its number. */
 .row {
-  margin-top: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
