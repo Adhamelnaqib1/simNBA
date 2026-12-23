@@ -118,3 +118,8 @@ export function sharedSentence(
 export function sharedLinkSentence(name: string, keptLabel: string): string {
   return `${name} now counts for ${keptLabel}, so that part of the link was left out.`;
 }
+
+/** The line under the boards: how each court starts, named with the season the data is from. */
+export function courtsSentence(season: string): string {
+  return `Each court opens with the five who played the most minutes in ${season}.`;
+}

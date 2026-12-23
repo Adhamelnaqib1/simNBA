@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  EXAMPLE_FROM_SEASON,
+  EXAMPLE_PLAYER_ID,
+  eraExample,
+  fitExample,
+  opensWithExample,
+} from "@/components/pages/eras/example";
+import type { FieldFile, Slot, TeamsFile } from "@/lib/data/types";
+import type { Decoded, EraState } from "@/lib/state/url";
+
+import {
   type EraBand,
   type PlacedLabel,
   STAT_ROWS,
@@ -697,5 +707,72 @@ describe("testing page rows", () => {
       }, 0);
       expect(drawn).toBe(tests.length);
     }
+  });
+});
+
+describe("the Era machine's example, opened when the address names nothing", () => {
+  const exampleSeasons = ["1994-95", "1995-96", "1996-97"];
+  const jordanLike: EraPlayer = { id: EXAMPLE_PLAYER_ID, name: "Example", seasons: [1, 2] };
+  const bare: Decoded<EraState> = { state: { player: null, from: null, to: null }, dropped: [] };
+  const example: EraState = { player: EXAMPLE_PLAYER_ID, from: EXAMPLE_FROM_SEASON, to: "1996-97" };
+
+  it("is the example player, moved from 1995-96 to the last season in the index", () => {
+    expect(eraExample([jordanLike], exampleSeasons)).toEqual(example);
+  });
+
+  it("is not shown when the example player is not in the files", () => {
+    expect(eraExample([{ ...jordanLike, id: 1 }], exampleSeasons)).toBeNull();
+  });
+
+  it("is not shown when the example season is not in the index", () => {
+    expect(eraExample([jordanLike], ["1994-95", "1996-97"])).toBeNull();
+  });
+
+  it("is not shown when the example player did not play the example season", () => {
+    expect(eraExample([{ ...jordanLike, seasons: [0] }], exampleSeasons)).toBeNull();
+  });
+
+  it("opens the example when the address names no part at all", () => {
+    expect(opensWithExample(bare, "", example).state).toEqual(example);
+  });
+
+  it("switches the example off when the address holds any part, even a broken one", () => {
+    const named: Decoded<EraState> = { state: { player: null, from: null, to: null }, dropped: [] };
+    expect(opensWithExample(named, "p=999999", example)).toBe(named);
+    expect(opensWithExample(named, "utm=1", example)).toBe(named);
+  });
+
+  it("opens as today when there is no example", () => {
+    expect(opensWithExample(bare, "", null)).toBe(bare);
+  });
+});
+
+describe("the System fit example, opened when the address names nothing", () => {
+  const sortedRoster = (ids: readonly number[]): Slot[] => ids.map((playerId, i) => ({ playerId, minutes: 40 - i }));
+  const fieldFor = (best: number, second: number): FieldFile => ({
+    seasons: [
+      { season: "2024-25", teamId: second, abbr: "B", name: "B", net: 1, ortg: 110, drtg: 109 },
+      { season: "2025-26", teamId: best, abbr: "A", name: "A", net: 9, ortg: 118, drtg: 109 },
+      { season: "2025-26", teamId: second, abbr: "B", name: "B", net: 2, ortg: 111, drtg: 109 },
+    ],
+  });
+  const teamsWith = (best: TeamsFile["teams"][number], second: TeamsFile["teams"][number]): TeamsFile => ({
+    season: "2025-26",
+    teams: [best, second],
+  } as TeamsFile);
+  const bestTeam = { id: 1, abbr: "A", city: "Alpha", name: "Ones", pace: 100, roster: sortedRoster([10, 11, 12]) };
+  const secondTeam = { id: 2, abbr: "B", city: "Beta", name: "Twos", pace: 100, roster: sortedRoster([20]) };
+
+  it("is the most-minutes player of the best team who has fit data, on the second team", () => {
+    const fitIds = new Set([11, 12, 20]);
+    expect(fitExample(fieldFor(1, 2), teamsWith(bestTeam, secondTeam), fitIds)).toEqual({ player: 11, team: 2 });
+  });
+
+  it("skips players with no fit data", () => {
+    expect(fitExample(fieldFor(1, 2), teamsWith(bestTeam, secondTeam), new Set([12]))).toEqual({ player: 12, team: 2 });
+  });
+
+  it("is not shown when nobody on the best team has fit data", () => {
+    expect(fitExample(fieldFor(1, 2), teamsWith(bestTeam, secondTeam), new Set([20]))).toBeNull();
   });
 });

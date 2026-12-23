@@ -7,6 +7,7 @@ import teams from "../fixtures/data/teams.json";
 import players from "../fixtures/data/players.json";
 import type { FieldFile, PlayersFile, Position, Slot, TeamsFile } from "@/lib/data/types";
 import { firstVisitTeams } from "@/components/pages/games/firstVisit";
+import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import {
@@ -14,7 +15,7 @@ import {
   simLayout,
   simRule,
 } from "@/components/pages/games/simBoard";
-import { changeSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
+import { changeSentence, courtsSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
 import {
   startSim,
@@ -939,5 +940,64 @@ describe("a simulator link that lists one player on both sides", () => {
       }
     }
     expect(pairs).toBe(104);
+  });
+});
+
+describe("the trade lab opens with the first-visit teams when the address names no team", () => {
+  const defaults = firstVisitTeams(fieldFile, teamsFile);
+  const tradeKnown: KnownIds = {
+    players: new Set(players.players.map((p) => p.id)),
+    eraPlayers: new Set(),
+    teams: new Set(teamsFile.teams.map((t) => t.id)),
+    seasons: new Set(),
+  };
+  const [first, second] = teamsFile.teams;
+  const teamIds = [first?.id ?? -1, second?.id ?? -1];
+
+  it("has first-visit teams to open with", () => {
+    expect(defaults).not.toBeNull();
+  });
+
+  it("opens with both first-visit teams and nobody traded when the address is bare", () => {
+    const opened = openingTrade(decodeTrade("", tradeKnown), "", defaults);
+    expect(opened.state.a).toBe(defaults?.homeId);
+    expect(opened.state.b).toBe(defaults?.awayId);
+    expect(opened.state.aOut).toEqual([]);
+    expect(opened.state.bOut).toEqual([]);
+  });
+
+  it("leaves an address that names one team as it is", () => {
+    const search = `a=${teamIds[0]}`;
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBe(teamIds[0]);
+    expect(opened.state.b).toBeNull();
+  });
+
+  it("leaves an address that names both teams as it is", () => {
+    const search = `a=${teamIds[1]}&b=${teamIds[0]}`;
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBe(teamIds[1]);
+    expect(opened.state.b).toBe(teamIds[0]);
+  });
+
+  it("opens as today, with its sentence, when the address holds a broken team", () => {
+    const search = "a=999999";
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBeNull();
+    expect(opened.state.b).toBeNull();
+    expect(opened.dropped.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the address bare until the reader changes something", () => {
+    expect(opensOnDefaults("", defaults)).toBe(true);
+    expect(opensOnDefaults(`a=${teamIds[0]}`, defaults)).toBe(false);
+    expect(opensOnDefaults("a=999999", defaults)).toBe(false);
+    expect(opensOnDefaults("", null)).toBe(false);
+  });
+});
+
+describe("the courts line on the simulator and the trade lab", () => {
+  it("says the courts open with the five who played the most minutes in the data's season", () => {
+    expect(courtsSentence("2025-26")).toBe("Each court opens with the five who played the most minutes in 2025-26.");
   });
 });

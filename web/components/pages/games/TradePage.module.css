@@ -186,10 +186,11 @@
 }
 
 /* The site's link: ink, underlined, with a hit area of a control's height. Browser blue is never used. */
+/* A hit area of at least 24 px that takes no room: the padding is given back by an equal negative margin. */
 .link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-h);
+  display: inline-block;
+  padding-block: var(--space-1);
+  margin-block: calc(var(--space-1) * -1);
   color: var(--ink);
   text-decoration-line: underline;
   text-underline-offset: 0.2em;

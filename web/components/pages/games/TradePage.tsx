@@ -10,13 +10,16 @@ import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pag
 import { samePlacement } from "@/components/pages/games/placement";
 import {
   changeSentence,
+  courtsSentence,
   pageNames,
   sharedSentence,
   type TeamPlace,
   unratedSentence,
   zeroMinutesSentence,
 } from "@/components/pages/games/words";
+import { firstVisitTeams, type FirstVisit } from "@/components/pages/games/firstVisit";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
+import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import {
   type TradeHistory,
   type TradeLoaded,
@@ -40,7 +43,7 @@ import { TestNote } from "@/components/ui/TestNote";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { plain, signed } from "@/components/ui/format";
 import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
-import type { Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -53,7 +56,7 @@ import { measureDomains, type MeasureDomains } from "./measureScale";
 import styles from "./TradePage.module.css";
 
 const IDLE_TEXT = "Choose two teams, then tap a player.";
-const LANE_EMPTY_TEXT = "Tap or drag a player into the middle.";
+const SEND_TEXT = "Tap a player to send them to the other team.";
 const NO_TEAMS_TEXT = "Choose both teams first.";
 const NOTE_TEXT = "Salaries and trade rules are not checked.";
 const OTHER_SIDE_TEXT = "already on the other side";
@@ -72,6 +75,7 @@ interface Loaded extends TradeLoaded {
   readonly teams: TeamsFile;
   readonly players: PlayersFile;
   readonly meta: Meta;
+  readonly field: FieldFile;
 }
 
 function boardPlayers(players: PlayersFile): BoardPlayer[] {
@@ -144,7 +148,7 @@ function TeamResult({ name, side, answer, scales, nameOf, atZero }: TeamResultPr
           rangeWords={() => changeSentence(answer.change.net)}
         />
       </div>
-      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} reference={0} tone={tone} />
+      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={signedText} reference={0} tone={tone} />
       <BeforeAfter label="Offence, points scored" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
       <BeforeAfter label="Defence, points allowed (fewer is better)" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
       {zero === null ? null : <p className={styles.quiet}>{zero}</p>}
@@ -157,11 +161,23 @@ interface BoardProps {
   readonly loaded: Loaded;
   readonly source: PageSource;
   readonly link: LinkState<TradeState>;
+  /** The first-visit teams the lab opens with when the address names no team. */
+  readonly defaults: FirstVisit | null;
 }
 
+/** The query of the address now; there is none on the server. */
+function currentSearch(): string {
+  return typeof window === "undefined" ? "" : window.location.search;
+}
+
+/** The trade nobody has made: the address stays bare for it. */
+const EMPTY_TRADE: TradeState = { a: null, b: null, aOut: [], bOut: [], minutes: [] };
+
 /** The lab once its files are loaded. Remounted when the address changes from outside. */
-function TradeBoard({ loaded, source, link }: BoardProps) {
+function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
   const [start] = useState(() => startTrade(link.initial, loaded));
+  // Read once per mount: the board remounts when the address changes from outside, as the link does.
+  const [onDefaults] = useState(() => opensOnDefaults(currentSearch(), defaults));
   const [history, setHistory] = useState<TradeHistory>(start.history);
   const { trade, layout } = history.now;
   const rosters = rostersOf(loaded, trade);
@@ -187,9 +203,10 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
 
   // The address follows the trade; the link writes it after a short quiet time.
   const { write } = link;
+  const shown = onDefaults && history.past.length === 0 ? EMPTY_TRADE : trade;
   useEffect(() => {
-    write(trade);
-  }, [write, trade]);
+    write(shown);
+  }, [write, shown]);
 
   // A move on the boards is the page's change: the lane says who left. Changed during the draw, as on
   // the simulator, so the board and the page never disagree on screen.
@@ -314,7 +331,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const teamB: TeamSlot = { side: "b", name: bName, floor: bZone, bench: bBench };
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
   // The first thing to do, until a player is in the lane; then the lane's summary. Both share one line.
-  const statusText = inLane ? laneSummary(trade, aName, bName) : bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT;
+  const statusText = inLane ? laneSummary(trade, aName, bName) : bothChosen ? "" : IDLE_TEXT;
   /** One team's court, bench and buttons. The lane sits between the two teams in the DOM too. */
   const teamSection = ({ side, name, floor, bench }: TeamSlot) => (
     <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
@@ -377,6 +394,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
           {teamSection(teamB)}
         </div>
       </MagnetTable>
+      <p className={styles.quiet}>{courtsSentence(loaded.teams.season)}</p>
       {picking === null ? null : (
         <TeamPicker
           heading={`Choose the ${picking === "a" ? "first" : "second"} team`}
@@ -409,7 +427,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <Answer
         state={answer}
         nameOf={nameOf}
-        idle={null}
+        idle={bothChosen ? <p>{SEND_TEXT}</p> : null}
         // Room for the answer while it is worked out, so the page does not jump; not kept after a failure.
         minHeight={asking && answer.status === "working" ? 240 : 0}
         sideName={(side) => (side === "a" ? aName : bName)}
@@ -465,6 +483,7 @@ interface ToolProps {
 
 /** Reads the address, then shows the lab; a change from outside (Back, Forward) remounts it. */
 function TradeTool({ loaded, source }: ToolProps) {
+  const defaults = useMemo<FirstVisit | null>(() => firstVisitTeams(loaded.field, loaded.teams), [loaded]);
   const known = useMemo<KnownIds>(
     () => ({
       players: new Set(loaded.players.players.map((p) => p.id)),
@@ -474,8 +493,9 @@ function TradeTool({ loaded, source }: ToolProps) {
     }),
     [loaded],
   );
-  const link = useLinkState(decodeTrade, encodeTrade, known);
-  return <TradeBoard key={link.epoch} loaded={loaded} source={source} link={link} />;
+  const decode = (text: string, keys: KnownIds) => openingTrade(decodeTrade(text, keys), text, defaults);
+  const link = useLinkState(decode, encodeTrade, known);
+  return <TradeBoard key={link.epoch} loaded={loaded} source={source} link={link} defaults={defaults} />;
 }
 
 export interface TradePageProps {
@@ -487,12 +507,13 @@ export function TradePage({ source }: TradePageProps) {
   const load = useMemo(
     () =>
       async (): Promise<Loaded> => {
-        const [teams, players, meta] = await Promise.all([
+        const [teams, players, meta, field] = await Promise.all([
           source.data.loadTeams(),
           source.data.loadPlayers(),
           source.data.loadMeta(),
+          source.data.loadField(),
         ]);
-        return { teams, players, meta };
+        return { teams, players, meta, field };
       },
     [source],
   );

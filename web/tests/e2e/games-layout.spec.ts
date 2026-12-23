@@ -346,8 +346,17 @@ const TRADE = "/parts/trade/";
 const AWAY_PLAYER = "Put Pia Lindqvist on the bench of Northfield";
 
 test.describe("trade lab", () => {
-  test("opens with nobody chosen and says the first thing to do", async ({ page }) => {
+  test("a bare address opens with the first-visit teams and says what to do in the result area", async ({ page }) => {
     await page.goto(TRADE);
+    await expect(page.getByText("Tap a player to send them to the other team.")).toBeVisible();
+    await expect(page.getByText("Choose two teams, then tap a player.")).toHaveCount(0);
+    await expect(page.getByText("Choose both teams first.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  });
+
+  test("opens with nobody chosen and says the first thing to do", async ({ page }) => {
+    // A broken team opens the lab as it did before the first-visit teams: nobody chosen.
+    await page.goto(`${TRADE}?a=999999`);
     await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
     await expect(page.getByText("Choose two teams, then tap a player.").first()).toBeVisible();
     await expect(page.getByText("Salaries and trade rules are not checked.")).toBeVisible();
@@ -492,7 +501,7 @@ test.describe("trade lab", () => {
   });
 
   test("with nobody chosen the first thing to do sits at the top, over two empty courts, and the lane says one thing", async ({ page }) => {
-    await page.goto(TRADE);
+    await page.goto(`${TRADE}?a=999999`);
     const idle = await page.getByText("Choose two teams, then tap a player.").first().boundingBox();
     const first = await page.getByRole("region", { name: "First team players" }).boundingBox();
     expect(idle).not.toBeNull();
