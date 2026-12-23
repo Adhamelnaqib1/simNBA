@@ -414,7 +414,7 @@ The commands live in **`.claude/project.env`** so the hooks and this file can ne
 | App | Streamlit (as in STEPH Score's `steph_explorer.py`, which uses streamlit + plotly) under `app/`, one file per page. Streamlit and plotly are new dependencies here and need approval |
 | Directories off-limits | `.claude/hooks/`, `.claude/settings.json`, `.env*`, `.venv/`, `data/raw/`, `/Users/a/PossessionMaxxing`, `/Users/a/PycharmProjects/StephScore` |
 | Plans and ledgers | `docs/plans/<yyyy-mm-dd>-simnba-p<N>-<slug>.md` and `.ledger.md` (templates in `docs/plans/_TEMPLATE.*`) |
-| Season scope (user decisions 2026-12-16) | Game logs from 1979-80; season-level tiers from their first season (Section 14); PBP + rotation backfill from 2007-08; last complete season 2025-26 |
+| Season scope (user decisions 2026-12-16; PBP start changed 2026-12-23) | Game logs from 1979-80; season-level tiers from their first season (Section 14); PBP + rotations from 1996-97, their first season (was 2007-08; 1996-97 to 2006-07 not fetched yet, see `docs/plans/2026-12-23-simnba-pbp-1996.md`); last complete season 2025-26 |
 | Reference data | `data/reference/` (committed, hand-maintained): `coach_changes.csv`, unverified recall until checked against rosters |
 
 The resolved commands are the definition of "verified." When you change tooling, update `.claude/project.env` in the same commit.
