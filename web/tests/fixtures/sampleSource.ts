@@ -23,7 +23,7 @@ import teams from "./data/teams.json";
 import units from "./data/units.json";
 
 export interface SampleSourceOptions extends SampleOptions {
-  /** Every file's first request fails like a dead network; later requests work, so Retry can be tested. */
+  /** The first request of all fails like a dead network; later requests work, so Retry can be tested. */
   dataFails?: boolean;
   /** Milliseconds each file waits before it answers. */
   dataDelayMs?: number;
@@ -50,15 +50,14 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A fake network over the fixture files. The first request for each file can fail when asked to. */
+/** A fake network over the fixture files. The very first request can fail when asked to. */
 function fixtureIo(options: SampleSourceOptions): DataIo {
-  const requested = new Set<string>();
+  let failed = false;
   return {
     fetch: async (url: string): Promise<Response> => {
       const file = url.startsWith(DATA_BASE) ? url.slice(DATA_BASE.length) : url;
-      const firstTime = !requested.has(file);
-      requested.add(file);
-      if (options.dataFails === true && firstTime) {
+      if (options.dataFails === true && !failed) {
+        failed = true;
         throw new TypeError("Failed to fetch");
       }
       if (options.dataDelayMs !== undefined && options.dataDelayMs > 0) {

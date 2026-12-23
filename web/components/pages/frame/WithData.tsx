@@ -34,6 +34,7 @@ export function WithData<T>({ load, loadKey, children, minHeight }: WithDataProp
         title="Loading the data"
         text="Getting the files for this page."
         minHeight={minHeight}
+        plain
       />
     );
   }
@@ -45,6 +46,7 @@ export function WithData<T>({ load, loadKey, children, minHeight }: WithDataProp
         text={dataErrorText(state.error)}
         onRetry={state.retry}
         minHeight={minHeight}
+        plain
       />
     );
   }
