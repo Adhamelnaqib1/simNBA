@@ -16,10 +16,11 @@ import {
   withPlacement,
   withTeam,
 } from "@/components/pages/games/simState";
-import { pageNames, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
+import { pageNames, sharedSentence, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
+import { pageRosters } from "@/lib/state/pairRosters";
 import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
 import { TeamPicker } from "@/components/ui/TeamPicker";
@@ -150,6 +151,12 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   const nameMap = useMemo(() => new Map(loaded.players.players.map((p) => [p.id, p.name] as const)), [loaded]);
   const nameOf = (id: number): string => nameMap.get(id) ?? `Player ${id}`;
   const zones = useMemo(() => simZones(homeName, awayName), [homeName, awayName]);
+  const { home: homeTeam, away: awayTeam } = page.state;
+  const sharedPlayers = useMemo(
+    () => pageRosters(loaded.teams, loaded.players.players, homeTeam.team, awayTeam.team).shared,
+    [loaded, homeTeam.team, awayTeam.team],
+  );
+  const sharedLine = sharedSentence(sharedPlayers, loaded.teams.season, nameOf, (id) => (id === homeTeam.team ? homeName : awayName));
   const [homeFloor, homeBench, awayFloor, awayBench] = zones;
   const players = useMemo(() => boardPlayers(loaded.players), [loaded]);
   const board = useBoard(zones, page.placement, players);
@@ -231,6 +238,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
           </Button>
         </div>
       </PageHead>
+      {sharedLine === null ? null : <p className={styles.quiet}>{sharedLine}</p>}
       <DroppedNote
         items={[...link.dropped, ...start.dropped].map((d) => ({
           text: d.text,

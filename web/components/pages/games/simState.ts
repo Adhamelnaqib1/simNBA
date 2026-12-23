@@ -1,7 +1,9 @@
 import type { Placement } from "@/components/board";
 import type { FirstVisit } from "@/components/pages/games/firstVisit";
 import { type SideLayout, type SimSide, minutesAfterMove, simLayout } from "@/components/pages/games/simBoard";
+import { pageNames, sharedLinkSentence, type TeamPlace } from "@/components/pages/games/words";
 import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { type SharedPlayer, dropShared, pageRosters } from "@/lib/state/pairRosters";
 import type { Dropped, SideState, SimState } from "@/lib/state/url";
 
 /** The files the simulator needs besides its own state. */
@@ -54,12 +56,30 @@ export function placementOf(state: SimState, positions: ReadonlyMap<number, Posi
   };
 }
 
-/** A side's state for a team: its roster when no minutes came from the link. */
-function sideFor(teamId: number | null, linked: SideState, teams: TeamsFile): SideState {
-  const team = teamById(teams, teamId);
-  if (team === undefined) return { team: null, slots: [] };
-  const slots: Slot[] = linked.slots.length > 0 ? linked.slots : team.roster.map((s) => ({ ...s }));
-  return { team: team.id, slots };
+/** The rosters of both sides for a pair of teams: a shared player stands with the later team only. */
+function sidesOf(
+  loaded: SimLoaded,
+  home: number | null,
+  away: number | null,
+): { home: readonly Slot[] | null; away: readonly Slot[] | null; shared: readonly SharedPlayer[] } {
+  const page = pageRosters(loaded.teams, loaded.players.players, home, away);
+  return { home: page.first, away: page.second, shared: page.shared };
+}
+
+/**
+ * A side's state for a team: its roster when no minutes came from the link. The link's minutes are
+ * kept, without any shared player the team does not keep.
+ */
+function sideFor(
+  teamId: number | null,
+  linked: SideState,
+  roster: readonly Slot[] | null,
+  shared: readonly SharedPlayer[],
+): SideState {
+  if (teamId === null || roster === null) return { team: null, slots: [] };
+  const slots: Slot[] =
+    linked.slots.length > 0 ? dropShared(linked.slots, shared, teamId) : roster.map((s) => ({ ...s }));
+  return { team: teamId, slots };
 }
 
 const SAME_TEAM_NOTE = "The link named one team on both sides, so the away side was left out.";
@@ -100,21 +120,54 @@ function linkedSideFor(teamId: number | null, linked: SideState): SideState {
 }
 
 /**
+ * The sentences for the link's players that a shared player takes off a side: each one says the team
+ * he counts for. Both sides are in the link's order, so the home side's sentences come first.
+ */
+function sharedDrops(
+  loaded: SimLoaded,
+  side: SideState,
+  shared: readonly SharedPlayer[],
+  labelOf: (teamId: number) => string,
+): Dropped[] {
+  if (side.team === null) return [];
+  const teamId = side.team;
+  const nameOf = (id: number): string => loaded.players.players.find((p) => p.id === id)?.name ?? `Player ${id}`;
+  return side.slots.flatMap((s) => {
+    const moved = shared.find((x) => x.playerId === s.playerId && x.keptBy !== teamId);
+    if (moved === undefined) return [];
+    return [{ text: sharedLinkSentence(nameOf(s.playerId), labelOf(moved.keptBy)), playerId: null }];
+  });
+}
+
+/** The label of each of the two chosen teams, as the page names them. */
+function labelsOf(loaded: SimLoaded, home: number | null, away: number | null): (teamId: number) => string {
+  const place = (id: number | null): TeamPlace | null => teamById(loaded.teams, id) ?? null;
+  const [homeLabel, awayLabel] = pageNames(place(home), place(away));
+  return (teamId: number): string => (teamId === home ? homeLabel : awayLabel);
+}
+
+/**
  * Where the page starts. A team the link does not name is a first-visit team. A link naming both
  * teams plays at once; any other start waits for the Play button.
  */
 export function startSim(decoded: SimState, loaded: SimLoaded, defaults: FirstVisit | null): SimStart {
   const positions = positionsOf(loaded.players);
   const picked = pickTeams(decoded, defaults);
-  const state: SimState = {
-    home: sideFor(picked.home, linkedSideFor(picked.home, decoded.home), loaded.teams),
-    away: sideFor(picked.away, linkedSideFor(picked.away, decoded.away), loaded.teams),
-    seed: decoded.seed,
-  };
+  const rosters = sidesOf(loaded, picked.home, picked.away);
+  const linkedHome = linkedSideFor(picked.home, decoded.home);
+  const linkedAway = linkedSideFor(picked.away, decoded.away);
+  const home = sideFor(picked.home, linkedHome, rosters.home, rosters.shared);
+  const away = sideFor(picked.away, linkedAway, rosters.away, rosters.shared);
+  const state: SimState = { home, away, seed: decoded.seed };
+  const labelOf = labelsOf(loaded, picked.home, picked.away);
+  const sharedDropped = [
+    ...sharedDrops(loaded, linkedHome, rosters.shared, labelOf),
+    ...sharedDrops(loaded, linkedAway, rosters.shared, labelOf),
+  ];
   return {
     page: { state, placement: placementOf(state, positions) },
     played: picked.linkedBoth ? state : null,
-    dropped: picked.dropped,
+    dropped: [...picked.dropped, ...sharedDropped],
   };
 }
 
@@ -135,16 +188,40 @@ export function withPlacement(page: SimPage, next: Placement): SimPage {
   };
 }
 
-/** The page after one side is given another team: its roster, laid out again. */
+/** The zones of one side, laid out from its state. */
+function zonesOf(side: SimSide, state: SideState, positions: ReadonlyMap<number, Position | null>): Placement {
+  const layout = layoutOf(state, positions);
+  return { [`${side}-floor`]: [...layout.floor], [`${side}-bench`]: [...layout.bench] };
+}
+
+/**
+ * The page after one side is given another team. The rosters are worked out again for the new pair.
+ * The other side keeps its minutes and its boards, unless the new pair changes which of its players
+ * are shared: then it is laid out again from its roster.
+ */
 export function withTeam(page: SimPage, side: SimSide, teamId: number, loaded: SimLoaded): SimPage {
   const positions = positionsOf(loaded.players);
-  const chosen = sideFor(teamId, { team: null, slots: [] }, loaded.teams);
-  const state: SimState = { ...page.state, [side]: chosen };
-  const layout = layoutOf(chosen, positions);
+  const other: SimSide = side === "home" ? "away" : "home";
+  const before = sidesOf(loaded, page.state.home.team, page.state.away.team);
+  const homeTeam = side === "home" ? teamId : page.state.home.team;
+  const awayTeam = side === "away" ? teamId : page.state.away.team;
+  const after = sidesOf(loaded, homeTeam, awayTeam);
+  const rosters = { home: after.home, away: after.away };
+  const chosen = sideFor(teamId, { team: null, slots: [] }, rosters[side], after.shared);
+  const otherTeam = other === "home" ? homeTeam : awayTeam;
+  const sharingKept = JSON.stringify(before.shared) === JSON.stringify(after.shared);
+  const kept = sharingKept
+    ? page.state[other]
+    : sideFor(otherTeam, { team: null, slots: [] }, rosters[other], after.shared);
+  const state: SimState = {
+    home: side === "home" ? chosen : kept,
+    away: side === "away" ? chosen : kept,
+    seed: page.state.seed,
+  };
   const placement: Placement = {
     ...page.placement,
-    [`${side}-floor`]: [...layout.floor],
-    [`${side}-bench`]: [...layout.bench],
+    ...zonesOf(side, chosen, positions),
+    ...(sharingKept ? {} : zonesOf(other, kept, positions)),
   };
   return { state, placement };
 }
