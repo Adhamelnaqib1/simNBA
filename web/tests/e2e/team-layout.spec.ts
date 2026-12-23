@@ -647,3 +647,137 @@ test.describe("menu and Back, both pages", () => {
     await expect.poll(() => panel.textContent()).toBe(before);
   });
 });
+
+/** A magnet's button, found by the name it starts with (the board's magnets say where they are after the comma). */
+function magnetNamed(scope: Locator, name: string): Locator {
+  return scope.getByRole("button", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) });
+}
+
+/** The team board's group, the court and bench as the page names them. */
+function teamBoard(page: Page): Locator {
+  return page.getByRole("group", { name: "Team on the board" });
+}
+
+/** Presses the mouse at one point, moves it to another in steps, and lets go. */
+async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 3, from.y);
+  await page.mouse.move(to.x, to.y, { steps: 14 });
+  await page.mouse.up();
+}
+
+/** The centre of a box that is drawn, or a failure that names what has no box. */
+async function centreOf(locator: Locator, what: string): Promise<{ x: number; y: number }> {
+  const box = await locator.boundingBox();
+  if (box === null) throw new Error(`${what} has no box`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test.describe("team builder, actions", () => {
+  test("change team: the old numbers never sit under the new team's name", async ({ page }) => {
+    await page.goto(`${TEAM}?case=slow`);
+    await waitForRating(page);
+    const title = page.getByRole("heading", { level: 1 });
+    const hero = page.getByRole("region", { name: "Projected rating" });
+    const oldTitle = await title.textContent();
+    const oldHero = await hero.textContent();
+    await buttonNamed(page, "Change team").click();
+    await page.getByRole("dialog").getByRole("option").nth(1).click();
+    await expect(title).not.toHaveText(oldTitle ?? "");
+    // The answer for the new team takes 600 ms in this case, so the old one must be gone by now.
+    expect(await hero.textContent()).not.toBe(oldHero);
+    await waitForRating(page);
+  });
+
+  test("add a player, then remove one, on a 20 player team", async ({ page }) => {
+    await page.goto(`${TEAM}?case=roster20`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const rows = page.getByRole("list", { name: "Players on the team" }).getByRole("listitem");
+    await expect(rows).toHaveCount(20);
+    await buttonNamed(page, "Add player").click();
+    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await expect(rows).toHaveCount(21);
+    await page.getByRole("button", { name: /^Remove / }).last().click();
+    await expect(rows).toHaveCount(20);
+  });
+
+  test("a bench player dragged with the mouse to the floor trades places, and the bench lists the one who came off", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const bench = page.locator('[data-tray="bench"]');
+    const floorMagnet = teamBoard(page).locator("[data-player]").first();
+    const floorName = await spokenName(floorMagnet);
+    const benchMagnet = bench.locator("[data-player]").first();
+    const benchName = await spokenName(benchMagnet);
+    await mouseDrag(page, await centreOf(benchMagnet, "the bench magnet"), await centreOf(floorMagnet, "the floor magnet"));
+    await expect(magnetNamed(bench, floorName)).toHaveCount(1);
+    await expect(magnetNamed(bench, benchName)).toHaveCount(0);
+  });
+
+  test("a mouse drag of a court player to the bench moves that player onto the bench", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const bench = page.locator('[data-tray="bench"]');
+    const courtMagnet = teamBoard(page).locator("[data-player]").first();
+    const name = await spokenName(courtMagnet);
+    await mouseDrag(page, await centreOf(courtMagnet, "the court magnet"), await centreOf(bench, "the bench"));
+    await expect(magnetNamed(bench, name)).toHaveCount(1);
+  });
+
+  test("a minutes drag of 10 or more ticks shows the number and the changes, and one Undo brings all back", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const slider = page.getByRole("slider", { name: /^Minutes for / }).first();
+    const step = Number(await slider.getAttribute("step"));
+    const before = Number(await slider.inputValue());
+    const thumb = await centreOf(slider, "the minutes slider");
+    await mouseDrag(page, thumb, { x: thumb.x + 200, y: thumb.y });
+    expect(Number(await slider.inputValue()) - before).toBeGreaterThanOrEqual(10 * step);
+    await expect(page.getByText("Everyone else shares the difference, so the team stays at 240.")).toBeVisible();
+    await buttonNamed(page, "Undo").click();
+    await expect(slider).toHaveValue(String(before));
+    await expect(buttonNamed(page, "Undo")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("Reset team brings the real roster back and is off again", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const list = page.getByRole("list", { name: "Players on the team" });
+    const minutes = async (): Promise<string[]> => (await list.locator("output").allTextContents()).sort();
+    const real = await minutes();
+    await list.getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(minutes).not.toEqual(real);
+    await buttonNamed(page, "Reset team").click();
+    await expect.poll(minutes).toEqual(real);
+    await expect(buttonNamed(page, "Reset team")).toBeDisabled();
+  });
+
+  test("Undo keeps focus on Undo, so the keyboard user can press it again", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    await page.getByRole("list", { name: "Players on the team" }).getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    await buttonNamed(page, "Undo").focus();
+    await page.keyboard.press("Enter");
+    await expect(buttonNamed(page, "Undo")).toBeFocused();
+  });
+
+  test("Change minutes opens the minutes and Done closes them", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    await expect(page.getByRole("list", { name: "Players on the team" })).toBeVisible();
+    await buttonNamed(page, "Done").click();
+    await expect(page.getByRole("list", { name: "Players on the team" })).toHaveCount(0);
+    await expect(buttonNamed(page, "Change minutes")).toBeVisible();
+  });
+});
