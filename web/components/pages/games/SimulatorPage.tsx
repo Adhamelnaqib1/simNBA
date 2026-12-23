@@ -97,7 +97,7 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
     <div className={stale ? `${styles.result} ${styles.stale}` : styles.result}>
       <h2 className={styles.winner}>{`${homeName} wins`}</h2>
       <p className={styles.share}>{homeAwayShares(homeWins.point).home}</p>
-      <p>{`Between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
+      <p>{`Usually between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
       <p>{`${awayName} wins ${homeAwayShares(homeWins.point).away}.`}</p>
       <MarginHistogram
         margins={answer.margins}
@@ -265,7 +265,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         <div ref={resultRef}>
         <Panel label="Simulated games" busy={answer.status === "working"}>
           <p role="status" className={sr.srOnly}>
-            {answer.status === "ready" ? `${shownHome} wins ${homeAwayShares(answer.value.homeWins.point).home}.` : ""}
+            {answer.status === "ready" ? "Numbers updated." : ""}
           </p>
           {stale ? (
             <div className={styles.staleRow}>

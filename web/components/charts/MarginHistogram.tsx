@@ -223,7 +223,7 @@ export function MarginHistogram({
               format={signed}
               reference={0}
               showEnds={false}
-              srText={`Average ${signed(margin.point)}, middle 95% of games between ${signed(margin.lo)} and ${signed(margin.hi)}`}
+              srText={marginSummary({ games, homeName, awayName, margin })}
               fill
             />
           </div>

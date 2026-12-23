@@ -42,8 +42,8 @@ function endsText(
 
 /**
  * Two range marks on one shared axis, labelled. The marks fill their column, so the axis and the
- * marks always share one width. Before is neutral grey; after is the accent. The second team's
- * colour is never used here, so orange only ever means the second team.
+ * marks always share one width. Before is neutral grey; after takes the team's tone: accent for the
+ * first team, the second team's colour for the second.
  */
 export function BeforeAfter({
   label,

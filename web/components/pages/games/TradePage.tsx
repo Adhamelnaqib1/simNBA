@@ -187,6 +187,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   }
 
   function changeTeam(side: TradeSide, teamId: number): void {
+    // Picking the team already chosen changes nothing, so it is not a step to undo.
+    if ((side === "a" ? trade.a : trade.b) === teamId) return;
     apply(chooseTeam(history, side, teamId, loaded), `The ${side === "a" ? "first" : "second"} team is now ${cityOf(teamId)}.`);
   }
 
@@ -293,7 +295,10 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <DroppedNote
         items={[...link.dropped, ...start.dropped].map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
       />
-      {inLane ? null : <p className={styles.idle}>{idleText}</p>}
+      {/* Kept in place when the first player moves: hidden, not removed, so the boards do not jump. */}
+      <p className={inLane ? `${styles.idle} ${styles.kept}` : styles.idle} aria-hidden={inLane ? "true" : undefined}>
+        {idleText}
+      </p>
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
           {/* First in the page, so a phone keeps it in view above both teams. */}
@@ -343,7 +348,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         />
       )}
       <p role="status" className={sr.srOnly}>
-        {result === null ? "" : `${aName}: ${changeSentence(result.a.change.net)} ${bName}: ${changeSentence(result.b.change.net)}`}
+        {result === null ? "" : "Numbers updated."}
       </p>
       <Answer
         state={answer}

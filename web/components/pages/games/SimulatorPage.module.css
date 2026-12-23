@@ -120,7 +120,7 @@
 }
 
 .winner {
-  font-family: var(--figure);
+  font-family: var(--body);
   font-size: var(--size-title);
   font-weight: 600;
   margin: 0;
