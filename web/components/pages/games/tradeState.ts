@@ -165,11 +165,35 @@ export function chooseTeam(
  * Records the boards' placement after a move: the lane trays say who leaves each team. Manual minutes
  * for players who are no longer on a team are dropped.
  */
+/** The zones of each team, a lane tray counting for the team its players are going to. */
+const SIDE_OF_ZONE: Readonly<Record<string, TradeSide>> = {
+  "a-floor": "a",
+  "a-bench": "a",
+  "to-a": "a",
+  "b-floor": "b",
+  "b-bench": "b",
+  "to-b": "b",
+};
+
+/** The side a player is on in a placement, or undefined when the placement does not show that player. */
+function sideIn(layout: Placement, playerId: number): TradeSide | undefined {
+  const zone = Object.keys(SIDE_OF_ZONE).find((z) => layout[z]?.includes(playerId));
+  return zone === undefined ? undefined : SIDE_OF_ZONE[zone];
+}
+
+/**
+ * Records a move. A player who changes side loses the minutes set by hand: the setting was made for
+ * the side that player left, so returning plays the engine minutes again.
+ */
 export function commitLayout(history: TradeHistory, layout: Placement, loaded: TradeLoaded): TradeHistory {
+  const before = history.now.layout;
   const trade = pruned(loaded, {
     ...history.now.trade,
     aOut: (layout["to-b"] ?? []).filter((id): id is number => id !== null),
     bOut: (layout["to-a"] ?? []).filter((id): id is number => id !== null),
+    minutes: history.now.trade.minutes.filter(
+      (s) => sideIn(before, s.playerId) === sideIn(layout, s.playerId),
+    ),
   });
   return pushed(history, { trade, layout });
 }

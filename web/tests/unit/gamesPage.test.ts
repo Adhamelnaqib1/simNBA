@@ -455,20 +455,67 @@ describe("startTrade and the links it is given", () => {
   });
 });
 
-describe("a hand-set minute follows its player to the other side", () => {
-  it("keeps the minute the player had when that player is sent across the lane", () => {
-    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
-    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+describe("a hand-set minute is removed when its player changes side", () => {
+  /** Team a is 4 and team b is 1; the first starter of team a, with the minutes the engine gives that player at home. */
+  function withStarter() {
+    const h2 = chooseTeam(chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded), "b", 1, tradeLoaded);
     const first = h2.now.layout["a-floor"]?.[0];
     if (first === null || first === undefined) throw new Error("no starter");
-    const timed = setMinute(h2, first, 30);
-    const sent = commitLayout(
-      timed,
-      { ...timed.now.layout, "a-floor": [null, ...(timed.now.layout["a-floor"] ?? []).slice(1)], "to-b": [first] },
+    const untouched = minutesAfterTrade(tradeLoaded.teams, h2.now.trade, "a").find((s) => s.playerId === first);
+    if (untouched === undefined) throw new Error("starter not on the roster");
+    return { h2, first, rosterMinutes: untouched.minutes };
+  }
+
+  /** Sends a player from team a's floor into the lane for team b. */
+  function sendOut(h: ReturnType<typeof chooseTeam>, playerId: number) {
+    const floor = h.now.layout["a-floor"] ?? [];
+    return commitLayout(
+      h,
+      { ...h.now.layout, "a-floor": floor.map((id) => (id === playerId ? null : id)), "to-b": [playerId] },
       tradeLoaded,
     );
-    const onB = minutesAfterTrade(tradeLoaded.teams, sent.now.trade, "b").find((s) => s.playerId === first);
-    expect(onB?.minutes).toBe(30);
+  }
+
+  /** Brings a lane player back to an empty place on team a's floor. */
+  function bringBack(h: ReturnType<typeof chooseTeam>, playerId: number) {
+    const floor = h.now.layout["a-floor"] ?? [];
+    const empty = floor.indexOf(null);
+    const next = [...floor];
+    next[empty] = playerId;
+    return commitLayout(h, { ...h.now.layout, "a-floor": next, "to-b": [] }, tradeLoaded);
+  }
+
+  it("removes the setting when the player is sent to the other team", () => {
+    const { h2, first } = withStarter();
+    const sent = sendOut(setMinute(h2, first, 30), first);
+    expect(sent.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
+  });
+
+  it("a player sent out, set to 5 on the other team, then brought back plays the engine minutes at home", () => {
+    const { h2, first, rosterMinutes } = withStarter();
+    const away = setMinute(sendOut(setMinute(h2, first, 30), first), first, 5);
+    expect(away.now.trade.minutes.some((s) => s.playerId === first && s.minutes === 5)).toBe(true);
+    const home = bringBack(away, first);
+    expect(home.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
+    expect(minutesAfterTrade(tradeLoaded.teams, home.now.trade, "a").find((s) => s.playerId === first)?.minutes).toBe(
+      rosterMinutes,
+    );
+  });
+
+  it("keeps the setting of another player who did not change side", () => {
+    const { h2, first } = withStarter();
+    const second = h2.now.layout["a-floor"]?.[1];
+    if (second === null || second === undefined) throw new Error("no second starter");
+    const timed = setMinute(h2, second, 12);
+    const back = bringBack(sendOut(setMinute(timed, first, 30), first), first);
+    expect(back.now.trade.minutes).toEqual([{ playerId: second, minutes: 12 }]);
+  });
+
+  it("undo brings the removed setting back", () => {
+    const { h2, first } = withStarter();
+    const timed = setMinute(h2, first, 30);
+    const sent = sendOut(timed, first);
+    expect(undoTrade(sent).now.trade.minutes).toEqual([{ playerId: first, minutes: 30 }]);
   });
 });
 
