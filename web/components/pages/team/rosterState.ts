@@ -284,10 +284,13 @@ export function realNetSentence(field: FieldFile, teams: TeamsFile, team: Team):
 /** The sentence about the five on the floor, or null when there are not five to describe. */
 export function fiveSentence(usage: { readonly total: number; readonly effect: number } | null): string | null {
   if (usage === null) return null;
-  const lead = `The five on the floor would use ${plain(usage.total * 100, 0)}% of the ball together.`;
+  const percent = Math.round(usage.total * 100);
+  const lead = `The five on the floor would use ${percent}% of the ball together.`;
+  // A total that rounds to 100% needs no second sentence: there is nothing to bring to 100%.
+  if (percent === 100) return lead;
   const change =
     Math.abs(usage.effect) < SHOWN_CHANGE
-      ? "Bringing that to 100% changes nothing."
+      ? "Bringing that to 100% changes almost nothing."
       : usage.effect < 0
         ? `Bringing that to 100% costs about ${plain(-usage.effect, 1)} points per 100 possessions.`
         : `Bringing that to 100% adds about ${plain(usage.effect, 1)} points per 100 possessions.`;

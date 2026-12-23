@@ -287,6 +287,16 @@ describe("the five on the floor", () => {
   it("says nothing when the five are not known", () => {
     expect(fiveSentence(null)).toBe(null);
   });
+
+  it("says only the usage when it rounds to 100%, with no second sentence", () => {
+    expect(fiveSentence({ total: 1.004, effect: -1.2 })).toBe("The five on the floor would use 100% of the ball together.");
+  });
+
+  it("says a change too small to show changes almost nothing", () => {
+    expect(fiveSentence({ total: 1.08, effect: 0.01 })).toBe(
+      "The five on the floor would use 108% of the ball together. Bringing that to 100% changes almost nothing. This is not in the rating above.",
+    );
+  });
 });
 
 describe("the player swap", () => {
