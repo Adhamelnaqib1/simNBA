@@ -793,4 +793,61 @@ test.describe("trade lab moves", () => {
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   });
 
+  test("Reset minutes brings every minute back, and one Undo brings back the changes it cleared", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    const list = page.getByRole("region", { name: "Minutes for Northfield after the trade" });
+    const readValues = () => list.getByRole("slider").evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+    const engine = await readValues();
+    const aldous = page.getByRole("slider", { name: SLIDER });
+    const others = list.getByRole("slider", { name: /^Minutes for (?!Quincy Aldous$)/ });
+    await aldous.focus();
+    await page.keyboard.press("ArrowRight");
+    await others.first().focus();
+    await page.keyboard.press("ArrowLeft");
+    const changed = await readValues();
+    expect(changed).not.toEqual(engine);
+    await page.getByRole("button", { name: "Reset minutes" }).first().click();
+    expect(await readValues()).toEqual(engine);
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(await readValues()).toEqual(changed);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
+  test("a drag that ends where it began leaves Undo off", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    const slider = page.getByRole("slider", { name: SLIDER });
+    const before = await slider.inputValue();
+    const thumbEl = slider.locator("xpath=../..");
+    await thumbEl.scrollIntoViewIfNeeded();
+    const thumb = await thumbEl.boundingBox();
+    if (thumb === null) throw new Error("the slider has no box");
+    const x = thumb.x + thumb.width / 2;
+    const y = thumb.y + thumb.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y, { steps: 8 });
+    await page.mouse.move(x, y, { steps: 8 });
+    await page.mouse.up();
+    expect(await slider.inputValue()).toBe(before);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  });
+
 });
+
+test.describe("simulator late answers", () => {
+  // The slow case answers after 600 ms. The question was asked before the swap, so the answer
+  // that arrives later is the old result: it names the teams that played, dimmed, never the new ones.
+  test("an answer that arrives after the sides were swapped names the teams that played it", async ({ page }) => {
+    await page.goto("/parts/simulator/?case=slow");
+    await page.getByRole("button", { name: PLAY_NAME }).click();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Halvard wins" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Northfield wins" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
+  });
+});
+
