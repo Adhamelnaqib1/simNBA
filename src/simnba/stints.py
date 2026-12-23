@@ -1,7 +1,7 @@
 """Stints: constant 5-v-5 lineups with the points and possessions scored in each.
 
 Inputs are GameRotation (``in_time_real`` / ``out_time_real``, tenths of a second of elapsed game
-time) for both teams and PlayByPlayV3 rows for one game. Tier: play-by-play (2007-08 onwards in
+time) for both teams and PlayByPlayV3 rows for one game. Tier: play-by-play (1996-97 onwards in
 this project's backfill).
 
 Output layout (one row per stint with exactly five home and five away players)

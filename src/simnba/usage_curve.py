@@ -1,7 +1,7 @@
 """Usage-efficiency curve (Phase 3, M4): within-player g(usg) with a cluster-bootstrap band.
 
 Data tiers used: box (LeagueDashPlayerStats base + advanced, 1996-97+) for the curve, and
-play-by-play (PlayByPlayV3, 2007-08+) only to fit the free-throw trip coefficient k.
+play-by-play (PlayByPlayV3, 1996-97+) only to fit the free-throw trip coefficient k.
 
 Model, per player-season, weighted by attempts ``fga + k*fta``::
 
@@ -54,13 +54,13 @@ import numpy.typing as npt
 import pandas as pd
 from sklearn.model_selection import GroupKFold
 
-from simnba.config import HELDOUT_SEASONS, SEED, season_start_year
+from simnba.config import HELDOUT_SEASONS, PBP_BACKFILL_FIRST_SEASON, SEED, season_start_year
 
 FloatArray = npt.NDArray[np.float64]
 
 BASES = ("linear", "quadratic", "spline")
 FIRST_BOX_YEAR = 1996  # LeagueDashPlayerStats (usg_pct) starts in 1996-97
-FIRST_PBP_YEAR = 2007  # k is fitted on the PBP backfill era
+FIRST_PBP_YEAR = season_start_year(PBP_BACKFILL_FIRST_SEASON)  # k is fitted on the PBP era
 # Phase 3 plan: every season from the first held-out one on is held out of every fit.
 FIRST_HELDOUT_YEAR = min(season_start_year(s) for s in HELDOUT_SEASONS)
 N_FOLDS = 5

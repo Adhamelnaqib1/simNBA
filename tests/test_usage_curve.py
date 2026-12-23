@@ -180,7 +180,7 @@ def test_count_ft_trips_ignores_non_free_throws_and_other_seasons() -> None:
 def test_fit_ft_trip_coef_rejects_pre_pbp_era_and_empty() -> None:
     con = duckdb.connect(":memory:")
     with pytest.raises(ValueError, match="before"):
-        fit_ft_trip_coef(con, ["2005-06"])
+        fit_ft_trip_coef(con, ["1995-96"])
     with pytest.raises(ValueError, match="empty"):
         fit_ft_trip_coef(con, [])
 

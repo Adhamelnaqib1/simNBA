@@ -41,6 +41,7 @@ from simnba import era_data
 from simnba.config import (
     DUCKDB_PATH,
     HELDOUT_SEASONS,
+    PBP_BACKFILL_FIRST_SEASON,
     PROCESSED_DIR,
     REFERENCE_DIR,
     REPORTS_GENERATED_DIR,
@@ -116,11 +117,11 @@ TARGETS: tuple[str, ...] = HELDOUT_SEASONS
 EXPOSURE_FIRST = "1985-86"
 EXPOSURE_LAST = "2025-26"
 SENSITIVITY_FIRST = "2013-14"
-K_FIRST = "2007-08"
+K_FIRST = PBP_BACKFILL_FIRST_SEASON
 USAGE_FIRST = "1996-97"
-USAGE_SENS_FIRST = "2007-08"
+USAGE_SENS_FIRST = "2007-08"  # comparison window for the sensitivity curve, not the PBP start
 USAGE_LAST = "2025-26"
-RAPM_FIRST = "2007-08"
+RAPM_FIRST = PBP_BACKFILL_FIRST_SEASON
 RAPM_LAST = "2025-26"
 
 TIERS_FACTORS_BOX = ["box", "phase2_roles", "box_style_axes"]
