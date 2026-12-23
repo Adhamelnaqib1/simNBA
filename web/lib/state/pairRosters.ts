@@ -46,8 +46,8 @@ export function pairRosters(
   }
 
   return {
-    first: dropped(firstRoster, shared, first),
-    second: dropped(secondRoster, shared, second),
+    first: dropShared(firstRoster, shared, first),
+    second: dropShared(secondRoster, shared, second),
     shared,
   };
 }
@@ -74,19 +74,51 @@ function keeperOf(
   return inFirst > inSecond ? first : second;
 }
 
-/** The roster of `teamId` without the shared players this team does not keep, in roster order. */
-function dropped(
-  roster: Slot[],
+export function dropShared(
+  slots: Slot[],
   shared: readonly SharedPlayer[],
   teamId: number,
 ): Slot[] {
   const gone = new Set(
     shared.filter((s) => s.keptBy !== teamId).map((s) => s.playerId),
   );
-  if (gone.size === 0) return roster;
-  let slots = roster;
-  for (const slot of roster) {
-    if (gone.has(slot.playerId)) slots = removeSlot(slots, slot.playerId).slots;
+  if (gone.size === 0) return slots;
+  let result: Slot[] = [...slots];
+  for (const slot of slots) {
+    if (gone.has(slot.playerId))
+      result = removeSlot(result, slot.playerId).slots;
   }
-  return slots;
+  return result;
+}
+
+/** The rosters a page shows for its chosen teams. A team not chosen, or not in the export, has none. */
+export interface PageRosters {
+  readonly first: readonly Slot[] | null;
+  readonly second: readonly Slot[] | null;
+  readonly shared: SharedPlayer[];
+}
+
+/**
+ * Two chosen teams are paired, so a shared player stands with one of them only. One team alone, or
+ * the same team twice, keeps its roster as it is: nobody can be on both lists of one team.
+ */
+export function pageRosters(
+  teams: TeamsFile,
+  players: readonly Player[],
+  first: number | null,
+  second: number | null,
+): PageRosters {
+  const teamA =
+    first === null ? undefined : teams.teams.find((t) => t.id === first);
+  const teamB =
+    second === null ? undefined : teams.teams.find((t) => t.id === second);
+  if (first !== null && second !== null && first !== second && teamA && teamB) {
+    const pair = pairRosters(teams, players, first, second);
+    return { first: pair.first, second: pair.second, shared: pair.shared };
+  }
+  return {
+    first: teamA?.roster ?? null,
+    second: teamB?.roster ?? null,
+    shared: [],
+  };
 }

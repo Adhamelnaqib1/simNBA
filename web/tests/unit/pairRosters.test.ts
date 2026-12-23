@@ -13,7 +13,7 @@ import type {
   Team,
   TeamsFile,
 } from "@/lib/data/types";
-import { pairRosters } from "@/lib/state/pairRosters";
+import { dropShared, pageRosters, pairRosters } from "@/lib/state/pairRosters";
 import { totalMinutes } from "@/lib/state/minutes";
 
 const FIXTURE_DIR = fileURLToPath(
@@ -182,3 +182,52 @@ describe.skipIf(REAL_DIR === undefined)(
     });
   },
 );
+
+describe("pageRosters, the rosters a page shows for its chosen teams", () => {
+  const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+  const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
+  const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+  const players = [player(10, [1, 2])];
+
+  it("pairs two chosen teams, as pairRosters does", () => {
+    const page = pageRosters(teams, players, 1, 2);
+    expect(page.shared).toEqual([{ playerId: 10, keptBy: 2 }]);
+    expect(page.first?.map((s) => s.playerId)).not.toContain(10);
+  });
+
+  it("gives a team alone its whole roster, and a team not chosen no roster", () => {
+    const page = pageRosters(teams, players, 1, null);
+    expect(page.first).toBe(first.roster);
+    expect(page.second).toBeNull();
+    expect(page.shared).toEqual([]);
+  });
+
+  it("does not pair a team with itself", () => {
+    const page = pageRosters(teams, players, 1, 1);
+    expect(page.first).toBe(first.roster);
+    expect(page.second).toBe(first.roster);
+    expect(page.shared).toEqual([]);
+  });
+
+  it("gives null for a team the export does not have", () => {
+    const page = pageRosters(teams, players, 1, 99);
+    expect(page.second).toBeNull();
+    expect(page.first).toBe(first.roster);
+  });
+});
+
+describe("dropShared", () => {
+  it("removes the shared players this team does not keep, and keeps 240.0", () => {
+    const slots = EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const shared = [
+      { playerId: 3, keptBy: 2 },
+      { playerId: 4, keptBy: 1 },
+    ];
+
+    const kept = dropShared(slots, shared, 1);
+
+    expect(kept.map((s) => s.playerId)).not.toContain(3);
+    expect(kept.map((s) => s.playerId)).toContain(4);
+    expect(totalMinutes(kept)).toBeCloseTo(240, 9);
+  });
+});
