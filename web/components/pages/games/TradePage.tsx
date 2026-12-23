@@ -22,7 +22,6 @@ import {
   startTrade,
   undoTrade,
 } from "@/components/pages/games/tradeState";
-import sr from "@/components/ui/srOnly.module.css";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
@@ -353,9 +352,6 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
           onPick={(id) => sendPlayer(sending, id)}
         />
       )}
-      <p role="status" className={sr.srOnly}>
-        {result === null ? "" : "Numbers updated."}
-      </p>
       <Answer
         state={answer}
         nameOf={nameOf}

@@ -119,6 +119,22 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
   });
 
+  test("the second answer is announced once, not twice", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await page.getByRole("button", { name: "Play again" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+  });
+
+  test("the changed-places sentence is a status line, so a screen reader hears it", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
+    await page.getByRole("button", { name: /^Put Pia Lindqvist on the top of Halvard, in place of Quincy Aldous/ }).click();
+    await expect(page.getByRole("status").filter({ hasText: "changed places, so their minutes swapped." })).toHaveCount(1);
+  });
+
   test("picking the team already chosen keeps a move on the boards", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();

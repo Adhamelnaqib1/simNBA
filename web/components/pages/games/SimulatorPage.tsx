@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
-import sr from "@/components/ui/srOnly.module.css";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
 import type { FieldFile, PlayersFile, SimFile } from "@/lib/data/types";
@@ -242,7 +241,8 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
               ))}
             </div>
           </MagnetTable>
-          {note === "" ? null : <p className={styles.note}>{note}</p>}
+          {/* Always mounted, so a screen reader hears the sentence when it appears; empty it takes no room. */}
+          <p role="status" className={styles.note}>{note}</p>
           {picking === null ? null : (
             <TeamPicker
               heading={`Choose the ${picking} team`}
@@ -266,9 +266,6 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         </div>
         <div ref={resultRef}>
         <Panel label="Simulated games" busy={answer.status === "working"}>
-          <p role="status" className={sr.srOnly}>
-            {answer.status === "ready" ? "Numbers updated." : ""}
-          </p>
           {stale ? (
             <div className={styles.staleRow}>
               <p className={styles.staleText}>{STALE_TEXT}</p>

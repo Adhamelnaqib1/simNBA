@@ -90,6 +90,10 @@
   font-size: var(--size-small);
 }
 
+.note:empty {
+  margin: 0;
+}
+
 .staleText {
   margin: 0 0 var(--space-3);
   color: var(--ink-2);
