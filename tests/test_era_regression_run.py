@@ -2058,3 +2058,69 @@ def test_firm_needs_every_check_row_present() -> None:
     )
     rows = run._firm_rows(summary, table.loc[~missing])
     assert rows.loc[(rows["stat"] == "fga") & (rows["baseline"] == "rank"), "firm"].item() is False
+
+
+def test_holm_runs_once_over_all_33_comparisons_not_per_baseline() -> None:
+    # Two strong results from other baselines take Holm ranks 0 and 1. Within the rank family
+    # alone, z 2.9 (p 0.0037) would pass alpha / 11; over all 33 it needs alpha / 31 and fails.
+    overrides = {
+        ("fta", "rank"): {"verdict": "beats", "z": 2.9},
+        ("fga", "pace"): {"verdict": "beats", "z": 8.0},
+        ("fga", "raw"): {"verdict": "beats", "z": 8.0},
+    }
+    summary, table = _verdict_frames(overrides)
+    rows = run._firm_rows(summary, table)
+    firm = rows.loc[rows["firm"], ["baseline", "stat"]].to_dict("records")
+    assert {"baseline": "rank", "stat": "fta"} not in firm
+    assert {"baseline": "pace", "stat": "fga"} in firm
+
+
+def test_sensitivity_json_without_a_fit_hash_reads_as_not_run_yet(
+    planted: World, sensitive: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(sensitive, out)
+    path = out / "sensitivity.json"
+    share = json.loads(path.read_text(encoding="utf-8"))
+    del share["fit_sha256"]
+    path.write_text(json.dumps(share), encoding="utf-8")
+    text = run.render_report(out, planted.models)
+    assert "## 4. Sensitivity checks (after the fact; they change no choice)\n\n" in text
+    assert "Sensitivity checks: not run yet." in text
+    assert "Firm results" not in text
+
+
+def test_holm_only_sentence_does_not_name_a_result_with_a_missing_se() -> None:
+    overrides = {
+        ("fta", "rank"): {"verdict": "beats", "z": 2.2, "nan_se": ("training_averages",)},
+        ("blk", "pace"): {"verdict": "beats", "z": 2.2},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert _para(paragraphs, "BLK (beats)") == (
+        "BLK (beats) against pace-only hold in all three checks and miss only Holm."
+    )
+    assert not any("FTA" in p and "miss only Holm" in p for p in paragraphs)
+
+
+def test_baseline_rmse_column_is_each_baselines_own_rmse_from_the_units(
+    planted: World, sensitive: Path
+) -> None:
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    units = pd.read_parquet(planted.out / "units.parquet")
+
+    def rmse(pred: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
+        return math.sqrt(float(np.sum(w * (pred - y) ** 2) / w.sum()))
+
+    for stat in COUNT_STATS:
+        u = units.loc[units["stat"] == stat]
+        y = u["y"].to_numpy(dtype=np.float64)
+        w = u["weight"].to_numpy(dtype=np.float64)
+        for key, col in (("rank", "pred_rank"), ("pace", "pred_pace"), ("raw", "pred_raw")):
+            expected = rmse(u[col].to_numpy(dtype=np.float64), y, w)
+            for check in run.CHECKS:
+                row = _sens_gain(table, check, stat, key)
+                assert row["rmse_baseline"] == pytest.approx(expected, rel=1e-9), (stat, key)
+            reg = rmse(u["pred_regression"].to_numpy(dtype=np.float64), y, w)
+            row = _sens_gain(table, "two_way_se", stat, key)
+            assert row["rmse_regression"] == pytest.approx(reg, rel=1e-9), (stat, key)
