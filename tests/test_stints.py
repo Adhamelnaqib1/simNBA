@@ -10,6 +10,8 @@ import pytest
 
 from simnba.config import season_str
 from simnba.stints import (
+    ROTATION_MINUTES_DO_NOT_ADD_UP,
+    ROTATION_RUNS_BACKWARDS,
     StintError,
     build_season_stints,
     build_stints,
@@ -844,8 +846,10 @@ def test_real_2023_24_points_equal_the_final_score_for_every_game() -> None:
         bad += int(pts[(game_id, row["away_id"])] != row["away"] + row["xa"])
     assert bad == 0
     assert len(per_game) + len(skipped) == games["game_id"].nunique()
-    # every skipped game is a rotation-data defect (no minute with 5 + 5 players), not a parse error
-    assert set(skipped["reason"]) <= {"no stint with 5 + 5 players"}
+    # every skipped game is a rotation-data defect, not a parse error: four games have a spell
+    # that runs backwards and two have a team whose spells do not add up. Exact, not a subset.
+    assert set(skipped["reason"]) == {ROTATION_RUNS_BACKWARDS, ROTATION_MINUTES_DO_NOT_ADD_UP}
+    assert len(skipped) == 6
 
     # Diagnostics, printed (run with -s): no thresholds, only the exact point reconciliation above.
     coef = fit_possession_coef(con, [season_str(y) for y in range(1996, 2024)])
