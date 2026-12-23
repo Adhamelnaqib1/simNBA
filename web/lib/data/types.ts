@@ -64,7 +64,8 @@ export interface Meta {
   };
   drawsFile: { file: string; players: number; draws: number; scale: number };
   /**
-   * `netBefore`: the same teams without the learned miss. `change`: season-to-season net changes
+   * `netBefore`: the same teams without the error allowance and without the pull toward the
+   * average, as first published. `change`: season-to-season net changes
    * against the range the tools show; `changeWithSeason`: the same with a year's drift added.
    */
   coverage: {

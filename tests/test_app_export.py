@@ -943,3 +943,33 @@ def test_team_rows_do_not_claim_the_error_allowance_changes_the_miss() -> None:
     assert len(rows) == 6
     for row in rows:
         assert "error allowance" not in row["model"]
+
+
+def _cell(hits: int, n: int) -> dict[str, float]:
+    """A saved coverage cell whose rate is its hits over n."""
+    return {"hits": hits, "n": n, "rate": hits / n}
+
+
+def _coverage_range_doc() -> dict[str, Any]:
+    """The coverage part of range.json with every level and change cell present."""
+    after = {"by_season": {"both": _cell(55, 60)}}
+    level = {
+        "after": after,
+        "before_no_miss": {"by_season": {"both": _cell(40, 60)}},
+        "before_phase4_as_published": {"by_season": {"both": _cell(37, 60)}},
+    }
+    change = {"after_slope": _cell(50, 60), "after_intercept": _cell(52, 60)}
+    return {
+        "levels": {"net": level, "ortg": level, "drtg": level},
+        "changes": {"net": change},
+    }
+
+
+def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> None:
+    summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
+    block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
+    assert block["netBefore"]["what"] == (
+        "Team net rating without the error allowance and without the pull toward the average, "
+        "as first published"
+    )
+    assert block["netBefore"]["held"] == 37
