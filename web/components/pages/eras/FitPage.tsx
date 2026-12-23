@@ -222,7 +222,6 @@ function FitTool({
       </Panel>
       <PlayerPicker
         heading="Choose a player"
-        note="Only players with enough data are listed."
         players={pickerPlayers}
         isOpen={open === "player"}
         onOpenChange={(isOpen) => setOpen(isOpen ? "player" : null)}
