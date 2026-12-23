@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { dragEnd, dragTick, type DragState } from "@/components/pages/team/minutesDrag";
-import { type RosterState, startingPlacement } from "@/components/pages/team/rosterState";
+import { type RosterState, removeStep, startingPlacement } from "@/components/pages/team/rosterState";
 import type { Position, Slot } from "@/lib/data/types";
 
 const SLOTS: Slot[] = [
@@ -15,7 +15,7 @@ const SLOTS: Slot[] = [
   { playerId: 8, minutes: 20 },
 ];
 const posOf = (id: number): Position | null => (id === 4 ? "C" : "G");
-const NO_DRAG: DragState = { from: null };
+const NO_DRAG: DragState = { from: null, last: null };
 
 function roster(): RosterState {
   return {
@@ -72,5 +72,13 @@ describe("a minutes drag", () => {
     const { now } = drag(roster(), 1, [30, 35, 47.9]);
     expect(now.slots.reduce((sum, s) => sum + s.minutes, 0)).toBeCloseTo(240, 6);
     expect(minutesOf(now, 1)).toBeCloseTo(47.9, 6);
+  });
+
+  it("starts again from the roster as it is when a change was made without the drag", () => {
+    const first = dragTick(NO_DRAG, roster(), 1, 46, "Player");
+    const removed = removeStep(first.next, 4, "Player 4");
+    const later = dragTick(first.drag, removed, 1, 44, "Player");
+    expect(later.next.slots.some((s) => s.playerId === 4)).toBe(false);
+    expect(later.next.slots.reduce((sum, s) => sum + s.minutes, 0)).toBeCloseTo(240, 6);
   });
 });
