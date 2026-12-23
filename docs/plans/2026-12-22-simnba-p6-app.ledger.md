@@ -286,3 +286,4 @@ Decision: fit.json (266 KB) loads in the background after the first view, not wh
 Task T24: fix round 1 complete (a706dc0..032137f): builder reports 822 unit and 662 browser tests passed (46 skipped), break list for nearly every test; Opus re-review dispatched
 Decision: a late simulator answer is shown dimmed under the names of the teams that played, not hidden — cost if wrong: a visitor sees an old result a moment longer, clearly marked
 Decision: the "late answer" rule of the Trade lab is held by lib/results/useAnswer, which has its own tests; the page test stays although no page break can fail it
+Note: the usage limit stopped all four agents (T5, T23, T24 review, T25); nothing lost; the unreviewed diffs hold nothing odd (no network, no skipped tests, only listed files); all four resumed after the user's "Go again"
