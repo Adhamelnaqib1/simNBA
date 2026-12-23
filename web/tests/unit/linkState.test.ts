@@ -97,6 +97,13 @@ describe("LinkChannel", () => {
     expect(page.replaced).toEqual([]);
   });
 
+  test("a waiting state is written when the address only drops its trailing slash", () => {
+    channel.schedule("t=5");
+    page.go("/parts/frame");
+    channel.flush();
+    expect(page.replaced).toEqual(["/parts/frame/?t=5"]);
+  });
+
   test("a waiting state is never written onto another page's address", () => {
     channel.schedule("t=4");
     page.go("/parts/answers/");
