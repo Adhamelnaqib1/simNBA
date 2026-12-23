@@ -1254,3 +1254,88 @@ def test_held_levels_as_published_blocks_use_uncentred_errors() -> None:
     assert (
         out[r]["after_as_published"]["by_season"]["both"] == coverage(raw_s, lo_s, hi_s).to_dict()
     )
+
+
+# --- runner breaks: the learned miss and the held-out points must use the learned factor -----
+
+
+def _spy_project_all(monkeypatch: pytest.MonkeyPatch, stop_at: int | None = None) -> list[float]:
+    """Record the factor of each ``project_all`` call; raise _Stop on call number ``stop_at``."""
+    real = app_range.project_all
+    factors: list[float] = []
+
+    def spy(fits: Any, factor: float) -> Any:
+        factors.append(factor)
+        if stop_at is not None and len(factors) == stop_at:
+            raise _Stop
+        return real(fits, factor)
+
+    monkeypatch.setattr(app_range, "project_all", spy)
+    return factors
+
+
+def _learned_factor(tmp_path: Path) -> float:
+    doc = json.loads((tmp_path / "models" / "range.json").read_text())
+    factor = float(doc["shrink"]["factor"])
+    assert abs(factor - 1.0) > 1e-6  # otherwise the factor 1.0 and the learned one cannot differ
+    return factor
+
+
+def test_run_learns_the_miss_from_the_scaled_projections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fits = _forward_fits(tmp_path / "world")
+    monkeypatch.setattr(app_range, "git_commit", lambda: "abc123")
+    monkeypatch.setattr(app_range, "_tree_state", lambda: "clean")
+    _stub_run(monkeypatch, fits, _gate(1.0 + _NOISE))
+    factors = _spy_project_all(monkeypatch)
+    args = _run_args(tmp_path)
+    args.phase4_outputs.mkdir()
+    pd.DataFrame({"season": ["2024-25"], "team_id": [1]}).to_parquet(
+        args.phase4_outputs / "projection.parquet", index=False
+    )
+    with pytest.raises(_Stop):
+        run(args)
+    # call 1 is the unscaled back-test (for the shrink); call 2 is the scaled rows the miss is
+    # learned from, so it must carry the learned factor and not 1.0
+    assert factors[:2] == [1.0, _learned_factor(tmp_path)]
+
+
+def test_run_projects_the_held_out_teams_with_the_learned_factor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fits = _forward_fits(tmp_path / "world")
+    monkeypatch.setattr(app_range, "run_backtest", lambda *a, **k: fits)
+    monkeypatch.setattr(
+        app_range, "forward_stage", lambda *a, **k: {"criterion": _gate(1.0 + _NOISE)}
+    )
+    monkeypatch.setattr(app_range, "fit_origin", lambda *a, **k: fits[-1])
+    monkeypatch.setattr(app_range, "_attach_phase4", lambda rows, phase4: rows)
+    monkeypatch.setattr(app_range, "git_commit", lambda: "abc123")
+    monkeypatch.setattr(app_range, "_tree_state", lambda: "clean")
+    factors = _spy_project_all(monkeypatch, stop_at=4)
+    args = _run_args(tmp_path)
+    args.phase4_outputs.mkdir()
+    pd.DataFrame({"season": ["2024-25"], "team_id": [1]}).to_parquet(
+        args.phase4_outputs / "projection.parquet", index=False
+    )
+    with pytest.raises(_Stop):
+        run(args)
+    # calls 3 and 4 project the held-out teams: unscaled, then with the learned factor
+    assert factors == [1.0, _learned_factor(tmp_path), 1.0, _learned_factor(tmp_path)]
+
+
+def test_forward_stage_learns_the_miss_from_the_scaled_rows(tmp_path: Path) -> None:
+    fits = _forward_fits(tmp_path)
+    o = "2010-11"
+    base = project_all(fits, 1.0)
+    k = learn_shrink(base.rows[base.rows["season"] <= o])["factor"]
+    scaled = centre_errors(project_all(fits, k).rows)
+    expected = team_miss(scaled[scaled["season"] <= o].reset_index(drop=True))
+    unscaled = team_miss(
+        centre_errors(base.rows)[lambda r: r["season"] <= o].reset_index(drop=True)
+    )
+    out = forward_stage(fits, [o])
+    for r in RATINGS:
+        assert out["by_origin"][o]["miss_sd"][r] == pytest.approx(expected[r], rel=1e-12)
+    assert any(abs(expected[r] - unscaled[r]) > 1e-9 for r in RATINGS)  # the choice matters here
