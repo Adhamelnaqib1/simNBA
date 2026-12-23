@@ -314,7 +314,7 @@ describe("system fit lead and readings", () => {
       "Do not use this to pick players. Adding team style made no clear difference to predictions, so no other tool uses it.",
     );
     expect(fitLead({ difference: 0.10660541, z: 2.7124325 })).toBe(
-      "Do not use this to pick players. Adding team style made predictions better, so no other tool uses it.",
+      "Do not use this to pick players. Adding team style made predictions better, but no other tool uses it yet.",
     );
   });
 

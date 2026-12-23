@@ -37,14 +37,13 @@ export function fitVerdict(test: StyleTest): string {
 /** The lead line of the page: the tool is not for picking players, and the sign says why. */
 export function fitLead(test: StyleTest): string {
   const start = "Do not use this to pick players.";
-  const end = "so no other tool uses it.";
   switch (direction(test)) {
     case "worse":
-      return `${start} Adding team style made predictions worse than leaving it out, ${end}`;
+      return `${start} Adding team style made predictions worse than leaving it out, so no other tool uses it.`;
     case "same":
-      return `${start} Adding team style made no clear difference to predictions, ${end}`;
+      return `${start} Adding team style made no clear difference to predictions, so no other tool uses it.`;
     case "better":
-      return `${start} Adding team style made predictions better, ${end}`;
+      return `${start} Adding team style made predictions better, but no other tool uses it yet.`;
   }
 }
 
