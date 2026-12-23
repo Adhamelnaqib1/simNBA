@@ -2,11 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import normalGolden from "../golden/normal.json";
 import usageGolden from "../golden/usage.json";
+import projectionGolden from "../golden/projection.json";
 import usageAdjustGolden from "../golden/usage_adjust.json";
 import { mixtureEnds } from "@/lib/model/mixture";
 import { normalCdf, normalPpf } from "@/lib/model/normal";
+import {
+  changeBetween,
+  playerImpact,
+  projectTeam,
+  type RatingTable,
+  slotsProblem,
+  unratedOf,
+} from "@/lib/model/project";
 import { usageGain, usageOfFive } from "@/lib/model/usage";
-import type { UsageCurve } from "@/lib/data/types";
+import type { Draws } from "@/lib/data/load";
+import type { League, Player, Slot, UsageCurve } from "@/lib/data/types";
+import type { Estimate, Ratings } from "@/lib/results/types";
 
 /** Relative error against a reference value (absolute error when the reference is 0). */
 function relErr(actual: number, expected: number): number {
@@ -153,5 +164,232 @@ describe("usage curve g and the usage rescale U", () => {
     const curve = curveOf("linear");
     const four = [0.2, 0.2, 0.2, 0.2].map((usg) => ({ usg, shot: 0.2 }));
     expect(() => usageOfFive(curve, four)).toThrow(RangeError);
+  });
+});
+
+/** The projection golden as the app sees it: a rating table, a league and the team rosters. */
+const golden = projectionGolden;
+const draws: Draws = {
+  draws: golden.draws.o.length,
+  offence: golden.drawPlayers.map((_, k) => Float64Array.from(golden.draws.o, (row) => row[k] ?? NaN)),
+  defence: golden.drawPlayers.map((_, k) => Float64Array.from(golden.draws.d, (row) => row[k] ?? NaN)),
+};
+const players = new Map<number, Player>(
+  golden.players.map((p) => [
+    p.id,
+    {
+      id: p.id,
+      name: `player ${p.id}`,
+      pos: null,
+      lastSeason: golden.season,
+      draw: p.draw,
+      o: p.o,
+      d: p.d,
+      poss: null,
+      usg: null,
+      shot: null,
+    },
+  ]),
+);
+const table: RatingTable = { players, draws };
+const usageCurve = usageGolden.curves.spline;
+const league: League = {
+  season: golden.season,
+  level: golden.level,
+  home: golden.home,
+  pace: 0, // not used by the projection
+  oBar: golden.league.oBar,
+  dBar: golden.league.dBar,
+  oBarDraws: golden.league.oBarDraws,
+  dBarDraws: golden.league.dBarDraws,
+  noiseSd: golden.noiseSd,
+  missSd: golden.missSd,
+  changeMissSd: golden.changeMissSd,
+  usage: { basis: "spline", center: usageCurve.center, scale: usageCurve.scale, knots: usageCurve.knots, coef: usageCurve.coef },
+};
+const RATINGS = ["ortg", "drtg", "net"] as const;
+
+function slotsOf(roster: readonly { playerId: number; minutes: number }[]): Slot[] {
+  return roster.map((s) => ({ playerId: s.playerId, minutes: s.minutes }));
+}
+
+function teamSlots(teamId: number): Slot[] {
+  const team = golden.teams.find((t) => t.id === teamId);
+  if (!team) throw new Error(`no golden team ${teamId}`);
+  return slotsOf(team.roster);
+}
+
+function expectEstimate(actual: Estimate, expected: { point: number; lo: number; hi: number }, label: string): void {
+  expect(mixedErr(actual.point, expected.point), `${label} point`).toBeLessThanOrEqual(1e-6);
+  expect(mixedErr(actual.lo, expected.lo), `${label} lo`).toBeLessThanOrEqual(1e-6);
+  expect(mixedErr(actual.hi, expected.hi), `${label} hi`).toBeLessThanOrEqual(1e-6);
+}
+
+describe("team projection against the Python golden", () => {
+  it("points and exact mixture ends match for all six teams", () => {
+    golden.teams.forEach((team, i) => {
+      const ratings: Ratings = projectTeam(teamSlots(team.id), table, league);
+      const point = golden.points[i];
+      const ends = golden.ends[i];
+      expect(point?.teamId).toBe(team.id);
+      for (const r of RATINGS) {
+        expectEstimate(
+          ratings[r],
+          { point: point?.[r] ?? NaN, lo: ends?.[r][0] ?? NaN, hi: ends?.[r][1] ?? NaN },
+          `team ${team.id} ${r}`,
+        );
+      }
+    });
+  });
+
+  it("the 1,000,000-row project_teams cross-check agrees within 0.05", () => {
+    golden.teams.forEach((team, i) => {
+      const ratings = projectTeam(teamSlots(team.id), table, league);
+      const cross = golden.projectTeams[i];
+      for (const r of RATINGS) {
+        expect(Math.abs(ratings[r].lo - (cross?.[r][0] ?? NaN)), `team ${team.id} ${r} lo`).toBeLessThanOrEqual(0.05);
+        expect(Math.abs(ratings[r].hi - (cross?.[r][1] ?? NaN)), `team ${team.id} ${r} hi`).toBeLessThanOrEqual(0.05);
+      }
+    });
+  });
+
+  it("before and after changes match the golden pairs, including the zero-miss pair", () => {
+    for (const pair of golden.pairs) {
+      const before = slotsOf(pair.before);
+      const after = slotsOf(pair.after);
+      // Each pair carries the miss it was made with (zero for the percentile case).
+      const pairLeague: League = { ...league, changeMissSd: pair.changeMissSd };
+      const change = changeBetween(before, after, table, pairLeague);
+      for (const r of RATINGS) {
+        expectEstimate(change[r], pair.change[r], `${pair.name} ${r}`);
+      }
+    }
+  });
+
+  it("a player's own net impact matches the golden ranges, and an unrated player has none", () => {
+    for (const row of golden.playerRanges) {
+      const impact = playerImpact(row.id, table, league);
+      expect(impact, `player ${row.id}`).not.toBeNull();
+      if (impact) expectEstimate(impact, row.net, `player ${row.id}`);
+    }
+    expect(playerImpact(215, table, league)).toBeNull();
+  });
+});
+
+describe("team projection properties", () => {
+  const base = teamSlots(1);
+
+  it("does not depend on the order of the slots", () => {
+    const reversed = [...base].reverse();
+    expect(projectTeam(reversed, table, league)).toEqual(projectTeam(base, table, league));
+    expect(changeBetween(base, reversed, table, league)).toEqual(
+      changeBetween(base, base, table, league),
+    );
+  });
+
+  it("before equal to after gives exactly zero, both ends included", () => {
+    const change = changeBetween(base, base, table, league);
+    for (const r of RATINGS) {
+      expect(change[r]).toEqual({ point: 0, lo: 0, hi: 0 });
+    }
+  });
+
+  it("a change is minus the reverse change, with its ends swapped", () => {
+    const after = golden.pairs[0];
+    const moved = slotsOf(after?.after ?? []);
+    const forward = changeBetween(base, moved, table, league);
+    const backward = changeBetween(moved, base, table, league);
+    for (const r of RATINGS) {
+      expect(backward[r].point).toBe(-forward[r].point);
+      expect(backward[r].lo).toBeCloseTo(-forward[r].hi, 9);
+      expect(backward[r].hi).toBeCloseTo(-forward[r].lo, 9);
+    }
+  });
+
+  it("a constant added to the level moves ortg and drtg, and leaves net unchanged", () => {
+    const shifted: League = { ...league, level: league.level + 5 };
+    const before = projectTeam(base, table, league);
+    const after = projectTeam(base, table, shifted);
+    expect(after.ortg.point - before.ortg.point).toBeCloseTo(5, 9);
+    expect(after.drtg.point - before.drtg.point).toBeCloseTo(5, 9);
+    expect(after.net.point).toBeCloseTo(before.net.point, 9);
+    expect(after.net.lo).toBeCloseTo(before.net.lo, 9);
+    expect(after.net.hi).toBeCloseTo(before.net.hi, 9);
+  });
+
+  it("lists the unrated players of a roster", () => {
+    expect(unratedOf(base.map((s) => s.playerId), table)).toEqual([215]);
+  });
+});
+
+describe("slot checks", () => {
+  const valid = (): Slot[] => [
+    { playerId: 201, minutes: 48 },
+    { playerId: 202, minutes: 48 },
+    { playerId: 205, minutes: 48 },
+    { playerId: 207, minutes: 48 },
+    { playerId: 209, minutes: 48 },
+  ];
+
+  it("accepts a roster of five with 240 minutes", () => {
+    expect(slotsProblem(valid(), table)).toBeNull();
+  });
+
+  it("reports an unknown player first", () => {
+    const slots = [...valid().slice(0, 4), { playerId: 999, minutes: 48 }, { playerId: 999, minutes: 0 }];
+    expect(slotsProblem(slots, table)).toEqual({ kind: "unknown_player", playerId: 999 });
+  });
+
+  it("reports a player listed twice", () => {
+    const slots = [...valid().slice(0, 4), { playerId: 201, minutes: 48 }];
+    expect(slotsProblem(slots, table)).toEqual({ kind: "duplicate_player", playerId: 201 });
+  });
+
+  it.each([
+    ["not finite", Number.NaN],
+    ["below 0", -1],
+    ["above 48", 48.5],
+  ])("reports minutes that are %s", (_, minutes) => {
+    const slots = valid();
+    slots[0] = { playerId: 201, minutes };
+    expect(slotsProblem(slots, table)).toEqual({ kind: "minutes_player", playerId: 201, minutes });
+  });
+
+  it("reports fewer than five players with minutes", () => {
+    const slots = [...valid().slice(0, 4), { playerId: 209, minutes: 0 }];
+    expect(slotsProblem(slots, table)).toEqual({ kind: "too_few_players", count: 4 });
+  });
+
+  it("allows a total within 0.05 of 240 and reports one outside", () => {
+    const inside = valid();
+    inside[0] = { playerId: 201, minutes: 47.96 };
+    expect(slotsProblem(inside, table)).toBeNull();
+    const outside = valid();
+    outside[0] = { playerId: 201, minutes: 47.9 };
+    expect(slotsProblem(outside, table)).toEqual({ kind: "minutes_total", total: 239.9 });
+  });
+
+  it("the projection and the change refuse a slot list with a problem", () => {
+    const bad = valid().slice(0, 4);
+    expect(() => projectTeam(bad, table, league)).toThrow(RangeError);
+    expect(() => changeBetween(bad, valid(), table, league)).toThrow(RangeError);
+  });
+});
+
+describe("boundary checks on the table and the league", () => {
+  it("refuses a league whose draw arrays do not match the draw count", () => {
+    const short: League = { ...league, dBarDraws: league.dBarDraws.slice(1) };
+    expect(() => projectTeam(teamSlots(1), table, short)).toThrow(RangeError);
+  });
+
+  it("refuses a rated player whose draw column is outside the draws", () => {
+    const players2 = new Map(table.players);
+    players2.set(201, { ...(players.get(201) as Player), draw: 99 });
+    expect(() => projectTeam(teamSlots(1), { players: players2, draws }, league)).toThrow(RangeError);
+  });
+
+  it("refuses a player the table does not know", () => {
+    expect(() => playerImpact(4242, table, league)).toThrow(RangeError);
+    expect(() => unratedOf([4242], table)).toThrow(RangeError);
   });
 });
