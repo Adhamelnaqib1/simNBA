@@ -340,3 +340,4 @@ Task T13: fix round 1 in (582730d, 7408806): 9 of 10 points, the tenth (both ros
 Task T26a: complete on the builder's side (d10d766..c485a00), 463 browser tests of the three specs passed; Sonnet review running
 Task T26b: 4 of 5 points done (b73936e..d098708), 836 browser tests passed; point 3 (lifted magnet behind a dialog) does not exist: it is drawn above, guarded by a test
 Decision: the sign that more players follow on the bench gets its own space beside the discs and is a real button that scrolls — the builder's version covered the position on the next disc and looked like a button without being one — cost if wrong: 44 px less bench on a phone while it scrolls
+Task T13: complete (branch feat/simnba-p6-t13, commits 37858a2..7408806, Opus re-review approved | 3 minor go to T14: two one-sided tests, the a-before-b test with two five-man teams, total limit 1e-8); merged after T24, because it builds on that branch
