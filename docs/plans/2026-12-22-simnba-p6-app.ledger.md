@@ -231,3 +231,7 @@ Task T24 step (a): Simulator page built (1db643c..eaa7c72); nine look and test p
 Note: another chat of the user has an approved plan to use play-by-play from 1996-97 (docs/plans/2026-12-23-simnba-pbp-1996.md, main checkout). It says the site needs its own change and a new export afterwards. Phase 6 goes on with the saved 2007-08 models; T5 and T15 are commands that can be run again. To be named in the phase report
 Task T25: first build done (e229b02..b0ce269); orchestrator look: 18 points sent back (season strip, spacing, unrounded numbers with the real file, comparisons counted but not shown, state tests) before the Opus review
 Decision (T25): the Era machine's title names the season the player is moved to — cost if wrong: one string
+Task T23: first build done (947360c..c010de8); orchestrator look: 13 points sent back (Player swap must use the real board, compact minutes rows, gaps, data.spec.ts)
+Task T24: steps (a) and (b) done (1db643c..c6dba82); orchestrator look: 15 points sent back as step (c) (lane in the middle, one scale per measure, histogram in words)
+Decision: shared-part fixes planned for T26 are done now by the page tasks that need them: T23 owns components/board, MinutesSlider, PageHead.module.css, data.spec.ts, board.spec.ts; T24 owns BeforeAfter, MarginHistogram, ui.spec.ts. Disjoint, so still parallel — cost if wrong: a merge conflict, seen at the merge
+Finding: data.spec.ts failed on T23's branch because the front page now loads data itself; the test changes page, not its checks
