@@ -174,6 +174,8 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   const bothChosen = page.state.home.team !== null && page.state.away.team !== null;
 
   function changeTeam(side: SimSide, teamId: number): void {
+    // Picking the team already chosen changes nothing: the moves on the boards stay.
+    if (page.state[side].team === teamId) return;
     const next = withTeam(page, side, teamId, loaded);
     setNote("");
     setPage(next);

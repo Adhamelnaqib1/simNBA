@@ -119,6 +119,17 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
   });
 
+  test("picking the team already chosen keeps a move on the boards", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
+    await page.getByRole("button", { name: /^Put Pia Lindqvist on the top of Halvard, in place of Quincy Aldous/ }).click();
+    await expect(page.getByText(/changed places, so their minutes swapped\./)).toBeVisible();
+    await page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose the home team" }).getByText("Halvard Tides", { exact: true }).click();
+    await expect(page.getByText(/changed places, so their minutes swapped\./)).toBeVisible();
+    await expect(page.getByText("The home team is now Halvard.")).toHaveCount(0);
+  });
+
   test("a bench and a floor player who change places swap their minutes, and say so", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
