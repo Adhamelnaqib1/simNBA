@@ -229,6 +229,77 @@ describe("translateThree", () => {
   });
 });
 
+describe("guards on the era inputs and model", () => {
+  const ls = leagueState(INDEX, "pts", ERA.seasons[0] ?? "");
+  const other = leagueState(INDEX, "pts", ERA.seasons[1] ?? "");
+  const posterior = { median: 0.35, lo: 0.28, hi: 0.42 };
+
+  it("rejects a league value that is not finite", () => {
+    const nanMean = { mean: Number.NaN, env: ls.env };
+    expect(() => translateRate(goldenModel("pts"), 10, 900, nanMean, other)).toThrow(
+      /league values must be finite/,
+    );
+    const nanEnv = { mean: ls.mean, env: [...ls.env.slice(0, 3), Number.NaN] };
+    expect(() => translateRate(goldenModel("pts"), 10, 900, nanEnv, other)).toThrow(
+      /league values must be finite/,
+    );
+  });
+
+  it("rejects a league average that is not above 0", () => {
+    const zeroMean = { mean: 0, env: ls.env };
+    expect(() => translateRate(goldenModel("pts"), 10, 900, zeroMean, other)).toThrow(
+      /league average must be positive/,
+    );
+  });
+
+  it("rejects a fitted variance that is negative", () => {
+    const model = {
+      ...goldenModel("pts"),
+      variance: { const: -1e6, distance: 0, invMinutes: 0, pointSq: 0 },
+    };
+    expect(() => translateRate(model, 10, 900, ls, other)).toThrow(/variance/);
+  });
+
+  it("rejects a three-point intercept that is not finite", () => {
+    expect(() => translateThree(posterior, Number.NaN, 0.1, 0)).toThrow(/intercepts must be finite/);
+    expect(() => translateThree(posterior, 0.1, Number.POSITIVE_INFINITY, 0)).toThrow(
+      /intercepts must be finite/,
+    );
+  });
+
+  it("rejects a zero or non-finite environment sd and a zero mean sd", () => {
+    const base = goldenModel("pts");
+    const zeroEnvSd = { ...base, envSd: [0, ...base.envSd.slice(1)] };
+    expect(() => leagueDistance(zeroEnvSd, ls, other)).toThrow(/environment sds must be positive/);
+    const nanEnvSd = { ...base, envSd: [Number.NaN, ...base.envSd.slice(1)] };
+    expect(() => leagueDistance(nanEnvSd, ls, other)).toThrow(/environment sds must be positive/);
+    expect(() => leagueDistance({ ...base, meanSd: 0 }, ls, other)).toThrow(/mean sd/);
+  });
+
+  it("rejects an envRel with the wrong number of coefficients, by name", () => {
+    const base = goldenModel("pts");
+    const shortRel = { ...base, envRel: base.envRel.slice(0, 2) };
+    expect(() => translateRate(shortRel, 10, 900, ls, other)).toThrow(/envRel/);
+  });
+});
+
+/** The index with a distinct three-point intercept per season and asymmetric, non-zero distances. */
+const WIRED_INTERCEPT = ERA.seasons.map((_, i) => 0.2 + 0.1 * i);
+const WIRED: EraIndex = {
+  ...indexFrom(ERA, WIRED_INTERCEPT),
+  three: {
+    intercept: WIRED_INTERCEPT,
+    drift: 0.04,
+    distance: ERA.seasons.map((_, i) => ERA.seasons.map((_, j) => 0.5 + i + 3 * j)),
+  },
+};
+
+function withActualMax(index: EraIndex, stat: EraStat, season: string, max: number): EraIndex {
+  const i = index.seasons.indexOf(season);
+  const column = index.seasons.map((_, k) => (k === i ? max : null));
+  return { ...index, actualMax: { ...index.actualMax, [stat]: column } };
+}
+
 describe("translateSeason", () => {
   const season = ERA.seasons[0] ?? "";
   const target = ERA.seasons[ERA.seasons.length - 1] ?? "";
@@ -238,13 +309,14 @@ describe("translateSeason", () => {
     hi: median + 0.05,
     attempts: 300,
   });
+  // Player 7: pts 500 in 1000 minutes (then 18). Player 8: pts 150 in 200 minutes (then 27).
   const row = (over: Partial<EraSeason>): EraSeason => ({
     season,
     ids: [7, 8],
     names: ["A", "B"],
-    total: { pts: [500, 100] },
+    total: { pts: [500, 150] },
     minutes: { pts: [1000, 200] },
-    three: [threeOf(0.35), null],
+    three: [threeOf(0.35), threeOf(0.45)],
     ...over,
   });
 
@@ -301,22 +373,6 @@ describe("translateSeason", () => {
     });
   });
 
-  it("aboveReal is true when the upper end passes the target season's actual maximum", () => {
-    const base = indexFrom(
-      ERA,
-      ERA.seasons.map(() => 0.2),
-    );
-    const tIdx = ERA.seasons.indexOf(target);
-    const withMax = (max: number | null): EraIndex => ({
-      ...base,
-      actualMax: { ...base.actualMax, pts: base.seasons.map((_, i) => (i === tIdx ? max : null)) },
-    });
-    const low = translateSeason(row({}), 7, target, withMax(0.01));
-    expect(low?.find((r) => r.stat === "pts")?.aboveReal).toBe(true);
-    const none = translateSeason(row({}), 7, target, withMax(null));
-    expect(none?.find((r) => r.stat === "pts")?.aboveReal).toBe(false);
-  });
-
   it("translating a season to itself gives back the recorded rate", () => {
     const rows = translateSeason(row({}), 7, season, INDEX);
     const pts = rows?.find((r) => r.stat === "pts");
@@ -326,18 +382,81 @@ describe("translateSeason", () => {
   it("throws RangeError for an unknown target season", () => {
     expect(() => translateSeason(row({}), 7, "1900-01", INDEX)).toThrow(RangeError);
   });
+
+  it("player 8's pts row is his own totals, from the source league to the target league", () => {
+    const rows = translateSeason(row({}), 8, target, WIRED);
+    const expected = translateRate(
+      goldenModel("pts"),
+      27,
+      200,
+      leagueState(WIRED, "pts", season),
+      leagueState(WIRED, "pts", target),
+    );
+    expect(rows?.find((r) => r.stat === "pts")).toEqual({
+      stat: "pts",
+      then: 27,
+      translated: expected,
+      aboveReal: false,
+    });
+  });
+
+  it("aboveReal is true when the upper end passes the actual maximum, false above it", () => {
+    const expected = translateRate(
+      goldenModel("pts"),
+      27,
+      200,
+      leagueState(WIRED, "pts", season),
+      leagueState(WIRED, "pts", target),
+    );
+    const between = (expected.point + expected.hi) / 2;
+    const under = translateSeason(row({}), 8, target, withActualMax(WIRED, "pts", target, between));
+    expect(under?.find((r) => r.stat === "pts")?.aboveReal).toBe(true);
+    const above = translateSeason(
+      row({}),
+      8,
+      target,
+      withActualMax(WIRED, "pts", target, expected.hi + 1),
+    );
+    expect(above?.find((r) => r.stat === "pts")?.aboveReal).toBe(false);
+  });
+
+  it("player 8's three-point row uses his record, the two intercepts and the drift", () => {
+    const pairs: [string, string][] = [
+      [ERA.seasons[0] ?? "", ERA.seasons[2] ?? ""],
+      [ERA.seasons[1] ?? "", ERA.seasons[3] ?? ""],
+    ];
+    for (const [source, tgt] of pairs) {
+      const si = WIRED.seasons.indexOf(source);
+      const ti = WIRED.seasons.indexOf(tgt);
+      const distance = WIRED.three.distance[si]?.[ti] ?? Number.NaN;
+      const expected = translateThree(
+        { median: 0.45, lo: 0.45 - 0.05, hi: 0.45 + 0.05 },
+        WIRED_INTERCEPT[si] ?? Number.NaN,
+        WIRED_INTERCEPT[ti] ?? Number.NaN,
+        WIRED.three.drift * distance,
+      );
+      const rows = translateSeason(row({ season: source }), 8, tgt, WIRED);
+      expect(rows?.find((r) => r.stat === "fg3_pct")).toEqual({
+        stat: "fg3_pct",
+        then: 0.45,
+        translated: expected,
+        aboveReal: false,
+      });
+    }
+  });
 });
 
 describe("fitFactors", () => {
-  // Two roles, two axes on side o, one on side d. Player 1 has role shares [0.6, 0.4]; team 7
-  // has o axes [2, 1] and d axes [0.5]. For pts (side o), the terms are (role 0, axis 0) and
-  // (role 1, axis 0), so the weights p*axis are [0.6*2, 0.4*2] = [1.2, 0.8] and beta = [0.1, -0.2].
-  // Point: exp(0.1*1.2 - 0.2*0.8) = exp(-0.04). Draws give linear predictors -0.04, 0.08, 0.04
-  // (draw 2 is [0.2, -0.2]: 0.24 - 0.16 = 0.08; draw 3 is [0.1, -0.1]: 0.12 - 0.08 = 0.04).
-  // Factors sorted: exp(-0.04), exp(0.04), exp(0.08).
+  // Two roles, two axes on side o, one on side d. Team 7: o axes [2, 1], d axes [0.5].
+  // Player 1 has role shares [0.6, 0.4]; player 2 has [0.1, 0.9]; player 3 has [1, 0].
+  // For pts (side o) the terms are (role 0, axis 0), (role 1, axis 0), (role 0, axis 1), so the
+  // weights p*axis for player 1 are [0.6*2, 0.4*2, 0.6*1] = [1.2, 0.8, 0.6], beta = [0.1, -0.2, 0.3].
+  // Point: 0.1*1.2 - 0.2*0.8 + 0.3*0.6 = 0.14. Draws give linear predictors 0.14, 0.26, 0.22
+  // (draw 2 is [0.2, -0.2, 0.3]: 0.24 - 0.16 + 0.18 = 0.26; draw 3 is [0.1, -0.1, 0.3]:
+  // 0.12 - 0.08 + 0.18 = 0.22). Factors sorted: exp(0.14), exp(0.22), exp(0.26).
   // numpy percentile, linear: 2.5 is at position 0.05 of 2, 97.5 at 1.95.
-  //   lo = exp(-0.04) + 0.05 * (exp(0.04) - exp(-0.04))
-  //   hi = exp(0.04) + 0.95 * (exp(0.08) - exp(0.04))
+  //   lo = exp(0.14) + 0.05 * (exp(0.22) - exp(0.14))
+  //   hi = exp(0.22) + 0.95 * (exp(0.26) - exp(0.22))
   const FIT: FitFile = {
     season: "2025-26",
     roles: ["r0", "r1"],
@@ -349,17 +468,22 @@ describe("fitFactors", () => {
         terms: [
           { role: 0, axis: 0 },
           { role: 1, axis: 0 },
+          { role: 0, axis: 1 },
         ],
-        beta: [0.1, -0.2],
+        beta: [0.1, -0.2, 0.3],
         draws: [
-          [0.1, -0.2],
-          [0.2, -0.2],
-          [0.1, -0.1],
+          [0.1, -0.2, 0.3],
+          [0.2, -0.2, 0.3],
+          [0.1, -0.1, 0.3],
         ],
       },
     ],
     teams: [{ teamId: 7, o: [2, 1], d: [0.5] }],
-    players: [{ playerId: 1, season: "2025-26", teamId: 7, roles: [0.6, 0.4] }],
+    players: [
+      { playerId: 1, season: "2025-26", teamId: 7, roles: [0.6, 0.4] },
+      { playerId: 2, season: "2025-26", teamId: 7, roles: [0.1, 0.9] },
+      { playerId: 3, season: "2025-26", teamId: 7, roles: [1, 0] },
+    ],
   };
 
   it("gives the hand-worked point and range for a small case", () => {
@@ -368,31 +492,46 @@ describe("fitFactors", () => {
     expect(stats).toHaveLength(1);
     expect(pts?.stat).toBe("pts");
     expect(pts?.side).toBe("o");
-    const em04 = Math.exp(-0.04);
-    const e04 = Math.exp(0.04);
-    const e08 = Math.exp(0.08);
-    expectClose(pts?.factor.point ?? Number.NaN, em04);
-    expectClose(pts?.factor.lo ?? Number.NaN, em04 + 0.05 * (e04 - em04));
-    expectClose(pts?.factor.hi ?? Number.NaN, e04 + 0.95 * (e08 - e04));
+    const e14 = Math.exp(0.14);
+    const e22 = Math.exp(0.22);
+    const e26 = Math.exp(0.26);
+    expectClose(pts?.factor.point ?? Number.NaN, e14);
+    expectClose(pts?.factor.lo ?? Number.NaN, e14 + 0.05 * (e22 - e14));
+    expectClose(pts?.factor.hi ?? Number.NaN, e22 + 0.95 * (e26 - e22));
   });
 
-  it("betas of 0 give factor 1 with both ends 1", () => {
-    const flat: FitFile = {
+  it("uses the player's own role shares, not the first player's", () => {
+    // Player 2: weights [0.1*2, 0.9*2, 0.1*1] = [0.2, 1.8, 0.1]; point 0.1*0.2 - 0.2*1.8 + 0.3*0.1
+    // = -0.31. Draws: -0.31, -0.29, -0.13. Sorted: -0.31, -0.29, -0.13.
+    const pts = fitFactors(FIT, 2, 7)?.[0];
+    const e31 = Math.exp(-0.31);
+    const e29 = Math.exp(-0.29);
+    const e13 = Math.exp(-0.13);
+    expectClose(pts?.factor.point ?? Number.NaN, e31);
+    expectClose(pts?.factor.lo ?? Number.NaN, e31 + 0.05 * (e29 - e31));
+    expectClose(pts?.factor.hi ?? Number.NaN, e29 + 0.95 * (e13 - e29));
+  });
+
+  it("sorts the draws as numbers, not as text", () => {
+    // Player 3 weight is 1*2 = 2. Draws give factors exp(2.3) = 9.97 and exp(2.5) = 12.18: as
+    // text "12.18" sorts before "9.97", so a text sort would put 12.18 first.
+    const numeric: FitFile = {
       ...FIT,
       stats: [
         {
-          ...FIT.stats[0]!,
-          beta: [0, 0],
-          draws: [
-            [0, 0],
-            [0, 0],
-            [0, 0],
-          ],
+          stat: "dreb",
+          side: "o",
+          terms: [{ role: 0, axis: 0 }],
+          beta: [1.15],
+          draws: [[1.15], [1.25]],
         },
       ],
     };
-    const factor = fitFactors(flat, 1, 7)?.[0]?.factor;
-    expect(factor).toEqual({ point: 1, lo: 1, hi: 1 });
+    const dreb = fitFactors(numeric, 3, 7)?.[0];
+    const e23 = Math.exp(2.3);
+    const e25 = Math.exp(2.5);
+    expectClose(dreb?.factor.lo ?? Number.NaN, e23 + 0.025 * (e25 - e23));
+    expectClose(dreb?.factor.hi ?? Number.NaN, e23 + 0.975 * (e25 - e23));
   });
 
   it("uses the team's defence axes for a side d stat", () => {
@@ -412,6 +551,25 @@ describe("fitFactors", () => {
     expectClose(fitFactors(dStat, 1, 7)?.[0]?.factor.point ?? Number.NaN, Math.exp(0.15));
   });
 
+  it("betas of 0 give factor 1 with both ends 1", () => {
+    const flat: FitFile = {
+      ...FIT,
+      stats: [
+        {
+          ...FIT.stats[0]!,
+          beta: [0, 0, 0],
+          draws: [
+            [0, 0, 0],
+            [0, 0, 0],
+            [0, 0, 0],
+          ],
+        },
+      ],
+    };
+    const factor = fitFactors(flat, 1, 7)?.[0]?.factor;
+    expect(factor).toEqual({ point: 1, lo: 1, hi: 1 });
+  });
+
   it("null when the player or the team is not in the file", () => {
     expect(fitFactors(FIT, 99, 7)).toBeNull();
     expect(fitFactors(FIT, 1, 99)).toBeNull();
@@ -428,5 +586,38 @@ describe("fitFactors", () => {
       players: [{ playerId: 1, season: "2025-26", teamId: 7, roles: [1] }],
     };
     expect(() => fitFactors(badRoles, 1, 7)).toThrow(RangeError);
+  });
+
+  it("throws RangeError when the betas do not match the terms", () => {
+    const shortBeta: FitFile = { ...FIT, stats: [{ ...FIT.stats[0]!, beta: [0.1] }] };
+    expect(() => fitFactors(shortBeta, 1, 7)).toThrow(RangeError);
+  });
+
+  it("throws RangeError when the team's axis count differs from the file's", () => {
+    const longAxes: FitFile = { ...FIT, teams: [{ teamId: 7, o: [2, 1, 9], d: [0.5] }] };
+    expect(() => fitFactors(longAxes, 1, 7)).toThrow(RangeError);
+  });
+
+  it("throws RangeError for a non-finite beta, point or draw factor, rather than a NaN", () => {
+    const nanBeta: FitFile = {
+      ...FIT,
+      stats: [{ ...FIT.stats[0]!, beta: [Number.NaN, -0.2, 0.3] }],
+    };
+    expect(() => fitFactors(nanBeta, 1, 7)).toThrow(/not finite/);
+    const infBeta: FitFile = {
+      ...FIT,
+      stats: [{ ...FIT.stats[0]!, beta: [Number.POSITIVE_INFINITY, -0.2, 0.3] }],
+    };
+    expect(() => fitFactors(infBeta, 1, 7)).toThrow(/not finite/);
+    const nanDraw: FitFile = {
+      ...FIT,
+      stats: [{ ...FIT.stats[0]!, draws: [[0.1, -0.2, 0.3], [Number.NaN, -0.2, 0.3]] }],
+    };
+    expect(() => fitFactors(nanDraw, 1, 7)).toThrow(/not finite/);
+  });
+
+  it("throws RangeError when there are no bootstrap draws", () => {
+    const noDraws: FitFile = { ...FIT, stats: [{ ...FIT.stats[0]!, draws: [] }] };
+    expect(() => fitFactors(noDraws, 1, 7)).toThrow(RangeError);
   });
 });
