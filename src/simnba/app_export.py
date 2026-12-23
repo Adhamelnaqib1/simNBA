@@ -26,7 +26,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from simnba.app_export_eras import FIT_TIER, FileRow, Output, require_input, write_outputs
+from simnba.app_export_eras import ROLE_MODEL, FileRow, Output, require_input, write_outputs
 from simnba.app_lineups import SIMULATION_NOISE_NOTE
 from simnba.app_model import AppRatings, read_stints, season_range
 from simnba.app_range import (
@@ -1251,6 +1251,34 @@ def provenance_entry(doc: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# The site's tier names for the roles of each role model. player_features.ROLE_FEATURES["full"]
+# is the box features plus shot zones, player tracking and play types; the role model the
+# export reads (ROLE_MODEL) must have a line here, or fit_tiers refuses to run.
+ROLE_MODEL_TIERS = {"roles_full": ("box", "shot zones", "tracking", "play types")}
+# The saved fit's tier names. Its roles come from the role model, its style axes from box alone.
+SAVED_FIT_TIERS = {
+    "box": ("box",),
+    "box_style_axes": ("box",),
+    "phase2_roles": ROLE_MODEL_TIERS[ROLE_MODEL],
+}
+
+
+def fit_tiers(saved: Sequence[str]) -> list[str]:
+    """The site's tier names for the system fit, from the saved tier names in their saved order.
+
+    An unknown saved name is refused, so a fit with a tier this code cannot describe is never
+    exported with a wrong "Built from" line.
+    """
+    out: list[str] = []
+    for name in saved:
+        if name not in SAVED_FIT_TIERS:
+            raise ValueError(f"unknown saved fit tier {name!r}")
+        for tier in SAVED_FIT_TIERS[name]:
+            if tier not in out:
+                out.append(tier)
+    return out
+
+
 def last_train_season(factors_doc: Mapping[str, Any]) -> str:
     """The last training season of the saved system-factor fit; its rates are the baselines."""
     seasons = factors_doc["train_seasons"]
@@ -1583,7 +1611,10 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         projection_doc=projection_doc,
         sim_doc=sim_doc,
         era_doc=era_doc,
-        factors_doc={**phase3["parts"]["factors"], "tiers": [FIT_TIER]},
+        factors_doc={
+            **phase3["parts"]["factors"],
+            "tiers": fit_tiers(phase3["parts"]["factors"]["tiers"]),
+        },
         tests=tests,
         style=style_test(factors, load_json(main / PHASE4_SUMMARY)["gate"]),
         draws_info={

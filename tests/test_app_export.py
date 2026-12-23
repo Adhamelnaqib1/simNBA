@@ -499,6 +499,31 @@ def test_era_training_seasons_start_where_the_environment_is_complete() -> None:
     ] == ["1980-81", "1981-82"]
 
 
+def test_system_fit_tiers_name_the_full_role_model_the_players_use() -> None:
+    # The saved fit names its role model "phase2_roles"; the players' roles come from the full
+    # model (box, shot zones, tracking, play types) and the style axes from box alone.
+    assert ex.fit_tiers(["box", "phase2_roles", "box_style_axes"]) == [
+        "box",
+        "shot zones",
+        "tracking",
+        "play types",
+    ]
+
+
+def test_system_fit_tiers_refuse_a_saved_tier_the_export_does_not_know() -> None:
+    with pytest.raises(ValueError, match="unknown saved fit tier 'phase2_rolez'"):
+        ex.fit_tiers(["box", "phase2_rolez"])
+
+
+def test_system_fit_tiers_list_each_tier_once_in_saved_order() -> None:
+    assert ex.fit_tiers(["box_style_axes", "phase2_roles", "box"]) == [
+        "box",
+        "shot zones",
+        "tracking",
+        "play types",
+    ]
+
+
 @pytest.mark.parametrize(
     "jargon",
     [
