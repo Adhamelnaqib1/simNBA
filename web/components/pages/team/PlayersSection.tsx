@@ -7,7 +7,7 @@ import { type RangeColumn, type RangeRow, RangeTable } from "@/components/ui/Ran
 import { niceDomain } from "@/components/charts/scale";
 import type { Position } from "@/lib/data/types";
 import type { TeamAnswer } from "@/lib/results/types";
-import { type RosterState, BENCH, FLOOR, MAX_PLAYERS } from "@/components/pages/team/rosterState";
+import { type RosterState, BENCH, FLOOR } from "@/components/pages/team/rosterState";
 import type { FileIndex } from "@/components/pages/team/teamFiles";
 import { nameOf } from "@/components/pages/team/teamFiles";
 
@@ -118,9 +118,6 @@ export function PlayersSection({
           {Math.abs(total - 240) < 0.05 ? (
             <p className={styles.note}>Everyone else shares the difference, so the team stays at 240.</p>
           ) : null}
-          <p className={styles.note}>
-            A team has {MAX_PLAYERS} players at most. Minutes are whole tenths, from 0.0 to 48.0.
-          </p>
         </>
       ) : (
         <MinutesTable roster={roster} index={index} answer={answer} working={working} shared={shared} />

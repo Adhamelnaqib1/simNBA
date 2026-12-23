@@ -1,7 +1,7 @@
 "use client";
 
 import { BigFigure } from "@/components/ui/BigFigure";
-import { count, plain, signed } from "@/components/ui/format";
+import { plain, signed } from "@/components/ui/format";
 import { TeamField } from "@/components/charts/TeamField";
 import type { FieldFile, Team, TeamsFile } from "@/lib/data/types";
 import type { TeamAnswer } from "@/lib/results/types";
@@ -32,10 +32,6 @@ export function TeamFigures({ answer, team, teams, field, real }: TeamFiguresPro
       />
       {realLine === null ? null : <p className={styles.lead}>{realLine}</p>}
       <TeamField seasons={field.seasons} estimate={answer.ratings.net} />
-      <p className={styles.caption}>
-        Each dot is one real team season, {count(field.seasons.length)} in all. Dots inside this
-        team&apos;s range are green.
-      </p>
       <div className={styles.sides}>
         <BigFigure
           size="side"
