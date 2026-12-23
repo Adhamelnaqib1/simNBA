@@ -119,6 +119,13 @@ async function waitForPanel(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
 
+/** Takes the first player on the board out, then brings in the first player not already on the team. */
+async function swapOneIn(page: Page): Promise<void> {
+  await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+  await page.getByRole("button", { name: /^Coming in/ }).click();
+  await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+}
+
 /**
  * Runs `ask`, then waits for a NEW finished answer in the change in net rating: its text must differ
  * from the text before `ask`, and the panel must not be busy. Fails when `ask` changes nothing, so a
@@ -484,20 +491,67 @@ test.describe("test page cases, both pages", () => {
 
   test("player swap ?case=problem names the problem in words", async ({ page }) => {
     await page.goto(`${SWAP}?case=problem`);
-    await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
-    await page.getByRole("button", { name: /^Coming in/ }).click();
-    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await swapOneIn(page);
     await expect(page.getByText(PROBLEM)).toBeVisible();
   });
 
   test("player swap ?case=failed: Retry asks again, and the change comes", async ({ page }) => {
     await page.goto(`${SWAP}?case=failed`);
-    await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
-    await page.getByRole("button", { name: /^Coming in/ }).click();
-    await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await swapOneIn(page);
     const retry = buttonNamed(page, "Retry");
     await expect(retry).toBeVisible();
     await retry.click();
     await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
+  });
+});
+
+test.describe("states, both pages", () => {
+  test("team builder ?case=loading says it is loading the files, then shows the result", async ({ page }) => {
+    await page.goto(`${TEAM}?case=loading`);
+    await expect(page.getByText("Loading the data").first()).toBeVisible();
+    await waitForRating(page);
+  });
+
+  test("player swap ?case=loading says it is loading the files, then shows the board", async ({ page }) => {
+    await page.goto(`${SWAP}?case=loading`);
+    await expect(page.getByText("Loading the data").first()).toBeVisible();
+    await expect(page.getByRole("group", { name: "Team on the board" })).toBeVisible();
+  });
+
+  test("team builder ?case=firstFails: Retry loads the files and the result comes", async ({ page }) => {
+    await page.goto(`${TEAM}?case=firstFails`);
+    const retry = buttonNamed(page, "Retry");
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await waitForRating(page);
+  });
+
+  test("player swap ?case=firstFails: Retry loads the files and the board comes", async ({ page }) => {
+    await page.goto(`${SWAP}?case=firstFails`);
+    const retry = buttonNamed(page, "Retry");
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(page.getByRole("group", { name: "Team on the board" })).toBeVisible();
+  });
+
+  test("team builder ?case=failed says the players table has no numbers yet, next to Retry", async ({ page }) => {
+    await page.goto(`${TEAM}?case=failed`);
+    await expect(buttonNamed(page, "Retry")).toBeVisible();
+    await expect(page.getByText("No numbers yet").first()).toBeVisible();
+  });
+
+  test("player swap, real route: says the numbers are not connected, and shows no change", async ({ page }) => {
+    await useFixtureData(page);
+    await page.goto("/swap/");
+    await swapOneIn(page);
+    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
+    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/)).toHaveCount(0);
+  });
+
+  test("team builder, real route: the players table says Not connected yet", async ({ page }) => {
+    await useFixtureData(page);
+    await page.goto("/");
+    await expect(page.getByText("Not connected yet").first()).toBeVisible();
+    await expect(page.getByText("No rating yet, counted as 0")).toHaveCount(0);
   });
 });
