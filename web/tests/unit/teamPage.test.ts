@@ -195,9 +195,17 @@ describe("adding, removing and setting minutes", () => {
     expect(addStep(start(), 1, 10, null, "Alex Caruso").ok).toBe(false);
   });
 
-  it("refuses a sixteenth player", () => {
-    const fifteen: Slot[] = Array.from({ length: 15 }, (_, i) => ({ playerId: 100 + i, minutes: 16 }));
-    expect(addStep(start(fifteen), 999, 0, null, "Player 999").ok).toBe(false);
+  it.each([20, 33])("adds, removes and keeps a team of %i players at 240 minutes", (count) => {
+    const each = 240 / count;
+    const big: Slot[] = Array.from({ length: count }, (_, i) => ({ playerId: 100 + i, minutes: each }));
+    const added = addStep(start(big), 999, 0, null, "Player 999");
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    expect(added.state.slots).toHaveLength(count + 1);
+    expect(added.state.placement.bench).toContain(999);
+    const removed = removeStep(added.state, 100, "Player 100");
+    expect(removed.slots).toHaveLength(count);
+    expect(total(removed.slots)).toBeCloseTo(240, 6);
   });
 
   it("removes a player and keeps the team at 240 by sharing his minutes", () => {

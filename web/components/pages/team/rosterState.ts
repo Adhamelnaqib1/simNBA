@@ -14,8 +14,6 @@ export const FLOOR: Zone = { id: "floor", kind: "spots", label: "Floor", phrase:
 export const BENCH: Zone = { id: "bench", kind: "tray", label: "Bench", phrase: "the bench" };
 export const ZONES: readonly Zone[] = [FLOOR, BENCH];
 
-/** A team has at most this many players. */
-export const MAX_PLAYERS = 15;
 /** Minutes that move by less than this are not a change worth showing. */
 const SHOWN_CHANGE = 0.05;
 /** The rim of the court drawing (see spots.ts): where the centre is nearest to. */
@@ -191,9 +189,6 @@ export function addStep(
 ): Step {
   if (state.slots.some((s) => s.playerId === playerId)) {
     return { ok: false, reason: `${name} is already on this team.` };
-  }
-  if (state.slots.length >= MAX_PLAYERS) {
-    return { ok: false, reason: `A team has ${MAX_PLAYERS} players at most, so take one off first.` };
   }
   const floor = [...(state.placement[FLOOR.id] ?? [])];
   if (spot !== null && floor[spot] !== null) {

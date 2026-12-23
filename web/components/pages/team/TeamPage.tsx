@@ -26,7 +26,6 @@ import { useLinkState } from "@/lib/state/useLinkState";
 import {
   BENCH,
   FLOOR,
-  MAX_PLAYERS,
   type RosterState,
   ZONES,
   addStep,
@@ -272,7 +271,6 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const shown = answerValue(answer);
   const pickHeading =
     picking !== null && picking.spot !== null ? "Put a player on this place" : "Add a player to the bench";
-  const full = current.slots.length >= MAX_PLAYERS;
   const onTeam = new Set(current.slots.map((s) => s.playerId));
   const isReal = team !== undefined && isRealRoster(current.slots, team);
   const isUntouched = team !== undefined && untouched(current, team);
@@ -287,11 +285,10 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
       >
         <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
         <ShareButton />
-        <Button variant="main" isDisabled={full} onPress={() => setPicking({ spot: null })}>
+        <Button variant="main" onPress={() => setPicking({ spot: null })}>
           Add player
         </Button>
       </PageHead>
-      {full ? <p className={styles.note}>A team has {MAX_PLAYERS} players at most, so take one off first.</p> : null}
       <DroppedNote items={dropped} />
       <Columns>
         <div className={styles.court}>
