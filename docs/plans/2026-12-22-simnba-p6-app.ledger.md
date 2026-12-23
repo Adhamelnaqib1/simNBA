@@ -212,3 +212,6 @@ Decision: the site uses the two-team verdicts and keeps the home-team ones in th
 Note for the reader (from the review): in 2024-25 and 2025-26 real margins moved about 0.90 points per projected point (SE about 0.15), not the 0.72 of the training seasons. Not used to choose a new factor
 Task T27: fix round 1 done (2125262..0c48f07), 54 frame browser tests; scoped review running
 Finding: web/tests/e2e/data.spec.ts still expected contract version 1; the gate after T28 had no browser tests, so it was missed. Fixed on the T27 branch; from now on every merge that changes web/ gets the browser tests
+Task T18: fix round 1 done (a686131), rescored from saved games, no new held-out run; scoped review running
+Finding: under two-team standard errors no pooled simulator comparison is significant. The published Phase 4 result (unscaled better than rating-only) becomes a tie, z -1.91 (home-team clusters: -2.77). To be named in the phase report
+Task T27: data.spec.ts fixed (dfc361c)
