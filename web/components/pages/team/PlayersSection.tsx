@@ -30,8 +30,6 @@ export interface PlayersSectionProps {
   readonly answer: TeamAnswer | null;
   /** Whether an answer is being worked out: the table is dimmed while it is. */
   readonly working: boolean;
-  /** True only when the engine said it is not connected, so the table can say exactly that. */
-  readonly notConnected: boolean;
   readonly editing: boolean;
   readonly onToggle: () => void;
   readonly onMinutes: (playerId: number, minutes: number) => void;
@@ -82,7 +80,6 @@ export function PlayersSection({
   index,
   answer,
   working,
-  notConnected,
   editing,
   onToggle,
   onMinutes,
@@ -178,7 +175,6 @@ export function PlayersSection({
           index={index}
           answer={answer}
           working={working}
-          notConnected={notConnected}
           shared={shared}
         />
       )}
@@ -191,29 +187,27 @@ interface TableProps {
   readonly index: FileIndex;
   readonly answer: TeamAnswer | null;
   readonly working: boolean;
-  readonly notConnected: boolean;
   readonly shared: ReadonlySet<string>;
 }
 
 /**
- * What a row says when it has no number: "not connected" only when the engine said so, "counted as 0"
- * only when the answer lists this player with no rating, and "no numbers yet" otherwise.
+ * What a row says when it has no number: "counted as 0" when the answer lists this player with no
+ * rating, and "no numbers yet" otherwise.
  */
-function missingText(entry: TeamAnswer["players"][number] | undefined, notConnected: boolean, answered: boolean): string {
+function missingText(entry: TeamAnswer["players"][number] | undefined, answered: boolean): string {
   if (answered && entry !== undefined && entry.impact === null) return "No rating yet, counted as 0";
-  if (notConnected) return "Not connected yet";
   return "No numbers yet";
 }
 
 /** The table, most minutes first. Each row's impact and range come from the answer. */
-function MinutesTable({ roster, index, answer, working, notConnected, shared }: TableProps) {
+function MinutesTable({ roster, index, answer, working, shared }: TableProps) {
   const sorted = [...roster.slots].sort((a, b) => b.minutes - a.minutes);
   const estimates = answer?.players.flatMap((p) => (p.impact === null ? [] : [p.impact.lo, p.impact.hi])) ?? [];
   const domain = niceDomain([0, ...estimates]);
   const rows: RangeRow[] = sorted.map((slot) => {
     const entry = answer?.players.find((p) => p.playerId === slot.playerId);
     const impact = entry?.impact ?? null;
-    const missing = missingText(entry, notConnected, answer !== null);
+    const missing = missingText(entry, answer !== null);
     return {
       key: String(slot.playerId),
       cells: {

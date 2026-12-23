@@ -169,7 +169,7 @@ function sentFrom(
     const moved = shared.find((s) => s.playerId === id);
     const text =
       moved === undefined
-        ? `${name} is not on ${team.city}, so that part of the link was left out.`
+        ? `${name} is not on the ${team.city} team, so that part of the link was left out.`
         : sharedLinkSentence(name, labelOf(moved.keptBy));
     dropped.push({ text, playerId: null });
   }

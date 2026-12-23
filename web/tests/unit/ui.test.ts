@@ -242,7 +242,7 @@ describe("searchNames", () => {
   });
 
   it("puts the best matches first, whatever the list's own order", () => {
-    // Dennis is listed first but only contains "nik" inside a word after his first name.
+    // Dennis is listed first but only contains "nik" inside a word after the first name.
     const reversed = [players[3], players[1]].filter(
       (p): p is { id: number; name: string } => p !== undefined,
     );
@@ -358,12 +358,6 @@ describe("DroppedNote", () => {
 
 describe("problemSentence", () => {
   const nameOf = (id: number): string => (id === 7 ? "Ana Lopez" : "someone");
-
-  it("says the numbers are not connected", () => {
-    expect(problemSentence({ kind: "not_connected" }, nameOf)).toBe(
-      "The numbers are not connected yet.",
-    );
-  });
 
   it("says how far the minutes are from 240 and how to fix it", () => {
     expect(problemSentence({ kind: "minutes_total", total: 236 }, nameOf)).toBe(
@@ -489,7 +483,6 @@ describe("problemSentence for every kind", () => {
 
   describe("every sentence, with and without a side", () => {
     const problems: readonly Problem[] = [
-      { kind: "not_connected" },
       { kind: "incomplete" },
       { kind: "minutes_total", total: 236 },
       { kind: "minutes_total", total: 236, side: "home" },

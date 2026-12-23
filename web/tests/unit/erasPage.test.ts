@@ -8,6 +8,7 @@ import {
   headNote,
   headTitle,
   placeEraLabels,
+  seasonsEndSentence,
   defaultsFor,
   eraBands,
   ESTIMATE_MARK,
@@ -98,6 +99,18 @@ describe("era heading", () => {
   });
 });
 
+describe("the Era machine's last season", () => {
+  it("says its seasons end before the other tools' season, both read from the files", () => {
+    expect(seasonsEndSentence(INDEX, "2025-26")).toBe(
+      "The Era machine's seasons end at 2023-24. The other tools use seasons to 2025-26.",
+    );
+  });
+
+  it("says nothing when the Era machine ends on the same season as the other tools", () => {
+    expect(seasonsEndSentence(INDEX, "2023-24")).toBeNull();
+  });
+});
+
 describe("era defaults", () => {
   it("moves the target to the oldest season when the newest is the season played", () => {
     expect(defaultsFor(PLAYER, INDEX)).toEqual({ from: 2, to: 0 });
@@ -112,7 +125,7 @@ describe("era defaults", () => {
     expect(swapAllowed(SHORT, 0, 2)).toBe(false);
   });
 
-  it("describes the player's span with the first and last season he played", () => {
+  it("describes the player's span with the first and last season played", () => {
     expect(playerSpan(PLAYER, INDEX)).toBe("1995-96 to 2023-24");
     expect(playerSpan(SHORT, INDEX)).toBe("1995-96 to 2010-11");
   });

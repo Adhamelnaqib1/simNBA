@@ -9,6 +9,7 @@
  */
 import { MAX_MINUTES } from "@/lib/data/load";
 import type { Slot } from "@/lib/data/types";
+import { teamTenths } from "@/lib/state/minutes";
 
 export const DEFAULT_SEED = 42;
 const MAX_FLOOR = 5;
@@ -102,28 +103,11 @@ function idText(id: number | null): string | null {
   return id === null ? null : String(id);
 }
 
-/**
- * Minutes as whole tenths. Each one is floored; the tenths still missing go to the largest
- * remainders (the earlier slot first on a tie), so the tenths add to the rounded total.
- */
-function wholeTenths(minutes: readonly number[]): number[] {
-  const exact = minutes.map((m) => m * 10);
-  const target = Math.round(exact.reduce((sum, x) => sum + x, 0));
-  const whole = exact.map((x) => Math.floor(x));
-  let missing = target - whole.reduce((sum, x) => sum + x, 0);
-  const byRemainder = exact
-    .map((x, i) => ({ i, rest: x - Math.floor(x) }))
-    .sort((a, b) => b.rest - a.rest || a.i - b.i);
-  for (const { i } of byRemainder) {
-    if (missing <= 0) break;
-    whole[i] = (whole[i] ?? 0) + 1;
-    missing -= 1;
-  }
-  return whole;
-}
-
 function slotText(slots: readonly Slot[]): string {
-  const tenths = wholeTenths(slots.map((s) => s.minutes));
+  const tenths = teamTenths(
+    slots.map((s) => s.minutes),
+    false,
+  );
   return slots.map((s, i) => `${s.playerId}:${tenths[i] ?? 0}`).join(",");
 }
 

@@ -185,8 +185,12 @@
   font-size: var(--size-small);
 }
 
-/* The site's link: ink, underlined, as the test note's link is. Browser blue is never used. */
+/* The site's link: ink, underlined, with a hit area of a control's height. Browser blue is never used. */
 .link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h);
   color: var(--ink);
+  text-decoration-line: underline;
   text-underline-offset: 0.2em;
 }

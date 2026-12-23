@@ -37,7 +37,6 @@ export type Side = "home" | "away" | "a" | "b";
  * answers `incomplete`. A file that cannot be loaded is a rejection, not a problem.
  */
 export type Problem =
-  | { readonly kind: "not_connected" }
   | { readonly kind: "incomplete" }
   | { readonly kind: "minutes_total"; readonly total: number; readonly side?: Side }
   | {

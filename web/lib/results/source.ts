@@ -17,7 +17,7 @@ import {
   loadTeams,
   loadUnits,
 } from "@/lib/data/load";
-import { notConnected } from "@/lib/results/notConnected";
+import { createEngine } from "@/lib/engine";
 import type { Engine } from "@/lib/results/types";
 
 export interface PageSource {
@@ -25,21 +25,23 @@ export interface PageSource {
   readonly engine: Engine;
 }
 
-/** The site's own source. The engine is `notConnected` until the maths is connected. */
+const liveData: DataLoaders = {
+  loadMeta,
+  loadPlayers,
+  loadTeams,
+  loadField,
+  loadLeague,
+  loadSim,
+  loadUnits,
+  loadEraIndex,
+  loadEraSeason,
+  loadEraPlayers,
+  loadFit,
+  loadDraws,
+};
+
+/** The site's own source: the real engine, over the same loaders the page's data comes from. */
 export const liveSource: PageSource = {
-  data: {
-    loadMeta,
-    loadPlayers,
-    loadTeams,
-    loadField,
-    loadLeague,
-    loadSim,
-    loadUnits,
-    loadEraIndex,
-    loadEraSeason,
-    loadEraPlayers,
-    loadFit,
-    loadDraws,
-  },
-  engine: notConnected,
+  data: liveData,
+  engine: createEngine(liveData),
 };

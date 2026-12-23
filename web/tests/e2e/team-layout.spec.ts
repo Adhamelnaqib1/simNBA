@@ -113,17 +113,81 @@ test.describe("team builder, sample numbers", () => {
   });
 });
 
+test("the rule under the five line is as wide as the rule above the offence and defence figures, at 1360px", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 850 });
+  await page.goto(TEAM);
+  await waitForRating(page);
+  const five = page.locator("p", { hasText: "The five on the floor" });
+  const upper = await five.evaluate((el) => {
+    const box = el.previousElementSibling?.getBoundingClientRect();
+    return box === undefined ? null : box.right;
+  });
+  const lower = await five.boundingBox();
+  if (upper === null || lower === null) throw new Error("the rules are not drawn");
+  expect(lower.x + lower.width).toBeCloseTo(upper, 0);
+});
+
+for (const width of [508, 1188]) {
+  test(`the two side figures' range lines start at the same height, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const figures = page.locator('[data-size="side"]');
+    await expect(figures).toHaveCount(2);
+    // The range is the last span of the number row. Its offset from its own figure's top is compared,
+    // because at a narrow width the two figures stack and their tops differ by a whole figure.
+    const tops = await figures.evaluateAll((els) =>
+      els.map((el) => {
+        const range = el.querySelectorAll("p")[1]?.querySelector("span:last-child");
+        return range === undefined || range === null
+          ? null
+          : range.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      }),
+    );
+    const [first, second] = tops;
+    if (first === null || first === undefined || second === null || second === undefined) {
+      throw new Error("the range lines are not drawn");
+    }
+    expect(Math.abs(first - second)).toBeLessThanOrEqual(1);
+  });
+}
+
 test.describe("team builder, the real route", () => {
-  test("says the numbers are not connected, and shows no figure", async ({ page }) => {
+  test("opens on a team with its projected net rating from the served files", async ({ page }) => {
     await useFixtureData(page);
     await page.goto("/");
-    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-    await expect(page.getByText("Projected net rating, points per 100 possessions")).toHaveCount(0);
+    await expect(page.getByText("Projected net rating, points per 100 possessions")).toBeVisible();
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
     await expect(titleHeading(page)).toBeVisible();
   });
 });
 
 /** Waits until the change in net rating is drawn, whatever it shows. Use it only where nothing is asked. */
+/** Records every text a live region (role status or aria-live) takes on, one entry per change. */
+const RECORD_LIVE = `(() => {
+  const log = [];
+  window.__live = log;
+  const seen = new WeakMap();
+  const scan = () => {
+    for (const el of document.querySelectorAll('[role="status"], [aria-live]')) {
+      const text = (el.textContent ?? "").trim();
+      if (text !== "" && seen.get(el) !== text) log.push(text);
+      seen.set(el, text);
+    }
+  };
+  new MutationObserver(scan).observe(document, { subtree: true, childList: true, characterData: true });
+})();`;
+
+/** The live texts the page has spoken so far, in order. */
+async function spokenLive(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { __live: string[] }).__live.filter((t) => t.startsWith("Numbers updated")));
+}
+
+/** How many update texts have been spoken so far. */
+async function spokenNumbers(page: Page): Promise<number> {
+  return (await spokenLive(page)).length;
+}
+
 async function waitForPanel(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
@@ -328,7 +392,9 @@ test.describe("player swap, sample numbers", () => {
     await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
     await buttonNamed(page, "Keep this swap").click();
     await expect(page.getByText("is on the team now.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "open the team in Team builder" })).toHaveAttribute("href", /^\/\?/);
+    const swapLink = page.getByRole("link", { name: "open the team in Team builder" });
+    await expect(swapLink).toHaveAttribute("href", /^\/\?/);
+    await expectSiteLink(page, swapLink);
   });
 });
 
@@ -355,6 +421,20 @@ test.describe("player swap, focus and announcements", () => {
     await swapOneIn(page);
     await expect(page.getByText(RESULT).first()).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "Numbers updated." })).toHaveCount(1);
+  });
+
+  test("a good answer after a failure is said once, as Numbers updated", async ({ page }) => {
+    await page.addInitScript(RECORD_LIVE);
+    await page.goto(`${SWAP}?case=failed`);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText("The numbers could not be worked out.")).toBeVisible();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    // The shared answer says its update once the new answer has rested for a second.
+    await expect.poll(async () => spokenNumbers(page)).toBeGreaterThanOrEqual(1);
+    await page.waitForTimeout(1500);
+    expect(await spokenLive(page)).toEqual(["Numbers updated"]);
   });
 
   test("opening a shared link with a result does not announce Numbers updated.", async ({ page }) => {
@@ -578,7 +658,7 @@ test.describe("minutes sliders, one undo step per change", () => {
   }
 
   async function dragBy(page: Page, slider: Locator, x: number): Promise<void> {
-    const thumb = await centreOf(slider, "the minutes slider");
+    const thumb = await centreOf(thumbOf(slider), "the minutes slider's thumb");
     await mouseDrag(page, thumb, { x: thumb.x + x, y: thumb.y });
   }
 
@@ -828,19 +908,19 @@ test.describe("states, both pages", () => {
     await expect(page.getByText("No numbers yet").first()).toBeVisible();
   });
 
-  test("player swap, real route: says the numbers are not connected, and shows no change", async ({ page }) => {
+  test("player swap, real route: a swap shows its change from the served files", async ({ page }) => {
     await useFixtureData(page);
     await page.goto("/swap/");
     await swapOneIn(page);
-    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/)).toHaveCount(0);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
   });
 
-  test("team builder, real route: the players table says Not connected yet", async ({ page }) => {
+  test("team builder, real route: the players table shows numbers, not a not-connected note", async ({ page }) => {
     await useFixtureData(page);
     await page.goto("/");
-    await expect(page.getByText("Not connected yet").first()).toBeVisible();
-    await expect(page.getByText("No rating yet, counted as 0")).toHaveCount(0);
+    await expect(page.getByText("No numbers yet")).toHaveCount(0);
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
   });
 });
 
@@ -988,6 +1068,14 @@ async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: nu
 }
 
 /** The centre of a box that is drawn, or a failure that names what has no box. */
+/**
+ * The slider's thumb, the element a mouse presses. Its hidden input is inside it, and a press on the
+ * input's own box is not a press on the thumb.
+ */
+function thumbOf(slider: Locator): Locator {
+  return slider.locator("xpath=ancestor::*[contains(@class,'thumb')][1]");
+}
+
 async function centreOf(locator: Locator, what: string): Promise<{ x: number; y: number }> {
   const box = await locator.boundingBox();
   if (box === null) throw new Error(`${what} has no box`);
@@ -1066,7 +1154,8 @@ test.describe("team builder, actions", () => {
     const slider = page.getByRole("slider", { name: /^Minutes for / }).first();
     const step = Number(await slider.getAttribute("step"));
     const before = Number(await slider.inputValue());
-    const thumb = await centreOf(slider, "the minutes slider");
+    await expect(thumbOf(slider)).toHaveClass(/thumb/);
+    const thumb = await centreOf(thumbOf(slider), "the minutes slider's thumb");
     await mouseDrag(page, thumb, { x: thumb.x + 200, y: thumb.y });
     expect(Number(await slider.inputValue()) - before).toBeGreaterThanOrEqual(10 * step);
     await expect(page.getByText("Everyone else shares the difference, so the team stays at 240.")).toBeVisible();
@@ -1234,3 +1323,20 @@ test.describe("layout, both pages", () => {
     });
   }
 });
+
+/** The site's link: ink and underlined in both schemes, with a hit area at least 24 px high. */
+async function expectSiteLink(page: Page, link: Locator): Promise<void> {
+  for (const [scheme, ink] of [
+    ["light", "rgb(13, 21, 38)"],
+    ["dark", "rgb(233, 237, 244)"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const style = await link.evaluate((el) => {
+      const computed = getComputedStyle(el);
+      return { color: computed.color, decoration: computed.textDecorationLine };
+    });
+    expect(style.color, `link colour in ${scheme}`).toBe(ink);
+    expect(style.decoration, `link underline in ${scheme}`).toContain("underline");
+    expect((await link.boundingBox())?.height ?? 0, `link height in ${scheme}`).toBeGreaterThanOrEqual(24);
+  }
+}

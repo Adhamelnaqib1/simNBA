@@ -115,3 +115,13 @@ button.seat:focus-visible {
   color: var(--tag);
   box-shadow: none;
 }
+
+/* The site's link: ink, underlined, with a hit area of a control's height. Browser blue is never used. */
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h);
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-underline-offset: 0.2em;
+}

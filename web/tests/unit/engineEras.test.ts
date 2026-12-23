@@ -252,7 +252,7 @@ describe("the era answer", () => {
     expect(requests).not.toContain("eras/1995-96.json");
   });
 
-  it("names did_not_play when the season file does not list the player the index says he played", async () => {
+  it("names did_not_play when the season file does not list the player the index says the player played", async () => {
     const season = withoutPlayer(ERA_1995, 1001);
     const { data } = fixtureData({ files: { "eras/1995-96.json": season } });
     const engine = createErasEngine(data);

@@ -8,7 +8,7 @@ import teamsFile from "../fixtures/data/teams.json";
 import { sampleEngine, sampleEngineWith } from "../fixtures/sampleEngine";
 import type { EraState, FitState, SimState, SwapState, TeamState, TradeState } from "@/lib/state/url";
 import { abortError } from "@/lib/results/abort";
-import { notConnected } from "@/lib/results/notConnected";
+import { liveSource } from "@/lib/results/source";
 import {
   answerFor,
   type AnswerRecord,
@@ -56,26 +56,12 @@ const questions: ReadonlyArray<(engine: Engine, signal: AbortSignal) => Promise<
     ),
 ];
 
-describe("notConnected answers every question with not_connected", () => {
+describe("the live source answers with the real engine", () => {
   it.each(questions.map((ask, i) => [i, ask] as const))(
-    "question %i resolves to the not_connected problem",
+    "question %i answers an empty question as incomplete",
     async (_index, ask) => {
-      const outcome = await ask(notConnected, new AbortController().signal);
-      expect(outcome).toEqual({ ok: false, problem: { kind: "not_connected" } });
-    },
-  );
-});
-
-describe("notConnected drops a question whose signal is already aborted", () => {
-  it.each(questions.map((ask, i) => [i, ask] as const))(
-    "question %i rejects with an AbortError",
-    async (_index, ask) => {
-      const failure: unknown = await ask(notConnected, abortedSignal()).then(
-        () => null,
-        (cause: unknown) => cause,
-      );
-      expect(failure).toBeInstanceOf(DOMException);
-      expect((failure as DOMException).name).toBe("AbortError");
+      const outcome = await ask(liveSource.engine, new AbortController().signal);
+      expect(outcome).toEqual({ ok: false, problem: { kind: "incomplete" } });
     },
   );
 });
@@ -501,7 +487,7 @@ describe("the sample engine keeps the promises of the types", () => {
   });
 
   it("lists an unrated player who comes in by a swap", async () => {
-    // 119 plays for team two, so he comes in to team one from outside it.
+    // 119 plays for team two, so the player comes in to team one from outside it.
     const swap = valueOf(await sampleEngine.swap({ ...rosterSwap, in: 119 }, live));
     expect(swap.unrated).toContain(119);
   });
@@ -707,8 +693,8 @@ describe("the sample engine returns the problems the real engine will", () => {
     });
   });
 
-  it("reports a player who is not on the team he leaves", async () => {
-    // 112 plays for team two, so team one cannot send him out.
+  it("reports a player who is not on the team the player leaves", async () => {
+    // 112 plays for team two, so team one cannot send that player out.
     expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [112], bOut: [] }, live))).toEqual({
       kind: "unknown_player",
       playerId: 112,
@@ -758,7 +744,7 @@ describe("the sample engine returns the problems the real engine will", () => {
   });
 
   it("reports a player on both sides of a simulation as a duplicate, after each roster's own checks", async () => {
-    // Team one's first player is on both sides here, so the simulation names him.
+    // Team one's first player is on both sides here, so the simulation names that player.
     const away = { team: TEAM_TWO.id, slots: roster };
     expect(problemOf(await sampleEngine.simulate({ ...sim, away }, live))).toEqual({
       kind: "duplicate_player",
@@ -844,6 +830,9 @@ const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
 const SAMPLE_ENGINE = fileURLToPath(new URL("../fixtures/sampleEngine.ts", import.meta.url));
 const FIXTURE_PLAYERS = fileURLToPath(new URL("../fixtures/data/players.json", import.meta.url));
 
+/** The words of the removed state: "not connected" and its code name "not_connected". */
+const NOT_CONNECTED = /not[ _]connected/i;
+
 /** Every file under a folder, found recursively. */
 function filesUnder(folder: string): string[] {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
@@ -870,6 +859,13 @@ describe.runIf(process.env.SIMNBA_NORMAL_BUILD === "1")("a normal build", () => 
   it("holds no sample engine text in any file", () => {
     for (const file of filesUnder(OUT)) {
       expect(readFileSync(file).includes(SAMPLE_MARKER), file).toBe(false);
+    }
+  });
+
+  it("holds no not-connected wording in any file", () => {
+    // The site is connected to the real engine, so the removed state's words must not ship.
+    for (const file of filesUnder(OUT)) {
+      expect(NOT_CONNECTED.test(readFileSync(file, "utf8")), file).toBe(false);
     }
   });
 

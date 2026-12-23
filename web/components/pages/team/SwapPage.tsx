@@ -149,6 +149,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   // announce a first answer, and a shared link opens with its result already chosen.
   const pickedIncoming = useRef(false);
   const firstResultSeen = useRef(false);
+  const problemSeen = useRef(false);
   const team = index.teamById.get(view.team);
 
   function update(next: SwapView): void {
@@ -177,9 +178,12 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   );
   const answerWorking = ready && answer.status !== "ready";
   useEffect(() => {
+    if (answer.status === "problem" || answer.status === "failed") problemSeen.current = true;
     if (answer.status !== "ready" || firstResultSeen.current) return;
     firstResultSeen.current = true;
-    if (pickedIncoming.current) setAnnouncement("Numbers updated.");
+    // The shared answer says its own update once a problem or a failure came first, so this is
+    // said only for a first result that follows the visitor's pick with no problem before it.
+    if (pickedIncoming.current && !problemSeen.current) setAnnouncement("Numbers updated.");
   }, [answer.status]);
   const value = answer.status === "ready" ? answer.value : answer.status === "working" ? answer.previous?.value ?? null : null;
   const court = courtFive(view.slots, view.out, (id) => positionOf(index, id));
@@ -312,7 +316,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
             {view.kept ? (
               <p className={teamStyles.note}>
                 Swap someone else or{" "}
-                <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
+                <Link
+                  className={styles.link}
+                  href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}
+                >
                   open the team in Team builder
                 </Link>
                 .
@@ -323,7 +330,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       </Columns>
       {value === null ? null : (
         <div className={teamStyles.testNote}>
-          <TestNote tiers={value.tiers} />
+          <TestNote tiers={value.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]} />
         </div>
       )}
       <PlayerPicker

@@ -138,7 +138,7 @@ function rosterProblem(slots: readonly Slot[], side: Side, table: RatingTable): 
 }
 
 /** The simulator's share check needs a total of exactly the team's minutes, so a total off by more is named here. */
-const EXACT_TOTAL = 1e-6;
+const EXACT_TOTAL = 1e-8;
 
 /** A side's roster as the simulator takes it: the roster checks, then the exact total. */
 function simRosterProblem(slots: readonly Slot[], side: Side, table: RatingTable): Problem | null {

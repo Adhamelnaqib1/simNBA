@@ -35,6 +35,11 @@ export function flushLink(): void {
   for (const channel of [...waiting]) channel.flush();
 }
 
+/** "/parts/frame/" and "/parts/frame" are one page. The root "/" keeps its slash. */
+function withoutSlash(path: string): string {
+  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
 /** The address for a query text, keeping the page's path and hash. Empty text leaves no `?`. */
 export function linkAddress(
   location: { readonly pathname: string; readonly hash: string },
@@ -83,8 +88,9 @@ export class LinkChannel {
     const text = this.pending;
     if (text === null) return;
     this.pending = null;
-    // Another page's address must never get this page's state.
-    if (this.env.pathname() !== this.pagePath) return;
+    // Another page's address must never get this page's state. A host may add or drop the
+    // trailing slash, which is the same page, so the slash is ignored in the comparison.
+    if (withoutSlash(this.env.pathname()) !== withoutSlash(this.pagePath)) return;
     this.env.replace(linkAddress({ pathname: this.pagePath, hash: this.env.hash() }, text));
     this.remember();
   }

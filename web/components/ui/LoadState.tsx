@@ -2,7 +2,7 @@ import { Button } from "@/components/ui/Button";
 
 import styles from "./LoadState.module.css";
 
-export type LoadStateKind = "loading" | "error" | "notConnected" | "empty";
+export type LoadStateKind = "loading" | "error" | "empty";
 
 export interface LoadStateProps {
   readonly state: LoadStateKind;
@@ -26,7 +26,6 @@ export interface LoadStateProps {
 const TITLES: Record<LoadStateKind, string> = {
   loading: "Working out the numbers",
   error: "The numbers did not load",
-  notConnected: "Not connected yet",
   empty: "Nothing to show yet",
 };
 
