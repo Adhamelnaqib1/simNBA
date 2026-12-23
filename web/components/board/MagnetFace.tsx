@@ -31,7 +31,7 @@ interface FaceProps {
 }
 
 /**
- * The disc with the player's position on it, and the name under it. An unrated player also gets
+ * The disc with the player's position on it, and the name under it. An unrated player's tag also has
  * the words "no rating" under his name. The place and the drag layer both draw it, so a magnet in
  * the air looks like the magnet it came from.
  */
@@ -56,8 +56,13 @@ export function MagnetFace({ player, tag, align = "centre", lifted = false }: Fa
       >
         <span className={styles.tag} data-tag="">
           {tag}
+          {player.rated ? null : (
+            <>
+              <br />
+              <span className={styles.norating}>no rating</span>
+            </>
+          )}
         </span>
-        {player.rated ? null : <span className={styles.norating}>no rating</span>}
       </span>
     </>
   );

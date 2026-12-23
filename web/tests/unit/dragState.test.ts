@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { HOLD_MS, IDLE, stepDrag } from "@/components/board/dragState";
+import { DRAG_START_PX, HOLD_MS, IDLE, stepDrag } from "@/components/board/dragState";
 import type { DragEvent, DragState, DragStep, Point } from "@/components/board/dragState";
 
 const DISC_CENTRE: Point = { x: 100, y: 200 };
@@ -123,6 +123,35 @@ describe("a touch press", () => {
   it("a slow tap, held past the hold time and released without any travel, is a tap", () => {
     const step = run(pressedTouch(), [{ type: "holdElapsed", pointerId: 1 }, { type: "up", pointerId: 1, point: { x: 110, y: 215 } }]);
     expect(step).toEqual({ state: IDLE, outcome: { kind: "tap", playerId: 7 } });
+  });
+
+  /** Holds a finger at `start`, lifts, moves by `dx` and lets go there. */
+  function liftAndLetGo(dx: number, start = 110): DragStep {
+    const point = { x: start + dx, y: 215 };
+    return run(pressedTouch(), [
+      { type: "move", pointerId: 1, point: { x: start, y: 215 }, buttons: 1 },
+      { type: "holdElapsed", pointerId: 1 },
+      { type: "move", pointerId: 1, point, buttons: 1 },
+      { type: "up", pointerId: 1, point },
+    ]);
+  }
+
+  it("a slow tap whose finger moves 2px, or as far as a drag needs, is still a tap", () => {
+    expect(liftAndLetGo(2).outcome).toEqual({ kind: "tap", playerId: 7 });
+    expect(liftAndLetGo(DRAG_START_PX).outcome).toEqual({ kind: "tap", playerId: 7 });
+  });
+
+  it("a lifted magnet that moves further than a drag needs is a drop", () => {
+    expect(liftAndLetGo(DRAG_START_PX + 1).outcome.kind).toBe("drop");
+  });
+
+  it("the travel of a slow tap is measured from where the finger is at the lift, not from where it went down", () => {
+    const step = run(pressedTouch(), [
+      { type: "move", pointerId: 1, point: { x: 115, y: 215 }, buttons: 1 },
+      { type: "holdElapsed", pointerId: 1 },
+    ]);
+    expect(step.state).toMatchObject({ kind: "dragging", centre: { x: 105, y: 200 } });
+    expect(liftAndLetGo(4, 115).outcome).toEqual({ kind: "tap", playerId: 7 });
   });
 
   it("a lifted magnet that moves and is then released is a drop, even if it ends where it began", () => {

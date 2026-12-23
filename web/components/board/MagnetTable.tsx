@@ -2,7 +2,7 @@
 
 import type { CSSProperties, PointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import styles from "./board.module.css";
 import { BoardContext, unknownPlayer } from "./context";
@@ -65,6 +65,24 @@ function centreOf(element: HTMLElement): Point | null {
 }
 
 /**
+ * The sizes a magnet has where it sits, as the variables its face is drawn from. A court's sizes
+ * follow the court's width, which the drag layer on the page does not know, so they are read once.
+ */
+function sizesOf(magnet: HTMLElement, diameter: number): CSSProperties {
+  const tag = magnet.querySelector<HTMLElement>("[data-tag]");
+  if (tag === null) throw new Error("A magnet has no name tag.");
+  const drawn = getComputedStyle(tag);
+  return {
+    "--d": `${diameter}px`,
+    "--tag-font": drawn.fontSize,
+    "--tag-line": drawn.lineHeight,
+    "--tag-pad-x": drawn.getPropertyValue("--tag-pad-x"),
+    "--tag-pad-y": drawn.getPropertyValue("--tag-pad-y"),
+    "--tag-gap": drawn.getPropertyValue("--tag-gap"),
+  } as CSSProperties;
+}
+
+/**
  * Holds a set of zones that one board shares: the magnets, the picked magnet, the drag, focus and
  * the live region. The three ways to move (drag, tap, keyboard) all end in `submit`. A press and
  * drag is one state machine (dragState.ts); this component feeds it events and acts on the outcome.
@@ -86,8 +104,8 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
   const machine = useRef<DragState>(IDLE);
   const [drag, setDrag] = useState<DragState>(IDLE);
   const [over, setOver] = useState<Place | null>(null);
-  // The disc width of the magnet being dragged, kept in state so the drag layer draws it the same size.
-  const [liftedDiameter, setLiftedDiameter] = useState(0);
+  // The sizes of the magnet being dragged, kept in state so the drag layer draws it the same size.
+  const [liftedSizes, setLiftedSizes] = useState<CSSProperties>({});
   const press = useRef<Press | null>(null);
   const root = useRef<HTMLDivElement>(null);
   // A drag ends with a click on the same magnet in some browsers; that click is not a tap.
@@ -178,7 +196,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     });
     if (before.kind !== "idle" || machine.current.kind !== "pressed") return;
     press.current = { playerId: player.id, diameter: disc.getBoundingClientRect().width, origin: locate(player.id) };
-    setLiftedDiameter(press.current.diameter);
+    setLiftedSizes(sizesOf(event.currentTarget, press.current.diameter));
     justDragged.current = false;
     // The pointer stays with this magnet to the end of the press, even off the magnet or the window.
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -202,11 +220,11 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     dispatch({ type: "cancel", pointerId: event.pointerId });
   }
 
-  function activateMagnet(playerId: number, at: Place): void {
-    if (justDragged.current) {
-      justDragged.current = false;
-      return;
-    }
+  function activateMagnet(playerId: number, at: Place, clicks: number): void {
+    // Only a pointer's click can be the tail of a drag. A key press always counts.
+    const endsDrag = justDragged.current && clicks > 0;
+    justDragged.current = false;
+    if (endsDrag) return;
     if (picked === null) {
       pickedFrom.current = at;
       setPicked(playerId);
@@ -225,7 +243,8 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     submit(picked, at);
   }
 
-  // A press or drag ends, a player is moved or gone: replace() can move the player under a pick or a drag.
+  // A pick or a drag ends when its own player is moved or gone: replace() can do that under either. When
+  // only the others on his bench changed, it goes on from where he is now.
   const endIfMoved = useEffectEvent(() => {
     if (picked !== null && pickedFrom.current !== null) {
       const now = locate(picked);
@@ -237,14 +256,22 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
     }
     const state = machine.current;
     if (state.kind !== "idle") {
-      const origin = press.current?.origin ?? null;
+      const held = press.current;
       const now = locate(state.playerId);
-      if (now === null || origin === null || !sameplace(now, origin)) {
+      if (held === null || held.origin === null || now === null || !stayedPut(zones, now, held.origin)) {
         dispatch({ type: "playerGone", playerId: state.playerId });
+      } else {
+        press.current = { ...held, origin: now };
+        // A magnet whose element moved in the list has lost the pointer, so it takes it again.
+        const element = root.current?.querySelector(`[data-player="${state.playerId}"]`);
+        if (element?.hasPointerCapture(state.pointerId) === false) element.setPointerCapture(state.pointerId);
+        refreshOver();
       }
     }
   });
-  useEffect(() => {
+  // A layout effect, so a moved magnet takes the pointer again in the same step as its move: after a
+  // paint the browser has already said that the pointer is lost, and that ends the drag.
+  useLayoutEffect(() => {
     endIfMoved();
   }, [board.placement]);
 
@@ -346,7 +373,7 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
           </span>
         </p>
       </div>
-      {dragLayer(drag, liftedDiameter, playersById, tags)}
+      {dragLayer(drag, liftedSizes, playersById, tags)}
     </BoardContext.Provider>
   );
 }
@@ -357,16 +384,16 @@ export function MagnetTable({ zones, players, board, label, canMove, onEmptyPres
  */
 function dragLayer(
   drag: DragState,
-  diameter: number,
+  sizes: CSSProperties,
   players: ReadonlyMap<number, BoardPlayer>,
   tags: ReadonlyMap<number, string>,
 ): ReactNode {
   if (drag.kind !== "dragging" || typeof document === "undefined") return null;
   const player = players.get(drag.playerId) ?? unknownPlayer(drag.playerId);
-  const style = {
+  const style: CSSProperties = {
+    ...sizes,
     transform: `translate3d(${drag.centre.x}px, ${drag.centre.y}px, 0) translate(-50%, -50%)`,
-    "--d": `${diameter}px`,
-  } as CSSProperties;
+  };
   return createPortal(
     <div className={styles.dragFace} data-drag-layer="" aria-hidden="true" style={style}>
       <MagnetFace player={player} tag={tagText(player, tags, { tray: false })} />

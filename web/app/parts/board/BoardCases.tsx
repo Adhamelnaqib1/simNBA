@@ -121,6 +121,9 @@ function TeamCase({ start }: { start: Placement }) {
   );
 }
 
+// How long the late turn of the bench waits: long enough for a mouse to come to rest in mid-drag.
+const LATER_MS = 250;
+
 // The sample line-up that the replace button sets, in one undo step.
 const LINE_UP: Placement = { floor: [null, null, 103, null, 101], bench: [104, 105] };
 
@@ -128,6 +131,8 @@ function EmptySpotsCase() {
   const start: Placement = { floor: [101, null, 103, null, null], bench: [104, 105] };
   const board = useBoard(TEAM_ZONES, start, PLAYERS);
   const [pressed, setPressed] = useState<string | null>(null);
+  const turnBench = () =>
+    board.replace({ ...board.placement, bench: [...(board.placement.bench ?? [])].reverse() }, "Bench turned round.");
   return (
     <section className={styles.case} aria-labelledby="case-empty">
       <h2 id="case-empty">Board with empty spots</h2>
@@ -144,6 +149,17 @@ function EmptySpotsCase() {
       <div className={styles.controls}>
         <button type="button" className={styles.button} onClick={() => board.replace(LINE_UP, "Sample line-up set.")}>
           Set sample line-up
+        </button>
+        <button
+          type="button"
+          className={styles.button}
+          onClick={turnBench}
+        >
+          Turn the bench round
+        </button>
+        {/* Changes the board outside any event, as an answer from a worker or a server does. */}
+        <button type="button" className={styles.button} onClick={() => setTimeout(turnBench, LATER_MS)}>
+          Turn the bench round later
         </button>
         <button
           type="button"
@@ -207,6 +223,68 @@ function SwapCase() {
   );
 }
 
+// The longest names the board must hold, one for each place in the order of the places. The first five
+// are the longest last names of real players, shown with no numbers; the others are made up and longer.
+const LONG_NAMES: readonly BoardPlayer[] = [
+  { id: 201, name: "Shai Gilgeous-Alexander", pos: "G", rated: true },
+  { id: 202, name: "Giannis Antetokounmpo", pos: "G-F", rated: true },
+  { id: 203, name: "Nickeil Alexander-Walker", pos: "G", rated: true },
+  { id: 204, name: "Kentavious Caldwell-Pope", pos: "G-F", rated: true },
+  { id: 205, name: "Sandro Mamukelashvili", pos: "G", rated: true },
+];
+const LONGEST_NAMES: readonly BoardPlayer[] = [
+  { id: 211, name: "Thaddeus Montgomery-Okonkwo-Lindqvist III", pos: "F", rated: true },
+  { id: 212, name: "Maximilian Wolstenholme-Mountbatten-Wraxall", pos: "C-F", rated: true },
+  { id: 213, name: "Bartholomew Featherstonehaugh-Cholmondeley Jr.", pos: "G-F", rated: true },
+  { id: 214, name: "Emmanuel Oluwadamilola-Mbah-a-Moute-Wemba", pos: "C", rated: true },
+  { id: 215, name: "Konstantinos Papadimitropoulos-Mamukelashvili", pos: "G", rated: true },
+];
+const NAME_SETS = { long: LONG_NAMES, longest: LONGEST_NAMES } as const;
+const NAMES_FLOOR: Placement = { floor: [201, 202, 203, 204, 205] };
+const LONGEST_FLOOR: Placement = { floor: [211, 212, 213, 214, 215] };
+const NAME_ZONES = [FLOOR] as const;
+
+function NamesCase() {
+  const [set, setSet] = useState<keyof typeof NAME_SETS>("long");
+  const [unrated, setUnrated] = useState<readonly number[]>([]);
+  const board = useBoard(NAME_ZONES, NAMES_FLOOR);
+  const players = NAME_SETS[set].map((player, index) => ({ ...player, rated: !unrated.includes(index) }));
+  return (
+    <section className={styles.case} aria-labelledby="case-names">
+      <h2 id="case-names">Long names</h2>
+      <p>The longest names on all five places, each with or without a rating.</p>
+      <MagnetTable zones={NAME_ZONES} players={players} board={board} label="Long names">
+        <Court zone={FLOOR} />
+      </MagnetTable>
+      <div className={styles.controls}>
+        <button
+          type="button"
+          className={styles.button}
+          onClick={() => {
+            const next = set === "long" ? "longest" : "long";
+            setSet(next);
+            board.replace(next === "long" ? NAMES_FLOOR : LONGEST_FLOOR, "Names changed.");
+          }}
+        >
+          {set === "long" ? "Show the longest names" : "Show real long names"}
+        </button>
+        {players.map((player, index) => (
+          <label key={index}>
+            <input
+              type="checkbox"
+              checked={!player.rated}
+              onChange={() =>
+                setUnrated(player.rated ? [...unrated, index] : unrated.filter((other) => other !== index))
+              }
+            />{" "}
+            Place {index + 1} has no rating
+          </label>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function BoardCases() {
   return (
     <div className={styles.cases}>
@@ -214,6 +292,7 @@ export function BoardCases() {
       <EmptySpotsCase />
       <TradeCase />
       <SwapCase />
+      <NamesCase />
     </div>
   );
 }

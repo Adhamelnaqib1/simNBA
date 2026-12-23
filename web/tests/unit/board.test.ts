@@ -405,6 +405,32 @@ describe("drop places", () => {
     expect(dropPlace({ x: 96, y: 236 }, diameter, [], [bench])).toEqual({ zone: "bench", index: 1 });
   });
 
+  it("between two players the nearest one sideways counts, however far apart they are and however low the drop", () => {
+    const wide = {
+      ...bench,
+      discs: [
+        { place: { zone: "bench", index: 0 }, centre: { x: 40, y: 240 } },
+        { place: { zone: "bench", index: 1 }, centre: { x: 171, y: 240 } },
+      ],
+      end: { place: { zone: "bench", index: 2 }, centre: { x: 302, y: 240 } },
+    };
+    // The discs are 131px apart, so their midpoint, at 105.5, is further than one disc from both.
+    for (const y of [202, 240, 278]) {
+      expect(dropPlace({ x: 105, y }, 44, [], [wide]), `left of the middle, y ${y}`).toEqual({ zone: "bench", index: 0 });
+      expect(dropPlace({ x: 106, y }, 44, [], [wide]), `right of the middle, y ${y}`).toEqual({ zone: "bench", index: 1 });
+      expect(dropPlace({ x: 236, y }, 44, [], [wide]), `nearer to the last player, y ${y}`).toEqual({ zone: "bench", index: 1 });
+      expect(dropPlace({ x: 237, y }, 44, [], [wide]), `nearer to the end slot, y ${y}`).toEqual({ zone: "bench", index: 2 });
+    }
+    expect(dropPlace({ x: 2, y: 240 }, 44, [], [wide]), "before the first player").toEqual({ zone: "bench", index: 0 });
+  });
+
+  it("in a tray that shows no end slot, only a drop past the last player is the end", () => {
+    const closed = { ...bench, end: null };
+    expect(dropPlace({ x: 99, y: 240 }, diameter, [], [closed])).toEqual({ zone: "bench", index: 1 });
+    expect(dropPlace({ x: 101, y: 240 }, diameter, [], [closed])).toEqual({ zone: "bench", index: 2 });
+    expect(dropPlace({ x: 101, y: 240 }, diameter, [], [{ ...closed, discs: [] }])).toEqual({ zone: "bench", index: 0 });
+  });
+
   it("the rest of the tray area means the end of the bench", () => {
     expect(dropPlace({ x: 350, y: 250 }, diameter, [], [bench])).toEqual({ zone: "bench", index: 2 });
   });
@@ -510,10 +536,10 @@ describe("places on a table with more than one court", () => {
 });
 
 describe("tag side", () => {
-  it("hangs a tag from the middle of its disc, and from the inside edge where the disc is near a side of the court", () => {
+  it("hangs a tag from the middle of its disc, and from the court's right edge where the disc is near it", () => {
     const sides = FIVE_SPOTS.map((_, index) => tagSide(index));
-    // Top, right block: in the middle. Left wing: from its left edge. Right wing, right corner: from their right edge.
-    expect(sides).toEqual(["centre", "end", "centre", "start", "end"]);
+    // A centred name that is too wide starts at the left edge by itself, so the left wing needs no side of its own.
+    expect(sides).toEqual(["centre", "end", "centre", "centre", "end"]);
   });
 });
 

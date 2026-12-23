@@ -18,11 +18,12 @@
   --board-hidden: 1px;
   --board-circle: 50%;
   --board-tag-radius: 4px;
-  --board-tag-pad-y: 2px;
   --board-tag-line: 18px;
+  --board-tag-line-min: 14px;
+  --board-tag-gap-min: 2px;
+  --board-tag-pad: 2px;
   --board-caption-line: 20px;
-  --board-norating-line: 16px;
-  --board-label-gap: 2px;
+  --board-room-gap: 3px;
   --board-plank: 1px;
   --board-line: 2px;
   --board-rim: 3px;
@@ -37,10 +38,8 @@
   --board-disc-ref: 68;
   --board-tag-ref: 13;
   --board-court-ref: 760;
-  --board-tag-share: 0.19;
-  /* What hangs below a court disc: the gap, the name tag, and the "no rating" line when there is one. */
-  --board-hang-tag: calc(var(--space-1) + var(--board-tag-line) + 2 * var(--board-tag-pad-y));
-  --board-hang-norating: calc(var(--board-hang-tag) + var(--board-label-gap) + var(--board-norating-line));
+  /* The smallest court the names are laid out for: there a tag's lines are at their least height. */
+  --board-court-min: 240;
 }
 
 .table {
@@ -93,7 +92,30 @@
     calc(100cqi * var(--board-disc-ref) / var(--board-court-ref))
   );
   --tag-font: max(var(--size-min), calc(100cqi * var(--board-tag-ref) / var(--board-court-ref)));
-  --tag-max: calc(100cqi * var(--board-tag-share));
+  /* The approved tag of a phone court. A line is 18px high from a 309px court up, and shrinks below it. */
+  --tag-line: clamp(
+    var(--board-tag-line-min),
+    calc(100cqi * 14 / var(--board-court-min)),
+    var(--board-tag-line)
+  );
+  --tag-pad-x: var(--space-1);
+  --tag-pad-y: 0px;
+  /* Between a disc and its name. */
+  --tag-gap: var(--space-1);
+}
+
+@container (max-width: 299.98px) {
+  .floor {
+    --tag-gap: var(--board-tag-gap-min);
+  }
+}
+
+/* The approved tag of a desktop court. */
+@container (min-width: 500px) {
+  .floor {
+    --tag-pad-x: var(--space-2);
+    --tag-pad-y: var(--board-tag-pad);
+  }
 }
 
 .drawing {
@@ -131,25 +153,27 @@
   stroke-width: var(--board-rim);
 }
 
-/* A place sits at its drawn height, unless its disc and the name under it would leave the court at the
-   bottom: then it moves up by as much as they need. --hang is what hangs below the disc: the name, and
-   the "no rating" line when there is one. */
+/* A place sits at its drawn height, unless its disc and the name under it would come within 4px of the
+   court's bottom edge: then it moves up by as much as they need. --hang is what hangs below the disc:
+   nothing for an empty place, else the name, which has a second line when it says "no rating". */
 .spot {
   --hang: 0px;
+  --reach: calc(max(var(--board-target), var(--d)) / 2);
   /* Half the court's width on the nearer side of this place: a name centred here stays on the court. */
   --m: min(var(--x), 100cqi - var(--x));
   position: absolute;
   left: var(--x);
-  top: min(var(--y), calc(100% - max(var(--board-target), var(--d)) / 2 - var(--hang)));
+  top: min(var(--y), calc(100% - var(--space-1) - var(--reach) - var(--hang)));
   transform: translate(-50%, -50%);
 }
 
-.spot:has(.label) {
-  --hang: var(--board-hang-tag);
+.spot:has(.tag) {
+  --reach: calc(var(--d) / 2);
+  --hang: calc(var(--tag-gap) + 2 * var(--tag-pad-y) + var(--tag-line));
 }
 
 .spot:has(.norating) {
-  --hang: var(--board-hang-norating);
+  --hang: calc(var(--tag-gap) + 2 * var(--tag-pad-y) + 2 * var(--tag-line));
 }
 
 /* Rings. Two tones: --tag as the outer ring, --line as a halo just outside the disc, so one of the
@@ -208,6 +232,12 @@
   pointer-events: none;
 }
 
+/* On the court the name hangs outside the button, so it takes the pointer for it. Only the tag does:
+   the box it is centred in is as wide as its side of the court. */
+.courtMagnet .tag {
+  pointer-events: auto;
+}
+
 /* The name of a magnet in the air: kept in place, not shown, so the place still has its size. */
 .away {
   visibility: hidden;
@@ -223,6 +253,11 @@
 .bench {
   --d: var(--board-bench-disc);
   --tag-font: var(--size-min);
+  --tag-line: var(--board-tag-line);
+  /* Read when a magnet is lifted off the bench: its name in the air is on the phone court's tag. */
+  --tag-pad-x: var(--space-1);
+  --tag-pad-y: 0px;
+  --tag-gap: var(--space-1);
   touch-action: pan-x;
 }
 
@@ -236,9 +271,9 @@
 }
 
 /* The magnet in the air: fixed to the page, drawn above the court and the tray, moved by transform
-   only and never with a transition, so it stays under the pointer. Its centre is the disc's centre. */
+   only and never with a transition, so it stays under the pointer. Its centre is the disc's centre.
+   The sizes of its disc and its name are the ones it had where it was lifted: see MagnetTable. */
 .dragFace {
-  --tag-font: var(--size-small);
   position: fixed;
   top: 0;
   left: 0;
@@ -283,21 +318,14 @@
   box-shadow: none;
 }
 
-/* The name under a magnet, and the no rating line: a stack that is in the flow on the bench and
-   hangs below the disc on the court and in the air. */
-.label {
-  display: grid;
-  justify-items: center;
-  gap: var(--board-label-gap);
-}
-
+/* The name under a magnet. It is in the flow on the bench and hangs below the disc on the court and
+   in the air. */
 .dragFace .label {
   position: absolute;
-  top: calc(100% + var(--space-1));
+  top: calc(100% + var(--tag-gap));
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
-  max-width: var(--tag-max, none);
 }
 
 /* On the court a name is a box as wide as its side of the court, centred under its disc. Its text
@@ -306,7 +334,7 @@
    nearer side, so it never leaves the court by itself. */
 .courtMagnet .label {
   position: absolute;
-  top: calc(100% + var(--space-1));
+  top: calc(100% + var(--tag-gap));
   left: calc(var(--d) / 2 - var(--m));
   width: calc(2 * var(--m));
   display: flex;
@@ -320,13 +348,18 @@
   direction: rtl;
 }
 
-.tag,
-.norating {
-  direction: ltr;
-}
-
-/* The room of each place, in container units: how far its name may run before it would touch a
-   neighbour's disc or name, or the court's edge. Worked out from the five fixed places (spots.ts). */
+/* The room of each place: how wide its tag may be before it could touch a neighbour's tag or disc,
+   whatever the names are. Worked out from the five fixed places (spots.ts), in the court's width W, the
+   disc size and the height of a tag with "no rating" in it:
+   - Right block and right corner hang side by side. The block's name is centred at 58.4% of W and the
+     corner's ends at the edge, so half of one and all of the other share 41.6%: two equal rooms.
+   - Left wing starts at the left edge and stops before the top's disc. On a court from 500px it hangs
+     above that disc and stops before the right wing's.
+   - Right wing is centred at 78.4%, or ends at the right edge when it is wider than that side of the
+     court, and stops before the top's disc either way.
+   - Top hangs below everybody, so it has the whole court. A second line in its tag, or in the right
+     wing's, brings the two side by side on a court under 500px: then half of the top's and all of the
+     right wing's share half the court, and a long right wing name starts beside the top's. */
 .courtMagnet .tag {
   width: max-content;
   max-width: var(--room);
@@ -337,48 +370,77 @@
 }
 
 .spot[data-index="1"] {
-  --room: 40cqi;
-}
-
-.spot[data-index="2"] {
-  --room: 64cqi;
+  --room: min(
+    calc(56.8cqi - var(--d) - 2 * var(--board-room-gap)),
+    calc(50cqi - var(--d) / 2 - var(--board-room-gap))
+  );
 }
 
 .spot[data-index="3"] {
-  --room: 70cqi;
+  --room: calc(50cqi - var(--d) / 2 - var(--board-room-gap));
 }
 
+.spot[data-index="2"],
 .spot[data-index="4"] {
-  --room: 33cqi;
+  --room: calc((41.6cqi - var(--board-room-gap)) / 1.5);
 }
 
-/* The dark tag. A name that is too long for its place is cut with an ellipsis, by its width alone. */
+@container (max-width: 499.98px) {
+  .floor:has([data-index="0"] .norating, [data-index="1"] .norating) .spot[data-index="0"] {
+    --room: 34cqi;
+  }
+
+  .floor:has([data-index="0"] .norating, [data-index="1"] .norating) .spot[data-index="1"] {
+    /* From the disc's centre at 78.4% to the end of the top's room at 67%. */
+    --m: calc(11.4cqi - var(--board-room-gap));
+    --room: calc(33cqi - var(--board-room-gap));
+  }
+
+  .floor:has([data-index="0"] .norating, [data-index="1"] .norating) .spot[data-index="1"] .label {
+    direction: ltr;
+  }
+}
+
+@container (min-width: 500px) {
+  .spot[data-index="3"] {
+    --room: 70cqi;
+  }
+}
+
+/* The dark tag: the name, and under it "no rating" when there is none. A name that is too long for its
+   place is cut with an ellipsis, by its width alone. */
 .tag {
+  direction: ltr;
   display: block;
-  max-width: 100%;
   overflow: hidden;
+  text-align: center;
   text-overflow: ellipsis;
-  padding: var(--board-tag-pad-y) var(--space-2);
+  padding: var(--tag-pad-y) var(--tag-pad-x);
   border-radius: var(--board-tag-radius);
   background: var(--tag);
   color: var(--tag-ink);
-  font: 500 var(--tag-font) / var(--board-tag-line) var(--body);
+  font: 500 var(--tag-font) / var(--tag-line) var(--body);
   white-space: nowrap;
 }
 
+/* Smaller than the name's line, so it never makes its own line higher than the tag counts with. */
 .norating {
-  font: 400 var(--size-min) / var(--board-norating-line) var(--body);
-  color: var(--muted);
+  font-size: var(--size-min);
+  font-weight: 400;
+  line-height: 1;
 }
 
 /* On the bench the name is plain text, not a tag. A bench is a row that scrolls, so the name takes
    the width it needs; the names are cut to 16 characters by the page's own label, not by a disc. */
 .bench .tag {
   width: max-content;
-  max-width: none;
   padding: 0;
   background: none;
   color: var(--ink);
+}
+
+.bench .norating {
+  color: var(--muted);
 }
 
 .bench .disc.unrated {

@@ -40,16 +40,17 @@ export function placePhrase(zone: Zone, index: number, multi: boolean): string {
   return multi ? `the ${spot} of ${zone.phrase}` : `the ${spot}`;
 }
 
-/** Which side a name hangs from: centred under its disc, or from the disc's inner side near a court edge. */
-export type TagSide = "start" | "centre" | "end";
+/** Where a name hangs: centred under its disc, or from the court's right edge when it is too wide for that. */
+export type TagSide = "centre" | "end";
 
-/** A place this close to a side of the court hangs its name from the inside of its disc. */
+/** A place this close to the right side of the court hangs a wide name from that side. */
 const EDGE_SHARE = 0.3;
 
-/** Where a place's name hangs, so that it stays inside the court. Set by the place's x in the drawing. */
+/**
+ * Where a place's name hangs, so that it stays inside the court. Set by the place's x in the drawing.
+ * A name on the left needs no side of its own: a centred name that is too wide starts at the left edge.
+ */
 export function tagSide(index: number): TagSide {
   const x = (FIVE_SPOTS[index]?.x ?? COURT_WIDTH / 2) / COURT_WIDTH;
-  if (x < EDGE_SHARE) return "start";
-  if (x > 1 - EDGE_SHARE) return "end";
-  return "centre";
+  return x > 1 - EDGE_SHARE ? "end" : "centre";
 }

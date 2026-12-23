@@ -6,6 +6,7 @@ const TEAM = "Team builder board";
 const EMPTY = "Board with empty spots";
 const TRADE = "Trade lab";
 const SWAP = "Player swap";
+const NAMES = "Long names";
 
 function escapeRe(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -120,6 +121,39 @@ function swipe(from: { x: number; y: number }, to: { x: number; y: number }, ste
   return [from, ...along(from, to, steps)];
 }
 
+/** A finger that goes down at `from`, holds until the magnet lifts, moves over `path` and lets go. */
+async function holdAndDrag(page: Page, from: { x: number; y: number }, path: { x: number; y: number }[]): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+  await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+  for (const point of path) {
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+  }
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await session.detach();
+  await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+}
+
+/** The middle of a magnet's name on a court: outside its disc and outside its button's own box. */
+async function nameOf(scope: Locator, name: string): Promise<{ x: number; y: number }> {
+  return centre(await magnet(scope, name).locator("[data-tag]").boundingBox());
+}
+
+/**
+ * Starts the turn of the bench that a timer makes 250ms later, with no key and no pointer: real input
+ * changes when the browser looks again at what is under a resting mouse, and so when a drag could end.
+ */
+async function turnBenchLater(page: Page): Promise<void> {
+  await section(page, EMPTY)
+    .getByRole("button", { name: "Turn the bench round later" })
+    .evaluate((button) => (button instanceof HTMLElement ? button.click() : null));
+}
+
+/** The bench's players from left to right, by the last names on their magnets. */
+async function benchOrder(board: Locator): Promise<string[]> {
+  return board.getByRole("list", { name: "Bench" }).locator("[data-tag]").allTextContents();
+}
+
 test.describe("moving with the mouse", () => {
   test("a drag moves a magnet to an empty spot, announces it and keeps focus on it", async ({ page }) => {
     await page.goto(PAGE);
@@ -134,6 +168,39 @@ test.describe("moving with the mouse", () => {
     await expect(board.getByRole("status")).toHaveText("Dario Velasquez moved to the right corner.");
     await expect(visibleMessage(page, EMPTY, "Dario Velasquez moved to the right corner.")).toBeVisible();
     await expect.poll(() => focusedLabel(page)).toMatch(/^Dario Velasquez,/);
+  });
+
+  test("a click on a court magnet's name picks the magnet up", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const name = await nameOf(board, "Dario Velasquez");
+    await page.mouse.click(name.x, name.y);
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a mouse drag that starts on a court magnet's name moves the magnet", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const name = await nameOf(board, "Dario Velasquez");
+    const grab = offsetFrom(await discOf(board, "Dario Velasquez"), name);
+    const target = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+    await page.mouse.move(name.x, name.y);
+    await page.mouse.down();
+    await page.mouse.move(target.x + grab.x, target.y + grab.y, { steps: 10 });
+    await page.mouse.up();
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the right corner/);
+  });
+
+  test("the empty court beside a name is not part of the magnet", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const tag = await magnet(board, "Dario Velasquez").locator("[data-tag]").boundingBox();
+    if (tag === null) throw new Error("the name has no box");
+    await page.mouse.click(tag.x - 12, tag.y + tag.height / 2);
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "false");
   });
 
   test("a release off the board sends the magnet back and changes nothing", async ({ page }) => {
@@ -378,10 +445,14 @@ test.describe("touch", () => {
     const bench = team.getByRole("list", { name: "Bench" });
     await team.scrollIntoViewIfNeeded();
     const start = await discOf(team, "Sami Kowal");
+    const before = await benchOrder(team);
+    expect(before.slice(0, 3)).toEqual(["Montgomery-Okon…", "Brannock", "Kowalno rating"]);
+    const brannock = await discOf(team, "Ilse Brannock");
     const session = await page.context().newCDPSession(page);
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
     await expect.poll(() => page.locator("[data-drag-layer]").count()).toBe(1);
-    for (const point of along(start, { x: start.x - 120, y: start.y }, 12)) {
+    // Far to the left, further than a bench that slides would need, then back onto the disc before his.
+    for (const point of [...along(start, { x: start.x - 120, y: start.y }, 12), ...along({ x: start.x - 120, y: start.y }, { x: brannock.x, y: start.y }, 4)]) {
       await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
     }
     await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
@@ -390,6 +461,48 @@ test.describe("touch", () => {
     await session.detach();
     await expect(magnet(team, "Sami Kowal")).toHaveAccessibleName(/on the bench/);
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+    expect(await benchOrder(team)).toEqual(["Montgomery-Okon…", "Kowalno rating", "Brannock", ...before.slice(3)]);
+  });
+
+  for (const [side, order] of [
+    ["left", ["Kowalno rating", "Montgomery-Okon…", "Brannock"]],
+    ["right", ["Montgomery-Okon…", "Kowalno rating", "Brannock"]],
+  ] as const) {
+    test(`a drop in the gap between two bench players, ${side} of the middle, goes before the nearer one`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(PAGE);
+      const team = group(page, TEAM);
+      await team.scrollIntoViewIfNeeded();
+      const rest = (await benchOrder(team)).slice(3);
+      const start = await discOf(team, "Sami Kowal");
+      const thaddeus = await discOf(team, "Thaddeus Montgomery-Okonkwo-Lindqvist III");
+      const brannock = await discOf(team, "Ilse Brannock");
+      const middle = (thaddeus.x + brannock.x) / 2;
+      expect(brannock.x - middle, "the middle is out of reach of both discs").toBeGreaterThan(44);
+      await holdAndDrag(page, start, along(start, { x: middle + (side === "left" ? -4 : 4), y: start.y }, 12));
+      expect(await benchOrder(team)).toEqual([...order, ...rest]);
+    });
+  }
+
+  test("a finger that holds a bench magnet keeps it when the bench turns by itself", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = await discOf(board, "Ben Harlow");
+    const target = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+    await turnBenchLater(page);
+    await expect(board.getByRole("status")).toHaveText("Bench turned round.");
+    for (const point of along(start, target, 14)) {
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+    }
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await session.detach();
+    await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the right corner/);
   });
 
   test("a finger that scrolls before the hold leaves the magnet where it was, and a later mouse drag still works", async ({
@@ -420,6 +533,64 @@ test.describe("touch", () => {
     await session.detach();
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
     await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  for (const [travel, what] of [
+    [2, "2px"],
+    [6, "6px, as far as a tap may"],
+  ] as const) {
+    test(`a slow tap whose finger moves ${what}, still picks the magnet up`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(PAGE);
+      const board = group(page, EMPTY);
+      await board.scrollIntoViewIfNeeded();
+      const dario = await discOf(board, "Dario Velasquez");
+      await holdAndDrag(page, dario, [{ x: dario.x + travel, y: dario.y }]);
+      await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "true");
+    });
+  }
+
+  test("a held finger that moves further than a tap may, and lets go on the same place, picks nobody up", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const dario = await discOf(board, "Dario Velasquez");
+    await holdAndDrag(page, dario, [{ x: dario.x + 8, y: dario.y }]);
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "false");
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the top/);
+  });
+
+  test("a finger that holds on a court magnet's name lifts the magnet and moves it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const name = await nameOf(board, "Dario Velasquez");
+    const grab = offsetFrom(await discOf(board, "Dario Velasquez"), name);
+    const target = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+    await holdAndDrag(page, name, along(name, { x: target.x + grab.x, y: target.y + grab.y }, 14));
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the right corner/);
+  });
+
+  test("the bench stays still when one of its magnets is lifted", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const team = group(page, TEAM);
+    await team.scrollIntoViewIfNeeded();
+    const places = () =>
+      team
+        .getByRole("list", { name: "Bench" })
+        .locator("[data-player]")
+        .evaluateAll((els) => els.map((el) => { const box = el.getBoundingClientRect(); return [box.left, box.top, box.width, box.height]; }));
+    const before = await places();
+    const sami = await discOf(team, "Sami Kowal");
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [sami] });
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+    expect(await places()).toEqual(before);
+    await session.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await session.detach();
   });
 
   test("a tap picks a magnet up and a tap on a place moves it", async ({ page }) => {
@@ -842,6 +1013,10 @@ test.describe("touch holds", () => {
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
     await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the top/);
     await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "false");
+    // No click follows a cancelled touch, so the next press of a key is a key press and counts.
+    await magnet(board, "Dario Velasquez").focus();
+    await page.keyboard.press("Enter");
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "true");
   });
 });
 
@@ -891,8 +1066,86 @@ test.describe("the page's own rules and messages", () => {
     await section(page, EMPTY).getByRole("button", { name: "Set sample line-up" }).focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
+    // The magnet is no longer in the air, so a key press on it counts, even with the button still down.
+    await magnet(board, "Dario Velasquez").focus();
+    await page.keyboard.press("Enter");
+    await expect(magnet(board, "Dario Velasquez")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await page.mouse.up();
     await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the right corner/);
+  });
+
+  test("a pick is kept when a replace changes the order of the bench", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await magnet(board, "Ty Harlow").click();
+    expect(await benchOrder(board)).toEqual(["B. Harlow", "T. Harlow"]);
+    await section(page, EMPTY).getByRole("button", { name: "Turn the bench round", exact: true }).click();
+    expect(await benchOrder(board)).toEqual(["T. Harlow", "B. Harlow"]);
+    await expect(magnet(board, "Ty Harlow")).toHaveAttribute("aria-pressed", "true");
+    await board.getByRole("button", { name: "Put Ty Harlow on the right corner" }).click();
+    await expect(magnet(board, "Ty Harlow")).toHaveAccessibleName(/on the right corner/);
+  });
+
+  for (const name of ["Ty Harlow", "Ben Harlow"]) {
+    test(`a drag of ${name} goes on when the order of the bench changes under it`, async ({ page }) => {
+      await page.goto(PAGE);
+      const board = group(page, EMPTY);
+      await board.scrollIntoViewIfNeeded();
+      const start = await discOf(board, name);
+      const target = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(start.x + 30, start.y - 20, { steps: 4 });
+      await section(page, EMPTY).getByRole("button", { name: "Turn the bench round", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await expect(board.getByRole("status")).toHaveText("Bench turned round.");
+      await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+      await page.mouse.move(target.x, target.y, { steps: 8 });
+      await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+      await page.mouse.up();
+      await expect(magnet(board, name)).toHaveAccessibleName(/on the right corner/);
+    });
+  }
+
+  test("a drag goes on when the bench turns by itself while the mouse is at rest", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    const start = await discOf(board, "Ben Harlow");
+    const target = centre(await board.getByRole("button", { name: "Right corner, empty" }).boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y - 20, { steps: 4 });
+    // Until the turn, and for two frames after it, the mouse rests.
+    await turnBenchLater(page);
+    await expect(board.getByRole("status")).toHaveText("Bench turned round.");
+    // The browser takes a lost pointer away with its next frame, so two frames pass before the check.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(page.locator("[data-drag-layer]")).toHaveCount(1);
+    await page.mouse.move(target.x, target.y, { steps: 8 });
+    await page.mouse.up();
+    await expect(magnet(board, "Ben Harlow")).toHaveAccessibleName(/on the right corner/);
+  });
+
+  test("after the bench turned under a drag, the player can be dropped where he was before", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, EMPTY);
+    await board.scrollIntoViewIfNeeded();
+    expect(await benchOrder(board)).toEqual(["B. Harlow", "T. Harlow"]);
+    const start = await discOf(board, "Ben Harlow");
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 30, start.y - 20, { steps: 4 });
+    await section(page, EMPTY).getByRole("button", { name: "Turn the bench round", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => benchOrder(board)).toEqual(["T. Harlow", "B. Harlow"]);
+    // Ben was first. Now Ty is, so a drop on Ty puts Ben first again.
+    const first = await discOf(board, "Ty Harlow");
+    await page.mouse.move(first.x, first.y, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => benchOrder(board)).toEqual(["B. Harlow", "T. Harlow"]);
+    await expect(board.getByRole("status")).not.toHaveText("Bench turned round.");
   });
 
   test("a replace with the same placement adds no undo step", async ({ page }) => {
@@ -948,6 +1201,132 @@ test.describe("the page's own rules and messages", () => {
   });
 });
 
+/**
+ * How wide the page is, whichever box scrolls: the document can stay at the window's width while its
+ * body is wider.
+ */
+async function pageWidth(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.max((document.scrollingElement ?? document.documentElement).scrollWidth, document.body.scrollWidth),
+  );
+}
+
+/** Court widths the names are tested at: the smallest and largest, a phone's, and those either side of a step. */
+const COURT_WIDTHS = [240, 264, 288, 299, 300, 320, 340, 358, 376, 420, 460, 499, 500, 560, 620, 668, 700, 760];
+
+/**
+ * Gives a board each width in turn and lists what goes wrong there: two of its name tags, discs or
+ * places that come within 1.5px of each other, or one that leaves the court. A tag holds the "no
+ * rating" line, so that line is in its box. A magnet's own disc and tag are 2px or more apart too.
+ */
+async function touching(board: Locator, widths: readonly number[]): Promise<string[]> {
+  return board.evaluate((table, sizes) => {
+    const found: string[] = [];
+    if (!(table instanceof HTMLElement)) throw new Error("the board is not an HTML element");
+    for (const size of sizes) {
+      table.style.width = `${size}px`;
+      const court = table.querySelector("[data-court]")?.getBoundingClientRect();
+      if (court === undefined) throw new Error("no court");
+      if (Math.abs(court.width - size) > 0.1) throw new Error(`the court is ${court.width}px, not ${size}px`);
+      const drawn = Array.from(table.querySelectorAll("[data-court] [data-disc], [data-court] [data-tag], [data-court] span")).filter(
+        (part) => part.matches("[data-disc], [data-tag]") || part.textContent === "no rating",
+      );
+      const parts = drawn.map((part) => ({
+        name: `${part.closest("[data-index]")?.getAttribute("data-index") ?? "?"} ${part.textContent ?? ""}`,
+        element: part,
+        box: part.getBoundingClientRect(),
+      }));
+      for (const [i, a] of parts.entries()) {
+        const { left, right, top, bottom } = a.box;
+        if (left < court.left - 0.1 || right > court.right + 0.1 || top < court.top || bottom > court.bottom - 3.9) {
+          found.push(`${size}px: ${a.name} leaves the court`);
+        }
+        for (const b of parts.slice(i + 1)) {
+          if (a.element.contains(b.element)) continue;
+          const apart = Math.max(b.box.left - right, left - b.box.right, b.box.top - bottom, top - b.box.bottom);
+          if (apart < 1.5) found.push(`${size}px: ${a.name} and ${b.name} are ${apart.toFixed(1)}px apart`);
+        }
+      }
+    }
+    table.style.width = "";
+    return found;
+  }, widths);
+}
+
+/** Which of the five places on the names board hold a player with no rating. */
+const UNRATED_MIXES: readonly (readonly number[])[] = [[], [1, 2, 3, 4, 5], [1], [2], [3], [4], [5], [1, 4], [2, 3], [3, 5]];
+
+test.describe("long names on the court", () => {
+  for (const names of ["real long names", "the longest names"] as const) {
+    test(`with ${names}, rated or not, nothing touches at any court width`, async ({ page }) => {
+      await page.setViewportSize({ width: 1360, height: 900 });
+      await page.goto(PAGE);
+      const controls = section(page, NAMES);
+      if (names === "the longest names") await controls.getByRole("button", { name: "Show the longest names" }).click();
+      for (const mix of UNRATED_MIXES) {
+        for (let place = 1; place <= 5; place += 1) {
+          await controls.getByLabel(`Place ${place} has no rating`).setChecked(mix.includes(place));
+        }
+        await expect(group(page, NAMES).getByText("no rating", { exact: true })).toHaveCount(mix.length);
+        expect(await touching(group(page, NAMES), COURT_WIDTHS), `no rating on places ${mix.join(", ") || "none"}`).toEqual([]);
+      }
+    });
+  }
+
+  test("a name that is cut ends in an ellipsis, and the longest names are cut on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    await section(page, NAMES).getByRole("button", { name: "Show the longest names" }).click();
+    const tags = group(page, NAMES).locator("[data-tag]");
+    await expect(tags).toHaveCount(5);
+    for (const tag of await tags.all()) {
+      const text = (await tag.textContent()) ?? "";
+      await expect(tag, text).toHaveCSS("text-overflow", "ellipsis");
+      await expect(tag, text).toHaveCSS("overflow-x", "hidden");
+    }
+    // The names on the wings and the block have less room than they need; the top has the whole court.
+    for (const index of [1, 2, 3, 4]) expect(await isCut(tags.nth(index)), `place ${index + 1}`).toBe(true);
+  });
+
+  test("on a phone Gilgeous-Alexander is whole on the top place, with a rating and without", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(PAGE);
+    const shai = magnet(group(page, NAMES), "Shai Gilgeous-Alexander").locator("[data-tag]");
+    expect(await isCut(shai), "rated").toBe(false);
+    for (let place = 1; place <= 5; place += 1) {
+      await section(page, NAMES).getByLabel(`Place ${place} has no rating`).check();
+    }
+    await expect(shai).toContainText("no rating");
+    expect(await isCut(shai), "with no ratings on the court").toBe(false);
+  });
+
+  test("no rating is a line of the dark tag, and reads at 4.5:1 or more on it", async ({ page }) => {
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(PAGE);
+      await section(page, NAMES).getByLabel("Place 3 has no rating").check();
+      const line = group(page, NAMES).getByText("no rating", { exact: true });
+      const drawn = await line.evaluate((el) => {
+        // The first box behind the words that is painted: what the words are read against.
+        let behind: Element | null = el;
+        while (behind !== null && getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement;
+        const words = el.getBoundingClientRect();
+        const box = behind?.getBoundingClientRect();
+        return {
+          ink: getComputedStyle(el).color,
+          behind: behind === null ? "none" : getComputedStyle(behind).backgroundColor,
+          inside:
+            box !== undefined &&
+            words.left >= box.left && words.right <= box.right && words.top >= box.top - 0.5 && words.bottom <= box.bottom + 0.5,
+        };
+      });
+      expect(drawn.behind, `${scheme}: the words stand on the tag`).toBe(await drawnColour(page, "var(--tag)"));
+      expect(drawn.inside, `${scheme}: the words are inside the tag`).toBe(true);
+      expect(contrast(drawn.ink, drawn.behind), `${scheme}: no rating on the tag`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
 test.describe("layout", () => {
   for (const width of [320, 390, 768, 1360]) {
     test(`at ${width}px the page is no wider than the window, nothing overlaps, and no name leaves or touches another`, async ({
@@ -955,8 +1334,7 @@ test.describe("layout", () => {
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(PAGE);
-      const scrollWidth = await page.evaluate(() => (document.scrollingElement ?? document.documentElement).scrollWidth);
-      expect(scrollWidth, "page width").toBeLessThanOrEqual(width);
+      expect(await pageWidth(page), "page width").toBeLessThanOrEqual(width);
       for (const name of [TEAM, TRADE]) {
         const courts = await group(page, name).locator("[data-court]").evaluateAll((els) =>
           els.map((el) => {
@@ -1129,7 +1507,7 @@ test.describe("the magnet's look", () => {
     const disc = await discOf(team, "Dario Velasquez");
     const name = await magnet(team, "Dario Velasquez").locator("[data-tag]").boundingBox();
     if (name === null) throw new Error("the name has no box");
-    expect(name.y + name.height).toBeLessThanOrEqual(floor.y + floor.height + 0.5);
+    expect(name.y + name.height, "4px free under the name").toBeLessThanOrEqual(floor.y + floor.height - 3.9);
     expect((disc.y - floor.y) / floor.height).toBeLessThanOrEqual(318 / 380 + 0.005);
   });
 
@@ -1335,6 +1713,42 @@ test.describe("the magnet's look", () => {
     await page.mouse.up();
     await expect(magnet(board, "Dario Velasquez").locator("[data-tag]")).toHaveCSS("visibility", "visible");
   });
+
+  for (const width of [390, 1360]) {
+    test(`at ${width}px a magnet in the air has the disc and the name it had where it was lifted`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAGE);
+      for (const [board, name] of [
+        [group(page, NAMES), "Shai Gilgeous-Alexander"],
+        [group(page, EMPTY), "Ben Harlow"],
+      ] as const) {
+        await board.scrollIntoViewIfNeeded();
+        const read = (scope: Locator) =>
+          scope.evaluate((el) => {
+            const disc = el.querySelector("[data-disc]")?.getBoundingClientRect();
+            const tag = el.querySelector("[data-tag]");
+            if (disc === undefined || tag === null) throw new Error("a magnet has no disc or no name");
+            const box = tag.getBoundingClientRect();
+            const style = getComputedStyle(tag);
+            return {
+              disc: disc.width,
+              font: style.fontSize,
+              line: style.lineHeight,
+              below: Math.round(box.top - disc.bottom),
+              words: Math.round(box.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
+            };
+          });
+        const before = await read(magnet(board, name));
+        const start = await discOf(board, name);
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(start.x + 30, start.y - 10, { steps: 4 });
+        expect(await read(page.locator("[data-drag-layer]")), name).toEqual(before);
+        await page.keyboard.press("Escape");
+        await page.mouse.up();
+      }
+    });
+  }
 
   test("a drop ring is a circle around the disc alone", async ({ page }) => {
     await page.goto(PAGE);

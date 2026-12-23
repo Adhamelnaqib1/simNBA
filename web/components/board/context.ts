@@ -22,7 +22,8 @@ export interface BoardContextValue {
   track(event: PointerEvent<HTMLButtonElement>): void;
   release(event: PointerEvent<HTMLButtonElement>): void;
   cancel(event: PointerEvent<HTMLButtonElement>): void;
-  activateMagnet(playerId: number, at: Place): void;
+  /** `clicks` is the click event's detail: 0 when a key or a screen reader made it, not a pointer. */
+  activateMagnet(playerId: number, at: Place, clicks: number): void;
   activatePlace(at: Place): void;
 }
 

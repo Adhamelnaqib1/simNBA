@@ -47,7 +47,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
       className={cx(styles.magnet, tray ? styles.bench : styles.courtMagnet, isPicked && styles.picked, underDrop && styles.underDrop)}
       aria-pressed={isPicked}
       data-player={player.id}
-      onClick={() => ctx.activateMagnet(player.id, place)}
+      onClick={(event) => ctx.activateMagnet(player.id, place, event.detail)}
       onPointerDown={(event) => ctx.press(player, event)}
       onPointerMove={ctx.track}
       onPointerUp={ctx.release}

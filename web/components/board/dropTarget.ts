@@ -26,8 +26,8 @@ export interface TrayArea {
  * The place a dragged disc lands on, judged by the disc's centre. A spot takes the nearest spot
  * within one disc diameter. Otherwise the tray that holds the centre decides, and only its own
  * discs and end slot count: a disc of another tray, even one scrolled out of sight nearby, is no
- * target. In that tray the nearest disc or the end slot wins; a disc means the place before it.
- * Nothing else is a place, so a drop elsewhere returns null.
+ * target. In that tray, which is one row, the disc or end slot nearest sideways wins, however far it
+ * is; a disc means the place before it. Nothing else is a place, so a drop elsewhere returns null.
  */
 export function dropPlace(
   centre: Point,
@@ -35,21 +35,28 @@ export function dropPlace(
   spots: readonly Slot[],
   trays: readonly TrayArea[],
 ): Place | null {
-  const spot = nearest(centre, spots, diameter);
+  const spot = nearest(spots, (slot) => Math.hypot(slot.centre.x - centre.x, slot.centre.y - centre.y), diameter);
   if (spot !== null) return spot.place;
   const tray = trays.find((area) => inside(centre, area.rect));
   if (tray === undefined) return null;
-  // The end slot is a candidate like any disc: left out, the last player would take drops meant for it.
-  const candidates = tray.end === null ? tray.discs : [...tray.discs, tray.end];
-  const slot = nearest(centre, candidates, diameter);
-  return slot !== null ? slot.place : { zone: tray.zone, index: tray.discs.length };
+  return trayPlace(centre, tray);
 }
 
-function nearest(centre: Point, slots: readonly Slot[], reach: number): Slot | null {
+function trayPlace(centre: Point, tray: TrayArea): Place {
+  const end: Place = { zone: tray.zone, index: tray.discs.length };
+  const last = tray.discs.at(-1);
+  if (tray.end === null && (last === undefined || centre.x > last.centre.x)) return end;
+  // The end slot is a candidate like any disc: left out, the last player would take drops meant for it.
+  const candidates = tray.end === null ? tray.discs : [...tray.discs, tray.end];
+  const sideways = (slot: Slot): number => Math.abs(slot.centre.x - centre.x);
+  return nearest(candidates, sideways, Infinity)?.place ?? end;
+}
+
+function nearest(slots: readonly Slot[], distanceTo: (slot: Slot) => number, reach: number): Slot | null {
   let best: Slot | null = null;
   let bestDistance = reach;
   for (const slot of slots) {
-    const distance = Math.hypot(slot.centre.x - centre.x, slot.centre.y - centre.y);
+    const distance = distanceTo(slot);
     if (distance <= bestDistance) {
       best = slot;
       bestDistance = distance;

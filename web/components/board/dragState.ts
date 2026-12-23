@@ -8,7 +8,10 @@ export interface Point {
   readonly y: number;
 }
 
-/** A mouse drags after this much travel. A finger that travels more than this first is scrolling. */
+/**
+ * A mouse drags after more travel than this. A finger that travels more before the hold is scrolling;
+ * one that does not travel more after it has made a slow tap.
+ */
 export const DRAG_START_PX = 6;
 /** A finger that holds this long without scrolling lifts the magnet. */
 export const HOLD_MS = 200;
@@ -24,6 +27,8 @@ export type DragState =
       readonly playerId: number;
       readonly pointerType: PointerKind;
       readonly start: Point;
+      /** Where the pointer is now: a held finger lifts the magnet here. */
+      readonly last: Point;
       readonly grab: Point;
       readonly time: number;
     }
@@ -33,9 +38,14 @@ export type DragState =
       readonly playerId: number;
       readonly pointerType: PointerKind;
       readonly grab: Point;
+      /** Where the pointer was at the lift. */
+      readonly lift: Point;
       /** Where the disc's centre is now, in client pixels. */
       readonly centre: Point;
-      /** False until the pointer moves after the lift: a release before that is a tap, not a drop. */
+      /**
+       * Whether the pointer has been further than DRAG_START_PX from the lift. A finger is never quite
+       * still, so a release before that is a tap, not a drop.
+       */
       readonly moved: boolean;
     };
 
@@ -105,6 +115,7 @@ function press(state: DragState, event: Extract<DragEvent, { type: "down" }>): D
       playerId: event.playerId,
       pointerType: event.pointerType,
       start: event.point,
+      last: event.point,
       grab: offset(event.point, event.discCentre),
       time: event.time,
     },
@@ -122,31 +133,20 @@ function move(state: DragState, event: Extract<DragEvent, { type: "move" }>): Dr
       : { state: IDLE, outcome: NONE };
   }
   if (state.kind === "dragging") return { state: follow(state, event.point), outcome: NONE };
-  if (distance(state.start, event.point) <= DRAG_START_PX) return stay(state);
+  if (distance(state.start, event.point) <= DRAG_START_PX) return stay({ ...state, last: event.point });
   // A finger that moves before the hold is scrolling the page, so the press is over.
   if (!mouse) return { state: IDLE, outcome: NONE };
-  return { state: follow(state, event.point), outcome: NONE };
+  return { state: { ...lift(state, event.point), moved: true }, outcome: NONE };
 }
 
 function hold(state: DragState, pointerId: number): DragStep {
   if (state.kind !== "pressed" || state.pointerId !== pointerId || state.pointerType === "mouse") {
     return stay(state);
   }
-  return {
-    state: {
-      kind: "dragging",
-      pointerId: state.pointerId,
-      playerId: state.playerId,
-      pointerType: state.pointerType,
-      grab: state.grab,
-      centre: at(state.grab, state.start),
-      moved: false,
-    },
-    outcome: NONE,
-  };
+  return { state: lift(state, state.last), outcome: NONE };
 }
 
-/** A release with no travel is a tap, whether the press was short or held: a slow tap picks the magnet up. */
+/** A release that has not travelled is a tap, whether the press was short or held: a slow tap picks the magnet up. */
 function release(state: DragState, pointerId: number, point: Point): DragStep {
   if (state.kind === "idle" || state.pointerId !== pointerId) return stay(state);
   if (state.kind === "pressed" || !state.moved) return { state: IDLE, outcome: { kind: "tap", playerId: state.playerId } };
@@ -159,15 +159,25 @@ function end(state: DragState): DragStep {
   return { state: IDLE, outcome: NONE };
 }
 
-function follow(state: Extract<DragState, { kind: "pressed" | "dragging" }>, point: Point): DragState {
+/** The magnet leaves its place, with the pointer at `point`. */
+function lift(state: Extract<DragState, { kind: "pressed" }>, point: Point): Extract<DragState, { kind: "dragging" }> {
   return {
     kind: "dragging",
     pointerId: state.pointerId,
     playerId: state.playerId,
     pointerType: state.pointerType,
     grab: state.grab,
+    lift: point,
     centre: at(state.grab, point),
-    moved: true,
+    moved: false,
+  };
+}
+
+function follow(state: Extract<DragState, { kind: "dragging" }>, point: Point): DragState {
+  return {
+    ...state,
+    centre: at(state.grab, point),
+    moved: state.moved || distance(state.lift, point) > DRAG_START_PX,
   };
 }
 
