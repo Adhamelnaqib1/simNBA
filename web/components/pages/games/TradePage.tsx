@@ -148,7 +148,7 @@ function TeamResult({ name, side, answer, scales, nameOf, atZero }: TeamResultPr
           rangeWords={() => changeSentence(answer.change.net)}
         />
       </div>
-      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} reference={0} tone={tone} />
+      <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={signedText} reference={0} tone={tone} />
       <BeforeAfter label="Offence, points scored" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
       <BeforeAfter label="Defence, points allowed (fewer is better)" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
       {zero === null ? null : <p className={styles.quiet}>{zero}</p>}
