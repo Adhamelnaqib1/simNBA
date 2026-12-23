@@ -46,3 +46,13 @@ export function unratedSentence(names: readonly string[]): string | null {
   const items = more > 0 ? [...named, `${more} more`] : [...named];
   return `No rating yet, counted as 0: ${joinWords(items)}.`;
 }
+
+/**
+ * The line for players who came in with the trade and get 0 minutes here: the fix is named, so a
+ * reader knows where to set them. Null when no incoming player is at 0.
+ */
+export function zeroMinutesSentence(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const subject = names.length === 1 ? `${names[0]} has` : `${joinWords([...names])} have`;
+  return `${subject} 0 minutes here. Set them with Change minutes.`;
+}

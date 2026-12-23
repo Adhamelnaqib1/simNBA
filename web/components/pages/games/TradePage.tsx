@@ -8,7 +8,7 @@ import type { Move, Placement, Zone } from "@/components/board";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
 import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
 import { samePlacement } from "@/components/pages/games/placement";
-import { changeSentence, unratedSentence } from "@/components/pages/games/words";
+import { changeSentence, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
 import {
   type TradeHistory,
@@ -103,12 +103,23 @@ interface TeamResultProps {
   readonly answer: TradeAnswer["a"];
   readonly scales: MeasureDomains;
   readonly nameOf: (id: number) => string;
+  /** Players who came in with the trade and get 0 minutes on this team. */
+  readonly atZero: readonly string[];
+}
+
+/** The incoming players of one team who play 0 minutes after the trade, named in the order of the team. */
+function incomingAtZero(teams: TeamsFile, trade: TradeState, side: TradeSide, nameOf: (id: number) => string): string[] {
+  const incoming = new Set(side === "a" ? trade.bOut : trade.aOut);
+  return minutesAfterTrade(teams, trade, side)
+    .filter((slot) => incoming.has(slot.playerId) && slot.minutes === 0)
+    .map((slot) => nameOf(slot.playerId));
 }
 
 /** One team after the trade: its net change in words, and its ratings before and after on the shared scale. */
-function TeamResult({ name, side, answer, scales, nameOf }: TeamResultProps) {
+function TeamResult({ name, side, answer, scales, nameOf, atZero }: TeamResultProps) {
   const tone = side === "a" ? "accent" : "other";
   const unrated = unratedSentence(answer.unrated.map(nameOf));
+  const zero = zeroMinutesSentence(atZero);
   const format = (x: number) => plain(x, 1);
   const signedText = (x: number) => signed(x, 1);
   return (
@@ -126,6 +137,7 @@ function TeamResult({ name, side, answer, scales, nameOf }: TeamResultProps) {
       <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} reference={0} tone={tone} />
       <BeforeAfter label="Offence, points scored" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
       <BeforeAfter label="Defence, points allowed (fewer is better)" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
+      {zero === null ? null : <p className={styles.quiet}>{zero}</p>}
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
     </>
   );
@@ -353,7 +365,15 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         sideName={(side) => (side === "a" ? aName : bName)}
         canKeep={(k) => k.startsWith(`${subject}|`)}
       >
-        {(value) => <ResultPanels answer={value} aName={aName} bName={bName} nameOf={nameOf} />}
+        {(value) => (
+          <ResultPanels
+            answer={value}
+            aName={aName}
+            bName={bName}
+            nameOf={nameOf}
+            atZero={answer.status === "ready" ? { a: incomingAtZero(loaded.teams, trade, "a", nameOf), b: incomingAtZero(loaded.teams, trade, "b", nameOf) } : EMPTY_ZERO}
+          />
+        )}
       </Answer>
       <p className={styles.quiet}>
         {SYSTEM_FIT_TEXT} <Link className={styles.link} href="/fit/">See System fit</Link>
@@ -368,18 +388,21 @@ interface ResultPanelsProps {
   readonly aName: string;
   readonly bName: string;
   readonly nameOf: (id: number) => string;
+  readonly atZero: { readonly a: readonly string[]; readonly b: readonly string[] };
 }
 
+const EMPTY_ZERO = { a: [], b: [] };
+
 /** The two teams' results, side by side, on one shared scale. */
-function ResultPanels({ answer, aName, bName, nameOf }: ResultPanelsProps) {
+function ResultPanels({ answer, aName, bName, nameOf, atZero }: ResultPanelsProps) {
   const scales = resultScales(answer);
   return (
     <div className={styles.results}>
       <Panel label={`${aName} after the trade`}>
-        <TeamResult name={aName} side="a" answer={answer.a} scales={scales} nameOf={nameOf} />
+        <TeamResult name={aName} side="a" answer={answer.a} scales={scales} nameOf={nameOf} atZero={atZero.a} />
       </Panel>
       <Panel label={`${bName} after the trade`}>
-        <TeamResult name={bName} side="b" answer={answer.b} scales={scales} nameOf={nameOf} />
+        <TeamResult name={bName} side="b" answer={answer.b} scales={scales} nameOf={nameOf} atZero={atZero.b} />
       </Panel>
     </div>
   );

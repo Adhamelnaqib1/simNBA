@@ -12,7 +12,7 @@ import {
   simLayout,
   simRule,
 } from "@/components/pages/games/simBoard";
-import { changeSentence, unratedSentence } from "@/components/pages/games/words";
+import { changeSentence, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
 import {
   startSim,
@@ -203,6 +203,14 @@ describe("wording", () => {
     expect(unratedSentence(["A", "B", "C", "D", "E", "F", "G"])).toBe(
       "No rating yet, counted as 0: A, B, C, D, E and 2 more.",
     );
+  });
+
+  it("says which incoming players have 0 minutes, one name or several", () => {
+    expect(zeroMinutesSentence([])).toBeNull();
+    expect(zeroMinutesSentence(["Alperen Sengun"])).toBe(
+      "Alperen Sengun has 0 minutes here. Set them with Change minutes.",
+    );
+    expect(zeroMinutesSentence(["A", "B"])).toBe("A and B have 0 minutes here. Set them with Change minutes.");
   });
 });
 

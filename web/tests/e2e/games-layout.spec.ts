@@ -713,6 +713,14 @@ test.describe("trade lab fixes", () => {
   });
 });
 
+test.describe("trade lab, extra incoming players", () => {
+  test("a team that gets two players for one names the one who plays 0 minutes, in its own panel only", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133&bo=101,102`);
+    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true }).getByText("Pell Ostrander has 0 minutes here. Set them with Change minutes.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Northfield after the trade", exact: true }).getByText(/has 0 minutes here/)).toHaveCount(0);
+  });
+});
+
 test.describe("trade lab moves", () => {
   const ALDOUS = "Quincy Aldous";
   const SLIDER = `Minutes for ${ALDOUS}`;
