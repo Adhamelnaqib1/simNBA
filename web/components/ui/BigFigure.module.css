@@ -1,0 +1,40 @@
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.label {
+  color: var(--ink-2);
+  font-size: var(--size-body);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+}
+
+.hero {
+  font: 700 var(--size-hero) / 1 var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A phone gets a smaller hero: the same token, held to the width of the screen. */
+@media (max-width: 720px) {
+  .hero {
+    font-size: min(var(--size-hero), 18.5vw);
+  }
+}
+
+.side {
+  font: 600 var(--size-figure) / 32px var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+.likely {
+  color: var(--ink-2);
+  font-size: var(--size-lead);
+  font-variant-numeric: tabular-nums;
+}
