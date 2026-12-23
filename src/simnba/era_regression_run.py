@@ -121,7 +121,6 @@ CHECK_TEXT = {
 }  # fmt: skip
 # Environment features rebuilt from player-game sums: (numerator, denominator) columns.
 PLAYER_FEATURE_SUMS = {"fg3_pct": ("fg3m", "fg3a_pct"), "fg3a_share": ("fg3a", "fga")}
-BASELINE_COL = {"rank": "pred_rank", "pace": "pred_pace", "raw": "pred_raw"}
 # Holm's family-wise level: the two-sided level of the tie band (TIE_Z), so no new number enters.
 HOLM_ALPHA = math.erfc(TIE_Z / math.sqrt(2.0))
 
@@ -844,7 +843,7 @@ def _stat_rows(
         frame, pred, two_way = checks[check]
         for key, _ in BASELINES:
             rmse_r, rmse_b, gain, se = _comparison(
-                frame, pred, frame[BASELINE_COL[key]].to_numpy(dtype=np.float64), two_way=two_way
+                frame, pred, frame[BASELINE_PRED[key]].to_numpy(dtype=np.float64), two_way=two_way
             )
             found = verdict(gain, se)
             rows.append(
@@ -864,6 +863,12 @@ def _stat_rows(
                 }
             )
     return rows
+
+
+def _two_way_nonpositive(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Labels of the stats whose two-way SE is not a finite positive number, in stat order."""
+    stats = sorted({r["stat"] for r in rows if r["check"] == "two_way_se" and not usable(r["se"])})
+    return [STAT_LABELS[s] for s in stats]
 
 
 def _minute_share(box: pd.DataFrame, heldout: frozenset[int]) -> dict[str, Any]:
@@ -1021,15 +1026,14 @@ def run_sensitivity(args: argparse.Namespace) -> None:
             )
         )
     share = _minute_share(data.box, split.heldout)
-    nonpositive = sorted(
-        {r["stat"] for r in rows if r["check"] == "two_way_se" and not usable(r["se"])}
-    )
+    nonpositive = _two_way_nonpositive(rows)
     write_parquet(pd.DataFrame(rows), out / SENSITIVITY_TABLE)
     write_json(
         out / SENSITIVITY_JSON,
         {
             **share,
-            "two_way_nonpositive": [STAT_LABELS[s] for s in nonpositive],
+            "fit_sha256": payload["fit_sha256"],
+            "two_way_nonpositive": nonpositive,
             "git_commit": git_commit(),
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
             "wall_seconds": round(time.perf_counter() - started, 2),
@@ -1146,13 +1150,17 @@ class _Sens:
     share: Mapping[str, Any]
 
 
-def _sens_result(outputs_dir: Path, held: _HeldOut | None) -> _Sens | None:
-    """The sensitivity files, shown only for a model whose held-out run is logged."""
+def _sens_result(
+    outputs_dir: Path, held: _HeldOut | None, payload: Mapping[str, Any]
+) -> _Sens | None:
+    """Sensitivity files, shown only for the model they were computed on, with a held-out run."""
     table_path = outputs_dir / SENSITIVITY_TABLE
     json_path = outputs_dir / SENSITIVITY_JSON
     if held is None or not (table_path.is_file() and json_path.is_file()):
         return None
     share: dict[str, Any] = json.loads(json_path.read_text(encoding="utf-8"))
+    if share.get("fit_sha256") != payload["fit_sha256"]:
+        return None
     return _Sens(table=pd.read_parquet(table_path), share=share)
 
 
@@ -1167,10 +1175,16 @@ def _firm_rows(summary: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
         verdict_main = str(by_stat.loc[stat, f"verdict_{key}"])
         seen = table.loc[(table["baseline"] == key) & (table["stat"] == stat), "verdict"]
         agree = len(seen) == len(CHECKS) and bool((seen == verdict_main).all())
-        firm = verdict_main != "ties" and rej and agree
+        se_ok = bool(
+            all(
+                usable(_f(x))
+                for x in table.loc[(table["baseline"] == key) & (table["stat"] == stat), "se"]
+            )
+        )
+        firm = verdict_main != "ties" and rej and agree and se_ok
         rows.append(
             {"baseline": key, "stat": stat, "verdict": verdict_main, "holm": rej,
-             "agree": agree, "firm": firm}
+             "agree": agree, "se_ok": se_ok, "firm": firm}
         )  # fmt: skip
     return pd.DataFrame(rows)
 
@@ -1193,6 +1207,55 @@ def _undecided_sentence(rows: pd.DataFrame) -> str:
     return "Not firm, near the line: read these as undecided: " + "; ".join(parts) + "."
 
 
+def _lower_first(text: str) -> str:
+    """Lower-case only the first letter, so "Two-way SE" reads "two-way SE"."""
+    return text[:1].lower() + text[1:]
+
+
+def _loss_in_check_sentence(table: pd.DataFrame) -> str | None:
+    """A main-run tie or win that becomes a loss in some check, named per baseline and stat."""
+    items = []
+    for key, label in BASELINES:
+        for stat in COUNT_STATS:
+            mine = table.loc[(table["baseline"] == key) & (table["stat"] == stat)]
+            if mine.empty or str(mine["main_verdict"].iloc[0]) == "loses to":
+                continue
+            losing = set(mine.loc[mine["verdict"] == "loses to", "check"])
+            names = [_lower_first(CHECK_SHORT[c]) for c in CHECKS if c in losing]
+            if names:
+                items.append(f"to {label} on {STAT_LABELS[stat]} ({', '.join(names)})")
+    if not items:
+        return None
+    return "In at least one check it also loses " + _join(items) + "."
+
+
+def _loss_in_check_paragraphs(sens: _Sens | None) -> list[str]:
+    """Section 1 sentence for losses in a check; nothing when there is none or no sensitivity."""
+    if sens is None:
+        return []
+    text = _loss_in_check_sentence(sens.table)
+    return [] if text is None else [text]
+
+
+def _holm_only_sentence(rows: pd.DataFrame) -> str | None:
+    """Results that keep their verdict in all three checks and miss only Holm, vs rank and pace."""
+    miss = rows.loc[(rows["verdict"] != "ties") & rows["agree"] & rows["se_ok"] & ~rows["holm"]]
+    parts = []
+    for key, label in BASELINES:
+        if key not in ("rank", "pace"):
+            continue
+        mine = miss.loc[miss["baseline"] == key]
+        items = [
+            f"{STAT_LABELS[r['stat']]} ({'beats' if r['verdict'] == 'beats' else 'loses'})"
+            for r in mine.to_dict("records")
+        ]
+        if items:
+            parts.append(f"{_join(items)} against {label}")
+    if not parts:
+        return None
+    return _join(parts) + " hold in all three checks and miss only Holm."
+
+
 def _firm_paragraphs(summary: pd.DataFrame, sens: _Sens | None) -> list[str]:
     """Section 1: the firm results, the results near the line, changed verdicts and points."""
     if sens is None:
@@ -1208,6 +1271,7 @@ def _firm_paragraphs(summary: pd.DataFrame, sens: _Sens | None) -> list[str]:
         "verdict in all three checks): " + "; ".join(firm_parts) + "."
     )
     undecided = _undecided_sentence(rows)
+    holm_only = _holm_only_sentence(rows)
     sens_table = sens.table
     changed_parts = []
     for check in CHECKS:
@@ -1221,12 +1285,17 @@ def _firm_paragraphs(summary: pd.DataFrame, sens: _Sens | None) -> list[str]:
         + "; ".join(changed_parts)
         + "."
     )
-    points = str(summary.set_index("stat").loc["pts", "verdict_pace"])
+    points = {
+        "beats": "On points the regression beats pace-only.",
+        "loses to": "On points the regression loses to pace-only.",
+        "ties": "On points the regression only ties pace-only.",
+    }[str(summary.set_index("stat").loc["pts", "verdict_pace"])]
     return [
         firm,
         undecided,
+        *([holm_only] if holm_only else []),
         changed,
-        f"On points, the main run's verdict against pace-only is {points}.",
+        points,
         "These held-out players were scored before for the Phase 5 method, so this is not a "
         "fresh test.",
     ]
@@ -1332,7 +1401,14 @@ def _summary_section(held: _HeldOut | None, sens: _Sens | None) -> str:
     )
     coverage += " Pairs share players, so the Wilson ends are too narrow."
     return "\n\n".join(
-        [head, loss_sentence(s), _counts_sentence(s), *_firm_paragraphs(s, sens), coverage]
+        [
+            head,
+            loss_sentence(s),
+            *_loss_in_check_paragraphs(sens),
+            _counts_sentence(s),
+            *_firm_paragraphs(s, sens),
+            coverage,
+        ]
     )
 
 
@@ -1851,7 +1927,7 @@ def render_report(outputs_dir: Path, models_dir: Path) -> str:
     payload = _load_model(models_dir)
     records = _read_log(outputs_dir)
     held = _heldout_result(outputs_dir, payload, records)
-    sens = _sens_result(outputs_dir, held)
+    sens = _sens_result(outputs_dir, held, payload)
     out = outputs_dir
     parts = [
         "# Era regression: translate a player by the league's averages",
