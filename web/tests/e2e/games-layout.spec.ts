@@ -54,11 +54,13 @@ async function serveFixtureData(page: Page): Promise<void> {
   await page.route("**/data/**", async (route) => {
     const name = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
     const file = `${FIXTURE_DIR}${name}`;
-    if (!name.endsWith(".json") || !existsSync(file)) {
+    // The simulator and trade lab also read draws.bin, so the binary files are served too.
+    if (!/\.(json|bin)$/.test(name) || !existsSync(file)) {
       await route.fulfill({ status: 404, body: "" });
       return;
     }
-    await route.fulfill({ status: 200, contentType: "application/json", body: readFileSync(file, "utf8") });
+    const type = name.endsWith(".bin") ? "application/octet-stream" : "application/json";
+    await route.fulfill({ status: 200, contentType: type, body: readFileSync(file) });
   });
 }
 
@@ -330,14 +332,13 @@ test.describe("simulator page layout", () => {
 });
 
 test.describe("simulator page on the site", () => {
-  test("shows that the numbers are not connected, and no figure", async ({ page }) => {
+  test("plays the game from the served files and shows the win numbers", async ({ page }) => {
     await serveFixtureData(page);
     await page.goto("/simulator/");
     await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
     await playButton(page).click();
-    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: /wins/ })).toHaveCount(0);
-    await expect(page.locator("main").getByText(/\d+%/)).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 2, name: /wins/ })).toBeVisible();
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
   });
 });
 
@@ -528,13 +529,13 @@ test.describe("trade lab", () => {
     await expect(note.getByText("The team is not in the data, so it was left out.")).toBeVisible();
   });
 
-  test("the site's trade lab says the numbers are not connected, and shows no figure", async ({ page }) => {
+  test("the site's trade lab shows the change from the served files", async ({ page }) => {
     await serveFixtureData(page);
     await page.goto("/trade/?a=4&b=1&ao=133");
     await expect(page.getByRole("heading", { level: 1, name: "Halvard and Northfield trade" })).toBeVisible();
-    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-    await expect(page.getByRole("region", { name: /after the trade/ })).toHaveCount(0);
-    await expect(page.locator("main").getByText(/\d+%/)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Halvard after the trade" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Northfield after the trade" })).toBeVisible();
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
   });
 
   for (const scheme of ["light", "dark"] as const) {

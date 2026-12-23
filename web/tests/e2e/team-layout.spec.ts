@@ -153,11 +153,11 @@ for (const width of [508, 1188]) {
 }
 
 test.describe("team builder, the real route", () => {
-  test("says the numbers are not connected, and shows no figure", async ({ page }) => {
+  test("opens on a team with its projected net rating from the served files", async ({ page }) => {
     await useFixtureData(page);
     await page.goto("/");
-    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-    await expect(page.getByText("Projected net rating, points per 100 possessions")).toHaveCount(0);
+    await expect(page.getByText("Projected net rating, points per 100 possessions")).toBeVisible();
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
     await expect(titleHeading(page)).toBeVisible();
   });
 });
@@ -908,19 +908,19 @@ test.describe("states, both pages", () => {
     await expect(page.getByText("No numbers yet").first()).toBeVisible();
   });
 
-  test("player swap, real route: says the numbers are not connected, and shows no change", async ({ page }) => {
+  test("player swap, real route: a swap shows its change from the served files", async ({ page }) => {
     await useFixtureData(page);
     await page.goto("/swap/");
     await swapOneIn(page);
-    await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/)).toHaveCount(0);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
   });
 
-  test("team builder, real route: the players table says Not connected yet", async ({ page }) => {
+  test("team builder, real route: the players table shows numbers, not a not-connected note", async ({ page }) => {
     await useFixtureData(page);
     await page.goto("/");
-    await expect(page.getByText("Not connected yet").first()).toBeVisible();
-    await expect(page.getByText("No rating yet, counted as 0")).toHaveCount(0);
+    await expect(page.getByText("No numbers yet")).toHaveCount(0);
+    await expect(page.getByText(/not connected/i)).toHaveCount(0);
   });
 });
 

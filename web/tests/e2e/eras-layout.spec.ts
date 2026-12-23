@@ -152,12 +152,13 @@ test("a failed data file shows Retry, and Retry loads the page", async ({ page }
   await expect(page.getByRole("heading", { level: 1, name: "Move a player to another season" })).toBeVisible();
 });
 
-test("the real era page shows the not connected message and no figure", async ({ page }) => {
+test("the real era page answers the chosen player from the served files, with no sample note", async ({ page }) => {
   await serveFixtures(page);
   await page.goto("/eras/");
   await chooseMarlo(page);
-  await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toBeVisible();
+  await expect(page.getByText("Sample numbers, made up to test the look.")).toHaveCount(0);
+  await expect(page.getByText(/not connected/i)).toHaveCount(0);
 });
 
 test("the system fit page shows its verdict first", async ({ page }) => {
@@ -232,12 +233,14 @@ test("the system fit page lists what a broken link dropped", async ({ page }) =>
   await expect(page.getByRole("region", { name: "Left out of the shared link" })).toBeVisible();
 });
 
-test("the real system fit page shows the not connected message and no figure", async ({ page }) => {
+test("the real system fit page answers the chosen player and team from the served files", async ({ page }) => {
   await serveFixtures(page);
   await page.goto("/fit/");
   await chooseDarioAndTeam(page);
-  await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "System fit result" }).getByRole("table")).toHaveCount(0);
+  const result = page.getByRole("region", { name: "System fit result" });
+  await expect(result.getByRole("table", { name: "On offence" })).toBeVisible();
+  await expect(result.getByRole("table", { name: "On defence" })).toBeVisible();
+  await expect(page.getByText(/not connected/i)).toHaveCount(0);
 });
 
 test("the real testing page shows its loading state, then its numbers from the served file", async ({ page }) => {
