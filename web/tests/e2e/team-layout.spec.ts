@@ -382,6 +382,16 @@ test.describe("player swap, focus and announcements", () => {
   });
 });
 
+/** How a button shows that it is on or off. Read in one go: the slow case is over in 600 ms. */
+function lookOf(button: Locator): Promise<{ opacity: string; cursor: string }> {
+  return button.evaluate((el) => {
+    const { opacity, cursor } = getComputedStyle(el);
+    return { opacity, cursor };
+  });
+}
+const LOOKS_OFF = { opacity: "0.5", cursor: "not-allowed" };
+const LOOKS_ON = { opacity: "1", cursor: "pointer" };
+
 test.describe("player swap, focus while the answer is worked out", () => {
   test("the green button keeps focus after the visitor picks who comes in, while the answer is worked out", async ({ page }) => {
     await page.goto(`${SWAP}?case=slow`);
@@ -393,11 +403,13 @@ test.describe("player swap, focus while the answer is worked out", () => {
     const keep = buttonNamed(page, "Keep this swap");
     // The answer takes 600 ms in this case: the button is aria-disabled then, so focus stays on it.
     await expect(keep).toHaveAttribute("aria-disabled", "true");
+    expect(await lookOf(keep)).toEqual(LOOKS_OFF);
     await expect(keep).toBeFocused();
     await keep.press("Enter");
     await expect(page.getByText("is on the team now.")).toHaveCount(0);
     await expect(keep).toBeFocused();
     await expect(keep).not.toHaveAttribute("aria-disabled", "true");
+    expect(await lookOf(keep)).toEqual(LOOKS_ON);
     await keep.press("Enter");
     await expect(page.getByText("is on the team now.")).toBeVisible();
   });
@@ -742,6 +754,15 @@ test.describe("test page cases, both pages", () => {
     await page.goto(`${SWAP}?case=problem`);
     await swapOneIn(page);
     await expect(page.getByText(PROBLEM)).toBeVisible();
+  });
+
+  test("player swap ?case=problem: Keep this swap is off and looks off", async ({ page }) => {
+    await page.goto(`${SWAP}?case=problem`);
+    await swapOneIn(page);
+    await expect(page.getByText(PROBLEM)).toBeVisible();
+    const keep = buttonNamed(page, "Keep this swap");
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    expect(await lookOf(keep)).toEqual(LOOKS_OFF);
   });
 
   test("player swap ?case=failed: Retry asks again, and the change comes", async ({ page }) => {

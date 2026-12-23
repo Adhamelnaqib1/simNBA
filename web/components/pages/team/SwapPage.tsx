@@ -235,13 +235,15 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
         main={
           view.out === null ? null : (
             // aria-disabled, not disabled: a disabled button drops focus, and the visitor is still on it.
-            <Button
-              variant="main"
-              aria-disabled={answerWorking}
-              onPress={() => (ready ? (answerWorking ? undefined : keep()) : setPicking(true))}
-            >
-              {ready ? "Keep this swap" : "Choose who comes in"}
-            </Button>
+            <div className={styles.main}>
+              <Button
+                variant="main"
+                aria-disabled={answerWorking}
+                onPress={() => (ready ? (answerWorking ? undefined : keep()) : setPicking(true))}
+              >
+                {ready ? "Keep this swap" : "Choose who comes in"}
+              </Button>
+            </div>
           )
         }
       >

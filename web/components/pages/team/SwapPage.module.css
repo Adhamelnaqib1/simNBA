@@ -1,6 +1,22 @@
 /* Hallmark · waive 26b · guard: seats are buttons, not form controls, with no aria-disabled · the coming-in seat is never disabled, so choosing someone is always open */
 /* The player swap's own parts. Colours, type and space come from tokens.css. */
 
+/* The main action's box, as wide as the page head gives it, so the button still fills its row on a phone. */
+.main {
+  display: flex;
+  min-width: 0;
+}
+
+.main > button {
+  flex: 1 1 auto;
+}
+
+/* Kept focusable but switched off: it looks off the same way as the team builder's Undo. */
+.main [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .side {
   display: flex;
   flex-direction: column;
