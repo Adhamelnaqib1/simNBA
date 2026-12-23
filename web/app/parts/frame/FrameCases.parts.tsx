@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import {
   Answer,
@@ -109,17 +109,21 @@ function TeamAnswerPanel({
   state,
   names,
   askOn,
+  extra,
 }: {
   readonly label: string;
   readonly engine: typeof quick.engine;
   readonly state: TeamState;
   readonly names: ReadonlyMap<number, string>;
   readonly askOn: boolean;
+  /** A control the test needs, shown above the answer in the same panel. */
+  readonly extra?: ReactNode;
 }) {
   const key = `team-${state.team}|${JSON.stringify(state)}`;
   const answer = useAnswer(askOn ? (signal) => engine.team(state, signal) : null, key);
   return (
     <Panel label={label}>
+      {extra}
       <Answer
         state={answer}
         nameOf={(id) => names.get(id) ?? "A player"}
@@ -158,6 +162,18 @@ function FrameBody({
   useEffect(() => {
     if (edited.current) write(state);
   }, [state, write]);
+
+  // The two panels that test a question's other paths: a problem that the button opens, and a
+  // failure that the button lets work, so Retry then answers.
+  const [gateOpen, setGateOpen] = useState(false);
+  const failure = useRef({ failing: true });
+  const failsOnce = {
+    ...quick.engine,
+    team: (gated: TeamState, signal: AbortSignal) =>
+      failure.current.failing
+        ? Promise.reject(new Error("sample failure"))
+        : quick.engine.team(gated, signal),
+  };
 
   function change(update: (prev: TeamState) => TeamState): void {
     edited.current = true;
@@ -228,6 +244,34 @@ function FrameBody({
           state={state}
           names={known.names}
           askOn
+        />
+        <TeamAnswerPanel
+          label="Answer after a problem"
+          engine={quick.engine}
+          state={gateOpen ? state : noTeam}
+          names={known.names}
+          askOn
+          extra={
+            <Button onPress={() => setGateOpen((open) => !open)}>
+              {gateOpen ? "Shut the sample answer" : "Open the sample answer"}
+            </Button>
+          }
+        />
+        <TeamAnswerPanel
+          label="Answer that fails once"
+          engine={failsOnce}
+          state={state}
+          names={known.names}
+          askOn
+          extra={
+            <Button
+              onPress={() => {
+                failure.current.failing = false;
+              }}
+            >
+              Let the sample answer work
+            </Button>
+          }
         />
         <TeamAnswerPanel
           label="Answer before it is asked"

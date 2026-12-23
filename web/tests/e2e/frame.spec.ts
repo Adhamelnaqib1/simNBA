@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { expectNoSidewaysScroll } from "./helpers";
 
@@ -55,6 +55,35 @@ const spoken = (history: StatusEntry[]) =>
 
 const statusHistory = (page: Page) =>
   page.evaluate(() => (window as Window & { __statusHistory?: StatusEntry[] }).__statusHistory ?? []);
+
+/** Starts the page's clock at a fixed time and stops it, so timers run only when a test runs them. */
+async function pauseClock(page: Page): Promise<void> {
+  await page.clock.install({ time: new Date("2026-12-23T10:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-23T10:00:01Z"));
+}
+
+/** Moves the fake clock on in 50 ms steps, so React draws each change before the next timer fires. */
+async function advance(page: Page, ms: number): Promise<void> {
+  for (let left = ms; left > 0; left -= 50) await page.clock.runFor(Math.min(50, left));
+}
+
+/** Advances the fake clock until the locator is in the page, failing after 20 s of fake time. */
+async function advanceUntilAttached(page: Page, locator: Locator): Promise<void> {
+  for (let step = 0; step < 400; step += 1) {
+    if ((await locator.count()) > 0) return;
+    await advance(page, 50);
+  }
+  throw new Error(`never attached: ${locator}`);
+}
+
+/** Advances the fake clock until no element matches the locator, failing after 20 s of fake time. */
+async function advanceUntilGone(page: Page, locator: Locator): Promise<void> {
+  for (let step = 0; step < 400; step += 1) {
+    if ((await locator.count()) === 0) return;
+    await advance(page, 50);
+  }
+  throw new Error(`still there: ${locator}`);
+}
 
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
@@ -188,10 +217,11 @@ test("a hostile link opens and names what was left out", async ({ page }) => {
 test("the team answer shows loading, then keeps the old answer while the new one works", async ({
   page,
 }) => {
+  await pauseClock(page);
   await page.goto(FRAME);
   const answer = region(page, "Team answer");
-  await expect(answer.getByText("Working out the numbers")).toBeVisible();
-  await expect(answer.getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, answer.getByText("Working out the numbers"));
+  await advanceUntilAttached(page, answer.getByText("Net rating"));
   await expect(answer.getByText("Numbers updated")).toHaveCount(0);
 
   await page
@@ -200,15 +230,17 @@ test("the team answer shows loading, then keeps the old answer while the new one
   await expect(answer.locator('[aria-busy="true"]')).toBeVisible();
   await expect(answer.getByText("Net rating")).toBeVisible();
   // The sample answer takes 600 ms, under the 1,000 ms a question must take to be said.
+  await advance(page, 500);
   await expect(answer.getByText("Working out the new numbers")).toHaveCount(0);
-  await expect(answer.getByText("Numbers updated")).toBeAttached();
+  await advanceUntilAttached(page, answer.getByText("Numbers updated"));
 });
 
 test("ten answers one after another are announced once, as Numbers updated, after they rest", async ({
   page,
 }) => {
+  await pauseClock(page);
   await page.goto(FRAME);
-  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, region(page, "Team answer").getByText("Net rating"));
   await page.evaluate(() => {
     const window_ = window as Window & { __announced?: number; __working?: number };
     window_.__announced = 0;
@@ -234,11 +266,11 @@ test("ten answers one after another are announced once, as Numbers updated, afte
   for (let press = 0; press < 10; press += 1) {
     await change.click();
     await expect(busy).toBeVisible();
-    await expect(busy).toHaveCount(0);
+    await advanceUntilGone(page, busy);
   }
   await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
   // Wait past the rest time, then check that no second announcement came.
-  await page.waitForTimeout(2000);
+  await advance(page, 2000);
   const counts = await page.evaluate(() => {
     const window_ = window as Window & { __announced?: number; __working?: number };
     return { announced: window_.__announced, working: window_.__working };
@@ -249,11 +281,12 @@ test("ten answers one after another are announced once, as Numbers updated, afte
 test("a change after an answer that has rested does not keep Numbers updated on screen", async ({
   page,
 }) => {
+  await pauseClock(page);
   await page.goto(FRAME);
   const panel = region(page, "Slow answer");
-  await expect(panel.getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, panel.getByText("Net rating"));
   await scriptClick(page, CHANGE_FIRST);
-  await expect(panel.getByText("Numbers updated")).toBeVisible();
+  await advanceUntilAttached(page, panel.getByText("Numbers updated"));
 
   await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
   const busy = panel.locator('[aria-busy="true"]');
@@ -261,18 +294,19 @@ test("a change after an answer that has rested does not keep Numbers updated on 
   // Read at once, while the new question still works: the old announcement must be gone.
   const during = await panel.getByRole("status").textContent();
   expect(during).not.toBe("Numbers updated");
-  await expect(busy).toHaveCount(0);
+  await advanceUntilGone(page, busy);
 });
 
 test("a question slower than 1,000 ms says Working out once, then Numbers updated once", async ({
   page,
 }) => {
+  await pauseClock(page);
   await page.addInitScript(RECORD_STATUS("Slow answer"));
   await page.goto(FRAME);
   const panel = region(page, "Slow answer");
-  await expect(panel.getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, panel.getByText("Net rating"));
   await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
-  await expect(panel.getByText("Numbers updated")).toBeVisible();
+  await advanceUntilAttached(page, panel.getByText("Numbers updated"));
 
   expect(spoken(await statusHistory(page))).toEqual([
     "Working out the new numbers",
@@ -283,13 +317,15 @@ test("a question slower than 1,000 ms says Working out once, then Numbers update
 test("a question started within 1 s of an answer is said as Working out, then Numbers updated", async ({
   page,
 }) => {
+  await pauseClock(page);
   await page.addInitScript(RECORD_STATUS("Slow answer"));
   await page.goto(FRAME);
   const panel = region(page, "Slow answer");
-  await expect(panel.getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, panel.getByText("Net rating"));
   // The first answer has just arrived: the next question starts well under a second later.
+  await advance(page, 300);
   await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
-  await expect(panel.getByText("Numbers updated")).toBeVisible();
+  await advanceUntilAttached(page, panel.getByText("Numbers updated"));
 
   expect(spoken(await statusHistory(page))).toEqual([
     "Working out the new numbers",
@@ -298,22 +334,24 @@ test("a question started within 1 s of an answer is said as Working out, then Nu
 });
 
 test("a single change is said once, as Numbers updated", async ({ page }) => {
+  await pauseClock(page);
   await page.addInitScript(RECORD_STATUS("Team answer"));
   await page.goto(FRAME);
   const answer = region(page, "Team answer");
-  await expect(answer.getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, answer.getByText("Net rating"));
   await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
-  await expect(answer.getByText("Numbers updated")).toBeVisible();
-  await page.waitForTimeout(1500);
+  await advanceUntilAttached(page, answer.getByText("Numbers updated"));
+  await advance(page, 1500);
 
   expect(spoken(await statusHistory(page))).toEqual(["Numbers updated"]);
 });
 
 test("presses 800 ms apart are said once, 1,000 ms after the last answer", async ({ page }) => {
+  await pauseClock(page);
   await page.addInitScript(RECORD_STATUS("Team answer"));
   await page.goto(FRAME);
   const answer = region(page, "Team answer");
-  await expect(answer.getByText("Net rating")).toBeVisible();
+  await advanceUntilAttached(page, answer.getByText("Net rating"));
   // Three presses, 800 ms apart. The sample answer takes 600 ms, so each one is drawn before the next.
   await page.evaluate((label) => {
     const button = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
@@ -325,7 +363,7 @@ test("presses 800 ms apart are said once, 1,000 ms after the last answer", async
       }, press * 800);
     }
   }, CHANGE_FIRST);
-  await expect(answer.getByText("Numbers updated")).toBeVisible();
+  await advanceUntilAttached(page, answer.getByText("Numbers updated"));
 
   const history = await statusHistory(page);
   expect(spoken(history)).toEqual(["Numbers updated"]);
@@ -335,6 +373,61 @@ test("presses 800 ms apart are said once, 1,000 ms after the last answer", async
   // The last answer comes about 600 ms after its press; the rest time is counted from there.
   const announcedAt = history.find((entry) => entry.text === "Numbers updated")?.at ?? 0;
   expect(announcedAt - lastPress).toBeGreaterThanOrEqual(1500);
+});
+
+test("the first question of a page is a problem, then a good one: nothing is said until it answers, then Numbers updated once", async ({
+  page,
+}) => {
+  await pauseClock(page);
+  await page.addInitScript(RECORD_STATUS("Answer after a problem"));
+  await page.goto(FRAME);
+  const panel = region(page, "Answer after a problem");
+  const sentence = "Something is still missing: finish your choices to see the numbers.";
+  await advanceUntilAttached(page, panel.getByText(sentence));
+  await scriptClick(page, "Open the sample answer");
+  await advanceUntilAttached(page, panel.getByText("Numbers updated"));
+
+  expect(spoken(await statusHistory(page))).toEqual([sentence, "Numbers updated"]);
+});
+
+test("a failure, then Retry that answers: nothing is said until it answers, then Numbers updated once", async ({
+  page,
+}) => {
+  await pauseClock(page);
+  await page.addInitScript(RECORD_STATUS("Answer that fails once"));
+  await page.goto(FRAME);
+  const panel = region(page, "Answer that fails once");
+  const failed = "The numbers could not be worked out.";
+  await advanceUntilAttached(page, panel.getByText(failed));
+  await scriptClick(page, "Let the sample answer work");
+  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await advanceUntilAttached(page, panel.getByText("Numbers updated"));
+
+  expect(spoken(await statusHistory(page))).toEqual([failed, "Numbers updated"]);
+});
+
+test("a problem, an answer, a problem, then back to the very same question: each answer is said once", async ({
+  page,
+}) => {
+  await pauseClock(page);
+  await page.addInitScript(RECORD_STATUS("Answer after a problem"));
+  await page.goto(FRAME);
+  const panel = region(page, "Answer after a problem");
+  const sentence = "Something is still missing: finish your choices to see the numbers.";
+  await advanceUntilAttached(page, panel.getByText(sentence));
+  await scriptClick(page, "Open the sample answer");
+  await advanceUntilAttached(page, panel.getByText("Numbers updated"));
+  await scriptClick(page, "Shut the sample answer");
+  await advanceUntilAttached(page, panel.getByText(sentence));
+  await scriptClick(page, "Open the sample answer");
+  await advance(page, 2000);
+
+  expect(spoken(await statusHistory(page))).toEqual([
+    sentence,
+    "Numbers updated",
+    sentence,
+    "Numbers updated",
+  ]);
 });
 
 test("the loading text appears only after 150 ms, not at once", async ({ page }) => {
