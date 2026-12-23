@@ -793,3 +793,19 @@ def test_shrink_heldout_refuses_rows_that_do_not_pair() -> None:
     )
     with pytest.raises(ValueError, match="do not pair"):
         ex.shrink_heldout_statement(rows, proj, {"heldout_validation": {"before": [], "after": []}})
+
+
+def test_style_used_is_the_saved_gate_value_not_a_typed_constant() -> None:
+    factors = _fit_frame()
+    assert ex.style_test(factors, {"style_used": True})["used"] is True
+    assert ex.style_test(factors, {"style_used": False})["used"] is False
+    with pytest.raises(ValueError, match="style_used"):
+        ex.style_test(factors, {"style_used": "yes"})
+
+
+@real
+def test_real_style_used_matches_the_saved_phase4_gate(tmp_path: Path) -> None:
+    assert REAL_MAIN is not None
+    saved = json.loads((Path(REAL_MAIN) / ex.PHASE4_SUMMARY).read_text())["gate"]["style_used"]
+    meta = _real_meta(tmp_path)
+    assert meta["styleTest"]["used"] is saved

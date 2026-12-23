@@ -220,6 +220,7 @@ PHASE4_MODEL = "models/phase4/projection.json"
 SIM_MODEL = "models/phase4/sim.json"
 PHASE3_SUMMARY = "outputs/phase3/phase3_summary.json"
 RANGE_FILE = "models/app/range.json"
+PHASE4_SUMMARY = "outputs/phase4/phase4_summary.json"  # holds the saved style gate decision
 RANGE_ROWS = "outputs/app_range/rows.parquet"  # the scaled held-out team rows (stage heldout)
 PHASE4_PROJECTION = "outputs/phase4/projection.parquet"  # the unscaled held-out team rows
 RATINGS_FILE = "models/app/ratings.json"
@@ -1172,15 +1173,23 @@ def build_tests(
     ]
 
 
-def style_test(factors: pd.DataFrame) -> dict[str, Any]:
-    """meta.styleTest: the pooled style terms against the same model without them (the ablation),
-    positive z = the style terms are better. The saved dev_diff is ablation minus model, which is
-    already the contract's sign for "model better" only when read as baseline minus model."""
+def style_test(factors: pd.DataFrame, gate: Mapping[str, Any]) -> dict[str, Any]:
+    """meta.styleTest: the pooled style terms against the same model without them (the ablation).
+
+    ``difference`` = ablation minus model in mean squared deviation, so positive = the model with
+    team style is better; ``z`` has the same sign. ``used`` is the saved Phase 4 gate decision
+    (plan M1: style terms are used only if the player-level gain over the ablation is positive and
+    at least 1.96 standard errors), not a rule applied here. It is shown beside the pooled
+    difference, which is a different measure.
+    """
     pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
     row = pooled.set_index("predictor").loc["ablation"]
     difference = as_float(row["dev_diff_vs_model"])
     z = difference / as_float(row["se_dev_diff"])
-    return {"difference": difference, "z": z, "used": False}
+    used = gate.get("style_used")
+    if not isinstance(used, bool):
+        raise ValueError(f"the Phase 4 gate must hold style_used as a boolean, got {used!r}")
+    return {"difference": difference, "z": z, "used": used}
 
 
 # ---------------------------------------------------------------- assembly
@@ -1344,7 +1353,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         era_doc=era_doc,
         factors_doc={**phase3["parts"]["factors"], "tiers": [FIT_TIER]},
         tests=tests,
-        style=style_test(factors),
+        style=style_test(factors, load_json(main / PHASE4_SUMMARY)["gate"]),
         draws_info={
             "file": "draws.bin",
             "players": as_int(len(table)),
