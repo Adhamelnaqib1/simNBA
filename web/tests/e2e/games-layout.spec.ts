@@ -494,6 +494,7 @@ test.describe("fifteen players on the site", () => {
     await page.goto(`/simulator/?h=${HALVARD_ID}&a=${NORTHFIELD_ID}`);
     await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
     await expect(page.getByText("Giannis Antetokounmpo").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Reserve \d+, / })).toHaveCount(FIFTEEN - 11);
     await expectNoSidewaysScroll(page);
   });
 });
@@ -558,6 +559,8 @@ test.describe("games pages: width, states and long rosters", () => {
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(`${TRADE}?case=roster33&a=4&b=1`);
     await expect(page.getByText(GIANNIS).first()).toBeAttached();
+    // Halvard has 11 players in the data: the long name is one more, so 21 reserves make 33.
+    await expect(page.getByRole("button", { name: /^Reserve \d+, / })).toHaveCount(33 - 11 - 1);
     await expectNoSidewaysScroll(page);
   });
 
