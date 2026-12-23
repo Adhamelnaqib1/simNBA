@@ -54,6 +54,21 @@ test("focus goes into the dialog, Escape closes it, and focus returns to the but
   await expect(button).toBeFocused();
 });
 
+test("the player picker shows its note in one quiet line under the match count", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const note = page.getByText("Sample players, not real ones.");
+  await expect(note).toBeVisible();
+  const countLine = page.getByText(/^\d+ players match\.$/);
+  await expect(countLine).toBeVisible();
+  const countBox = await countLine.boundingBox();
+  const noteBox = await note.boundingBox();
+  if (countBox === null || noteBox === null) throw new Error("the count or the note has no box");
+  expect(noteBox.y).toBeGreaterThanOrEqual(countBox.y + countBox.height);
+});
+
 test("ArrowDown in the search box moves focus to the first option", async ({ page }) => {
   await page.goto(PAGE);
   await openPicker(page, "Add a player");

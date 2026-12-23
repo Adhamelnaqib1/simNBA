@@ -40,6 +40,7 @@ export function PickerDemo({ players, teams, seasons }: PickerDemoProps) {
         isOpen={open === "player"}
         onOpenChange={(isOpen) => setOpen(isOpen ? "player" : null)}
         onPick={(id) => setPicked(`player ${id}`)}
+        note="Sample players, not real ones."
       />
       <SeasonPicker
         heading="Pick a season"

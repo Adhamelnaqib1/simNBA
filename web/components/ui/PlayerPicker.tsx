@@ -30,6 +30,8 @@ export interface PlayerPickerProps {
   readonly onPick: (playerId: number) => void;
   readonly isOpen: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** One quiet line under the match count, for example where the list's players come from. */
+  readonly note?: string;
 }
 
 /** The first `SHOWN_MATCHES` options, and the number of matches in all. */
@@ -48,7 +50,14 @@ export function optionsFor(
 }
 
 /** Pick one player from a searchable list in a dialog. The search box takes focus on open. */
-export function PlayerPicker({ heading, players, onPick, isOpen, onOpenChange }: PlayerPickerProps) {
+export function PlayerPicker({
+  heading,
+  players,
+  onPick,
+  isOpen,
+  onOpenChange,
+  note,
+}: PlayerPickerProps) {
   const [query, setQuery] = useState("");
   const { options, total } = useMemo(() => optionsFor(players, query), [players, query]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -101,6 +110,7 @@ export function PlayerPicker({ heading, players, onPick, isOpen, onOpenChange }:
           ? ` Showing the first ${count(SHOWN_MATCHES)}. Type more letters to narrow the list.`
           : ""}
       </p>
+      {note === undefined ? null : <p className={styles.note}>{note}</p>}
       {total === 0 ? <Button onPress={() => setQuery("")}>Clear search</Button> : null}
       <div className={styles.pick} onKeyDown={onListKey}>
         <OptionList
