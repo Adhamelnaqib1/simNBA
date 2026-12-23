@@ -35,7 +35,7 @@ from simnba.app_range import (
     ORIGIN_LAST,
     Z95,
     ScaledRatings,
-    _targets,
+    backtest_targets,
     scale_ratings,
 )
 from simnba.era_regression import ENV as ERA_ENV
@@ -1122,7 +1122,9 @@ def shrink_team_seasons(teams: int) -> int:
     origin (13 seasons, 2011-12 to 2023-24) times the teams. The back-test has 25 origin-target
     pairs, so its 750 rows count each team-season once per origin that predicts it."""
     targets = {
-        t for o in season_range(ORIGIN_FIRST, ORIGIN_LAST) for t in _targets(o, LAST_LEARNING)
+        t
+        for o in season_range(ORIGIN_FIRST, ORIGIN_LAST)
+        for t in backtest_targets(o, LAST_LEARNING)
     }
     return len(targets) * teams
 

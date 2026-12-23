@@ -987,3 +987,18 @@ def test_sign_is_checked_for_every_nonzero_z_even_inside_the_tie_band() -> None:
             lower_is_better=True,
             label="tie-band-sign",
         )
+
+
+def test_export_imports_only_public_names_from_simnba() -> None:
+    """A private name (leading underscore) belongs to its module; the export takes public names."""
+    import ast
+
+    tree = ast.parse(Path(ex.__file__).read_text(encoding="utf-8"))
+    private = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("simnba")
+        for alias in node.names
+        if alias.name.startswith("_")
+    ]
+    assert private == []

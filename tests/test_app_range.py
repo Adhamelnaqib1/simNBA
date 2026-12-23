@@ -922,10 +922,10 @@ def test_held_out_points_must_match_the_saved_phase4_points() -> None:
 
 
 def test_targets_are_the_next_two_seasons_capped_at_the_last_learning_season() -> None:
-    from simnba.app_range import _targets
+    from simnba.app_range import backtest_targets
 
-    assert _targets("2010-11", "2023-24") == ("2011-12", "2012-13")
-    assert _targets("2022-23", "2023-24") == ("2023-24",)
+    assert backtest_targets("2010-11", "2023-24") == ("2011-12", "2012-13")
+    assert backtest_targets("2022-23", "2023-24") == ("2023-24",)
 
 
 def test_mixture_ends_refuse_a_negative_sd() -> None:
