@@ -68,7 +68,7 @@ test("choosing a player fills in the latest season and shows the table", async (
   await expect(result.getByRole("table")).toBeVisible();
   await expect(result.getByRole("columnheader", { name: "Then" })).toBeVisible();
   await expect(result.getByRole("rowheader", { name: "Points" })).toBeVisible();
-  await expect(result.getByText("The dot is the same season in another league.")).toBeVisible();
+  await expect(result.getByText("Moved is the same season in another league.")).toBeVisible();
 });
 
 test("the season strip moves the target with the arrow keys, as one tab stop", async ({ page }) => {
@@ -337,7 +337,7 @@ test("the era choices can be reached and used from the keyboard alone", async ({
   await tabTo(page, page.getByRole("button", { name: /^Player/ }));
   await page.keyboard.press("Enter");
   await page.keyboard.type("Marlo Quill");
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
   await tabTo(page, page.getByRole("listbox", { name: "Season to move to" }));
@@ -420,7 +420,7 @@ test("System fit can be used from the keyboard alone, from the first choice to t
   await tabTo(page, page.getByRole("button", { name: /^Player/ }));
   await page.keyboard.press("Enter");
   await page.keyboard.type("Dario");
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await tabTo(page, page.getByRole("button", { name: /^Team/ }));
   await page.keyboard.press("Enter");
