@@ -222,3 +222,5 @@ Decision: work goes on in the new session; the old one's two builders were stopp
 Finding: tests/test_benchmarks.py:216 holds the old folder path; T5 fixes it in its own commit
 Task T27: complete (branch feat/simnba-p6-t27, commits 2125262..06a239b, review clean | 3 minor parked for T26); 506 browser tests passed, 44 skipped
 Task T18: complete (branch feat/simnba-p6-t18, commits f3139c4..b866620, review clean | 2 minor left as they are); saved games rescored once more, no simulation: only the missing column came back, every number identical
+Integration gate after T27 + T18 (also covers T6): green. ruff, format, mypy clean; pytest 1999 passed, 25 skipped; web typecheck, lint, build, build:e2e clean; 754 unit passed, 5 skipped; 506 browser passed, 44 skipped
+Wave: dispatched T23, T24, T25, T5
