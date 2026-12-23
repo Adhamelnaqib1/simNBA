@@ -473,13 +473,6 @@ test.describe("team builder, focus after Add player", () => {
   });
 });
 
-/** Focuses one picker option and presses Enter on it. */
-async function pickOption(page: Page, option: Locator): Promise<void> {
-  await option.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toBeHidden();
-}
-
 test.describe("while an answer is worked out, and unrated players", () => {
   test("the players table is dimmed while the new team's answer is worked out, and not after", async ({ page }) => {
     await page.goto(`${TEAM}?case=slow`);
@@ -500,8 +493,12 @@ test.describe("while an answer is worked out, and unrated players", () => {
     await teamBoard(page).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
     const coming = page.getByRole("button", { name: /^Coming in/ });
     await coming.click();
-    // A mouse press on an unrated option does not pick it in this build, so the keyboard picks it.
-    await pickOption(page, page.getByRole("dialog").getByRole("option").filter({ hasText: "no rating" }).filter({ hasNotText: "already on this team" }).first());
+    const unrated = page.getByRole("dialog").getByRole("option").filter({ hasText: "no rating" }).filter({ hasNotText: "already on this team" }).first();
+    // Scrolled first, on its own: the list puts its old scroll back when a press comes in the same frame.
+    await unrated.scrollIntoViewIfNeeded();
+    await unrated.click();
+    // The ring of an empty seat is dashed too, so the player must be in the seat first.
+    await expect(coming).not.toContainText("Nobody yet.");
     await expect(coming.locator("xpath=./span[1]")).toHaveCSS("border-top-style", "dashed");
     await coming.click();
     await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "no rating" }).filter({ hasNotText: "already on this team" }).first().click();
