@@ -57,6 +57,23 @@ describe("minutesAfterTrade totals", () => {
   });
 });
 
+describe("minutesAfterTrade, which incoming player gets which minutes", () => {
+  const [a0] = rosterOf(HALVARD);
+  const [b0, b1] = rosterOf(NORTHFIELD);
+  const outgoing = teamsFile.teams.find((t) => t.id === HALVARD)?.roster.find((s) => s.playerId === a0)?.minutes;
+
+  function minutesOf(slots: { playerId: number; minutes: number }[], playerId: number | undefined): number | undefined {
+    return slots.find((s) => s.playerId === playerId)?.minutes;
+  }
+
+  it("gives the first incoming player, in the order they were sent, the minutes the outgoing player left", () => {
+    const after = minutesAfterTrade(teamsFile, trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1, b1 ?? -1] }), "a");
+    expect(outgoing).toBeGreaterThan(0);
+    expect(minutesOf(after, b0)).toBe(Math.round((outgoing ?? NaN) * 10) / 10);
+    expect(minutesOf(after, b1)).toBe(0);
+  });
+});
+
 describe("minutesAfterTrade with hand-set minutes", () => {
   const [a0, a1] = rosterOf(HALVARD);
 
