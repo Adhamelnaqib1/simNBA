@@ -155,7 +155,10 @@ describe("real ids round-trip on every page", () => {
   it("drops a team id with one digit too many", () => {
     const { state, dropped } = decodeFit(`p=${p1}&t=${REAL_TEAM_ID}0`, REAL_KNOWN);
     expect(state.team).toBeNull();
-    expect(dropped).toHaveLength(1);
+    // The text tells this apart from an id of the right length that the data does not have.
+    expect(dropped.map((d) => d.text)).toEqual([
+      "The team in the link is not a number, so it was left out.",
+    ]);
   });
 });
 
