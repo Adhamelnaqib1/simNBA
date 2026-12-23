@@ -15,11 +15,40 @@ const COUNT_WRITES = `
   };
 `;
 
+/** Records when the team answer's panel appears and when its loading text does. */
+const TIME_LOADING = `
+  window.__panelAt = null;
+  window.__loadingAt = null;
+  const mark = () => {
+    const panel = document.querySelector('[aria-label="Team answer"]');
+    if (panel === null) return;
+    const now = performance.now();
+    if (window.__panelAt === null) window.__panelAt = now;
+    if (window.__loadingAt === null && panel.textContent.includes("Working out the numbers")) {
+      window.__loadingAt = now;
+    }
+  };
+  new MutationObserver(mark).observe(document, { subtree: true, childList: true, characterData: true });
+`;
+
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+
+const CHANGE_FIRST = "Change the first player's minutes by 6";
+
+const firstPlayer = (page: Page) =>
+  page.getByRole("list", { name: "Players on the team" }).getByRole("listitem").first();
 
 /** The history writes counted so far by COUNT_WRITES. */
 const writeCount = (page: Page) =>
   page.evaluate(() => (window as Window & { __replaceCount?: number }).__replaceCount ?? 0);
+
+/** Clicks a button without moving focus: a script click, as a reader's click would act on the page. */
+function scriptClick(page: Page, label: string): Promise<void> {
+  return page.evaluate((text) => {
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === text);
+    button?.click();
+  }, label);
+}
 
 test("a burst of changes writes the address once, after the changes stop", async ({ page }) => {
   await page.addInitScript(COUNT_WRITES);
@@ -55,6 +84,50 @@ test("Back from another page restores the state the address holds", async ({ pag
   await expect(page.getByRole("list", { name: "Players on the team" }).getByRole("listitem")).toHaveCount(12);
 });
 
+test("a change followed at once by a link to another page leaves that address clean; Back shows the change", async ({
+  page,
+}) => {
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  await page.getByRole("link", { name: "Answer hook test page", exact: true }).click();
+  await expect(page).toHaveURL(/\/parts\/answers\/$/);
+  expect(new URL(page.url()).search).toBe("");
+
+  await page.goBack();
+  await expect.poll(() => new URL(page.url()).search).toMatch(/t=\d+/);
+});
+
+test("a change followed at once by Skip to content keeps the change and its history", async ({
+  page,
+}) => {
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  const initial = await firstPlayer(page).textContent();
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  const skip = page.getByRole("link", { name: "Skip to content", exact: true });
+  await skip.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+
+  expect(new URL(page.url()).search).toMatch(/t=\d+/);
+  expect(new URL(page.url()).hash).toBe("#main");
+  await expect(firstPlayer(page)).not.toHaveText(initial ?? "");
+});
+
+test("a link to the same tool with no state reverts the tool to its start", async ({ page }) => {
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  const initial = await firstPlayer(page).textContent();
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
+  await expect(firstPlayer(page)).not.toHaveText(initial ?? "");
+  await expect.poll(() => new URL(page.url()).search).toMatch(/t=\d+/);
+
+  await page.getByRole("link", { name: "Start the frame again", exact: true }).click();
+  await expect(firstPlayer(page)).toHaveText(initial ?? "");
+  expect(new URL(page.url()).search).toBe("");
+});
+
 test("a hostile link opens and names what was left out", async ({ page }) => {
   await page.goto(`${FRAME}?t=99999&s=1:300,abc:4`);
   const note = page.getByRole("region", { name: "Left out of the shared link", exact: true });
@@ -83,13 +156,48 @@ test("the team answer shows loading, then keeps the old answer while the new one
   await expect(answer.getByText("Numbers updated")).toBeAttached();
 });
 
-test("a problem shows its sentence", async ({ page }) => {
+test("the loading text appears only after 150 ms, not at once", async ({ page }) => {
+  await page.addInitScript(TIME_LOADING);
   await page.goto(FRAME);
-  await expect(
-    region(page, "Answer with a problem").getByText(
-      "Something is still missing: finish your choices to see the numbers.",
-    ),
-  ).toBeVisible();
+  await expect(region(page, "Team answer").getByText("Working out the numbers")).toBeVisible();
+  const gap = await page.evaluate(
+    () =>
+      (window as Window & { __loadingAt?: number | null; __panelAt?: number | null }).__loadingAt! -
+      (window as Window & { __panelAt?: number | null }).__panelAt!,
+  );
+  expect(gap).toBeGreaterThanOrEqual(140);
+});
+
+test("focus on a control inside an answer survives a new question", async ({ page }) => {
+  await page.goto(FRAME);
+  const answer = region(page, "Team answer");
+  await expect(answer.getByText("Net rating")).toBeVisible();
+  const detail = answer.getByRole("button", { name: "Show the detail", exact: true });
+  await detail.focus();
+  await scriptClick(page, CHANGE_FIRST);
+
+  await expect(answer.locator('[aria-busy="true"]')).toBeVisible();
+  await expect(answer.getByText("Net rating")).toBeVisible();
+  await expect(answer.locator('[aria-busy="true"]')).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Show the detail");
+});
+
+test("a switch to another team does not keep the old team's answer", async ({ page }) => {
+  await page.goto(FRAME);
+  const answer = region(page, "Team answer");
+  await expect(answer.getByText("Net rating")).toBeVisible();
+  await page.getByRole("button", { name: "Switch to the next team", exact: true }).click();
+  await expect(answer.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(answer.getByText("Net rating")).toBeVisible();
+});
+
+test("a problem shows its sentence, once, in its status line", async ({ page }) => {
+  await page.goto(FRAME);
+  const panel = region(page, "Answer with a problem");
+  const sentence = "Something is still missing: finish your choices to see the numbers.";
+  await expect(panel.getByText(sentence)).toBeVisible();
+  await expect(panel.getByRole("status")).toHaveCount(1);
+  await expect(panel.getByRole("status")).toHaveText(sentence);
 });
 
 test("a failing answer names the failure and offers Retry", async ({ page }) => {
@@ -111,28 +219,125 @@ test("data that fails at first shows Retry, and Retry loads it", async ({ page }
   const data = region(page, "Data that fails at first");
   await expect(data.getByText("The data did not load. Check your connection and try again.")).toBeVisible();
   await data.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(data.getByText("Latest season in the sample: 2025-26.")).toBeVisible();
+  await expect(data.getByText(/^\d+ players in the sample\.$/)).toBeVisible();
+});
+
+test("the loading state of a panel is plain: no box, border or background of its own", async ({
+  page,
+}) => {
+  await page.goto(FRAME);
+  const loading = region(page, "Data that fails at first").locator('[data-plain="true"]');
+  await expect(loading).toBeVisible();
+  await expect(loading).toHaveCSS("border-top-width", "0px");
+  await expect(loading).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(loading).toHaveCSS("padding-top", "0px");
 });
 
 test("Copy link copies the address and says so", async ({ page, context, baseURL }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
   await page.goto(FRAME);
-  await page.getByRole("button", { name: "Change the first player's minutes by 6", exact: true }).click();
+  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
   await page.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(page.getByRole("button", { name: "Link copied", exact: true })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Link copied" })).toBeAttached();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
 });
 
-test("the frame test page logs no hydration error", async ({ page }) => {
+test("Copy link copies the state on screen, even a change made the instant before", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  await scriptClick(page, CHANGE_FIRST);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Link copied", exact: true })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(new URL(copied).search).toMatch(/t=\d+/);
+});
+
+test("Link copied goes back to Copy link after two seconds", async ({ page, context, baseURL }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+  await page.goto(FRAME);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Link copied", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy link", exact: true })).toBeVisible({
+    timeout: 4000,
+  });
+});
+
+test("a refused clipboard says so under the button, and the button keeps its height", async ({
+  page,
+}) => {
+  // Chromium allows a copy from a click, so the refusal is made by the browser API itself.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: () => Promise.reject(new Error("refused")) },
+      configurable: true,
+    });
+  });
+  await page.goto(FRAME);
+  const button = page.getByRole("button", { name: "Copy link", exact: true });
+  const before = await button.boundingBox();
+  await button.click();
+  await expect(
+    page.getByText("Copy the address from your browser's address bar.", { exact: true }),
+  ).toBeVisible();
+  const after = await button.boundingBox();
+  expect(after?.height).toBe(before?.height);
+});
+
+test("on a phone the copy button fills the row when it is alone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  const box = await page.getByRole("button", { name: "Copy link", exact: true }).boundingBox();
+  expect(box?.width).toBeGreaterThan(300);
+});
+
+test("the link to the answer page sits 16 px above the first panel", async ({ page }) => {
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  // The gap is measured from the paragraph that holds the link: its box, not the text inside it.
+  const paragraph = await page
+    .getByRole("link", { name: "Answer hook test page", exact: true })
+    .locator("xpath=..")
+    .boundingBox();
+  const panel = await region(page, "Team").boundingBox();
+  const gap = (panel?.y ?? 0) - ((paragraph?.y ?? 0) + (paragraph?.height ?? 0));
+  expect(gap).toBeGreaterThanOrEqual(15);
+  expect(gap).toBeLessThanOrEqual(17);
+});
+
+test("the frame test page is kept out of search engines and is titled", async ({ page }) => {
+  await page.goto(FRAME);
+  await expect(page).toHaveTitle(/^Shared frame test page/);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+});
+
+test("the frame test page logs no hydration error and no console error", async ({ page }) => {
   const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(error.message));
+  const missing: string[] = [];
+  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+  page.on("response", (response) => {
+    if (response.status() === 404) missing.push(new URL(response.url()).pathname);
+  });
   page.on("console", (message) => {
-    if (message.type() === "error") problems.push(message.text());
+    // A 404 is also logged as a console error; those are checked below, against the page's links.
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+      problems.push(`console: ${message.text()}`);
+    }
   });
   await page.goto(FRAME);
   await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
-  expect(problems.filter((text) => /hydrat/i.test(text))).toEqual([]);
+  const linked = await page.locator("a[href]").evaluateAll((links) =>
+    links.map((a) => new URL((a as HTMLAnchorElement).href).pathname),
+  );
+  // The shell's navigation links to pages this build does not have yet; a 404 for anything else fails.
+  expect(missing.filter((path) => !linked.includes(path))).toEqual([]);
+  expect(problems).toEqual([]);
 });
 
 for (const scheme of ["light", "dark"] as const) {
