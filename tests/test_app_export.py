@@ -489,3 +489,70 @@ def test_era_training_seasons_start_where_the_environment_is_complete() -> None:
     assert ex.provenance_entry({**doc, "train_seasons": ex.fitted_seasons(doc)})[
         "trainSeasons"
     ] == ["1980-81", "1981-82"]
+
+
+@pytest.mark.parametrize(
+    "jargon",
+    [
+        "Ortg of a team",
+        "ortg_c, centred",
+        "drtg_c",
+        "R1 (rating-only logistic)",
+        "R2 (normal margin)",
+        "Last season's B1 carried over",
+        "B1s",
+        "the no-FT ablation (b = 0)",
+        "Logistic win chance",
+        "3-point skill, beta-binomial with the FT% prior",
+        "Phase 5 held-out pairs",
+        "Test seasons, held-out",
+        "Scaled ratings with the learned miss",
+        "Phase 4 as published",
+        "RMSE",
+        "Brier",
+    ],
+)
+def test_visitor_text_refuses_jargon(jargon: str) -> None:
+    with pytest.raises(ValueError, match="plain words"):
+        ex.check_plain(jargon, "probe")
+
+
+@pytest.mark.parametrize(
+    "plain",
+    [
+        "Offence of a team, compared with the season's average",
+        "Win chance from the two ratings alone",
+        "Points spread from the ratings with ordinary game luck",
+        "Same model without free throws",
+        "Typical miss in points per 100 possessions (RMSE), lower is better",
+        "Win chance error (Brier score), lower is better",
+        "Test seasons 2024-25 and 2025-26",
+        "Rank matching",
+        "Pace adjustment",
+        "No change",
+    ],
+)
+def test_plain_visitor_text_is_accepted(plain: str) -> None:
+    assert ex.check_plain(plain, "probe") == plain
+
+
+def test_statement_refuses_jargon_in_any_visitor_field() -> None:
+    base = {
+        "key": "k",
+        "pages": ["team"],
+        "stat": None,
+        "model": "Plain model",
+        "target": "Plain target",
+        "baseline": "Plain baseline",
+        "metric": "Typical miss (RMSE), lower is better",
+        "model_score": 1.0,
+        "baseline_score": 2.0,
+        "z": 3.0,
+        "verdict": "beats",
+        "n": 10,
+        "heldout": "Test seasons 2024-25 and 2025-26",
+    }
+    assert ex.statement(**base)["heldout"] == "Test seasons 2024-25 and 2025-26"
+    for field in ("model", "target", "baseline", "metric", "heldout"):
+        with pytest.raises(ValueError, match="plain words"):
+            ex.statement(**{**base, field: "held-out seasons, RMSE, lower is better"})

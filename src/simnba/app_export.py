@@ -16,6 +16,7 @@ import argparse
 import gzip
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,7 @@ from simnba.app_range import (
     scale_ratings,
 )
 from simnba.era_regression import ENV as ERA_ENV
-from simnba.phase4 import NOMINAL_COVERAGE, SIM_LABELS, pace_map, usage_inputs
+from simnba.phase4 import NOMINAL_COVERAGE, pace_map, usage_inputs
 from simnba.projection import oncourt_shares, team_ratings
 from simnba.simulator import MAX_OVERTIMES, OVERTIME_MINUTES, REGULATION_MINUTES, lineup_table
 from simnba.usage_curve import usage_frame
@@ -512,7 +513,43 @@ VERDICT_WORDS = {
     "worse": "loses",
 }
 PAGES_TEAM = ["team", "swap", "trade"]
-HELDOUT = "2024-25 and 2025-26"
+HELDOUT = "Test seasons 2024-25 and 2025-26"
+# Words a visitor must not meet: the site is for people who do not know the project's codes.
+# Checked on every visitor text (model, target, baseline, metric, heldout, coverage labels).
+_JARGON = re.compile(
+    r"ortg|drtg|\bR[12]\b|\bB1s?\b|b = 0|ablation|logistic|beta-binomial|held[- ]out"
+    r"|learned miss|scaled|Phase \d",
+    re.IGNORECASE,
+)
+_BARE_MEASURE = re.compile(r"\b(RMSE|Brier|MSE)\b")
+_MEASURE_WORDS = re.compile(r"\b(miss|error|deviation|squared)\b", re.IGNORECASE)
+STAT_NAMES = {
+    "fga": "Field-goal attempts",
+    "fg3a": "3-point attempts",
+    "fta": "Free-throw attempts",
+    "ast": "Assists",
+    "oreb": "Offensive rebounds",
+    "dreb": "Defensive rebounds",
+    "tov": "Turnovers",
+    "stl": "Steals",
+    "blk": "Blocks",
+    "pf": "Fouls",
+    "pts": "Points",
+}
+SIM_BASELINES = {
+    "r1": "Win chance from the two ratings alone",
+    "r2": "Points spread from the ratings with ordinary game luck",
+}
+
+
+def check_plain(text: str, label: str) -> str:
+    """Return a visitor text unchanged, or refuse it when it uses a project code or a bare measure
+    name (the measure must say what it measures, and whether lower or higher is better)."""
+    if _JARGON.search(text):
+        raise ValueError(f"{label}: '{text}' is not in plain words")
+    if _BARE_MEASURE.search(text) and not _MEASURE_WORDS.search(text):
+        raise ValueError(f"{label}: '{text}' names a measure, not in plain words")
+    return text
 
 
 def verdict_word(text: object) -> str:
@@ -546,6 +583,14 @@ def statement(
     direction = "lower is better" if lower_is_better else "higher is better"
     if direction not in metric:
         raise ValueError(f"{key}: metric must say '{direction}' (got '{metric}')")
+    for field, text in (
+        ("model", model),
+        ("target", target),
+        ("baseline", baseline),
+        ("metric", metric),
+        ("heldout", heldout),
+    ):
+        check_plain(text, f"{key} {field}")
     checked = checked_statement(
         model=model_score,
         baseline=baseline_score,
@@ -593,29 +638,51 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
     """
     rows = range_doc["heldout_validation"]["after"]
     specs = [
-        ("net", "net", "team-net-last-season", "B1", "Last season's rating carried over", ""),
-        ("net", "net", "team-net-base-season", "B1s", "The 2023-24 rating carried over", ""),
-        ("ortg", "ortg", "team-ortg-last-season", "B1", "Last season's rating carried over", ""),
-        ("drtg", "drtg", "team-drtg-last-season", "B1", "Last season's rating carried over", ""),
         (
-            "ortg_c",
+            "net",
+            "team-net-last-season",
+            "B1",
+            "Last season's rating carried over",
+            "Team net rating, both test seasons",
+        ),
+        (
+            "net",
+            "team-net-base-season",
+            "B1s",
+            "The 2023-24 rating carried over",
+            "Team net rating, both test seasons",
+        ),
+        (
+            "ortg",
+            "team-ortg-last-season",
+            "B1",
+            "Last season's rating carried over",
+            "Points scored per 100 possessions by a team, both test seasons",
+        ),
+        (
+            "drtg",
+            "team-drtg-last-season",
+            "B1",
+            "Last season's rating carried over",
+            "Points allowed per 100 possessions by a team, both test seasons",
+        ),
+        (
             "ortg",
             "team-ortg-last-season-centred",
             "B1",
             "Last season's rating carried over",
-            "minus the season mean",
+            "Offence of a team, compared with the season's average, both test seasons",
         ),
         (
-            "drtg_c",
             "drtg",
             "team-drtg-last-season-centred",
             "B1",
             "Last season's rating carried over",
-            "minus the season mean",
+            "Defence of a team, compared with the season's average, both test seasons",
         ),
     ]
     out = []
-    for rating, _, key, predictor, baseline, note in specs:
+    for rating, key, predictor, baseline, target in specs:
         model_row = _range_row(rows, "model", rating)
         base_row = _range_row(rows, predictor, rating)
         z = as_float(base_row["z"])
@@ -624,9 +691,8 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
                 key=key,
                 pages=PAGES_TEAM,
                 stat=None,
-                model="Scaled ratings with the learned miss",
-                target=f"Team {rating} rating, both held-out seasons"
-                + (f", {note}" if note else ""),
+                model="Team ratings, pulled toward the average, with the fitted error allowance",
+                target=target,
                 baseline=baseline,
                 metric="Typical miss in points per 100 possessions (RMSE), lower is better",
                 model_score=as_float(model_row["rmse"]),
@@ -654,8 +720,8 @@ def era_statements(era: pd.DataFrame) -> list[dict[str, Any]]:
                     key=f"era-{row.stat}-{tag}",
                     pages=["eras"],
                     stat=str(row.stat),
-                    model="Era regression (league-average translation)",
-                    target=f"{row.stat} per 36 minutes, Phase 5 held-out players",
+                    model="Era translation from league averages",
+                    target=f"{STAT_NAMES[str(row.stat)]} per 36 minutes, test players",
                     baseline=baseline,
                     metric="Typical miss per 36 minutes (RMSE), lower is better",
                     model_score=as_float(row.rmse_regression),
@@ -663,7 +729,7 @@ def era_statements(era: pd.DataFrame) -> list[dict[str, Any]]:
                     z=as_float(getattr(row, f"z_{tag}")),
                     verdict=verdict_word(getattr(row, f"verdict_{tag}")),
                     n=as_int(row.n),
-                    heldout="Phase 5 held-out players",
+                    heldout="Test players, held back from the fit",
                 )
             )
     return out
@@ -673,8 +739,8 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
     """3-point skill against the raw carry-over (B1) and the no-FT ablation (b = 0). Both are
     scored as mean squared error of the season 3-point percentage, lower is better."""
     specs = (
-        ("three-carry-over", "raw carry-over (B1)", "mse_b1", "z_b1"),
-        ("three-no-prior", "the no-FT ablation (b = 0)", "mse_ablation", "z_ablation"),
+        ("three-carry-over", "Last season's 3-point percentage carried over", "mse_b1", "z_b1"),
+        ("three-no-prior", "Same model without free throws", "mse_ablation", "z_ablation"),
     )
     out = []
     for key, baseline, mse_col, z_col in specs:
@@ -684,8 +750,8 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
                 key=key,
                 pages=["eras"],
                 stat="fg3_pct",
-                model="3-point skill, beta-binomial with the FT% prior",
-                target="3-point percentage of players, Phase 5 held-out pairs",
+                model="3-point percentage estimate, using free-throw percentage as a clue",
+                target="3-point percentage of players, test player pairs",
                 baseline=baseline,
                 metric="Squared error of 3-point percentage (MSE), lower is better",
                 model_score=as_float(three["mse_model"]),
@@ -693,7 +759,7 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
                 z=z,
                 verdict=verdict_for(z),
                 n=as_int(three["n_pairs"]),
-                heldout="Phase 5 held-out pairs",
+                heldout="Test player pairs, held back from the fit",
             )
         )
     return out
@@ -711,7 +777,7 @@ def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
         pages=["team"],
         stat=None,
         model="Usage-efficiency curve",
-        target="Efficiency of players at a usage level, held-out seasons",
+        target="Efficiency of players at a usage level, test season 2024-25",
         baseline="Last season's usage carried over",
         metric="Typical miss in efficiency (RMSE), lower is better",
         model_score=as_float(by.loc["usage_curve", "rmse"]),
@@ -719,7 +785,7 @@ def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
         z=z,
         verdict=verdict_for(z),
         n=as_int(by.loc["usage_curve", "n"]),
-        heldout="2023-24 and 2024-25",
+        heldout="Test season 2024-25, compared with 2023-24",
     )
 
 
@@ -743,8 +809,8 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
                 key=key,
                 pages=["fit"],
                 stat=None,
-                model="Team style terms (system factors)",
-                target="Pooled per-possession stat rates, held-out seasons",
+                model="Team style terms",
+                target="Pooled per-possession stat rates, test seasons",
                 baseline=baseline,
                 metric="Pooled mean squared deviation of stat rates, lower is better",
                 model_score=as_float(by.loc["model", "mean_dev"]),
@@ -761,8 +827,8 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
 def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Win probabilities against the two rating baselines, on the two-team standard error."""
     specs = (
-        ("simulator-rating-only", "r1", SIM_LABELS["r1"]),
-        ("simulator-normal", "r2", SIM_LABELS["r2"]),
+        ("simulator-rating-only", "r1", SIM_BASELINES["r1"]),
+        ("simulator-normal", "r2", SIM_BASELINES["r2"]),
     )
     out = []
     for key, ref, label in specs:
@@ -772,8 +838,8 @@ def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
                 key=key,
                 pages=["simulator"],
                 stat=None,
-                model="Simulator with the scaled ratings",
-                target="Home win probability, held-out games",
+                model="Simulator with the team ratings, pulled toward the average",
+                target="Home win chance, test games",
                 baseline=label,
                 metric="Win chance error (Brier score), lower is better",
                 model_score=as_float(both["scaled_brier"]),
@@ -888,7 +954,7 @@ def units_payload(
 def coverage_entry(what: str, cell: Mapping[str, Any]) -> dict[str, Any]:
     """One Coverage block from a saved cell (hits, n, rate) at the nominal level of the model."""
     return {
-        "what": what,
+        "what": check_plain(what, "coverage"),
         "held": as_int(cell["hits"]),
         "n": as_int(cell["n"]),
         "coverage": as_float(cell["rate"]),
@@ -903,21 +969,21 @@ def coverage_block(
     scaled simulator run. ortg and drtg are relative to the season average (as M7 defines them)."""
     levels = range_doc["coverage"]["levels"]
     changes = range_doc["coverage"]["changes"]
-    relative = "relative to the season average"
+    relative = "compared with the season's average"
     return {
         "net": coverage_entry(
-            "Team net rating, both held-out seasons", levels["net"]["after"]["by_season"]["both"]
+            "Team net rating, both test seasons", levels["net"]["after"]["by_season"]["both"]
         ),
         "ortg": coverage_entry(
-            f"Team offence rating, {relative}, both held-out seasons",
+            f"Team offence rating, {relative}, both test seasons",
             levels["ortg"]["after"]["by_season"]["both"],
         ),
         "drtg": coverage_entry(
-            f"Team defence rating, {relative}, both held-out seasons",
+            f"Team defence rating, {relative}, both test seasons",
             levels["drtg"]["after"]["by_season"]["both"],
         ),
         "netBefore": coverage_entry(
-            "Team net rating without the learned miss, as published in Phase 4",
+            "Team net rating without the fitted error allowance, as first published",
             levels["net"]["before_phase4_as_published"]["by_season"]["both"],
         ),
         "change": coverage_entry(
