@@ -163,3 +163,5 @@ Worktrees and branches of T21 and T22 removed (merged)
 Integration gate after T10 and T11 (0e12970): typecheck, lint, build clean; 485 unit passed, 5 skipped; e2e 446 passed, 44 skipped. No Python changed since the last full pytest run
 Task T7: implementer done (79f706f..17babd6), golden differences below 5e-12; review running
 Dispatched: T27 (shared frame)
+Task T28: implementer done (be8d25e, 28f1306); real era file fills the contract for 44 seasons; review running
+Task T9: implementer done (a329824..cf933a4), 37 tests, golden max z 2.51; reported blocked on one proof (his rm -rf of a scratch folder was denied; nothing was retried). Orchestrator proved it in a new scratch copy without deleting: the worker is in the static build, starts in the browser, errors come back. The build also ships the raw .ts file as an unused asset (minor). Review running
