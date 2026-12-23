@@ -2008,10 +2008,38 @@ test.describe("a tray that scrolls has a button beside its players", () => {
     const player = bench.locator("[data-player]").first();
     await player.focus();
     const start = await bench.evaluate((el) => el.scrollLeft);
-    await moreButton(full).evaluate((el) => (el as HTMLElement).click());
+    await moreButton(full).click();
     await expect.poll(() => bench.evaluate((el, s) => el.scrollLeft - s, start)).toBeGreaterThanOrEqual(step - 2);
     expect(await bench.evaluate((el, s) => el.scrollLeft - s, start), "one step, not more").toBeLessThanOrEqual(step + 2);
     await expect(player, "focus stays on the player").toBeFocused();
+  });
+
+  test("Tab from the first bench player passes every player and never stops on the button", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.goto(PAGE);
+    const full = group(page, "Full bench");
+    await full.scrollIntoViewIfNeeded();
+    const bench = full.locator("[data-tray='bench']");
+    const count = await bench.locator("[data-player]").count();
+    await expect(moreButton(full), "the button is shown while the bench scrolls").toBeVisible();
+    await expect(moreButton(full), "not a stop in the tab order").toHaveAttribute("tabindex", "-1");
+    await bench.locator("[data-player]").first().focus();
+    const stops: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      await page.keyboard.press("Tab");
+      stops.push(
+        await page.evaluate(() => {
+          const el = document.activeElement;
+          if (el?.hasAttribute("data-more")) return "button";
+          return el?.hasAttribute("data-player") ? "player" : "other";
+        }),
+      );
+    }
+    // The players after the first, then the bench's end place: the button is never one of the stops.
+    expect(stops, "each Tab moves to the next player, never to the button").toEqual([
+      ...Array(count - 1).fill("player"),
+      "other",
+    ]);
   });
 
   test("with reduced motion the press jumps by the same step, with no animation", async ({ page }) => {
@@ -2027,7 +2055,7 @@ test.describe("a tray that scrolls has a button beside its players", () => {
     expect(await bench.evaluate((el, s) => el.scrollLeft - s, start), "already moved").toBeGreaterThanOrEqual(step - 2);
   });
 
-  test("at the end the button is hidden and keeps its gutter, and a focus on it moves to the last player", async ({
+  test("at the end the button is hidden and keeps its gutter", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 900 });
@@ -2037,7 +2065,6 @@ test.describe("a tray that scrolls has a button beside its players", () => {
     const bench = full.locator("[data-tray='bench']");
     const button = moreButton(full);
     const before = await button.boundingBox();
-    await button.focus();
     await bench.evaluate((el) => {
       el.scrollLeft = el.scrollWidth;
     });
@@ -2045,7 +2072,6 @@ test.describe("a tray that scrolls has a button beside its players", () => {
     // Hidden by visibility, so it is still in the DOM (the role locator skips it) and keeps its box.
     await expect(full.locator("[data-more]")).toHaveCSS("visibility", "hidden");
     expect(await full.locator("[data-more]").boundingBox(), "the gutter stays where it was").toEqual(before);
-    await expect(bench.locator("[data-player]").last(), "focus moved to the last player").toBeFocused();
     await bench.evaluate((el) => {
       el.scrollLeft = 0;
     });
