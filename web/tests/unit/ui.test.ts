@@ -824,6 +824,17 @@ describe("BeforeAfter markup", () => {
   it("shows its visible name", () => {
     expect(render()).toContain("Change in net");
   });
+
+  it("writes whole ticks without a .0 and keeps the decimals of other ticks", () => {
+    const whole = render({ domain: [-10, 10] });
+    expect(whole).toContain(">+10<");
+    expect(whole).toContain(`>${MINUS}10<`);
+    expect(whole).not.toContain(`>${MINUS}10.0<`);
+    expect(whole).not.toContain(">0.0<");
+    const fractional = render({ domain: [0, 0.5], format: plain });
+    expect(fractional).toContain(">0.2<");
+    expect(fractional).toContain(">0<");
+  });
 });
 
 describe("LoadState markup", () => {
