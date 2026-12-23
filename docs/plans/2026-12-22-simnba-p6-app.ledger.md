@@ -240,3 +240,6 @@ Task T5: export runs end to end on real data (6d1d308..e37d0e0); Oklahoma City 2
 Decision: `pages` may be an empty list in meta.json, meaning "testing page only"; T5 changes readTest for it — the brief asked for it while the loader refused it — cost if wrong: one line in the loader
 Decision: players' usage and attempt share come from their latest season up to 2025-26, not 2023-24 — they are recorded facts used as input, nothing is fitted on them, and the app's ratings already include those seasons — cost if wrong: re-run the export with the older seasons
 Task T25: built (e229b02..2f437e3), all 18 points answered, builder reports 790 unit and 577 browser tests passed; Opus review dispatched
+Task T25: Opus review 1: changes needed (1 critical, 9 important, 10 minor). Critical: with the real file System fit would say style made predictions better; the fixture had the opposite sign
+Decision: one sign rule for every z and difference in meta.json: positive = our model is better — two rules were in use — cost if wrong: the page says the opposite of the truth, so a test now holds the real numbers
+Decision: shrink.n counts different training team seasons (390), not projections (750); the style test becomes a normal row (key system-fit-style, loses) so the count of wins and losses includes it
