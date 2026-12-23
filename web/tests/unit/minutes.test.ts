@@ -72,6 +72,13 @@ describe("setMinutes", () => {
     expect(totalMinutes(change.slots)).toBe(240);
   });
 
+  test("the value the user sets never moves: when the others are all at 48 the total stays short", () => {
+    const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 48]);
+    const change = setMinutes(start, 1, 30);
+    expect(minutesOf(change.slots)).toEqual([30, 48, 48, 48, 48]);
+    expect(totalMinutes(change.slots)).toBe(222);
+  });
+
   test("the slot order never changes and the input is not mutated", () => {
     const start = slots([3, 40], [1, 40], [2, 40], [4, 40], [5, 40], [6, 40]);
     const before = JSON.stringify(start);
@@ -107,6 +114,16 @@ describe("setMinutes", () => {
     expect(minutesOf(change.slots)).toEqual([20, 48, 48]);
     expect(totalMinutes(change.slots)).toBe(116);
   });
+
+  test("setting a player to the minutes already shown changes nobody", () => {
+    // A real team: its shown minutes, one decimal, add to 240.0 once rounded as a whole.
+    const shown = [33.2, 31.4, 29.5, 27.7, 25.9, 24, 20.3, 18.5, 12.9, 9.2, 7.4];
+    const start = slots(...shown.map((m, i): [number, number] => [i + 1, m]));
+    const change = setMinutes(start, 1, 33.2);
+    expect(minutesOf(change.slots)).toEqual(shown);
+    expect(change.moved).toEqual([]);
+    expect(totalMinutes(change.slots)).toBe(240);
+  });
 });
 
 describe("addSlot", () => {
@@ -116,6 +133,14 @@ describe("addSlot", () => {
     expect(ids(change.slots)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(minutesOf(change.slots)).toEqual([43.2, 43.2, 43.2, 43.2, 43.2, 24]);
     expect(change.moved).toEqual([1, 2, 3, 4, 5]);
+    expect(totalMinutes(change.slots)).toBe(240);
+  });
+
+  test("when the others are all at 48, the new player is raised to 48 so the team reaches 240", () => {
+    const start = slots([1, 48], [2, 48], [3, 48], [4, 48]);
+    const change = addSlot(start, 5, 12);
+    expect(ids(change.slots)).toEqual([1, 2, 3, 4, 5]);
+    expect(minutesOf(change.slots)).toEqual([48, 48, 48, 48, 48]);
     expect(totalMinutes(change.slots)).toBe(240);
   });
 
@@ -180,9 +205,31 @@ describe("replaceSlots", () => {
     expect(totalMinutes(change.slots)).toBe(240);
   });
 
+  test("eight out and three in on ten men: the incoming players rise evenly to 48, so 240 is reached", () => {
+    const start = slots(
+      [1, 18], [2, 18], [3, 18], [4, 18], [5, 18], [6, 18], [7, 18], [8, 18], [9, 48], [10, 48],
+    );
+    const change = replaceSlots(start, [1, 2, 3, 4, 5, 6, 7, 8], [11, 12, 13]);
+    expect(ids(change.slots)).toEqual([11, 12, 13, 9, 10]);
+    expect(minutesOf(change.slots)).toEqual([48, 48, 48, 48, 48]);
+    expect(totalMinutes(change.slots)).toBe(240);
+  });
+
+  test("pinned minutes over 240 are brought down so the team is 240 with the new players sharing it", () => {
+    const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 48], [6, 48]);
+    const change = replaceSlots(start, [1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]);
+    expect(minutesOf(change.slots)).toEqual([40, 40, 40, 40, 40, 40]);
+    expect(totalMinutes(change.slots)).toBe(240);
+  });
+
   test("an unknown outgoing id throws a RangeError", () => {
     const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 48]);
     expect(() => replaceSlots(start, [99], [8])).toThrow(RangeError);
+  });
+
+  test("a duplicate outgoing id throws a RangeError", () => {
+    const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 48]);
+    expect(() => replaceSlots(start, [2, 2], [8])).toThrow(RangeError);
   });
 
   test("an incoming id already on the team throws a RangeError", () => {
@@ -196,6 +243,21 @@ describe("replaceSlots", () => {
   });
 });
 
+describe("rounding a team's minutes", () => {
+  test("a team that adds to 240 totals exactly 240.0, by largest remainder", () => {
+    // Each figure rounded alone would make 240.1; the team's own rounding keeps it at 240.0.
+    const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 47.25], [6, 0.75]);
+    expect(totalMinutes(start)).toBe(240);
+  });
+
+  test("setting a player to the minutes already shown changes nobody, even after rounding", () => {
+    const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 47.25], [6, 0.75]);
+    const change = setMinutes(start, 5, 47.3);
+    expect(minutesOf(change.slots)).toEqual([48, 48, 48, 48, 47.3, 0.7]);
+    expect(change.moved).toEqual([]);
+  });
+});
+
 describe("totalMinutes", () => {
   test("adds whole tenths so the sum does not drift", () => {
     expect(totalMinutes(slots([1, 0.1], [2, 0.2]))).toBe(0.3);
@@ -205,7 +267,7 @@ describe("totalMinutes", () => {
 });
 
 describe("random rosters", () => {
-  test("500 seeded rosters keep the team at 240.0, within 0 to 48, in whole tenths, in order", () => {
+  test("500 seeded rosters keep the team at 240.0, within 0 to 48, in whole tenths, in the right order", () => {
     const random = seeded(42);
     let checked = 0;
     while (checked < 500) {
@@ -213,8 +275,10 @@ describe("random rosters", () => {
       const roster = randomRoster(count, random);
       if (roster === null) continue;
       const op = Math.floor(random() * 4);
-      const target = roster[Math.floor(random() * roster.length)]?.playerId ?? 0;
-      const change = runOp(op, roster, target, random);
+      const k = Math.floor(random() * roster.length);
+      const target = roster[k]?.playerId ?? 0;
+      const other = roster[(k + 1) % roster.length]?.playerId ?? 0;
+      const { change, expected } = runOp(op, roster, target, other, random);
       checked += 1;
       const out = change.slots;
       expect(out.every((s) => s.minutes >= 0 && s.minutes <= 48)).toBe(true);
@@ -222,7 +286,7 @@ describe("random rosters", () => {
         true,
       );
       expect(totalMinutes(out)).toBe(240);
-      expect(new Set(ids(out)).size).toBe(out.length);
+      expect(ids(out)).toEqual(expected);
     }
     expect(checked).toBe(500);
   });
@@ -243,11 +307,35 @@ function randomRoster(count: number, random: () => number): Slot[] | null {
   return tenths.map((t, i) => ({ playerId: i + 1, minutes: t / 10 }));
 }
 
-/** One random change to a roster of six or more: each kind is feasible, so the total must reach 240. */
-function runOp(op: number, roster: Slot[], target: number, random: () => number) {
+/**
+ * One random change to a roster of six or more, with the order it must leave the players in.
+ * Each kind is feasible, so the total must reach 240. For a replacement of two, the one with more
+ * minutes is replaced by the new player, and an equal pair goes by slot order (the earlier first).
+ */
+function runOp(
+  op: number,
+  roster: Slot[],
+  target: number,
+  other: number,
+  random: () => number,
+): { change: { slots: Slot[] }; expected: number[] } {
+  const before = ids(roster);
   const draw = Math.floor(random() * 481) / 10;
-  if (op === 0) return setMinutes(roster, target, draw);
-  if (op === 1) return addSlot(roster, 1000, draw);
-  if (op === 2) return removeSlot(roster, target);
-  return replaceSlots(roster, [target], [2000]);
+  if (op === 0) return { change: setMinutes(roster, target, draw), expected: before };
+  if (op === 1) return { change: addSlot(roster, 1000, draw), expected: [...before, 1000] };
+  if (op === 2) {
+    return {
+      change: removeSlot(roster, target),
+      expected: before.filter((id) => id !== target),
+    };
+  }
+  const minutesOfId = (id: number): number => roster.find((s) => s.playerId === id)?.minutes ?? 0;
+  const ranked = [target, other].sort(
+    (a, b) => minutesOfId(b) - minutesOfId(a) || before.indexOf(a) - before.indexOf(b),
+  );
+  const [top, leaving] = [ranked[0], ranked[1]];
+  return {
+    change: replaceSlots(roster, [target, other], [2000]),
+    expected: before.flatMap((id) => (id === top ? [2000] : id === leaving ? [] : [id])),
+  };
 }

@@ -4,7 +4,8 @@
  * Every sum is done in whole tenths of a minute (2400 is 240.0), so nothing drifts. The rules:
  * a share that would pass a player's 48.0 goes on to the others in proportion until it is placed;
  * a player at 0.0 takes nothing while others can take minutes; rounding goes to the largest
- * remainder, earlier slot first on a tie. Input is never mutated.
+ * remainder, earlier slot first on a tie. When the players who were already there are all at 48,
+ * the players the call brings in rise, evenly, to 48. Input is never mutated.
  */
 import type { Slot } from "@/lib/data/types";
 
@@ -25,6 +26,8 @@ interface Entry {
   tenths: number;
   /** A pinned entry keeps the minutes the call gave it; the others share what is left. */
   pinned: boolean;
+  /** A raisable entry is one the call brings in: it rises to 48 when the others cannot fill the team. */
+  raisable: boolean;
   readonly before: number | null;
 }
 
@@ -32,17 +35,43 @@ function sum(values: readonly number[]): number {
   return values.reduce((acc, v) => acc + v, 0);
 }
 
-/** A minutes value as whole tenths. A value that is not a number is an error. */
-function wholeTenths(minutes: number): number {
+function assertFinite(minutes: number): void {
   if (!Number.isFinite(minutes)) {
     throw new RangeError(`Minutes must be a finite number, got ${minutes}.`);
   }
-  return Math.round(minutes * 10);
 }
 
-/** A minutes value as whole tenths, held to 0 to 48.0. */
+/** One player's minutes as whole tenths, held to 0 to 48.0. Used for a value the user sets. */
 function toTenths(minutes: number): number {
-  return Math.min(CAP, Math.max(0, wholeTenths(minutes)));
+  assertFinite(minutes);
+  return Math.min(CAP, Math.max(0, Math.round(minutes * 10)));
+}
+
+/**
+ * A whole team's minutes as whole tenths. Each figure is floored; the tenths still missing go to
+ * the largest remainders (earlier slot first on a tie), so a team that adds to 240 comes to exactly
+ * 2400. Rounding each figure alone would move the others, so the team is rounded as one.
+ * Copies the rule in web/lib/state/url.ts, which is not exported.
+ */
+function teamTenths(minutes: readonly number[], limit: boolean): number[] {
+  const exact = minutes.map((m) => {
+    assertFinite(m);
+    const clamped = limit ? Math.min(48, Math.max(0, m)) : m;
+    // Six decimals first, so a figure like 27.7 (276.99999…) reads as 277 and not 276.
+    return Number((clamped * 10).toFixed(6));
+  });
+  const target = Math.round(sum(exact));
+  const whole = exact.map((x) => Math.floor(x));
+  let missing = target - sum(whole);
+  const byRemainder = exact
+    .map((x, i) => ({ i, rest: x - Math.floor(x) }))
+    .sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (const { i } of byRemainder) {
+    if (missing <= 0) break;
+    whole[i] = (whole[i] ?? 0) + 1;
+    missing -= 1;
+  }
+  return whole;
 }
 
 function assertUnique(ids: readonly number[], what: string): void {
@@ -58,9 +87,13 @@ function toEntries(slots: readonly Slot[]): Entry[] {
     slots.map((s) => s.playerId),
     "listed twice on the team",
   );
-  return slots.map((s) => {
-    const tenths = toTenths(s.minutes);
-    return { playerId: s.playerId, tenths, pinned: false, before: tenths };
+  const tenths = teamTenths(
+    slots.map((s) => s.minutes),
+    true,
+  );
+  return slots.map((s, i) => {
+    const value = tenths[i] ?? 0;
+    return { playerId: s.playerId, tenths: value, pinned: false, raisable: false, before: value };
   });
 }
 
@@ -99,7 +132,12 @@ function lowerBy(values: number[], amount: number): void {
  * Adds `amount` tenths to the players at `pool`, in proportion to `weights`, never past the cap.
  * What is over a cap goes on to the rest in the next round. Returns what could not be placed.
  */
-function raise(values: number[], pool: readonly number[], weights: readonly number[], amount: number): number {
+function raise(
+  values: number[],
+  pool: readonly number[],
+  weights: readonly number[],
+  amount: number,
+): number {
   let open = pool.filter((i) => (values[i] ?? 0) < CAP);
   let left = amount;
   while (left > 0 && open.length > 0) {
@@ -125,26 +163,37 @@ function raise(values: number[], pool: readonly number[], weights: readonly numb
 }
 
 /**
- * Brings the free players to `target` tenths. Taking away is in proportion. Adding goes to the
- * players with minutes first, and to the players at 0.0 only when nobody with minutes can take more.
- * A target the players cannot reach leaves them all at the cap.
+ * Adds `amount` tenths across `pool`: to the players with minutes first, in proportion, and to the
+ * players at 0.0 only when nobody with minutes can take more, equally. Whatever no one can take is
+ * left unplaced, so the players stay at the cap.
  */
+function growWithin(values: number[], pool: readonly number[], amount: number): void {
+  const weights = [...values];
+  const withMinutes = pool.filter((i) => (values[i] ?? 0) > 0);
+  const left = raise(values, withMinutes, weights, amount);
+  if (left > 0) raise(values, pool, values.map(() => 1), left);
+}
+
+/** Brings the free players to `target` tenths. Taking away is in proportion; adding is `growWithin`. */
 function fitTo(values: number[], target: number): void {
   const now = sum(values);
   if (target <= now) {
     lowerBy(values, now - target);
     return;
   }
-  const weights = [...values];
-  const withMinutes = values.flatMap((v, i) => (v > 0 ? [i] : []));
-  const left = raise(values, withMinutes, weights, target - now);
-  if (left > 0) {
-    const everyone = values.map((_, i) => i);
-    raise(values, everyone, values.map(() => 1), left);
-  }
+  growWithin(
+    values,
+    values.map((_, i) => i),
+    target - now,
+  );
 }
 
-/** Gives every entry its tenths: pinned ones keep theirs, the free ones share the rest of TEAM. */
+/**
+ * Gives every entry its tenths. Pinned ones keep the minutes the call gave them; the free ones share
+ * what is left of TEAM. If the team is still short (the free players are all at 48), the raisable
+ * ones, the players the call brings in, rise evenly to 48 to make it up. Whatever still cannot be
+ * placed stays short: the value a user set is never moved for it.
+ */
 function settle(entries: Entry[]): void {
   const pinned = entries.filter((e) => e.pinned);
   const free = entries.filter((e) => !e.pinned);
@@ -166,6 +215,16 @@ function settle(entries: Entry[]): void {
   free.forEach((e, i) => {
     e.tenths = freeValues[i] ?? 0;
   });
+
+  const short = TEAM - sum(entries.map((e) => e.tenths));
+  if (short > 0) {
+    const values = entries.map((e) => e.tenths);
+    const pool = entries.flatMap((e, i) => (e.raisable ? [i] : []));
+    growWithin(values, pool, short);
+    entries.forEach((e, i) => {
+      e.tenths = values[i] ?? 0;
+    });
+  }
 }
 
 /** The result: slots in order, and the players whose minutes moved without being asked about. */
@@ -189,13 +248,19 @@ export function setMinutes(slots: readonly Slot[], playerId: number, minutes: nu
   return finish(entries, [playerId]);
 }
 
-/** Adds a player with these minutes; the others make room in proportion. */
+/** Adds a player with these minutes; the others make room in proportion, or the new player rises to fill it. */
 export function addSlot(slots: readonly Slot[], playerId: number, minutes: number): MinutesChange {
   const entries = toEntries(slots);
   if (entries.some((e) => e.playerId === playerId)) {
     throw new RangeError(`Player ${playerId} is already on the team.`);
   }
-  entries.push({ playerId, tenths: toTenths(minutes), pinned: true, before: null });
+  entries.push({
+    playerId,
+    tenths: toTenths(minutes),
+    pinned: true,
+    raisable: true,
+    before: null,
+  });
   settle(entries);
   return finish(entries, [playerId]);
 }
@@ -247,10 +312,18 @@ export function replaceSlots(
       continue;
     }
     const newId = replacing.get(e);
-    if (newId !== undefined) next.push({ playerId: newId, tenths: e.tenths, pinned: true, before: null });
+    if (newId !== undefined) {
+      next.push({
+        playerId: newId,
+        tenths: e.tenths,
+        pinned: true,
+        raisable: true,
+        before: null,
+      });
+    }
   }
   incoming.slice(ranked.length).forEach((playerId) => {
-    next.push({ playerId, tenths: 0, pinned: true, before: null });
+    next.push({ playerId, tenths: 0, pinned: true, raisable: true, before: null });
   });
 
   settle(next);
@@ -259,5 +332,10 @@ export function replaceSlots(
 
 /** The team's minutes as a number of minutes, one decimal. */
 export function totalMinutes(slots: readonly Slot[]): number {
-  return sum(slots.map((s) => wholeTenths(s.minutes))) / 10;
+  return sum(
+    teamTenths(
+      slots.map((s) => s.minutes),
+      false,
+    ),
+  ) / 10;
 }
