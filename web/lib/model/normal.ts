@@ -3,8 +3,9 @@
  *
  * cdf: for |z| < 3 the power series Phi(z) = 1/2 + phi(z) * sum_n z^(2n+1) / (2n+1)!! (Abramowitz
  * and Stegun 26.2.10); for larger |z| the Mills ratio from Laplace's continued fraction, so the
- * relative error stays near machine precision where the value is tiny. Both forms are summed
- * without cancellation in the tail, so the golden grid holds to 1e-9 relative error.
+ * relative error stays near machine precision where the value is tiny. The series sum has no
+ * cancellation, but for |z| < 3 the tail value is 1/2 - phi * series, a subtraction from 1/2 that
+ * loses at most about 1e-13 relative at |z| = 3, well inside the 1e-9 the golden grid holds to.
  *
  * ppf: Acklam's rational approximation (relative error about 1.2e-9), refined by two Halley steps
  * on the cdf above, which takes it to double precision. The upper half is computed from 1 - p,
