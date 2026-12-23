@@ -186,7 +186,8 @@ test.describe("simulator page layout", () => {
   });
 
   test("the boards do not stick when they are taller than the window", async ({ page }) => {
-    await page.setViewportSize({ width: 1360, height: 500 });
+    // The boards are about 430px tall on this page, so a window of 400px is too short for them.
+    await page.setViewportSize({ width: 1360, height: 400 });
     await page.goto(SIMULATOR);
     await expect(page.locator("[data-boards]")).toHaveAttribute("data-pinned", "no");
   });
