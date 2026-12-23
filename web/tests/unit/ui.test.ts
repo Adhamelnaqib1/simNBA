@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import * as ui from "@/components/ui";
 import { BigFigure } from "@/components/ui/BigFigure";
+import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { Button } from "@/components/ui/Button";
 import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
@@ -286,6 +287,30 @@ describe("words", () => {
     expect(tierWords(["box", "shot zones", "tracking", "play types"])).toBe(
       "box scores, shot zones, player tracking and play types",
     );
+  });
+});
+
+describe("DroppedNote", () => {
+  const render = (items: Parameters<typeof DroppedNote>[0]["items"]): string =>
+    renderToStaticMarkup(createElement(DroppedNote, { items }));
+
+  it("does not print the player's name again when the text already has it", () => {
+    const markup = render([
+      { text: "Keanu Abara is not on Kestrels", playerName: "Keanu Abara" },
+    ]);
+    expect(markup).toContain("<li>Keanu Abara is not on Kestrels</li>");
+    expect(markup).not.toContain("Keanu Abara: Keanu Abara");
+  });
+
+  it("prints the player's name before a text that does not have it", () => {
+    expect(render([{ text: "is not on Kestrels", playerName: "Keanu Abara" }])).toContain(
+      "<li>Keanu Abara: is not on Kestrels</li>",
+    );
+  });
+
+  it("writes no white space between the lead line and the first item", () => {
+    const markup = render([{ text: "A pick is not in the data" }]);
+    expect(markup).toContain("<p>The shared link left out:</p><ul");
   });
 });
 
