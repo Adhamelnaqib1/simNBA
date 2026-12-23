@@ -128,6 +128,15 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
   });
 
+  test("Play again moves focus to the new result, because the button it was on is gone", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await page.getByRole("button", { name: "Play again" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: /wins$/ })).toBeFocused();
+  });
+
   test("the changed-places sentence is a status line, so a screen reader hears it", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();

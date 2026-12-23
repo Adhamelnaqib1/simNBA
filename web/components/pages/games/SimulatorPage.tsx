@@ -94,7 +94,7 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   return (
     <div className={stale ? `${styles.result} ${styles.stale}` : styles.result}>
-      <h2 className={styles.winner}>{`${homeName} wins`}</h2>
+      <h2 className={styles.winner} tabIndex={-1}>{`${homeName} wins`}</h2>
       <p className={styles.share}>{homeAwayShares(homeWins.point).home}</p>
       <p>{`Usually between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
       <p>{`${awayName} wins ${homeAwayShares(homeWins.point).away}.`}</p>
@@ -193,6 +193,18 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
     revealResult(resultRef.current);
   }
 
+  // Play again removes its own button, so the focus is moved to the new result once it is drawn.
+  const focusResult = useRef(false);
+  function playAgain(): void {
+    focusResult.current = true;
+    playNow(page.state);
+  }
+  useEffect(() => {
+    if (!focusResult.current || answer.status !== "ready") return;
+    focusResult.current = false;
+    resultRef.current?.querySelector<HTMLElement>("h2")?.focus();
+  }, [answer.status]);
+
   function newGames(): void {
     const next: SimPage = { ...page, state: { ...page.state, seed: page.state.seed + NEXT_SEED_STEP } };
     setPage(next);
@@ -269,7 +281,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
           {stale ? (
             <div className={styles.staleRow}>
               <p className={styles.staleText}>{STALE_TEXT}</p>
-              <Button onPress={() => playNow(page.state)}>Play again</Button>
+              <Button onPress={playAgain}>Play again</Button>
             </div>
           ) : null}
           <Answer
