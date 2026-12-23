@@ -1,6 +1,8 @@
 import { type Page, expect, test } from "@playwright/test";
 
-import { REAL_DATA_SKIP, expectCleanText, watchPage } from "./realData";
+import type { Meta } from "../../../lib/data/types";
+
+import { REAL_DATA_SKIP, expectCleanText, realFile, watchPage } from "./realData";
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 
@@ -81,5 +83,36 @@ test("the era machine's numbers change when the season it moves to changes", asy
   const first = await eraNumbers(page);
   await pickEra(page, /^Move to/, /^1995-96/);
   await expect.poll(() => eraNumbers(page), { timeout: 5000 }).not.toBe(first);
+  await expectCleanText(page);
+});
+
+/** How many of the comparisons in meta.json each verdict has, counted from the file. */
+function verdictCounts(tests: readonly { verdict: string }[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const test of tests) counts[test.verdict] = (counts[test.verdict] ?? 0) + 1;
+  return counts;
+}
+
+/** How many times a whole word appears in a text. */
+function countWord(text: string, word: string): number {
+  return text.match(new RegExp(`\\b${word}\\b`, "g"))?.length ?? 0;
+}
+
+test("the testing page shows every comparison in meta.json with its baseline and the right count", async ({
+  page,
+}) => {
+  const meta = JSON.parse(realFile("meta.json")) as Meta;
+  const counts = verdictCounts(meta.tests);
+  const summary = `${counts.beats ?? 0} wins, ${counts.ties ?? 0} ties, ${counts.loses ?? 0} losses.`;
+  await page.goto("/tested/");
+  await expect(page.getByText(summary, { exact: true })).toBeVisible({ timeout: 5000 });
+  const text = await page.locator("body").innerText();
+  // Each comparison is written with its verdict word, so the words count the comparisons.
+  expect(countWord(text, "Beats")).toBe(counts.beats ?? 0);
+  expect(countWord(text, "Ties")).toBe(counts.ties ?? 0);
+  expect(countWord(text, "Loses")).toBe(counts.loses ?? 0);
+  for (const test of meta.tests) {
+    expect(text, `the baseline of ${test.key}`).toContain(test.baseline);
+  }
   await expectCleanText(page);
 });
