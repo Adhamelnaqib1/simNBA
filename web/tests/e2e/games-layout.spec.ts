@@ -525,6 +525,12 @@ test.describe("games pages: width, states and long rosters", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
   });
 
+  test("when the trade files fail, Retry loads the trade lab", async ({ page }) => {
+    await page.goto(`${TRADE}?case=firstFails`);
+    await page.getByRole("button", { name: RETRY }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
+  });
+
   test("an engine failure says so, and Retry asks again and shows the result", async ({ page }) => {
     await page.goto(`${SIMULATOR}?case=failed`);
     await playButton(page).click();
