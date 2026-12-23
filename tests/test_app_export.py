@@ -464,11 +464,16 @@ def test_latest_usage_reads_through_the_latest_season_and_names_its_season(
     assert list(use.columns) == ["player_id", "season", "usg", "shot"]
 
 
+# The thirteen back-test origins of range.json (2010-11 to 2022-23), as the export reads them.
+BACKTEST_ORIGINS = [f"{y}-{str(y + 1)[-2:]}" for y in range(2010, 2023)]
+
+
 def test_shrink_count_is_distinct_training_team_seasons_not_backtest_rows() -> None:
     # The shrink is learned from 25 origin-target pairs of 30 teams (750 rows), but those rows are
     # 13 distinct target seasons of 30 teams: 390 team-seasons, which is what the site reports.
-    assert ex.shrink_team_seasons(teams=30) == 390
     range_doc = {
+        "origins": BACKTEST_ORIGINS,
+        "seasons": {"learning": ["2007-08", "2023-24"]},
         "shrink": {"factor": 0.72, "lo": 0.65, "hi": 0.80, "n": 750, "teams": 30},
         "heldout_validation": {
             "before": [_net_row("model", 4.42, 60)],
@@ -476,6 +481,18 @@ def test_shrink_count_is_distinct_training_team_seasons_not_backtest_rows() -> N
         },
     }
     assert ex.shrink_block(range_doc)["n"] == 390
+    assert ex.shrink_team_seasons(range_doc) == 390
+
+
+def test_shrink_count_follows_the_origins_range_json_saves() -> None:
+    """Three origins with the last learning season 2013-14 predict three distinct seasons, so
+    the count is 3 teams-worth of seasons times the teams: the origins come from the file."""
+    range_doc = {
+        "origins": ["2010-11", "2011-12", "2012-13"],
+        "seasons": {"learning": ["2009-10", "2013-14"]},
+        "shrink": {"teams": 30},
+    }
+    assert ex.shrink_team_seasons(range_doc) == 90
 
 
 def _net_row(predictor: str, rmse: float, n: int) -> dict[str, object]:
@@ -716,7 +733,8 @@ def test_shrink_team_seasons_match_the_team_seasons_in_the_database() -> None:
         "SELECT COUNT(*) FROM (SELECT DISTINCT season, team_id FROM "
         "raw_leaguedashteamstats__base WHERE season BETWEEN '2011-12' AND '2023-24')"
     ).fetchone()
-    assert ex.shrink_team_seasons(teams=30) == count == 390
+    range_doc = ex.load_json(Path(REAL_APP) / ex.RANGE_FILE)
+    assert ex.shrink_team_seasons(range_doc) == count == 390
 
 
 def _team_range_doc() -> dict[str, Any]:
@@ -748,8 +766,13 @@ def _team_range_doc() -> dict[str, Any]:
     ]
     return {
         "heldout_validation": {"after": after, "before": []},
-        "seasons": {"heldout": HELD_SEASONS},
+        "seasons": {"heldout": HELD_SEASONS, "learning": ["2021-22", "2022-23"]},
     }
+
+
+def test_base_season_baseline_names_the_last_learning_season_of_range_json() -> None:
+    by_key = {s["key"]: s for s in ex.team_statements(_team_range_doc())}
+    assert by_key["team-net-base-season"]["baseline"] == "The 2022-23 rating carried over"
 
 
 def test_centred_team_rows_use_their_own_centred_numbers() -> None:
@@ -884,7 +907,8 @@ def test_three_carry_over_names_the_players_own_earlier_era_percentage() -> None
     )
     rows = {r["key"]: r for r in ex.three_statements(three)}
     assert rows["three-carry-over"]["baseline"] == (
-        "The player's own percentage from an earlier era, unchanged"
+        "The player's own percentage from an earlier era, unchanged (league percentage when "
+        "there were no attempts)"
     )
 
 
@@ -972,6 +996,9 @@ def test_team_and_simulator_targets_say_the_test_season_used_the_real_minutes_an
         assert row["target"] == "Home win chance, test games, given the real lineups"
     assert sims["simulator-rating-only"]["baseline"] == (
         "Win chance from both teams' net ratings of the season before"
+    )
+    assert sims["simulator-normal"]["baseline"] == (
+        "Points spread from the ratings before the pull, with ordinary game luck"
     )
 
 
@@ -1135,7 +1162,7 @@ def test_forward_shrink_target_counts_projections_and_team_seasons_from_the_save
 
 def test_held_out_text_is_read_from_the_saved_seasons_not_typed() -> None:
     doc = _team_range_doc()
-    doc["seasons"] = {"heldout": ["2030-31", "2031-32"]}
+    doc["seasons"] = {"heldout": ["2030-31", "2031-32"], "learning": ["2029-30"]}
     rows = ex.team_statements(doc)
     assert {r["heldout"] for r in rows} == {"Test seasons 2030-31 and 2031-32"}
 
@@ -1573,9 +1600,12 @@ BASELINE_TEXT = {
     "shrink-heldout": "The same ratings before the pull toward the average",
     "simulator-shrink": "The same model without the pull toward the average",
     "simulator-rating-only": "Win chance from both teams' net ratings of the season before",
-    "simulator-normal": "Points spread from the ratings with ordinary game luck",
+    "simulator-normal": "Points spread from the ratings before the pull, with ordinary game luck",
     "usage-curve": "Last season's efficiency carried over",
-    "three-carry-over": "The player's own percentage from an earlier era, unchanged",
+    "three-carry-over": (
+        "The player's own percentage from an earlier era, unchanged (league percentage when "
+        "there were no attempts)"
+    ),
     "three-no-prior": "Same model without free throws",
     "system-fit-style": "The same model without team style",
     "system-fit-last-season": "The 2023-24 rates carried over",
@@ -1861,8 +1891,19 @@ def test_player_count_that_differs_from_the_rows_is_refused() -> None:
 
 
 def test_draw_players_out_of_order_are_refused() -> None:
-    with pytest.raises(ValueError, match="draws.npz.*ratings.parquet"):
+    with pytest.raises(
+        ValueError, match="row 0: draws.npz has player 22, ratings.parquet has player 11"
+    ):
         _check(players=np.array([22, 11, 33]))
+
+
+def test_draw_count_that_differs_from_the_saved_B_is_refused() -> None:
+    """The site refuses meta.ratings.draws different from meta.drawsFile.draws (load.ts), so the
+    export refuses draws.npz with another count than ratings.json's B before it writes."""
+    range_doc, ratings_doc = _fit_docs()
+    table, players, draws_o, draws_d = _fit_arrays()
+    with pytest.raises(ValueError, match="draws.npz holds 3 draws but .*ratings.json B is 4"):
+        ex.check_saved_files_fit(range_doc, ratings_doc, table, players, draws_o[:3], draws_d[:3])
 
 
 def test_offence_ratings_raised_by_one_are_refused() -> None:
@@ -2314,6 +2355,7 @@ def _shrink_range_doc(before: float, after: float, teams: int) -> dict[str, Any]
         }
 
     return {
+        "origins": BACKTEST_ORIGINS,
         "shrink": {"factor": 0.8, "lo": 0.5, "hi": 1.0, "teams": teams},
         "heldout_validation": {"before": [row(before)], "after": [row(after)]},
         "seasons": {"learning": ["2023-24"], "heldout": ["2024-25", "2025-26"]},

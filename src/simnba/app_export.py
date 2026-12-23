@@ -31,8 +31,6 @@ from simnba.app_lineups import SIMULATION_NOISE_NOTE
 from simnba.app_model import AppRatings, read_stints, season_range
 from simnba.app_range import (
     LAST_LEARNING,
-    ORIGIN_FIRST,
-    ORIGIN_LAST,
     Z95,
     ScaledRatings,
     backtest_targets,
@@ -580,7 +578,7 @@ STAT_NAMES = {
 }
 SIM_BASELINES = {
     "r1": "Win chance from both teams' net ratings of the season before",
-    "r2": "Points spread from the ratings with ordinary game luck",
+    "r2": "Points spread from the ratings before the pull, with ordinary game luck",
 }
 
 
@@ -680,6 +678,8 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
     """
     rows = range_doc["heldout_validation"]["after"]
     heldout = heldout_text(range_doc["seasons"]["heldout"])
+    # B1s carries the last learning season's rating over; the season comes from range.json.
+    base_season = str(range_doc["seasons"]["learning"][-1])
     specs = [
         (
             "net",
@@ -692,7 +692,7 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
             "net",
             "team-net-base-season",
             "B1s",
-            "The 2023-24 rating carried over",
+            f"The {base_season} rating carried over",
             "Team net rating, both test seasons, given who really played",
         ),
         (
@@ -792,7 +792,8 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
     specs = (
         (
             "three-carry-over",
-            "The player's own percentage from an earlier era, unchanged",
+            "The player's own percentage from an earlier era, unchanged (league percentage when "
+            "there were no attempts)",
             "mse_b1",
             "z_b1",
         ),
@@ -1202,16 +1203,14 @@ def coverage_block(
     }
 
 
-def shrink_team_seasons(teams: int) -> int:
+def shrink_team_seasons(range_doc: Mapping[str, Any]) -> int:
     """Distinct team-seasons behind the learned shrink: the target seasons of every back-test
-    origin (13 seasons, 2011-12 to 2023-24) times the teams. The back-test has 25 origin-target
-    pairs, so its 750 rows count each team-season once per origin that predicts it."""
-    targets = {
-        t
-        for o in season_range(ORIGIN_FIRST, ORIGIN_LAST)
-        for t in backtest_targets(o, LAST_LEARNING)
-    }
-    return len(targets) * teams
+    origin saved in range.json, up to its last learning season, times the teams. The back-test
+    has 25 origin-target pairs, so its 750 rows count each team-season once per origin that
+    predicts it."""
+    last = str(range_doc["seasons"]["learning"][-1])
+    targets = {t for o in range_doc["origins"] for t in backtest_targets(str(o), last)}
+    return len(targets) * as_int(range_doc["shrink"]["teams"])
 
 
 def shrink_block(range_doc: Mapping[str, Any]) -> dict[str, Any]:
@@ -1225,7 +1224,7 @@ def shrink_block(range_doc: Mapping[str, Any]) -> dict[str, Any]:
         "factor": as_float(shrink["factor"]),
         "lo": as_float(shrink["lo"]),
         "hi": as_float(shrink["hi"]),
-        "n": shrink_team_seasons(as_int(shrink["teams"])),
+        "n": shrink_team_seasons(range_doc),
         "heldout": {
             "before": as_float(before["rmse"]),
             "after": as_float(after["rmse"]),
@@ -1323,7 +1322,7 @@ def build_tests(
 def style_test(factors: pd.DataFrame, gate: Mapping[str, Any]) -> dict[str, Any]:
     """meta.styleTest: the pooled style terms against the same model without them (the ablation).
 
-    ``difference`` = ablation minus model in mean squared deviation, so positive = the model with
+    ``difference`` = ablation minus model in mean Poisson deviance, so positive = the model with
     team style is better; ``z`` has the same sign. ``used`` is the saved Phase 4 gate decision
     (plan M1: style terms are used only if the player-level gain over the ablation is positive and
     at least 1.96 standard errors), not a rule applied here. It is shown beside the pooled
@@ -1469,8 +1468,25 @@ def check_saved_files_fit(
             f"draws.npz holds {draws_o.shape} offence and {draws_d.shape} defence draws for "
             f"{len(table)} rows of ratings.parquet"
         )
-    if not np.array_equal(players, table["player_id"].to_numpy()):
-        raise ValueError("draws.npz players do not match ratings.parquet in row order")
+    # The site refuses a meta.ratings.draws that differs from meta.drawsFile.draws (load.ts), so
+    # a draws.npz with another count than the saved B is refused here before anything is written.
+    saved_b = as_int(_field(ratings_doc, "B", RATINGS_FILE))
+    if draws_o.shape[0] != saved_b:
+        raise ValueError(
+            f"draws.npz holds {draws_o.shape[0]} draws but {RATINGS_FILE} B is {saved_b}"
+        )
+    ids = table["player_id"].to_numpy()
+    if len(players) != len(ids):
+        raise ValueError(
+            f"draws.npz names {len(players)} players but ratings.parquet has {len(ids)} rows"
+        )
+    if not np.array_equal(players, ids):
+        first = int(np.flatnonzero(players != ids)[0])
+        raise ValueError(
+            "draws.npz and ratings.parquet players differ in row order: row "
+            f"{first}: draws.npz has player {players[first]}, "
+            f"ratings.parquet has player {ids[first]}"
+        )
     for side, point_col, weight_col, draws in (
         ("offence", "o_rapm", "poss_o", draws_o),
         ("defence", "d_rapm", "poss_d", draws_d),
