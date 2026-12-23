@@ -4,7 +4,7 @@
  */
 import type { BoardPlayer } from "@/components/board/types";
 import type { PickerPlayer } from "@/components/ui/PlayerPicker";
-import { playerDetail } from "@/components/ui/playerDetail";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import type { TeamPickerTeam } from "@/components/ui/TeamPicker";
 import type {
   FieldFile,
@@ -109,10 +109,11 @@ export function boardPlayers(players: readonly Player[]): BoardPlayer[] {
 
 /** Every player for the picker, with the reason a player on the team cannot be picked. */
 export function pickerPlayers(players: readonly Player[], onTeam: ReadonlySet<number>): PickerPlayer[] {
+  const shared = sharedNames(players);
   return players.map((p) => ({
     id: p.id,
     name: p.name,
-    detail: `${playerDetail(p)}, last played ${p.lastSeason}`,
+    detail: `${playerDetail(p, shared.has(p.name))}, last played ${p.lastSeason}`,
     ...(onTeam.has(p.id) ? { disabledReason: "already on this team" } : {}),
   }));
 }

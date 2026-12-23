@@ -39,6 +39,7 @@ import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { plain, signed } from "@/components/ui/format";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import type { Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
@@ -254,9 +255,17 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
     const bench = side === "a" ? aBench : bBench;
     const atHome = [...(layout[home.id] ?? []), ...(layout[bench.id] ?? [])];
     const roster = side === "a" ? rosters.a : rosters.b;
+    const shared = sharedNames(loaded.players.players);
     return (roster ?? [])
       .filter((s) => atHome.includes(s.playerId))
-      .map((s) => ({ id: s.playerId, name: nameOf(s.playerId), detail: loaded.players.players.find((p) => p.id === s.playerId)?.pos ?? "no position" }));
+      .map((s) => {
+        const player = loaded.players.players.find((p) => p.id === s.playerId);
+        return {
+          id: s.playerId,
+          name: nameOf(s.playerId),
+          detail: player === undefined ? "no position" : playerDetail(player, shared.has(player.name)),
+        };
+      });
   };
 
   /** The sliders for one team after the trade: the reset sits first, quiet, and the list follows. */
