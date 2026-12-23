@@ -15,7 +15,7 @@ import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { mayBreakInside, staysWhole } from "@/components/ui/cellWords";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
-import { playerDetail } from "@/components/ui/playerDetail";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { problemSentence } from "@/components/ui/problemText";
 import { searchNames } from "@/components/ui/search";
 import { TestNote } from "@/components/ui/TestNote";
@@ -1105,6 +1105,19 @@ describe("playerDetail", () => {
     expect(playerDetail(base)).toBe("G");
     expect(playerDetail({ ...base, draw: null })).toBe("G, no rating");
     expect(playerDetail({ ...base, pos: null, draw: null })).toBe("no position, no rating");
+  });
+
+  it("says no position listed when the name is shared, so two of one name read differently", () => {
+    const tony = { ...base, name: "Tony Mitchell", draw: null };
+    expect(playerDetail({ ...tony, pos: "F" }, true)).toBe("F, no rating");
+    expect(playerDetail({ ...tony, pos: null }, true)).toBe("no position listed, no rating");
+    expect(playerDetail({ ...tony, pos: null }, false)).toBe("no position, no rating");
+  });
+
+  it("finds the names that more than one player has", () => {
+    const tony = { ...base, name: "Tony Mitchell" };
+    const shared = sharedNames([tony, { ...tony, id: 2, pos: null }, base]);
+    expect([...shared]).toEqual(["Tony Mitchell"]);
   });
 });
 

@@ -4,7 +4,7 @@ import { BigFigure } from "@/components/ui/BigFigure";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import type { PickerPlayer } from "@/components/ui/PlayerPicker";
-import { playerDetail } from "@/components/ui/playerDetail";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { ProblemNote } from "@/components/ui/ProblemNote";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
@@ -85,10 +85,11 @@ export default async function UiPartsPage() {
       signal,
     ),
   );
+  const shared = sharedNames(players);
   const pickerPlayers: PickerPlayer[] = players.map((player) => ({
     id: player.id,
     name: player.name,
-    detail: playerDetail(player),
+    detail: playerDetail(player, shared.has(player.name)),
     ...(player.id === 101 ? { disabledReason: "already on this team" } : {}),
   }));
   const teamsOptions = teams.map((team) => ({
