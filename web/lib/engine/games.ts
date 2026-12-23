@@ -4,9 +4,16 @@
  * minutes, then the two rosters after the trade, team a first. Nothing here is a formula of its
  * own.
  */
-import type { DataLoaders } from "@/lib/data/load";
-import { MAX_MINUTES } from "@/lib/data/load";
-import type { League, Player, Slot, TeamsFile } from "@/lib/data/types";
+import { type DataLoaders, type Draws, MAX_MINUTES } from "@/lib/data/load";
+import type {
+  League,
+  Player,
+  SimFile,
+  Slot,
+  Team,
+  TeamsFile,
+  UnitsFile,
+} from "@/lib/data/types";
 import {
   checkNotAborted,
   incomplete,
@@ -21,18 +28,23 @@ import {
   slotsProblem,
   unratedOf,
 } from "@/lib/model/project";
-import { simulateInWorker } from "@/lib/model/simulateClient";
+import type { SimInput, SimSide } from "@/lib/model/simulate";
+import { type SimOutput, simulateInWorker } from "@/lib/model/simulateClient";
 import type {
   ChangeAnswer,
   Engine,
   Outcome,
   Problem,
+  SimAnswer,
   Side,
   TradeAnswer,
 } from "@/lib/results/types";
 import { type PairRosters, pairRosters } from "@/lib/state/pairRosters";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
-import type { TradeState } from "@/lib/state/url";
+import type { SideState, SimState, TradeState } from "@/lib/state/url";
+
+/** Minutes of two rosters count as the same when they differ by less than half a tenth. */
+const SAME_MINUTES = 0.05;
 
 /** What a trade needs, loaded together. */
 interface TradeInputs {
@@ -170,15 +182,163 @@ async function trade(
   };
 }
 
+/** What a simulation needs, loaded together. */
+interface SimInputs {
+  readonly tiers: SimAnswer["tiers"];
+  readonly table: RatingTable;
+  readonly players: readonly Player[];
+  readonly teams: TeamsFile;
+  readonly league: League;
+  readonly sim: SimFile;
+  readonly units: UnitsFile;
+  readonly draws: Draws;
+}
+
+/** The files a simulation needs. A failed file rejects the question; an abort ends the wait at once. */
+async function loadSimInputs(data: DataLoaders, signal: AbortSignal): Promise<SimInputs> {
+  const [meta, players, teams, league, sim, units, draws] = await untilAborted(
+    Promise.all([
+      data.loadMeta(),
+      data.loadPlayers(),
+      data.loadTeams(),
+      data.loadLeague(),
+      data.loadSim(),
+      data.loadUnits(),
+      data.loadDraws(),
+    ]),
+    signal,
+  );
+  checkNotAborted(signal);
+  return {
+    tiers: meta.provenance.simulator.tiers,
+    table: ratingTableOf(players.players, draws),
+    players: players.players,
+    teams,
+    league,
+    sim,
+    units,
+    draws,
+  };
+}
+
+/**
+ * The first problem with the simulator's two rosters: home's roster, then away's, then a player on
+ * both sides.
+ */
+function simulatorProblem(state: SimState, table: RatingTable): Problem | null {
+  const home = rosterProblem(state.home.slots, "home", table);
+  if (home !== null) return home;
+  const away = rosterProblem(state.away.slots, "away", table);
+  if (away !== null) return away;
+  const awayIds = new Set(state.away.slots.map((slot) => slot.playerId));
+  const shared = state.home.slots.find((slot) => awayIds.has(slot.playerId));
+  return shared === undefined ? null : { kind: "duplicate_player", playerId: shared.playerId };
+}
+
+/** Whether a roster's minutes are the team's own list, to the tenth. */
+function sameMinutes(slots: readonly Slot[], roster: readonly Slot[]): boolean {
+  return (
+    slots.length === roster.length &&
+    slots.every((slot) => {
+      const listed = roster.find((entry) => entry.playerId === slot.playerId);
+      return listed !== undefined && Math.abs(listed.minutes - slot.minutes) < SAME_MINUTES;
+    })
+  );
+}
+
+/**
+ * One side of the simulator. Its pace is its team's; a side with no base team, or a team id that
+ * is not in teams.json, has the league's pace. Its real units are used only when its minutes are
+ * the team's own, otherwise the simulator samples the fives from the minutes.
+ */
+function simSide(side: SideState, inputs: SimInputs): SimSide {
+  const team = inputs.teams.teams.find((entry) => entry.id === side.team);
+  return {
+    slots: side.slots,
+    pace: team?.pace ?? inputs.league.pace,
+    units: team === undefined ? null : unitsFor(team, side.slots, inputs.units),
+  };
+}
+
+/** The team's real units, when its roster is unedited and units.json has the team. */
+function unitsFor(team: Team, slots: readonly Slot[], units: UnitsFile): SimSide["units"] {
+  if (!sameMinutes(slots, team.roster)) return null;
+  const entry = units.teams.find((unit) => unit.teamId === team.id);
+  return entry === undefined ? null : { o: entry.o, d: entry.d, players: entry.players };
+}
+
+/** Each rated player's column in the draws. An unrated player has none, and counts as 0. */
+function columnsOf(players: readonly Player[]): Map<number, number> {
+  const columns = new Map<number, number>();
+  for (const player of players) {
+    if (player.draw !== null) columns.set(player.id, player.draw);
+  }
+  return columns;
+}
+
+/** Usage and shot share of every player, by id. */
+function usageOf(players: readonly Player[]): SimInput["usage"] {
+  return new Map(players.map((player) => [player.id, { usg: player.usg, shot: player.shot }]));
+}
+
+/** The simulator's input for a checked state. */
+function simInputOf(state: SimState, inputs: SimInputs): SimInput {
+  return {
+    home: simSide(state.home, inputs),
+    away: simSide(state.away, inputs),
+    ratings: {
+      o: inputs.draws.offence,
+      d: inputs.draws.defence,
+      column: columnsOf(inputs.players),
+    },
+    league: { level: inputs.league.level, home: inputs.league.home },
+    sim: inputs.sim,
+    usage: usageOf(inputs.players),
+    curve: inputs.league.usage,
+    seed: state.seed,
+  };
+}
+
+/** The players with minutes on either side who have no rating, home side first. */
+function unratedSides(state: SimState, table: RatingTable): number[] {
+  const playing = (slots: readonly Slot[]): number[] =>
+    slots.filter((slot) => slot.minutes > 0).map((slot) => slot.playerId);
+  return unratedOf([...playing(state.home.slots), ...playing(state.away.slots)], table);
+}
+
+/** A side with no team and no players: the page has nothing to ask yet. */
+function unchosenSide(side: SideState): boolean {
+  return side.team === null && side.slots.length === 0;
+}
+
+/** The simulator answer: its input is checked first, then the run gives the numbers. */
+async function simulate(
+  data: DataLoaders,
+  run: typeof simulateInWorker,
+  state: SimState,
+  signal: AbortSignal,
+): Promise<Outcome<SimAnswer>> {
+  checkNotAborted(signal);
+  if (unchosenSide(state.home) || unchosenSide(state.away)) return incomplete();
+  const inputs = await loadSimInputs(data, signal);
+  const problem = simulatorProblem(state, inputs.table);
+  if (problem !== null) return { ok: false, problem };
+  const output: SimOutput = await untilAborted(run(simInputOf(state, inputs), signal), signal);
+  return {
+    ok: true,
+    value: { ...output, tiers: inputs.tiers, unrated: unratedSides(state, inputs.table) },
+  };
+}
+
 /** The trade and simulator answers, over the data files the loaders give. */
 export function createGamesEngine(
   data: DataLoaders,
   run: typeof simulateInWorker = simulateInWorker,
 ): Pick<Engine, "trade" | "simulate"> {
-  void run;
   return {
     trade: (state: TradeState, signal: AbortSignal): Promise<Outcome<TradeAnswer>> =>
       trade(data, state, signal),
-    simulate: () => Promise.reject(new Error("not implemented")),
+    simulate: (state: SimState, signal: AbortSignal): Promise<Outcome<SimAnswer>> =>
+      simulate(data, run, state, signal),
   };
 }

@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createGamesEngine } from "@/lib/engine/games";
 import {
@@ -15,17 +15,24 @@ import {
   type Draws,
   createDataLoaders,
 } from "@/lib/data/load";
-import type { League, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { League, Meta, PlayersFile, SimFile, Slot, TeamsFile, UnitsFile } from "@/lib/data/types";
 import { type RatingTable, changeBetween, projectTeam } from "@/lib/model/project";
-import type { Outcome, Problem, TradeAnswer } from "@/lib/results/types";
+import type { Outcome, Problem, Ratings, SimAnswer, TradeAnswer } from "@/lib/results/types";
+import type { SimInput } from "@/lib/model/simulate";
+import { runSimulation } from "@/lib/model/simulateRun";
+import type { SimOutput } from "@/lib/model/simulateClient";
 import { pairRosters } from "@/lib/state/pairRosters";
+import { totalMinutes } from "@/lib/state/minutes";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
-import type { TradeState } from "@/lib/state/url";
+import type { SideState, SimState, TradeState } from "@/lib/state/url";
 
 const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
+/** A folder of the real site export, when one is given. */
+const REAL_DIR = process.env.SIMNBA_SITE_DATA;
 
 /** Options of the fake network: replaced files, a gate every request waits for. */
 interface FixtureOptions {
+  readonly dir?: string;
   readonly files?: Readonly<Record<string, unknown>>;
   readonly gate?: Promise<void>;
 }
@@ -43,7 +50,7 @@ function fixtureData(options: FixtureOptions = {}): DataLoaders {
           headers: { "content-type": "application/json" },
         });
       }
-      const path = `${FIXTURE_DIR}${file}`;
+      const path = `${options.dir ?? FIXTURE_DIR}${file}`;
       if (!existsSync(path)) return new Response(null, { status: 404 });
       return new Response(new Uint8Array(readFileSync(path)), { status: 200 });
     },
@@ -60,6 +67,8 @@ const PLAYERS = fixtureJson<PlayersFile>("players.json");
 const LEAGUE = fixtureJson<League>("league.json");
 const TEAMS = fixtureJson<TeamsFile>("teams.json");
 const META = fixtureJson<Meta>("meta.json");
+const SIM = fixtureJson<SimFile>("sim.json");
+const UNITS = fixtureJson<UnitsFile>("units.json");
 
 /** The simulator must not run for a trade: a call to it is a failure. */
 const unusedRun = (): Promise<never> => Promise.reject(new Error("the simulator should not run"));
@@ -282,4 +291,379 @@ async function tradeFixture(state: TradeState): Promise<{
   const data = fixtureData();
   const pair = pairRosters(TEAMS, PLAYERS.players, state.a ?? 0, state.b ?? 0);
   return { data, state, pair, table: await directTable(data) };
+}
+
+/** The full roster of a team in teams.json, as the page sends it. */
+function rosterOf(teamId: number): Slot[] {
+  return (TEAMS.teams.find((team) => team.id === teamId)?.roster ?? []).map((slot) => ({ ...slot }));
+}
+
+function sideOf(teamId: number | null, slots: Slot[] = []): SideState {
+  return { team: teamId, slots };
+}
+
+function simState(overrides: Partial<SimState> = {}): SimState {
+  return { home: sideOf(1, rosterOf(1)), away: sideOf(2, rosterOf(2)), seed: 42, ...overrides };
+}
+
+/** The simulator run for real, as the worker runs it, with the input it was given recorded. */
+function recordingRun(seen: SimInput[]): (input: SimInput) => Promise<SimOutput> {
+  return (input) => {
+    seen.push(input);
+    const reply = runSimulation({ input });
+    return "error" in reply ? Promise.reject(new Error(reply.error)) : Promise.resolve(reply.answer);
+  };
+}
+
+/** Runs the simulator question on the fixture files, with the real simulator behind it. */
+async function simulate(
+  state: SimState,
+  options: FixtureOptions = {},
+): Promise<Outcome<SimAnswer>> {
+  const engine = createGamesEngine(fixtureData(options), recordingRun([]));
+  return engine.simulate(state, new AbortController().signal);
+}
+
+describe("the simulator answer", () => {
+  it("is incomplete while a side has neither a team nor players", async () => {
+    expectProblem(await simulate(simState({ home: sideOf(null) })), { kind: "incomplete" });
+    expectProblem(await simulate(simState({ away: sideOf(null) })), { kind: "incomplete" });
+  });
+
+  it("names a minutes fault on the home side", async () => {
+    const home = rosterOf(1);
+    const first = home[0];
+    if (first === undefined) throw new Error("the fixture roster is empty");
+    first.minutes = 60;
+    expectProblem(await simulate(simState({ home: sideOf(1, home) })), {
+      kind: "minutes_player",
+      playerId: first.playerId,
+      minutes: 60,
+      side: "home",
+    });
+  });
+
+  it("names too few players on the away side", async () => {
+    const away = rosterOf(2).slice(0, 4);
+    expectProblem(await simulate(simState({ away: sideOf(2, away) })), {
+      kind: "too_few_players",
+      count: 4,
+      side: "away",
+    });
+  });
+
+  it("names the home side's fault before the away side's", async () => {
+    const home = rosterOf(1).slice(0, 4);
+    const away = rosterOf(2).slice(0, 4);
+    expectProblem(await simulate(simState({ home: sideOf(1, home), away: sideOf(2, away) })), {
+      kind: "too_few_players",
+      count: 4,
+      side: "home",
+    });
+  });
+
+  it("names a player on both sides as a duplicate", async () => {
+    // Team 1 with 111 replaced by 112 (who plays for team 2) at the same minutes: a valid roster.
+    const home = rosterOf(1).map((slot) => (slot.playerId === 111 ? { ...slot, playerId: 112 } : slot));
+    expectProblem(await simulate(simState({ home: sideOf(1, home) })), {
+      kind: "duplicate_player",
+      playerId: 112,
+    });
+  });
+
+  it("names an unknown player on a side", async () => {
+    const away = [...rosterOf(2).slice(0, 10), { playerId: 9999, minutes: 0 }];
+    expectProblem(await simulate(simState({ away: sideOf(2, away) })), {
+      kind: "unknown_player",
+      playerId: 9999,
+    });
+  });
+
+  it("gives a side with no base team league pace and no real units", async () => {
+    const seen: SimInput[] = [];
+    const engine = createGamesEngine(fixtureData(), recordingRun(seen));
+    const state = simState({ home: sideOf(null, rosterOf(1)) });
+    valueOf(await engine.simulate(state, new AbortController().signal));
+    expect(seen[0]?.home.pace).toBe(LEAGUE.pace);
+    expect(seen[0]?.home.units).toBeNull();
+  });
+
+  it("gives a team id that is not in teams.json league pace and no real units", async () => {
+    const seen: SimInput[] = [];
+    const engine = createGamesEngine(fixtureData(), recordingRun(seen));
+    valueOf(await engine.simulate(simState({ home: sideOf(999, rosterOf(1)) }), new AbortController().signal));
+    expect(seen[0]?.home.pace).toBe(LEAGUE.pace);
+    expect(seen[0]?.home.units).toBeNull();
+  });
+});
+
+describe("the simulator input", () => {
+  it("is the team, league, sim, usage and seed files, field by field", async () => {
+    const seen: SimInput[] = [];
+    const data = fixtureData();
+    const answer = await createGamesEngine(data, recordingRun(seen)).simulate(
+      simState({ seed: 42 }),
+      new AbortController().signal,
+    );
+    valueOf(answer);
+    const input = seen[0];
+    if (input === undefined) throw new Error("the simulator was not run");
+    const draws = await data.loadDraws();
+    const players = await data.loadPlayers();
+    expect(input.home.pace).toBe(TEAMS.teams[0]?.pace);
+    expect(input.away.pace).toBe(TEAMS.teams[1]?.pace);
+    expect(input.home.units).toEqual(unitsOf(1));
+    expect(input.away.units).toEqual(unitsOf(2));
+    expect(input.league).toEqual({ level: LEAGUE.level, home: LEAGUE.home });
+    expect(input.sim).toEqual(SIM);
+    expect(input.curve).toEqual(LEAGUE.usage);
+    expect(input.seed).toBe(42);
+    expect(input.games).toBeUndefined();
+    expect(input.ratings.o).toEqual(draws.offence);
+    expect(input.ratings.d).toEqual(draws.defence);
+    // Player 101 is column 0; unrated 108 has no column, so the simulator counts him as 0.
+    expect(input.ratings.column.get(101)).toBe(0);
+    expect(input.ratings.column.has(108)).toBe(false);
+    const player101 = players.players.find((player) => player.id === 101);
+    expect(input.usage.get(101)).toEqual({ usg: player101?.usg, shot: player101?.shot });
+  });
+
+  it("gives real units to an unedited team and null to a team whose minutes changed", async () => {
+    const seen: SimInput[] = [];
+    const home = rosterOf(1);
+    const first = home[0];
+    const second = home[1];
+    if (first === undefined || second === undefined) throw new Error("fixture roster too short");
+    first.minutes += 0.1;
+    second.minutes -= 0.1;
+    await createGamesEngine(fixtureData(), recordingRun(seen)).simulate(
+      simState({ home: sideOf(1, home) }),
+      new AbortController().signal,
+    );
+    expect(seen[0]?.home.units).toBeNull();
+    expect(seen[0]?.away.units).toEqual(unitsOf(2));
+  });
+
+  it("keeps real units for a roster whose minutes differ by less than a tenth", async () => {
+    const seen: SimInput[] = [];
+    const home = rosterOf(1);
+    // Moves of a hundredth keep the total at 240, and a hundredth is less than half a tenth.
+    const first = home[0];
+    const second = home[1];
+    if (first === undefined || second === undefined) throw new Error("fixture roster too short");
+    first.minutes += 0.01;
+    second.minutes -= 0.01;
+    await createGamesEngine(fixtureData(), recordingRun(seen)).simulate(
+      simState({ home: sideOf(1, home) }),
+      new AbortController().signal,
+    );
+    expect(seen[0]?.home.units).toEqual(unitsOf(1));
+  });
+
+  it("gives null units to a team that has no entry in units.json", async () => {
+    const seen: SimInput[] = [];
+    const units = { ...UNITS, teams: UNITS.teams.filter((team) => team.teamId !== 1) };
+    await createGamesEngine(fixtureData({ files: { "units.json": units } }), recordingRun(seen)).simulate(
+      simState(),
+      new AbortController().signal,
+    );
+    expect(seen[0]?.home.units).toBeNull();
+    expect(seen[0]?.away.units).toEqual(unitsOf(2));
+  });
+
+  it("names the lineups as sampled when the held-out check says sampled is as good", async () => {
+    // The fixture's check says sampled_ok: real units are not used for unedited teams.
+    const answer = valueOf(await simulate(simState()));
+    expect(answer.lineups).toEqual({ home: "sampled", away: "sampled" });
+  });
+
+  it("names the lineups as real when the held-out check says sampled is worse", async () => {
+    const sim = { ...SIM, lineupCheck: { ...SIM.lineupCheck, verdict: "sampled_worse" as const } };
+    const answer = valueOf(await simulate(simState(), { files: { "sim.json": sim } }));
+    expect(answer.lineups).toEqual({ home: "real", away: "real" });
+  });
+
+  it("names the players with no rating as unrated, home side first", async () => {
+    // 108 (home, team 1) and 119 (away, team 2) have no rating and play minutes.
+    const answer = valueOf(await simulate(simState()));
+    expect(answer.unrated).toEqual([108, 119]);
+    expect(answer.tiers).toEqual(META.provenance.simulator.tiers);
+  });
+
+  it("gives the team's pace to a side with a base team", async () => {
+    const seen: SimInput[] = [];
+    // Team 3 shares 107 with team 1, so the home side here is team 2.
+    await createGamesEngine(fixtureData(), recordingRun(seen)).simulate(
+      simState({ home: sideOf(2, rosterOf(2)), away: sideOf(3, rosterOf(3)) }),
+      new AbortController().signal,
+    );
+    expect(seen[0]?.away.pace).toBe(TEAMS.teams.find((team) => team.id === 3)?.pace);
+  });
+});
+
+/** The units.json entry of a team, as the simulator's side takes it. */
+function unitsOf(teamId: number): SimInput["home"]["units"] {
+  const entry = UNITS.teams.find((team) => team.teamId === teamId);
+  return entry === undefined ? null : { o: entry.o, d: entry.d, players: entry.players };
+}
+
+describe("the simulator run", () => {
+  it("gives the same answer for the same seed, and another answer for another seed", async () => {
+    const first = valueOf(await simulate(simState({ seed: 42 })));
+    const again = valueOf(await simulate(simState({ seed: 42 })));
+    const other = valueOf(await simulate(simState({ seed: 7 })));
+    expect(again).toEqual(first);
+    expect(other.margin).not.toEqual(first.margin);
+    expect(first.seed).toBe(42);
+  });
+
+  it("counts home court for the team that is at home when the sides are exchanged", async () => {
+    // Home court adds league.home to the home side's points, so the two margins of one pair of
+    // teams, one at home each way, add up to twice that, within simulation noise.
+    const one = valueOf(await simulate(simState()));
+    const exchanged = valueOf(
+      await simulate(simState({ home: sideOf(2, rosterOf(2)), away: sideOf(1, rosterOf(1)) })),
+    );
+    expect(Math.abs(one.margin.point + exchanged.margin.point - 2 * LEAGUE.home)).toBeLessThan(1.5);
+  });
+
+  it("gives finite probabilities and margins", async () => {
+    const answer = valueOf(await simulate(simState()));
+    for (const value of [answer.homeWins.point, answer.homeWins.lo, answer.homeWins.hi]) {
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThanOrEqual(1);
+    }
+    expect(Number.isFinite(answer.margin.point)).toBe(true);
+  });
+});
+
+describe("the simulator abort", () => {
+  it("rejects with an AbortError before anything is loaded", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const engine = createGamesEngine(fixtureData(), recordingRun([]));
+    await expect(engine.simulate(simState(), controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("rejects with an AbortError while the files are still loading", async () => {
+    const controller = new AbortController();
+    const engine = createGamesEngine(
+      fixtureData({ gate: new Promise<void>(() => undefined) }),
+      recordingRun([]),
+    );
+    const pending = engine.simulate(simState(), controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("rejects with an AbortError while the simulator is running, and ends the run", async () => {
+    const controller = new AbortController();
+    let started: () => void = () => undefined;
+    const runStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const run = vi.fn((): Promise<SimOutput> => {
+      started();
+      return new Promise<SimOutput>(() => undefined);
+    });
+    const engine = createGamesEngine(fixtureData(), run);
+    const pending = engine.simulate(simState(), controller.signal);
+    await runStarted;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Oklahoma City and Washington, by their NBA team ids. */
+const OKLAHOMA_CITY = 1610612760;
+const WASHINGTON = 1610612764;
+
+/** Every estimate of a ratings set is a finite number. */
+function expectFiniteRatings(ratings: Ratings): void {
+  for (const estimate of [ratings.net, ratings.ortg, ratings.drtg]) {
+    expect(Number.isFinite(estimate.point)).toBe(true);
+    expect(Number.isFinite(estimate.lo)).toBe(true);
+    expect(Number.isFinite(estimate.hi)).toBe(true);
+  }
+}
+
+describe.skipIf(REAL_DIR === undefined)("the real export", () => {
+  const data = (): DataLoaders => fixtureData({ dir: `${REAL_DIR}/` });
+
+  it("trades the first starter of every pair of teams, with finite numbers and 240 minutes", async () => {
+    const loaders = data();
+    const engine = createGamesEngine(loaders, unusedRun);
+    const teams = await loaders.loadTeams();
+    const players = (await loaders.loadPlayers()).players;
+    let pairs = 0;
+    for (const [index, first] of teams.teams.entries()) {
+      for (const second of teams.teams.slice(index + 1)) {
+        const pair = pairRosters(teams, players, first.id, second.id);
+        const starterA = pair.first[0];
+        const starterB = pair.second[0];
+        if (starterA === undefined || starterB === undefined) throw new Error("a roster is empty");
+        const state = tradeState({
+          a: first.id,
+          b: second.id,
+          aOut: [starterA.playerId],
+          bOut: [starterB.playerId],
+        });
+        const answer = valueOf(await engine.trade(state, new AbortController().signal));
+        for (const side of [answer.a, answer.b]) {
+          expectFiniteRatings(side.before);
+          expectFiniteRatings(side.after);
+          expectFiniteRatings(side.change);
+        }
+        const afterA = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "a");
+        const afterB = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "b");
+        expect(totalMinutes(afterA)).toBeCloseTo(240, 1);
+        expect(totalMinutes(afterB)).toBeCloseTo(240, 1);
+        pairs += 1;
+      }
+    }
+    expect(pairs).toBe(435);
+    // Each trade projects both teams over every draw: about 20 s for the 435 pairs on this machine.
+  }, 120_000);
+
+  it("gives Oklahoma City more than half of its games at home against Washington", async () => {
+    const loaders = data();
+    const engine = createGamesEngine(loaders, recordingRun([]));
+    const teams = await loaders.loadTeams();
+    const roster = (id: number): SideState => sideOf(id, rosterFrom(teams, id));
+    const started = performance.now();
+    const answer = valueOf(
+      await engine.simulate(
+        { home: roster(OKLAHOMA_CITY), away: roster(WASHINGTON), seed: 42 },
+        new AbortController().signal,
+      ),
+    );
+    const seconds = (performance.now() - started) / 1000;
+    console.info(`one simulator run (${answer.games} games): ${seconds.toFixed(2)} s`);
+    expect(answer.homeWins.point).toBeGreaterThan(0.5);
+    expect(Number.isFinite(answer.margin.point)).toBe(true);
+  });
+
+  it("names the lineups real or sampled as the held-out check says", async () => {
+    const loaders = data();
+    const engine = createGamesEngine(loaders, recordingRun([]));
+    const teams = await loaders.loadTeams();
+    const sim = await loaders.loadSim();
+    const roster = (id: number): SideState => sideOf(id, rosterFrom(teams, id));
+    const answer = valueOf(
+      await engine.simulate(
+        { home: roster(OKLAHOMA_CITY), away: roster(WASHINGTON), seed: 42 },
+        new AbortController().signal,
+      ),
+    );
+    const expected = sim.lineupCheck.verdict === "sampled_ok" ? "sampled" : "real";
+    expect(answer.lineups).toEqual({ home: expected, away: expected });
+  });
+});
+
+/** The full roster of a team in a loaded teams file. */
+function rosterFrom(teams: TeamsFile, teamId: number): Slot[] {
+  return (teams.teams.find((team) => team.id === teamId)?.roster ?? []).map((slot) => ({ ...slot }));
 }
