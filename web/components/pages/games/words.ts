@@ -1,4 +1,5 @@
 import { plain } from "@/components/ui/format";
+import { cityName } from "@/components/ui/teamCity";
 import { joinWords } from "@/components/ui/words";
 import type { SharedPlayer } from "@/lib/state/pairRosters";
 import type { Verdict, ToolPage } from "@/lib/data/types";
@@ -105,21 +106,16 @@ export interface TeamPlace {
   readonly name: string;
 }
 
-/** Two spellings of one place: the Los Angeles teams are "LA" in some data and "Los Angeles" in others. */
-function placeKey(city: string): string {
-  return city === "LA" ? "Los Angeles" : city;
-}
-
 /**
  * The two teams' names on a page: their place alone, or place and name when both would show the same
  * place, so "LA Clippers against Los Angeles Lakers" never reads "LA against Los Angeles". An empty
  * string for a team not chosen yet.
  */
 export function pageNames(a: TeamPlace | null, b: TeamPlace | null): readonly [string, string] {
-  const same = a !== null && b !== null && placeKey(a.city) === placeKey(b.city);
+  const same = a !== null && b !== null && cityName(a) === cityName(b);
   const label = (team: TeamPlace | null): string => {
     if (team === null) return "";
-    return same ? `${team.city} ${team.name}` : team.city;
+    return same ? `${cityName(team)} ${team.name}` : cityName(team);
   };
   return [label(a), label(b)];
 }

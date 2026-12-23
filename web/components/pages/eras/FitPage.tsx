@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Answer, PageHead, Panel, ShareButton, WithData } from "@/components/pages/frame";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import {
   fitDomain,
   fitLead,
@@ -186,7 +187,7 @@ function FitTool({
   const resultTitle =
     player === undefined || team === undefined
       ? "What team style would do to a player's numbers"
-      : `What team style would do to ${player.name}'s numbers on ${team.city}`;
+      : `What team style would do to ${player.name}'s numbers on ${cityName(team)}`;
 
   return (
     <div className={styles.stack}>
@@ -206,7 +207,7 @@ function FitTool({
           </Button>
           <Button onPress={() => setOpen("team")}>
             <span className={styles.caption}>Team</span>
-            <span className={styles.value}>{team?.city ?? "Choose a team"}</span>
+            <span className={styles.value}>{team === undefined ? "Choose a team" : cityName(team)}</span>
           </Button>
         </div>
         <p className={fit === null ? `${styles.pickNote} ${styles.waiting}` : styles.pickNote}>

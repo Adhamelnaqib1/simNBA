@@ -204,16 +204,23 @@ describe("team names on a page", () => {
     expect(pageNames(halvard, { city: "Northfield", name: "Kestrels" })).toEqual(["Halvard", "Northfield"]);
   });
 
-  it("uses place and name when both teams would show the same place, LA and Los Angeles alike", () => {
-    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "Los Angeles Lakers"]);
+  it("uses the two Los Angeles teams' own names, which already differ", () => {
+    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "LA Lakers"]);
     expect(pageNames({ city: "Los Angeles", name: "Clippers" }, { city: "LA", name: "Lakers" })).toEqual([
-      "Los Angeles Clippers",
+      "LA Clippers",
       "LA Lakers",
     ]);
   });
 
+  it("uses place and name when both teams would show the same place", () => {
+    expect(pageNames({ city: "Halvard", name: "Tides" }, { city: "Halvard", name: "Kestrels" })).toEqual([
+      "Halvard Tides",
+      "Halvard Kestrels",
+    ]);
+  });
+
   it("gives an empty name for a team not yet chosen, and the place of the one chosen", () => {
-    expect(pageNames(clippers, null)).toEqual(["LA", ""]);
+    expect(pageNames(clippers, null)).toEqual(["LA Clippers", ""]);
   });
 });
 

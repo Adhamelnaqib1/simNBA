@@ -33,6 +33,7 @@ import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import type { FieldFile, Meta, PlayersFile, SimFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { SimAnswer } from "@/lib/results/types";
@@ -149,8 +150,10 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   const boardsRef = useRef<HTMLDivElement>(null);
   const pinnable = usePinnable(boardsRef);
 
-  const teamName = (id: number | null): string =>
-    loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  const teamName = (id: number | null): string => {
+    const team = loaded.teams.teams.find((t) => t.id === id);
+    return team === undefined ? "" : cityName(team);
+  };
   const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
   // The result names the teams that played it, so a change of teams never renames an old result.
   const shown = played ?? page.state;

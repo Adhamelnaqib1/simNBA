@@ -40,6 +40,7 @@ import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { plain, signed } from "@/components/ui/format";
 import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
@@ -188,7 +189,10 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
   // keys, and input with no press at all, end when the reader leaves the slider.
   const pressed = useRef(false);
 
-  const cityOf = (id: number | null): string => loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  const cityOf = (id: number | null): string => {
+    const team = loaded.teams.teams.find((t) => t.id === id);
+    return team === undefined ? "" : cityName(team);
+  };
   const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
   const [aLabel, bLabel] = pageNames(placeOf(trade.a), placeOf(trade.b));
   const aName = aLabel || "First team";

@@ -18,6 +18,7 @@ import { LoadState } from "@/components/ui/LoadState";
 import { PlayerPicker } from "@/components/ui/PlayerPicker";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import type { PageSource } from "@/lib/results/source";
 import type { TeamAnswer } from "@/lib/results/types";
 import { type AnswerState, useAnswer } from "@/lib/results/useAnswer";
@@ -311,7 +312,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const resetOff = isUntouched;
   const offWhy = offReason(undoOff, resetOff);
   const title =
-    team === undefined ? "Team builder" : isReal ? `${team.city}, ${files.teams.season}` : `${team.city}, your version`;
+    team === undefined ? "Team builder" : isReal ? `${cityName(team)}, ${files.teams.season}` : `${cityName(team)}, your version`;
 
   return (
     <>

@@ -2,6 +2,7 @@ import type { Placement } from "@/components/board";
 import { samePlacement } from "@/components/pages/games/placement";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import { pageNames, sharedLinkSentence } from "@/components/pages/games/words";
+import { cityName } from "@/components/ui/teamCity";
 import type { TradeSide } from "@/components/pages/games/tradeBoard";
 import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
 import { type SharedPlayer, pageRosters } from "@/lib/state/pairRosters";
@@ -169,7 +170,7 @@ function sentFrom(
     const moved = shared.find((s) => s.playerId === id);
     const text =
       moved === undefined
-        ? `${name} is not on the ${team.city} team, so that part of the link was left out.`
+        ? `${name} is not on the ${cityName(team)} team, so that part of the link was left out.`
         : sharedLinkSentence(name, labelOf(moved.keptBy));
     dropped.push({ text, playerId: null });
   }
