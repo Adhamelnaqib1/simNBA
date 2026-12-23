@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Answer, PageHead, Panel, ShareButton, WithData } from "@/components/pages/frame";
 import { TestNote } from "@/components/ui/TestNote";
@@ -119,22 +119,20 @@ function FitTool({
 }) {
   const [state, setState] = useState<FitState>(initial);
   const [open, setOpen] = useState<"player" | "team" | null>(null);
-  // The fit data is read only when the player picker opens, so the first view never waits for it.
+  // The fit data is read once this tool is on screen, so the first view never waits for it. A failed
+  // load leaves fit null, so the picker keeps offering every player.
   const [fit, setFit] = useState<FitFile | null>(null);
-  useEffect(() => {
-    if (open !== "player" || fit !== null) return undefined;
-    let live = true;
-    // A failed load leaves fit null, so the picker keeps offering every player.
-    source.data.loadFit().then(
-      (file) => {
-        if (live) setFit(file);
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [open, fit, source]);
+  const readFit = useCallback((): void => {
+    source.data.loadFit().then(setFit, () => undefined);
+  }, [source]);
+  useEffect(readFit, [readFit]);
+  // What the open picker lists. It is set on opening only, so no row moves under the visitor's finger.
+  const [listed, setListed] = useState<FitFile | null>(null);
+  function openPlayerPicker(): void {
+    setListed(fit);
+    if (fit === null) readFit();
+    setOpen("player");
+  }
   const playerById = useMemo(
     () => new Map(files.players.players.map((p) => [p.id, p])),
     [files],
@@ -163,7 +161,7 @@ function FitTool({
     write(next);
   }
 
-  const pickerPlayers: PickerPlayer[] = fitPickerPlayers(files.players.players, fit).map((p) => ({
+  const pickerPlayers: PickerPlayer[] = fitPickerPlayers(files.players.players, listed).map((p) => ({
     id: p.id,
     name: p.name,
     detail: playerDetail(p),
@@ -195,7 +193,7 @@ function FitTool({
       <DroppedNote items={droppedItems} />
       <Panel label="Choose a player and a team">
         <div className={styles.choices}>
-          <Button onPress={() => setOpen("player")}>
+          <Button onPress={openPlayerPicker}>
             <span className={styles.caption}>Player</span>
             <span className={styles.value}>{player?.name ?? "Choose a player"}</span>
           </Button>
@@ -204,7 +202,9 @@ function FitTool({
             <span className={styles.value}>{team?.city ?? "Choose a team"}</span>
           </Button>
         </div>
-        {fit === null ? null : <p className={styles.pickNote}>Only players with enough data are listed.</p>}
+        <p className={fit === null ? `${styles.pickNote} ${styles.waiting}` : styles.pickNote}>
+          Only players with enough data are listed.
+        </p>
       </Panel>
       <Panel label="System fit result">
         <div ref={resultFrame}>

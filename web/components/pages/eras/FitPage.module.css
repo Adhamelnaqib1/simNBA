@@ -134,3 +134,8 @@
   font-size: var(--size-small);
   color: var(--ink-2);
 }
+
+/* The line keeps its place until it is true, so the result does not move when the fit data comes. */
+.waiting {
+  visibility: hidden;
+}

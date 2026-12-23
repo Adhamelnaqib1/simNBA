@@ -568,3 +568,113 @@ test("on a phone, a new team keeps the test note and the page height, and never 
   const heights = seen.map((frame) => frame.height);
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(80);
 });
+
+const FULL_LIST = "43 players match.";
+const FIT_LIST = "42 players match.";
+const PICKER_LINE = "Only players with enough data are listed.";
+
+/** The fixture fit file without Marek Solheim (108), so the picker's list has someone to leave out. */
+function fitFileWithoutMarek(): string {
+  const file = JSON.parse(readFileSync(`${DATA_DIR}fit.json`, "utf8")) as {
+    players: { playerId: number }[];
+  };
+  return JSON.stringify({ ...file, players: file.players.filter((p) => p.playerId !== 108) });
+}
+
+async function openPlayerPicker(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await expect(page.getByRole("searchbox", { name: "Search players" })).toBeVisible();
+}
+
+async function closePicker(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+test("the fit data loads behind the first view, and the player list shrinks to it only between openings", async ({
+  page,
+}) => {
+  await serveFixtures(page);
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  const askedForFit = (): boolean => asked.some((path) => path.endsWith("/data/fit.json"));
+  const gate = (): { opened: Promise<void>; open: () => void } => {
+    let open: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { opened, open };
+  };
+  const teams = gate();
+  const fit = gate();
+  await page.route("**/data/teams.json", async (route) => {
+    await teams.opened;
+    await route.fallback();
+  });
+  await page.route("**/data/fit.json", async (route) => {
+    await fit.opened;
+    await route.fulfill({ status: 200, contentType: "application/json", body: fitFileWithoutMarek() });
+  });
+
+  await page.goto("/fit/");
+  await expect(page.getByText("Loading the data")).toBeVisible();
+  await expect.poll(() => asked.some((path) => path.endsWith("/data/teams.json"))).toBe(true);
+  expect(askedForFit()).toBe(false);
+  teams.open();
+
+  // The page is ready while the fit data still waits, and nobody has opened the picker.
+  await expect(page.getByRole("heading", { level: 1, name: "System fit" })).toBeVisible();
+  await expect.poll(askedForFit).toBe(true);
+  await expect(page.getByText(PICKER_LINE)).toBeHidden();
+  const result = page.getByRole("region", { name: "System fit result" });
+  const topBefore = (await result.boundingBox())?.y;
+
+  // The data comes while the picker is open: its rows must not change under the visitor's finger.
+  await openPlayerPicker(page);
+  await expect(page.getByText(FULL_LIST)).toBeVisible();
+  const arrived = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/data/fit.json"));
+  fit.open();
+  await arrived;
+  // The line behind the dialog shows once the page has read the file; only then is the list judged.
+  await expect(page.getByText(PICKER_LINE)).toBeVisible();
+  await expect(page.getByText(FULL_LIST)).toBeVisible();
+  await closePicker(page);
+  expect((await result.boundingBox())?.y).toBe(topBefore);
+
+  await openPlayerPicker(page);
+  await expect(page.getByText(FIT_LIST)).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Marek");
+  await expect(page.getByText('No player matches "Marek".')).toBeVisible();
+});
+
+test("the player list stays full when the fit data fails, and each opening tries once more", async ({
+  page,
+}) => {
+  await serveFixtures(page);
+  let requests = 0;
+  await page.route("**/data/fit.json", async (route) => {
+    requests += 1;
+    if (requests < 3) {
+      await route.fulfill({ status: 500, body: "" });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: "application/json", body: fitFileWithoutMarek() });
+  });
+  await page.goto("/fit/");
+  await expect.poll(() => requests).toBe(1);
+
+  await openPlayerPicker(page);
+  await expect.poll(() => requests).toBe(2);
+  await expect(page.getByText(FULL_LIST)).toBeVisible();
+  await closePicker(page);
+  await expect(page.getByText(PICKER_LINE)).toBeHidden();
+  expect(requests).toBe(2);
+
+  await openPlayerPicker(page);
+  await expect(page.getByText(PICKER_LINE)).toBeVisible();
+  expect(requests).toBe(3);
+  await closePicker(page);
+  await openPlayerPicker(page);
+  await expect(page.getByText(FIT_LIST)).toBeVisible();
+  expect(requests).toBe(3);
+});
