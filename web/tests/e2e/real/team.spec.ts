@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
 import { loadTeamFiles, openingState } from "../../../components/pages/team/teamFiles";
@@ -30,6 +30,8 @@ test("the team builder opens with the best team and the engine's own net rating"
   await page.goto("/");
   const net = page.getByText(expected, { exact: true }).first();
   await expect(net).toBeVisible({ timeout: 5000 });
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Built from play-by-play", { exact: false })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectCleanText(page);
   expect(watch.problems()).toEqual([]);
@@ -44,4 +46,67 @@ test("the team builder passes axe", async ({ page }) => {
   });
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
+});
+
+/** The net rating a hero figure shows, as the page writes it (the first signed number in it). */
+function netOf(text: string): string {
+  const match = /[+−]\d+\.\d/.exec(text);
+  if (match === null) throw new Error(`no net rating in ${JSON.stringify(text)}`);
+  return match[0];
+}
+
+/** The hero figure: the team's projected net rating and its interval. */
+function heroFigure(page: Page) {
+  return page.locator('[data-size="hero"]').first();
+}
+
+test("moving minutes changes the number, and Undo brings the old text back", async ({ page }) => {
+  const expected = await expectedOpeningNet();
+  await page.goto("/");
+  await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  const slider = page.getByRole("group", { name: "Minutes for Luguentz Dort" }).locator("input");
+  await slider.focus();
+  for (let step = 0; step < 20; step += 1) await slider.press("ArrowRight");
+  await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
+});
+
+test("removing a player changes the number, and adding him back changes it again", async ({
+  page,
+}) => {
+  const expected = await expectedOpeningNet();
+  await page.goto("/");
+  await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  await page.getByRole("button", { name: "Remove Luguentz Dort", exact: true }).click();
+  await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
+  const removed = await heroFigure(page).innerText();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Add player", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Luguentz Dort");
+  await page.getByRole("option", { name: /^Luguentz Dort\b/ }).click();
+  await expect(heroFigure(page)).not.toHaveText(removed, { timeout: 5000 });
+  await expect(page.getByRole("button", { name: /^Luguentz Dort, position/ }).first()).toBeVisible();
+});
+
+test("the copied link opened in a new page shows the same number", async ({ page, context }) => {
+  const expected = await expectedOpeningNet();
+  await page.goto("/");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  await page.getByRole("button", { name: "Remove Luguentz Dort", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
+  const shown = netOf(await heroFigure(page).innerText());
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toContain("?");
+  const second = await context.newPage();
+  await second.goto(link);
+  await expect(heroFigure(second)).toContainText(shown, { timeout: 5000 });
+  await second.close();
 });
