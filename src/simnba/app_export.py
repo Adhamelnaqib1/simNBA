@@ -740,10 +740,16 @@ def era_statements(era: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def three_statements(three: pd.Series) -> list[dict[str, Any]]:
-    """3-point skill against the raw carry-over (B1) and the no-FT ablation (b = 0). Both are
+    """3-point skill against the player's own earlier-era percentage (B1) and the no-FT ablation
+    (b = 0). Both are
     scored as mean squared error of the season 3-point percentage, lower is better."""
     specs = (
-        ("three-carry-over", "Last season's 3-point percentage carried over", "mse_b1", "z_b1"),
+        (
+            "three-carry-over",
+            "The player's own percentage from an earlier era, unchanged",
+            "mse_b1",
+            "z_b1",
+        ),
         ("three-no-prior", "Same model without free throws", "mse_ablation", "z_ablation"),
     )
     out = []
@@ -770,7 +776,7 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
 
 
 def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
-    """The usage curve against last season's usage carried over. The saved difference is the
+    """The usage curve against last season's efficiency carried over. The saved difference is the
     carry-over error minus the curve's, so its z = difference / se is positive when the curve is
     better."""
     by = usage.set_index("model")
@@ -781,8 +787,11 @@ def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
         pages=["team"],
         stat=None,
         model="Usage-efficiency curve",
-        target="Efficiency of players at a usage level, test season 2024-25",
-        baseline="Last season's usage carried over",
+        target=(
+            "Shooting efficiency of players in the test season, given how much of the ball they "
+            "really used"
+        ),
+        baseline="Last season's efficiency carried over",
         metric="Typical miss in efficiency (RMSE), lower is better",
         model_score=as_float(by.loc["usage_curve", "rmse"]),
         baseline_score=as_float(by.loc["carry_over", "rmse"]),
@@ -795,8 +804,9 @@ def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
 
 def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
     """System fit (style terms) against last season's rates and against pace-adjusted rates,
-    pooled over the eleven stats and both held-out seasons. Scores are the pooled mean squared
-    deviation; the saved dev_diff_vs_model is baseline minus model, so positive z = model better."""
+    pooled over the eleven stats and both held-out seasons. Scores are the pooled mean Poisson
+    deviance of the counts (phase3 factor_validation); the saved dev_diff_vs_model is baseline
+    minus model, so positive z = model better."""
     pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
     by = pooled.set_index("predictor")
     specs = (
@@ -817,7 +827,7 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
                 model="With team style",
                 target="Pooled per-possession stat rates, test seasons",
                 baseline=baseline,
-                metric="Pooled mean squared deviation of stat rates, lower is better",
+                metric="Average miss score for counts (Poisson deviance), lower is better",
                 model_score=as_float(by.loc["model", "mean_dev"]),
                 baseline_score=as_float(by.loc[predictor, "mean_dev"]),
                 z=z,

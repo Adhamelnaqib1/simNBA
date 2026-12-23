@@ -809,3 +809,43 @@ def test_real_style_used_matches_the_saved_phase4_gate(tmp_path: Path) -> None:
     saved = json.loads((Path(REAL_MAIN) / ex.PHASE4_SUMMARY).read_text())["gate"]["style_used"]
     meta = _real_meta(tmp_path)
     assert meta["styleTest"]["used"] is saved
+
+
+def test_usage_statement_says_what_the_baseline_predicts() -> None:
+    """The carry-over baseline predicts last season's efficiency, so the text must say so."""
+    usage = pd.DataFrame(
+        [
+            {"model": "usage_curve", "rmse": 0.020, "se": 0.0, "n": 100},
+            {"model": "carry_over", "rmse": 0.030, "se": 0.0, "n": 100},
+            {"model": "difference", "rmse": 0.010, "se": 0.005, "n": 100},
+        ]
+    )
+    row = ex.usage_statement(usage)
+    assert row["baseline"] == "Last season's efficiency carried over"
+    assert row["target"] == (
+        "Shooting efficiency of players in the test season, given how much of the ball they "
+        "really used"
+    )
+
+
+def test_three_carry_over_names_the_players_own_earlier_era_percentage() -> None:
+    three = pd.Series(
+        {
+            "mse_model": 0.010,
+            "mse_b1": 0.012,
+            "z_b1": 1.5,
+            "mse_ablation": 0.011,
+            "z_ablation": 0.5,
+            "n_pairs": 261,
+        }
+    )
+    rows = {r["key"]: r for r in ex.three_statements(three)}
+    assert rows["three-carry-over"]["baseline"] == (
+        "The player's own percentage from an earlier era, unchanged"
+    )
+
+
+def test_system_fit_metric_is_the_poisson_deviance_not_a_squared_deviation() -> None:
+    fit = ex.fit_statements(_fit_frame())
+    for row in fit:
+        assert row["metric"] == "Average miss score for counts (Poisson deviance), lower is better"
