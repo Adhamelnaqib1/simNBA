@@ -115,6 +115,21 @@ test("a change followed at once by Skip to content keeps the change and its hist
   await expect(firstPlayer(page)).not.toHaveText(initial ?? "");
 });
 
+test("a move of the hash at once, with no click, keeps the change", async ({ page }) => {
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  const initial = await firstPlayer(page).textContent();
+  await scriptClick(page, CHANGE_FIRST);
+  await page.evaluate(() => {
+    window.location.hash = "main";
+  });
+  await page.waitForTimeout(400);
+
+  expect(new URL(page.url()).hash).toBe("#main");
+  expect(new URL(page.url()).search).toMatch(/t=\d+/);
+  await expect(firstPlayer(page)).not.toHaveText(initial ?? "");
+});
+
 test("a link to the same tool with no state reverts the tool to its start", async ({ page }) => {
   await page.goto(FRAME);
   await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
@@ -187,7 +202,8 @@ test("a switch to another team does not keep the old team's answer", async ({ pa
   const answer = region(page, "Team answer");
   await expect(answer.getByText("Net rating")).toBeVisible();
   await page.getByRole("button", { name: "Switch to the next team", exact: true }).click();
-  await expect(answer.locator('[aria-busy="true"]')).toHaveCount(0);
+  // Nothing of the old team may stand in for the new one: the loading state shows instead.
+  await expect(answer.getByText("Working out the numbers")).toBeVisible();
   await expect(answer.getByText("Net rating")).toBeVisible();
 });
 
