@@ -2472,10 +2472,11 @@ def test_fit_rows_each_read_their_own_predictor_score_and_text() -> None:
 
 
 def test_run_refuses_a_mismatched_fit_before_it_writes_anything(tmp_path: Path) -> None:
-    """run() checks that the saved files are one fit before it reads the main folder or writes.
-    Here ratings.json's lam differs from range.json's lambda; the main folder and the database
-    file are absent, so a check moved later would fail with a different error, and a check
-    deleted would fail the same way: the ValueError below is what proves the check ran first."""
+    """run() checks that the saved files are one fit before it uses the ratings or writes. Here
+    ratings.json's lam differs from range.json's lambda. The small ratings.json has no level, so
+    with the check deleted, or moved to any later place, run() stops where it builds the ratings,
+    on KeyError 'level', and the ValueError expected below never comes. It never gets as far as
+    the main folder, which is absent, or the database, which is an empty file."""
     range_doc, ratings_doc = _fit_docs()
     range_doc["shrink"] = {"factor": 0.8, "lo": 0.5, "hi": 1.0}
     ratings_doc["lam"] = 9.0
