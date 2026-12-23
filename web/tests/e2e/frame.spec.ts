@@ -267,6 +267,8 @@ test("ten answers one after another are announced once, as Numbers updated, afte
     await change.click();
     await expect(busy).toBeVisible();
     await advanceUntilGone(page, busy);
+    // The next press comes 100 ms after the answer: well inside the rest time, so no rest may come.
+    await advance(page, 100);
   }
   await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
   // Wait past the rest time, then check that no second announcement came.
