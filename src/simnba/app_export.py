@@ -1334,6 +1334,89 @@ def _check_shrink_once(range_doc: Mapping[str, Any], summary: Mapping[str, Any])
     return factor
 
 
+SAME_SETTINGS = (("lambda", "lam"), ("seed", "seed"), ("B", "B"), ("tiers", "tiers"))
+
+
+def _field(doc: Mapping[str, Any], key: str, file: str) -> Any:
+    """A required field of a saved file; a missing one is named, never defaulted."""
+    if key not in doc:
+        raise ValueError(f"{file} has no {key} field")
+    return doc[key]
+
+
+def _league_mean_span(
+    draws: FloatArray, point: FloatArray, weight: FloatArray
+) -> tuple[float, float, float]:
+    """The weighted league mean of the points, and the smallest and largest weighted mean over the
+    draws. A NaN draw counts as the point, as in ``fill_draws``, so it moves no draw mean."""
+    total = float(weight.sum())
+    if not total > 0:
+        raise ValueError("no possessions on this side, so no league mean to check")
+    draw_means = fill_draws(draws, point) @ weight / total
+    real = float(point @ weight / total)
+    return real, as_float(draw_means.min()), as_float(draw_means.max())
+
+
+def check_saved_files_fit(
+    range_doc: Mapping[str, Any],
+    ratings_doc: Mapping[str, Any],
+    table: pd.DataFrame,
+    players: npt.NDArray[Any],
+    draws_o: FloatArray,
+    draws_d: FloatArray,
+) -> None:
+    """Refuse to export unless range.json, ratings.json, ratings.parquet and draws.npz describe one
+    fit. Each refusal names the file, the field and the values found; nothing is repaired.
+
+    The league-mean check is the one that catches ratings moved away from their draws: the real
+    possession-weighted mean of the points must lie inside the range of the same mean over the
+    B draws, separately for offence and defence.
+    """
+    for range_key, ratings_key in SAME_SETTINGS:
+        ours = _field(range_doc, range_key, RANGE_FILE)
+        theirs = _field(ratings_doc, ratings_key, RATINGS_FILE)
+        if ours != theirs:
+            raise ValueError(
+                f"{RANGE_FILE} {range_key} {ours!r} differs from "
+                f"{RATINGS_FILE} {ratings_key} {theirs!r}"
+            )
+    trained = set(_field(ratings_doc, "train_seasons", RATINGS_FILE))
+    seasons = _field(range_doc, "seasons", RANGE_FILE)
+    for field in ("learning", "heldout"):
+        for season in _field(seasons, field, RANGE_FILE):
+            if season not in trained:
+                raise ValueError(
+                    f"{RANGE_FILE} seasons.{field} has {season}, which is not in "
+                    f"{RATINGS_FILE} train_seasons"
+                )
+    n_players = as_int(_field(ratings_doc, "n_players", RATINGS_FILE))
+    if n_players != len(table):
+        raise ValueError(
+            f"{RATINGS_FILE} n_players {n_players} differs from {len(table)} rows "
+            "of ratings.parquet"
+        )
+    if draws_o.shape != draws_d.shape or draws_o.shape[1] != len(table):
+        raise ValueError(
+            f"draws.npz holds {draws_o.shape} offence and {draws_d.shape} defence draws for "
+            f"{len(table)} rows of ratings.parquet"
+        )
+    if not np.array_equal(players, table["player_id"].to_numpy()):
+        raise ValueError("draws.npz players do not match ratings.parquet in row order")
+    for side, point_col, weight_col, draws in (
+        ("offence", "o_rapm", "poss_o", draws_o),
+        ("defence", "d_rapm", "poss_d", draws_d),
+    ):
+        point = table[point_col].to_numpy(dtype="float64")
+        weight = table[weight_col].to_numpy(dtype="float64")
+        real, low, high = _league_mean_span(draws, point, weight)
+        if not low <= real <= high:
+            raise ValueError(
+                f"{side}: ratings.parquet {point_col} weighted by {weight_col} has league mean "
+                f"{real} outside the range {low} to {high} of the same mean over the draws "
+                f"in draws.npz"
+            )
+
+
 def write_draws(out: Path, data: bytes, players: int, draws: int) -> FileRow:
     """Write draws.bin through a temporary name, then move it into place."""
     target = out / "draws.bin"
@@ -1355,8 +1438,14 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     factor = _check_shrink_once(range_doc, summary)
     table = pd.read_parquet(require_input(app / "outputs" / "app" / "ratings.parquet"))
     draw_arrays = np.load(require_input(app / "outputs" / "app" / "draws.npz"))
-    if not np.array_equal(draw_arrays["players"], table["player_id"].to_numpy()):
-        raise ValueError("draws.npz players do not match ratings.parquet in row order")
+    check_saved_files_fit(
+        range_doc,
+        ratings_doc,
+        table,
+        np.asarray(draw_arrays["players"]),
+        np.asarray(draw_arrays["draws_o"], dtype="float64"),
+        np.asarray(draw_arrays["draws_d"], dtype="float64"),
+    )
     ratings = AppRatings(
         table=table,
         level={str(k): as_float(v) for k, v in ratings_doc["level"].items()},

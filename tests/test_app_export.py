@@ -1662,3 +1662,179 @@ def test_real_export_twice_writes_the_same_bytes(tmp_path: Path) -> None:
         runs.append(out)
     for file in EXPORTED_FILES:
         assert (runs[0] / file).read_bytes() == (runs[1] / file).read_bytes(), file
+
+
+# ---------------------------------------------------------------- saved files belong together
+
+
+def _fit_docs() -> tuple[dict[str, Any], dict[str, Any]]:
+    """A range.json and a ratings.json that describe one fit (hand-written, three seasons)."""
+    range_doc: dict[str, Any] = {
+        "lambda": 2.5,
+        "seed": 42,
+        "B": 4,
+        "tiers": ["pbp", "rotation"],
+        "seasons": {"learning": ["2023-24"], "heldout": ["2024-25", "2025-26"]},
+    }
+    ratings_doc: dict[str, Any] = {
+        "lam": 2.5,
+        "seed": 42,
+        "B": 4,
+        "tiers": ["pbp", "rotation"],
+        "n_players": 3,
+        "train_seasons": ["2023-24", "2024-25", "2025-26"],
+    }
+    return range_doc, ratings_doc
+
+
+def _fit_arrays() -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
+    """Three players; the real weighted mean of offence is 40/600 and of defence -10/600.
+
+    The four draws move every point by -0.1, -0.02, +0.02 and +0.1 (the same shift for each
+    player), so the draw means run from about -0.03 to +0.17 around the real mean.
+    """
+    point_o = np.array([0.5, -0.2, 0.1])
+    point_d = np.array([0.3, 0.0, -0.1])
+    table = pd.DataFrame(
+        {
+            "player_id": [11, 22, 33],
+            "o_rapm": point_o,
+            "d_rapm": point_d,
+            "poss_o": [100.0, 200.0, 300.0],
+            "poss_d": [100.0, 200.0, 300.0],
+        }
+    )
+    shifts = np.array([-0.1, -0.02, 0.02, 0.1])[:, None]
+    draws_o = point_o[None, :] + shifts
+    draws_d = point_d[None, :] + shifts
+    players = np.array([11, 22, 33])
+    return table, players, draws_o, draws_d
+
+
+def _check(
+    range_doc: dict[str, Any] | None = None,
+    ratings_doc: dict[str, Any] | None = None,
+    table: pd.DataFrame | None = None,
+    players: np.ndarray | None = None,
+    draws_o: np.ndarray | None = None,
+    draws_d: np.ndarray | None = None,
+) -> None:
+    """Run the fit check on the consistent set, with any one part replaced."""
+    base_range, base_ratings = _fit_docs()
+    base_table, base_players, base_o, base_d = _fit_arrays()
+    ex.check_saved_files_fit(
+        range_doc or base_range,
+        ratings_doc or base_ratings,
+        table if table is not None else base_table,
+        players if players is not None else base_players,
+        draws_o if draws_o is not None else base_o,
+        draws_d if draws_d is not None else base_d,
+    )
+
+
+def test_consistent_fit_passes() -> None:
+    _check()
+
+
+@pytest.mark.parametrize(
+    ("range_key", "ratings_key", "value"),
+    [("lambda", "lam", 2.6), ("seed", "seed", 7), ("B", "B", 5), ("tiers", "tiers", ["pbp"])],
+)
+def test_settings_that_differ_between_range_and_ratings_are_refused(
+    range_key: str, ratings_key: str, value: object
+) -> None:
+    range_doc, ratings_doc = _fit_docs()
+    range_doc[range_key] = value
+    with pytest.raises(ValueError, match=rf"{range_key}.*{ratings_key}"):
+        _check(range_doc=range_doc, ratings_doc=ratings_doc)
+
+
+def test_settings_refusal_names_both_values() -> None:
+    range_doc, ratings_doc = _fit_docs()
+    range_doc["seed"] = 7
+    with pytest.raises(ValueError, match="range.json.*seed 7.*ratings.json.*seed 42"):
+        _check(range_doc=range_doc, ratings_doc=ratings_doc)
+
+
+@pytest.mark.parametrize("field", ["learning", "heldout"])
+def test_season_missing_from_the_training_seasons_is_refused(field: str) -> None:
+    range_doc, ratings_doc = _fit_docs()
+    range_doc["seasons"][field] = [*range_doc["seasons"][field], "2019-20"]
+    with pytest.raises(ValueError, match=rf"seasons\.{field}.*2019-20"):
+        _check(range_doc=range_doc, ratings_doc=ratings_doc)
+
+
+def test_player_count_that_differs_from_the_rows_is_refused() -> None:
+    _, ratings_doc = _fit_docs()
+    ratings_doc["n_players"] = 4
+    with pytest.raises(ValueError, match="n_players 4.*3 rows"):
+        _check(ratings_doc=ratings_doc)
+
+
+def test_draw_players_out_of_order_are_refused() -> None:
+    with pytest.raises(ValueError, match="draws.npz.*ratings.parquet"):
+        _check(players=np.array([22, 11, 33]))
+
+
+def test_offence_ratings_raised_by_one_are_refused() -> None:
+    table, _, _, _ = _fit_arrays()
+    table["o_rapm"] = table["o_rapm"] + 1.0
+    with pytest.raises(ValueError, match="offence"):
+        _check(table=table)
+
+
+def test_defence_ratings_raised_by_one_are_refused() -> None:
+    table, _, _, _ = _fit_arrays()
+    table["d_rapm"] = table["d_rapm"] + 1.0
+    with pytest.raises(ValueError, match="defence"):
+        _check(table=table)
+
+
+def test_nan_draws_are_filled_with_the_point_before_the_league_mean_is_taken() -> None:
+    table, players, draws_o, draws_d = _fit_arrays()
+    draws_o = draws_o.copy()
+    draws_o[0, 1] = np.nan
+    _check(table=table, players=players, draws_o=draws_o, draws_d=draws_d)
+
+
+def _real_fit_inputs() -> tuple[dict[str, Any], dict[str, Any], pd.DataFrame, Any]:
+    """The saved files exactly as run() loads them; nothing is written."""
+    _, app = _real_inputs()
+    range_doc = _json(app / ex.RANGE_FILE)
+    ratings_doc = _json(app / ex.RATINGS_FILE)
+    table = pd.read_parquet(app / "outputs" / "app" / "ratings.parquet")
+    arrays = np.load(app / "outputs" / "app" / "draws.npz")
+    return range_doc, ratings_doc, table, arrays
+
+
+@real
+def test_real_saved_files_pass_the_fit_check() -> None:
+    range_doc, ratings_doc, table, arrays = _real_fit_inputs()
+    ex.check_saved_files_fit(
+        range_doc,
+        ratings_doc,
+        table,
+        arrays["players"],
+        arrays["draws_o"],
+        arrays["draws_d"],
+    )
+
+
+@real
+def test_real_offence_raised_by_one_is_refused() -> None:
+    range_doc, ratings_doc, table, arrays = _real_fit_inputs()
+    table["o_rapm"] = table["o_rapm"] + 1.0
+    with pytest.raises(ValueError, match="offence"):
+        ex.check_saved_files_fit(
+            range_doc, ratings_doc, table, arrays["players"], arrays["draws_o"], arrays["draws_d"]
+        )
+
+
+@real
+def test_real_defence_raised_by_one_is_refused() -> None:
+    range_doc, ratings_doc, table, arrays = _real_fit_inputs()
+    table["d_rapm"] = table["d_rapm"] + 1.0
+    with pytest.raises(ValueError, match="defence"):
+        ex.check_saved_files_fit(
+            range_doc, ratings_doc, table, arrays["players"], arrays["draws_o"], arrays["draws_d"]
+        )
