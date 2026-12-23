@@ -324,3 +324,27 @@ def test_real_export_applies_the_shrink_once_and_keeps_its_statements(tmp_path: 
         assert sum(round(s["minutes"] * 10) for s in team["roster"]) == 2400
     for test in meta["tests"]:
         assert test["verdict"] == ex.verdict_for(test["z"]), test["key"]
+
+
+def test_simulator_z_is_positive_only_when_the_model_is_better() -> None:
+    # Saved z is scaled minus reference, so +0.56 says the scaled model is worse (higher Brier).
+    # The exported statement must carry the contract sign: negative, because the model loses.
+    summary = {
+        "baselines": {
+            "r1": {"both": _sim_row(scaled=0.2264, ref=0.2334, z=-1.46, verdict="tie")},
+            "r2": {"both": _sim_row(scaled=0.2264, ref=0.2247, z=0.56, verdict="tie")},
+        }
+    }
+    by_key = {s["key"]: s for s in ex.simulator_statements(summary)}
+    assert by_key["simulator-normal"]["z"] == pytest.approx(-0.56)
+    assert by_key["simulator-rating-only"]["z"] == pytest.approx(1.46)
+
+
+def _sim_row(scaled: float, ref: float, z: float, verdict: str) -> dict[str, object]:
+    return {
+        "scaled_brier": scaled,
+        "reference_brier": ref,
+        "z_two_team": z,
+        "verdict_two_team": verdict,
+        "n": 2454,
+    }

@@ -749,9 +749,6 @@ def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
     out = []
     for key, ref, label in specs:
         both = summary["baselines"][ref]["both"]
-        z_out = -as_float(
-            both["z_two_team"]
-        )  # saved z is scaled minus reference; positive = better
         out.append(
             statement(
                 key=key,
@@ -763,7 +760,7 @@ def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
                 metric="Brier score of the win probability",
                 model_score=as_float(both["scaled_brier"]),
                 baseline_score=as_float(both["reference_brier"]),
-                z=z_out,
+                z=as_float(both["z_two_team"]),
                 verdict=verdict_word(both["verdict_two_team"]),
                 n=as_int(both["n"]),
                 heldout=HELDOUT,
