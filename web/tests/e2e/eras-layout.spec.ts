@@ -358,3 +358,91 @@ test("the testing page draws the System fit loss as a row, with its verdict in w
   const row = table.getByRole("row", { name: /Per-100 stats of players in another team/ });
   await expect(row.getByRole("cell", { name: "Loses" })).toBeVisible();
 });
+
+test("Retry after an engine failure asks again and shows the era result", async ({ page }) => {
+  await page.goto(`${ERAS}?case=engineFailsOnce`);
+  await chooseMarlo(page);
+  await expect(page.getByText("The numbers could not be worked out.")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toBeVisible();
+});
+
+test("Retry after an engine failure asks again and shows the System fit result", async ({ page }) => {
+  await page.goto(`${FIT}?case=engineFailsOnce`);
+  await chooseDarioAndTeam(page);
+  await expect(page.getByText("The numbers could not be worked out.")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  const result = page.getByRole("region", { name: "System fit result" });
+  await expect(result.getByRole("table", { name: "On offence" })).toBeVisible();
+});
+
+test("a choice sits in the address: Back brings it and its numbers back, and Forward goes on", async ({
+  page,
+}) => {
+  await page.goto(ERAS);
+  const before = await page.evaluate(() => history.length);
+  await chooseMarlo(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
+  // One history entry for the whole page of choices: a choice replaces the address, it does not push.
+  expect(await page.evaluate(() => history.length)).toBe(before);
+  // The address follows a choice a moment later, so the test waits for the choice to reach it.
+  await expect(page).toHaveURL(/\?p=/);
+  const choiceUrl = page.url();
+  await page.goto(FIT);
+  await page.goBack();
+  await expect(page).toHaveURL(choiceUrl);
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/\/parts\/fit\//);
+});
+
+test("System fit can be used from the keyboard alone, from the first choice to the result", async ({
+  page,
+}) => {
+  await page.goto(FIT);
+  await page.getByRole("button", { name: /^Player/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Dario");
+  await page.getByRole("option", { name: "Dario Velasquez" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /^Team/ }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("option").first().focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("region", { name: "System fit result" }).getByRole("table", { name: "On offence" }),
+  ).toBeVisible();
+});
+
+test("the System fit choice buttons are at least 44 pixels high on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(FIT);
+  for (const name of [/^Player/, /^Team/]) {
+    const box = await page.getByRole("button", { name }).boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("a long player name fits a 320 pixel screen with no sideways scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`${ERAS}?case=longName`);
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Giannis");
+  await page.getByRole("option", { name: "Giannis Antetokounmpo" }).click();
+  const heading = page.getByRole("heading", { level: 1, name: "Giannis Antetokounmpo in 1995-96" });
+  await expect(heading).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  const box = await heading.boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+});
+
+test("the 'Less accurate than' mark stands on the 3-point attempts row only", async ({ page }) => {
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  const result = page.getByRole("region", { name: "Era result" });
+  await expect(
+    result.getByRole("row", { name: /3-point attempts/ }).getByText("Less accurate than rank matching in our tests"),
+  ).toBeVisible();
+  await expect(result.getByText("Less accurate than rank matching in our tests")).toHaveCount(1);
+});
