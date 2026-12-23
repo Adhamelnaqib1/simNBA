@@ -52,3 +52,34 @@ test("a player change in system fit changes the numbers, and the tiers line name
   await expect.poll(() => fitNumbers(page), { timeout: 5000 }).not.toBe(before);
   await expectCleanText(page);
 });
+
+/** The era machine's result rows: from the Then/Moved header to the estimate line. */
+async function eraNumbers(page: Page): Promise<string> {
+  const text = await page.locator("body").innerText();
+  const start = text.indexOf("Then");
+  const end = text.indexOf("This is an estimate.", start);
+  if (start < 0 || end < 0) throw new Error("the era machine's numbers are not shown");
+  return text.slice(start, end);
+}
+
+/** Chooses from an era machine picker; a list left open from an earlier choice is the last one. */
+async function pickEra(page: Page, field: RegExp, name: RegExp): Promise<void> {
+  await page.getByRole("button", { name: field }).click();
+  await page.getByRole("option", { name }).last().click();
+  await page.waitForTimeout(800);
+}
+
+test("the era machine's numbers change when the season it moves to changes", async ({ page }) => {
+  await page.goto("/eras/");
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("option", { name: /^Byron Scott/ }).click();
+  await pickEra(page, /^Season played/, /^1990-91/);
+  await pickEra(page, /^Move to/, /^1980-81/);
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
+    timeout: 5000,
+  });
+  const first = await eraNumbers(page);
+  await pickEra(page, /^Move to/, /^1995-96/);
+  await expect.poll(() => eraNumbers(page), { timeout: 5000 }).not.toBe(first);
+  await expectCleanText(page);
+});
