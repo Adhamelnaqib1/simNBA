@@ -109,6 +109,14 @@ function answerValue(state: AnswerState<TeamAnswer>): TeamAnswer | null {
   return null;
 }
 
+/** One sentence on why Undo or Reset is off, or null when both can be pressed. */
+function offReason(undoOff: boolean, resetOff: boolean): string | null {
+  if (undoOff && resetOff) return "Nothing to take back, and the team is already its real roster.";
+  if (undoOff) return "Nothing to take back yet.";
+  if (resetOff) return "The team is already its real roster.";
+  return null;
+}
+
 /** The roster the page has now, and the history of it: one entry per change, for Undo. */
 interface Log {
   readonly current: RosterState;
@@ -262,6 +270,9 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const onTeam = new Set(current.slots.map((s) => s.playerId));
   const isReal = team !== undefined && isRealRoster(current.slots, team);
   const isUntouched = team !== undefined && untouched(current, team);
+  const undoOff = log.past.length === 0;
+  const resetOff = isUntouched;
+  const offWhy = offReason(undoOff, resetOff);
   const title =
     team === undefined ? "Team builder" : isReal ? `${team.city}, ${files.teams.season}` : `${team.city}, your version`;
 
@@ -294,13 +305,14 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
           </MagnetTable>
           <div className={styles.actions}>
             <div className={styles.controls}>
-              <Button isDisabled={log.past.length === 0} onPress={undo}>
+              {/* aria-disabled, not disabled: a press is guarded and the focus stays where it is. */}
+              <Button aria-disabled={undoOff} onPress={() => (undoOff ? undefined : undo())}>
                 Undo
               </Button>
-              <Button isDisabled={isUntouched} onPress={reset}>
+              <Button aria-disabled={resetOff} onPress={() => (resetOff ? undefined : reset())}>
                 Reset team
               </Button>
-              {log.past.length === 0 ? <span className={styles.hint}>Nothing to take back yet.</span> : null}
+              {offWhy === null ? null : <span className={styles.hint}>{offWhy}</span>}
             </div>
             <p className={styles.message}>{current.note.message}</p>
           </div>

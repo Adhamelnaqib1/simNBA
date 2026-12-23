@@ -191,3 +191,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* A button kept focusable but switched off: the press is guarded in code, so it only looks off. */
+.controls [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

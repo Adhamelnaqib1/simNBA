@@ -89,7 +89,9 @@ export function PlayersSection({
     <section className={styles.players} aria-labelledby={headingId}>
       <div className={styles.playersHead}>
         <h2 id={headingId}>Players</h2>
-        <Button onPress={onToggle}>Change minutes</Button>
+        <Button aria-expanded={editing} onPress={onToggle}>
+          {editing ? "Done" : "Change minutes"}
+        </Button>
       </div>
       {editing ? (
         <>
