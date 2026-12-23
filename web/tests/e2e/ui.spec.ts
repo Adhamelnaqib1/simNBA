@@ -54,25 +54,43 @@ test("focus goes into the dialog, Escape closes it, and focus returns to the but
   await expect(button).toBeFocused();
 });
 
-for (const width of [320, 390, 768, 1024, 1360]) {
-  test(`two side figures keep their numbers on one line at ${width}px, even when one label wraps`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(PAGE);
-    const figures = page
-      .getByRole("heading", { name: "Two figures side by side" })
-      .locator("xpath=following-sibling::div[1]")
-      .locator('[data-size="side"]');
-    await expect(figures).toHaveCount(2);
-    const tops: number[] = [];
-    for (const figure of [figures.nth(0), figures.nth(1)]) {
-      const box = await figure.locator("p").nth(1).locator("span").first().boundingBox();
-      if (box === null) throw new Error("a figure number has no box");
-      tops.push(Math.round(box.y));
+const SIDE_PAGES = [PAGE, "/parts/team/"];
+// 508, 640 and 1188 are where a label starts to wrap on one figure of a row and not on its neighbour.
+const SIDE_WIDTHS = [320, 390, 508, 640, 768, 1024, 1188, 1360];
+
+/** The top of each side figure's number, grouped by the row of figures it sits in. */
+async function sideNumberTopsByRow(page: Page): Promise<number[][]> {
+  return page.evaluate(() => {
+    const rows: { top: number; numbers: number[] }[] = [];
+    for (const figure of document.querySelectorAll('[data-size="side"]')) {
+      const number = figure.querySelector(":scope > p:last-of-type > span:first-child");
+      if (number === null) continue;
+      const top = figure.getBoundingClientRect().top;
+      const numberTop = number.getBoundingClientRect().top;
+      const row = rows.find((r) => Math.abs(r.top - top) < 1);
+      if (row === undefined) rows.push({ top, numbers: [numberTop] });
+      else row.numbers.push(numberTop);
     }
-    expect(Math.abs((tops[0] ?? 0) - (tops[1] ?? 0))).toBeLessThanOrEqual(1);
+    return rows.map((row) => row.numbers);
   });
+}
+
+for (const path of SIDE_PAGES) {
+  for (const width of SIDE_WIDTHS) {
+    test(`side figures in one row keep their numbers level at ${width}px on ${path}, even when one label wraps`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      await expect
+        .poll(() => page.locator('[data-size="side"]').count(), { timeout: 15_000 })
+        .toBeGreaterThanOrEqual(2);
+      for (const numbers of await sideNumberTopsByRow(page)) {
+        const spread = Math.max(...numbers) - Math.min(...numbers);
+        expect(spread, `numbers in one row at ${numbers.join(", ")}`).toBeLessThanOrEqual(1);
+      }
+    });
+  }
 }
 
 test("the player picker shows its note in one quiet line under the match count", async ({
