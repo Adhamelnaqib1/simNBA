@@ -19,14 +19,15 @@ npm --prefix web run dev
 ## Make the data files
 
 Run from the repository root. Both commands read saved models and outputs (Phases 2 to 6), write to
-`web/public/data/`, and make no live request. `--help` lists the paths they read.
+`web/public/data/`, and make no live request. `--main` is the folder with
+`models/`, `outputs/` and `data/`; `--app` the one with `models/app/` and `outputs/app/`.
 
 ```bash
-uv run python -m simnba.app_export --out web/public/data
+uv run python -m simnba.app_export --db data/simnba.duckdb --main . --app . --out web/public/data
 ```
 
 ```bash
-uv run python -m simnba.app_export_eras --out web/public/data
+uv run python -m simnba.app_export_eras --db data/simnba.duckdb --main . --app . --out web/public/data
 ```
 
 The saved models behind them come from `simnba.app_model` (player ratings to 2025-26),
