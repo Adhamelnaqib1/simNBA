@@ -284,6 +284,17 @@ test.describe("trade lab", () => {
     expect(note.y - (panel.y + panel.height)).toBeGreaterThanOrEqual(20);
   });
 
+  test("the system fit line comes before the test note, and its link is not browser blue", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const line = await page.getByText("System fit is not counted").boundingBox();
+    const note = await page.getByText("This is an estimate.").boundingBox();
+    if (line === null || note === null) throw new Error("the system fit line or the note is not drawn");
+    expect(line.y + line.height).toBeLessThanOrEqual(note.y);
+    const color = await page.getByRole("link", { name: "See System fit" }).evaluate((el) => getComputedStyle(el).color);
+    expect(color).not.toBe("rgb(0, 0, 238)");
+    expect(color).not.toBe("rgb(0, 0, 255)");
+  });
+
   test("the minutes sliders open for one team after the trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();

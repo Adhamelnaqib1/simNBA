@@ -332,10 +332,10 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       >
         {(value) => <ResultPanels answer={value} aName={aName} bName={bName} nameOf={nameOf} />}
       </Answer>
-      {result === null ? null : <TestNote tiers={result.a.tiers} />}
       <p className={styles.quiet}>
-        {SYSTEM_FIT_TEXT} <Link href="/fit/">See System fit</Link>
+        {SYSTEM_FIT_TEXT} <Link className={styles.link} href="/fit/">See System fit</Link>
       </p>
+      {result === null ? null : <TestNote tiers={result.a.tiers} />}
     </div>
   );
 }

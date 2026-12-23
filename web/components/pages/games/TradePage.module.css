@@ -121,3 +121,9 @@
   color: var(--ink-2);
   font-size: var(--size-small);
 }
+
+/* The site's link: ink, underlined, as the test note's link is. Browser blue is never used. */
+.link {
+  color: var(--ink);
+  text-underline-offset: 0.2em;
+}
