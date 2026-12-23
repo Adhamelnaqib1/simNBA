@@ -29,11 +29,14 @@ import { totalMinutes } from "@/lib/state/minutes";
 import { pairRosters } from "@/lib/state/pairRosters";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import {
+  type TradeHistory,
+  canUndo,
   chooseTeam,
   clearTrade,
   commitLayout,
-  commitMinute,
-  previewMinute,
+  moveMinute,
+  resetMinutes,
+  settleMinutes,
   startTrade,
   undoTrade,
   type TradeLoaded,
@@ -358,6 +361,9 @@ const move = (playerId: number, from: string, to: string) => ({
   from: { zone: from, index: 0 },
   to: { zone: to, index: 0 },
 });
+/** One whole change of a slider: moved to these minutes and let go. */
+const setByHand = (history: TradeHistory, playerId: number, minutes: number): TradeHistory =>
+  settleMinutes(moveMinute(history, playerId, minutes, tradeLoaded));
 const blankTrade: TradeState = { a: null, b: null, aOut: [], bOut: [], minutes: [] };
 
 describe("tradeRule", () => {
@@ -412,7 +418,7 @@ describe("trade history", () => {
   it("clear trade empties the lane and the minutes, keeping the teams", () => {
     const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
-    const cleared = clearTrade(commitMinute(h2, 5, 30, tradeLoaded), tradeLoaded);
+    const cleared = clearTrade(setByHand(h2, 5, 30), tradeLoaded);
     expect(cleared.now.trade.minutes).toEqual([]);
     expect(cleared.now.trade.a).toBe(4);
   });
@@ -426,23 +432,89 @@ describe("one undo step per slider drag", () => {
     if (starter === null || starter === undefined) throw new Error("no starter");
     const startedAt = minutesAfterTrade(rostersOf(tradeLoaded, start.now.trade), start.now.trade, "a").find((s) => s.playerId === starter);
     if (startedAt === undefined) throw new Error("starter has no minutes");
-    const done = commitMinute(start, starter, startedAt.minutes, tradeLoaded);
-    expect(done).toBe(start);
+    const away = moveMinute(start, starter, startedAt.minutes - 4, tradeLoaded);
+    const done = settleMinutes(moveMinute(away, starter, startedAt.minutes, tradeLoaded));
+    expect(done).toEqual(start);
+    expect(canUndo(done)).toBe(canUndo(start));
   });
 
   it("a drag that moves through many ticks is one step back, not one per tick", () => {
     const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
     const start = h2;
-    let during = previewMinute(start, 5, 20);
-    during = previewMinute(during, 5, 25);
-    during = previewMinute(during, 5, 31.5);
-    const done = commitMinute(start, 5, 31.5, tradeLoaded);
+    let during = moveMinute(start, 5, 20, tradeLoaded);
+    during = moveMinute(during, 5, 25, tradeLoaded);
+    during = moveMinute(during, 5, 31.5, tradeLoaded);
+    const done = settleMinutes(during);
     expect(done.now.trade.minutes).toEqual([{ playerId: 5, minutes: 31.5 }]);
     expect(done.past).toHaveLength(start.past.length + 1);
     expect(undoTrade(done).now.trade.minutes).toEqual(start.now.trade.minutes);
-    // The preview is the same view the drag shows, with no extra history.
+    // While the drag goes on the page shows the same view, with no extra history.
+    expect(during.now).toEqual(done.now);
     expect(during.past).toEqual(start.past);
+  });
+});
+
+describe("a slider that moves with no drag end", () => {
+  const ready = chooseTeam(chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded), "b", 1, tradeLoaded);
+  const [first = -1, second = -1, sent = -1] = ready.now.layout["a-floor"]?.filter((id) => id !== null) ?? [];
+
+  /** The minutes a history shows for both teams; every team is at 240.0 in every state. */
+  function shown(history: TradeHistory): Slot[][] {
+    return (["a", "b"] as const).map((side) => {
+      const slots = minutesAfterTrade(rostersOf(tradeLoaded, history.now.trade), history.now.trade, side);
+      expect(totalMinutes(slots)).toBe(240);
+      return slots;
+    });
+  }
+
+  function send(history: TradeHistory, playerId: number): TradeHistory {
+    const floor = history.now.layout["a-floor"] ?? [];
+    return commitLayout(
+      history,
+      { ...history.now.layout, "a-floor": floor.map((id) => (id === playerId ? null : id)), "to-b": [playerId] },
+      tradeLoaded,
+    );
+  }
+
+  it("can be undone at once, and Undo gives back the state before it", () => {
+    const opened = startTrade({ ...blankTrade, a: 4, b: 1 }, tradeLoaded).history;
+    expect(canUndo(opened)).toBe(false);
+    const moved = moveMinute(opened, first, 20, tradeLoaded);
+    expect(canUndo(moved)).toBe(true);
+    expect(undoTrade(moved)).toEqual(opened);
+  });
+
+  it("is a step of its own when another slider moves", () => {
+    const one = moveMinute(moveMinute(ready, first, 20, tradeLoaded), first, 22, tradeLoaded);
+    const two = moveMinute(one, second, 10, tradeLoaded);
+    expect(two.now.trade.minutes).toEqual([
+      { playerId: first, minutes: 22 },
+      { playerId: second, minutes: 10 },
+    ]);
+    shown(two);
+    expect(shown(undoTrade(two))).toEqual(shown(one));
+    expect(undoTrade(undoTrade(two))).toEqual(ready);
+  });
+
+  it("stays in order when a player is sent in between", () => {
+    const one = moveMinute(ready, first, 20, tradeLoaded);
+    const two = send(one, sent);
+    const three = moveMinute(two, second, 10, tradeLoaded);
+    shown(three);
+    expect(undoTrade(three)).toEqual(two);
+    expect(shown(undoTrade(two))).toEqual(shown(one));
+    expect(undoTrade(two).now.trade.aOut).toEqual([]);
+    expect(undoTrade(undoTrade(two))).toEqual(ready);
+  });
+
+  it("is kept as a step by clear, reset and a change of team", () => {
+    const one = moveMinute(ready, first, 20, tradeLoaded);
+    for (const next of [clearTrade(one, tradeLoaded), resetMinutes(one), chooseTeam(one, "b", 2, tradeLoaded)]) {
+      expect(next.now.trade.minutes).toEqual([]);
+      expect(undoTrade(next).now).toEqual(one.now);
+      expect(undoTrade(undoTrade(next))).toEqual(ready);
+    }
   });
 });
 
@@ -545,13 +617,13 @@ describe("a hand-set minute is removed when its player changes side", () => {
 
   it("removes the setting when the player is sent to the other team", () => {
     const { h2, first } = withStarter();
-    const sent = sendOut(commitMinute(h2, first, 30, tradeLoaded), first);
+    const sent = sendOut(setByHand(h2, first, 30), first);
     expect(sent.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
   });
 
   it("a player sent out, set to 5 on the other team, then brought back plays the engine minutes at home", () => {
     const { h2, first, rosterMinutes } = withStarter();
-    const away = commitMinute(sendOut(commitMinute(h2, first, 30, tradeLoaded), first), first, 5, tradeLoaded);
+    const away = setByHand(sendOut(setByHand(h2, first, 30), first), first, 5);
     expect(away.now.trade.minutes.some((s) => s.playerId === first && s.minutes === 5)).toBe(true);
     const home = bringBack(away, first);
     expect(home.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
@@ -564,14 +636,14 @@ describe("a hand-set minute is removed when its player changes side", () => {
     const { h2, first } = withStarter();
     const second = h2.now.layout["a-floor"]?.[1];
     if (second === null || second === undefined) throw new Error("no second starter");
-    const timed = commitMinute(h2, second, 12, tradeLoaded);
-    const back = bringBack(sendOut(commitMinute(timed, first, 30, tradeLoaded), first), first);
+    const timed = setByHand(h2, second, 12);
+    const back = bringBack(sendOut(setByHand(timed, first, 30), first), first);
     expect(back.now.trade.minutes).toEqual([{ playerId: second, minutes: 12 }]);
   });
 
   it("undo brings the removed setting back", () => {
     const { h2, first } = withStarter();
-    const timed = commitMinute(h2, first, 30, tradeLoaded);
+    const timed = setByHand(h2, first, 30);
     const sent = sendOut(timed, first);
     expect(undoTrade(sent).now.trade.minutes).toEqual([{ playerId: first, minutes: 30 }]);
   });

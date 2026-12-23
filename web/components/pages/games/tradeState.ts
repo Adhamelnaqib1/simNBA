@@ -20,10 +20,21 @@ export interface TradeView {
   readonly layout: Placement;
 }
 
-/** Every state the page has been in, with the current one. Undo steps back through `past`. */
+/** A slider's change that is still going on: whose minutes it moves, and the view it began from. */
+export interface OpenChange {
+  readonly playerId: number;
+  readonly from: TradeView;
+}
+
+/**
+ * Every state the page has been in, with the current one. Undo steps back through `past`. While a
+ * slider moves, `now` shows its value and `open` holds the start; any other change first makes it one
+ * step of `past` (see `settleMinutes`), so no change is lost or stored out of order.
+ */
 export interface TradeHistory {
   readonly past: readonly TradeView[];
   readonly now: TradeView;
+  readonly open: OpenChange | null;
 }
 
 /** The rosters a trade shows, and the players on both teams of the pair (each counts for one only). */
@@ -102,9 +113,20 @@ function sameView(a: TradeView, b: TradeView): boolean {
   );
 }
 
+/**
+ * Ends the open slider change, if there is one: the view it began from is one undo step. A change
+ * that came back to where it began adds no step.
+ */
+export function settleMinutes(history: TradeHistory): TradeHistory {
+  const { past, now, open } = history;
+  if (open === null) return history;
+  return { past: sameView(open.from, now) ? past : [...past, open.from], now, open: null };
+}
+
 function pushed(history: TradeHistory, view: TradeView): TradeHistory {
-  if (sameView(history.now, view)) return history;
-  return { past: [...history.past, history.now], now: view };
+  const settled = settleMinutes(history);
+  if (sameView(settled.now, view)) return settled;
+  return { past: [...settled.past, settled.now], now: view, open: null };
 }
 
 /** Where the lab opens: the link's trade with its boards, and the parts of the link that were left out. */
@@ -170,7 +192,7 @@ export function startTrade(decoded: TradeState, loaded: TradeLoaded): TradeStart
   const aOut = sentFrom(loaded, decoded.a, rosters.a, decoded.aOut, rosters.shared, labelOf, bothChosen, dropped);
   const bOut = sentFrom(loaded, decoded.b, rosters.b, decoded.bOut, rosters.shared, labelOf, bothChosen, dropped);
   const trade = pruned(loaded, { ...decoded, aOut, bOut });
-  return { history: { past: [], now: { trade, layout: layoutFor(trade, loaded) } }, dropped };
+  return { history: { past: [], now: { trade, layout: layoutFor(trade, loaded) }, open: null }, dropped };
 }
 
 /** Chooses a team for one side. A new team starts a new trade, so the outgoing players and the minutes go. */
@@ -224,11 +246,17 @@ export function commitLayout(history: TradeHistory, layout: Placement, loaded: T
   return pushed(history, { trade, layout });
 }
 
+/** Whether there is a change to take back; a slider's change counts while it is still open. */
+export function canUndo(history: TradeHistory): boolean {
+  return settleMinutes(history).past.length > 0;
+}
+
 /** Steps back to the state before the last change. Nothing happens before the first change. */
 export function undoTrade(history: TradeHistory): TradeHistory {
-  const previous = history.past[history.past.length - 1];
-  if (previous === undefined) return history;
-  return { past: history.past.slice(0, -1), now: previous };
+  const settled = settleMinutes(history);
+  const previous = settled.past[settled.past.length - 1];
+  if (previous === undefined) return settled;
+  return { past: settled.past.slice(0, -1), now: previous, open: null };
 }
 
 /** Empties the lane and the manual minutes. The teams stay. */
@@ -245,31 +273,26 @@ function viewWithMinute(view: TradeView, playerId: number, minutes: number): Tra
 }
 
 /**
- * Shows a slider's value while it is dragged. The undo history does not change, so a drag that
- * passes many ticks is still one step.
+ * Moves a slider. The first move opens a change, and later moves of the same player are worked out
+ * from its start, so many ticks are one undo step and a move back to the start value is no change.
+ * Another player's slider ends the open change and starts its own.
  */
-export function previewMinute(history: TradeHistory, playerId: number, minutes: number): TradeHistory {
-  return { past: history.past, now: viewWithMinute(history.now, playerId, minutes) };
+export function moveMinute(history: TradeHistory, playerId: number, minutes: number, loaded: TradeLoaded): TradeHistory {
+  const before = history.open?.playerId === playerId ? history : settleMinutes(history);
+  const from = before.open?.from ?? before.now;
+  const unchanged = Math.round(minutes * 10) === Math.round((minutesIn(from, playerId, loaded) ?? NaN) * 10);
+  return {
+    past: before.past,
+    now: unchanged ? from : viewWithMinute(from, playerId, minutes),
+    open: { playerId, from },
+  };
 }
 
-/**
- * Ends a drag: the view from before the drag is the one undo step, and the final value is the
- * view now. `start` is the history from when the drag began. A drag that ends on the value it
- * started with changes nothing and adds no step.
- */
-export function commitMinute(
-  start: TradeHistory,
-  playerId: number,
-  minutes: number,
-  loaded: TradeLoaded,
-): TradeHistory {
-  const side = sideIn(start.now.layout, playerId);
-  const startedAt =
-    side === undefined
-      ? undefined
-      : minutesAfterTrade(rostersOf(loaded, start.now.trade), start.now.trade, side).find((s) => s.playerId === playerId)?.minutes;
-  if (startedAt !== undefined && Math.round(minutes * 10) === Math.round(startedAt * 10)) return start;
-  return pushed(start, viewWithMinute(start.now, playerId, minutes));
+/** The minutes a view gives a player, or undefined when the player is on neither team. */
+function minutesIn(view: TradeView, playerId: number, loaded: TradeLoaded): number | undefined {
+  const side = sideIn(view.layout, playerId);
+  if (side === undefined) return undefined;
+  return minutesAfterTrade(rostersOf(loaded, view.trade), view.trade, side).find((s) => s.playerId === playerId)?.minutes;
 }
 
 /** Clears every manual minute. */

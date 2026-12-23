@@ -20,13 +20,14 @@ import { sharedSentence } from "@/components/pages/games/words";
 import {
   type TradeHistory,
   type TradeLoaded,
+  canUndo,
   chooseTeam,
   clearTrade,
   commitLayout,
+  moveMinute,
   resetMinutes,
-  commitMinute,
-  previewMinute,
   rostersOf,
+  settleMinutes,
   startTrade,
   undoTrade,
 } from "@/components/pages/games/tradeState";
@@ -165,7 +166,9 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const [picking, setPicking] = useState<TradeSide | null>(null);
   const [sending, setSending] = useState<TradeSide | null>(null);
   const [minutesOpen, setMinutesOpen] = useState<TradeSide | null>(null);
-  const dragStart = useRef<TradeHistory | null>(null);
+  // Whether a press on a slider is going on: a drag ends when it is let go, while a run of arrow
+  // keys, and input with no press at all, end when the reader leaves the slider.
+  const pressed = useRef(false);
 
   const cityOf = (id: number | null): string => loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
   const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
@@ -209,10 +212,10 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   useEffect(() => {
     if (!undoing.current) return;
     undoing.current = false;
-    if (history.past.length > 0) return;
+    if (canUndo(history)) return;
     const clear = Array.from(pageRef.current?.querySelectorAll("button") ?? []).find((b) => b.textContent === "Clear trade");
     clear?.focus();
-  }, [history.past.length]);
+  }, [history]);
 
   function undo(): void {
     undoing.current = true;
@@ -264,21 +267,33 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       </div>
       <div className={styles.minutesList}>
         {minutesAfterTrade(rosters, trade, side).map((slot) => (
-          <MinutesSlider
+          <div
             key={slot.playerId}
-            playerName={nameOf(slot.playerId)}
-            minutes={slot.minutes}
-            onChange={(value) => {
-              // One undo step per drag: the history from the drag's start is kept until it ends.
-              dragStart.current ??= history;
-              setHistory(previewMinute(history, slot.playerId, value));
+            // Capture, so a run of keys on any slider is one step before this press moves a value.
+            onPointerDownCapture={() => {
+              pressed.current = true;
+              setHistory(settleMinutes);
             }}
-            onChangeEnd={(value) => {
-              const start = dragStart.current ?? history;
-              dragStart.current = null;
-              setHistory(commitMinute(start, slot.playerId, value, loaded));
+            onKeyDownCapture={() => {
+              pressed.current = false;
             }}
-          />
+            onBlur={(event) => {
+              // A press can take the focus off a slider for a moment; its drag is not over then.
+              if (!pressed.current && !event.currentTarget.contains(event.relatedTarget)) setHistory(settleMinutes);
+            }}
+          >
+            <MinutesSlider
+              playerName={nameOf(slot.playerId)}
+              minutes={slot.minutes}
+              onChange={(value) => setHistory((h) => moveMinute(h, slot.playerId, value, loaded))}
+              onChangeEnd={() => {
+                // Each arrow press ends with this too, but a run of presses is one step.
+                if (!pressed.current) return;
+                pressed.current = false;
+                setHistory(settleMinutes);
+              }}
+            />
+          </div>
         ))}
       </div>
     </section>
@@ -323,7 +338,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <PageHead title={heading} note={NOTE_TEXT}>
         <div className={styles.actions}>
           <ShareButton />
-          <Button onPress={undo} isDisabled={history.past.length === 0}>
+          <Button onPress={undo} isDisabled={!canUndo(history)}>
             Undo
           </Button>
           <Button onPress={() => apply(clearTrade(history, loaded), "The trade is cleared.")}>Clear trade</Button>

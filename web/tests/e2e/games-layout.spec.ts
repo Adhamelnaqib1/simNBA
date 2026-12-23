@@ -85,6 +85,22 @@ async function expectNoMarkOverlap(page: Page): Promise<void> {
   expect(overlaps).toEqual([]);
 }
 
+/** Scrolls the element into view and gives its box once it no longer moves: a press while a list still scrolls is lost. */
+async function stillBox(target: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  await target.scrollIntoViewIfNeeded();
+  let last = "";
+  await expect
+    .poll(async () => {
+      const before = last;
+      last = JSON.stringify(await target.boundingBox());
+      return last !== "null" && last === before;
+    })
+    .toBe(true);
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("the element has no box");
+  return box;
+}
+
 /** Presses Tab until the control has focus: how a keyboard reader gets there. Fails if it never does. */
 async function tabTo(page: Page, control: Locator): Promise<void> {
   for (let presses = 0; presses < 150; presses += 1) {
@@ -1143,3 +1159,173 @@ test.describe("a player on both teams", () => {
   });
 });
 
+test.describe("trade lab minutes and Undo", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    await expect(sliderOf(page, "Dario Velasquez")).toBeVisible();
+  });
+
+  const sliderOf = (page: Page, name: string) => page.getByRole("slider", { name: `Minutes for ${name}` });
+  const undoButton = (page: Page) => page.getByRole("button", { name: "Undo" });
+
+  /** Every slider's minutes on the open team, in the order of the page. They always add up to 240.0. */
+  async function minutesOf(page: Page): Promise<number[]> {
+    const sliders = page.getByRole("region", { name: "Minutes for Northfield after the trade" }).getByRole("slider");
+    await expect(sliders.first()).toBeVisible();
+    const minutes = await sliders.evaluateAll((els) => els.map((el) => Number((el as HTMLInputElement).value)));
+    expect(minutes.reduce((sum, value) => sum + value, 0)).toBeCloseTo(240, 6);
+    return minutes;
+  }
+
+  /** Moves a slider as assistive technology does: input events only, with no press and no drag end. */
+  async function moveByInput(slider: Locator, values: readonly number[]): Promise<void> {
+    for (const value of values) {
+      await slider.evaluate((el, next) => {
+        // React listens for a value it did not set itself, so the native setter is used.
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, String(next));
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }, value);
+      await expect(slider).toHaveValue(String(value));
+    }
+  }
+
+  async function pressKeys(page: Page, slider: Locator, key: string, times: number): Promise<void> {
+    await slider.focus();
+    for (let i = 0; i < times; i += 1) await page.keyboard.press(key);
+  }
+
+  /** Drags a slider's thumb `by` pixels with the real mouse. */
+  async function dragThumb(page: Page, slider: Locator, by: number): Promise<void> {
+    // The native input is visually hidden inside the visible thumb.
+    const thumb = slider.locator("xpath=../..");
+    const box = await stillBox(thumb);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + by, y, { steps: 10 });
+    await page.mouse.up();
+  }
+
+  /** Presses Undo once for each state, newest first, and checks that each press brings that one back. */
+  async function expectUndoSteps(page: Page, states: readonly number[][]): Promise<void> {
+    for (const state of states) {
+      await expect(undoButton(page)).toBeEnabled();
+      await undoButton(page).click();
+      await expect.poll(() => minutesOf(page)).toEqual(state);
+    }
+    await expect(undoButton(page)).toBeDisabled();
+    // The button that was pressed is off now, so the focus moves on.
+    await expect(page.getByRole("button", { name: "Clear trade" })).toBeFocused();
+  }
+
+  test("two sliders moved with no drag end are two undo steps, and Undo is on at once", async ({ page }) => {
+    const start = await minutesOf(page);
+    await moveByInput(sliderOf(page, "Dario Velasquez"), [20, 22, 24.5]);
+    await expect(undoButton(page)).toBeEnabled();
+    const first = await minutesOf(page);
+    await moveByInput(sliderOf(page, "Pell Ostrander"), [12, 10.5]);
+    expect(await minutesOf(page)).not.toEqual(first);
+    await expectUndoSteps(page, [first, start]);
+  });
+
+  test("Undo of the only change, still open, moves the focus on as any last Undo does", async ({ page }) => {
+    const start = await minutesOf(page);
+    await moveByInput(sliderOf(page, "Dario Velasquez"), [20]);
+    await expectUndoSteps(page, [start]);
+  });
+
+  test("a slider moved with no drag end is kept when another one is dragged", async ({ page }) => {
+    const start = await minutesOf(page);
+    await moveByInput(sliderOf(page, "Dario Velasquez"), [20]);
+    const first = await minutesOf(page);
+    await dragThumb(page, sliderOf(page, "Pell Ostrander"), -40);
+    expect(await minutesOf(page)).not.toEqual(first);
+    await expectUndoSteps(page, [first, start]);
+  });
+
+  test("with a send in between, Undo takes the changes back in the order they were made", async ({ page }) => {
+    const lane = page.getByRole("list", { name: "To Northfield" });
+    const start = await minutesOf(page);
+    await moveByInput(sliderOf(page, "Dario Velasquez"), [20]);
+    const first = await minutesOf(page);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    const choice = page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Ines Varga");
+    await stillBox(choice);
+    await choice.click();
+    await expect(lane.getByText("Ines Varga")).toBeVisible();
+    const sent = await minutesOf(page);
+    await moveByInput(sliderOf(page, "Pell Ostrander"), [10]);
+    await undoButton(page).click();
+    await expect.poll(() => minutesOf(page)).toEqual(sent);
+    await expect(lane.getByText("Ines Varga")).toBeVisible();
+    await undoButton(page).click();
+    await expect(lane.getByText("Ines Varga")).toHaveCount(0);
+    expect(await minutesOf(page)).toEqual(first);
+    await expectUndoSteps(page, [start]);
+  });
+
+  test("keys on one slider and a mouse drag on another are two undo steps", async ({ page }) => {
+    const start = await minutesOf(page);
+    await pressKeys(page, sliderOf(page, "Dario Velasquez"), "ArrowRight", 3);
+    const keyed = await minutesOf(page);
+    await dragThumb(page, sliderOf(page, "Pell Ostrander"), -40);
+    expect(await minutesOf(page)).not.toEqual(keyed);
+    await expectUndoSteps(page, [keyed, start]);
+  });
+
+  test("keys, a drag and keys again on one slider are three undo steps", async ({ page }) => {
+    const slider = sliderOf(page, "Dario Velasquez");
+    const start = await minutesOf(page);
+    await pressKeys(page, slider, "ArrowLeft", 4);
+    const keyed = await minutesOf(page);
+    await dragThumb(page, slider, -60);
+    const dragged = await minutesOf(page);
+    expect(dragged).not.toEqual(keyed);
+    await pressKeys(page, slider, "ArrowLeft", 2);
+    expect(await minutesOf(page)).not.toEqual(dragged);
+    await expectUndoSteps(page, [dragged, keyed, start]);
+  });
+
+  test("ten presses of an arrow key are one undo step", async ({ page }) => {
+    const slider = sliderOf(page, "Dario Velasquez");
+    const start = await minutesOf(page);
+    const before = Number(await slider.inputValue());
+    await pressKeys(page, slider, "ArrowLeft", 10);
+    expect(Number(await slider.inputValue())).toBeCloseTo(before - 1, 6);
+    await expectUndoSteps(page, [start]);
+  });
+
+  test("leaving a slider closes its run of keys, so coming back to it starts another step", async ({ page }) => {
+    const slider = sliderOf(page, "Dario Velasquez");
+    const start = await minutesOf(page);
+    await pressKeys(page, slider, "ArrowLeft", 3);
+    const first = await minutesOf(page);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(slider).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    expect(await minutesOf(page)).not.toEqual(first);
+    await expectUndoSteps(page, [first, start]);
+  });
+
+  test("a press on the track that goes on as a drag is one undo step, on a slider that has the focus or not", async ({ page }) => {
+    const start = await minutesOf(page);
+    await sliderOf(page, "Pell Ostrander").focus();
+    const states = [start];
+    for (const name of ["Pell Ostrander", "Dario Velasquez"]) {
+      // The input sits in the thumb, and the thumb in the track.
+      const track = await stillBox(sliderOf(page, name).locator("xpath=../../.."));
+      const y = track.y + track.height / 2;
+      await page.mouse.move(track.x + track.width * 0.2, y);
+      await page.mouse.down();
+      await page.mouse.move(track.x + track.width * 0.35, y, { steps: 8 });
+      await page.mouse.up();
+      states.unshift(await minutesOf(page));
+    }
+    await expectUndoSteps(page, states.slice(1));
+  });
+});
