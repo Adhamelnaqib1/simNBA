@@ -191,3 +191,4 @@ Decision: LoadState gets a plain look for use inside panels (no box in a box)
 Task T6: implementer done (d219be5); 44 seasons, 582 fit players, largest season file 25 KB gzip; full pytest in its worktree 1948 passed; review running. One rm -rf of a scratch folder was denied to the builder and not retried
 Task T8: review round 1 changes needed (maths equal to Python on 13,000 cases; translateSeason wiring untested, non-finite in fit); fix running
 Decision: System fit keeps M6 (the factor against a team of average style) and the page says exactly that — against his own team the direction differs in 24.5% of cases — cost if wrong: a less natural question is answered, but truthfully
+Task T9: review round 2 changes needed (NaN as sign for missing; two test gaps); maths equal to Python with the real curve (19,414 fives within 2e-14; 100,000 games win chance 0.5128 against 0.5095, SE 0.0022). Second failed review: a fresh implementer takes over (CLAUDE.md section 1)
