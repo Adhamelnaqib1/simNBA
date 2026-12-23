@@ -496,3 +496,24 @@ test("the phone notes name only the marks and lines that are drawn at that width
   await page.setViewportSize({ width: 1360, height: 900 });
   await expect(page.getByText("The line marks no change.")).toBeVisible();
 });
+
+test("at 320 pixels the change and the range of a System fit row keep 8 pixels or more apart", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(FIT);
+  await chooseDarioAndTeam(page);
+  const gaps = await page.getByRole("table", { name: "On offence" }).evaluate((table) =>
+    Array.from(table.querySelectorAll("tbody tr")).map((row) => {
+      const [change, range] = Array.from(row.querySelectorAll("td"));
+      const edge = (cell: Element | undefined, side: "left" | "right"): number => {
+        const box = document.createRange();
+        box.selectNodeContents(cell ?? row);
+        return box.getBoundingClientRect()[side];
+      };
+      return edge(range, "left") - edge(change, "right");
+    }),
+  );
+  expect(gaps.length).toBeGreaterThan(0);
+  for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(8);
+});

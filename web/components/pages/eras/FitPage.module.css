@@ -90,6 +90,19 @@
   width: 20%;
 }
 
+/* On a phone the word "change" must fit its column, and a wrapped "no change" keeps clear space
+   from the range beside it, even at 320 pixels. */
+@media (max-width: 720px) {
+  .result :is(th, td):first-child {
+    width: 38%;
+  }
+
+  .result :is(th, td):nth-child(2) {
+    width: 24%;
+    padding-inline-end: var(--space-2);
+  }
+}
+
 /* The reference line is drawn only where the tracks are, so the note names it only there. */
 .lineNote {
   display: none;
