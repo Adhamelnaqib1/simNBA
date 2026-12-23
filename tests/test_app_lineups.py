@@ -893,7 +893,7 @@ def _scaled_fakes(
     monkeypatch: pytest.MonkeyPatch, actual_weight: int, *, scaled_lo: float = -10.0
 ) -> dict[str, list[Any]]:
     """Distinct probabilities and margins for each of the four sims, so a swap shows."""
-    seen: dict[str, list[Any]] = {"unscaled": [], "scaled": []}
+    seen: dict[str, list[Any]] = {"unscaled": [], "scaled": [], "scaling": []}
     table = {
         ("unscaled", True): (0.62, -1.0, 1.0), ("unscaled", False): (0.38, -21.0, 21.0),
         ("scaled", True): (0.55, scaled_lo, 9.0), ("scaled", False): (0.45, -7.0, 7.0),
@@ -914,7 +914,12 @@ def _scaled_fakes(
 
     monkeypatch.setattr(app_lineups, "_simulate", unscaled)
     monkeypatch.setattr(app_lineups, "simulate_scaled", scaled)
-    monkeypatch.setattr(app_lineups, "scaled_season_ratings", lambda i, s, f, seed: "ratings")
+
+    def scaling(_inp: object, shares: pd.DataFrame, factor: float, seed: int) -> str:
+        seen["scaling"].append((shares, factor, seed))
+        return "ratings"
+
+    monkeypatch.setattr(app_lineups, "scaled_season_ratings", scaling)
     return seen
 
 
@@ -938,6 +943,32 @@ def test_run_scaled_passes_each_table_with_the_scaled_ratings_of_its_run(
     out = pd.read_parquet(tmp_path / "out" / "scaled" / "games.parquet")
     assert np.array_equal(out["actual"].to_numpy(), _probs(games, 0.55))
     assert np.array_equal(out["sampled"].to_numpy(), _probs(games, 0.45))
+
+
+def test_run_scaled_scales_the_held_out_shares_with_the_learned_factor_and_the_run_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stints = pd.concat(
+        [_league_stints("2024-25", 1), _league_stints("2025-26", 2)], ignore_index=True
+    )
+    actual_weight = int(lineup_table(stints)["weight"].sum())
+    _patch_runner(monkeypatch, actual_weight)
+    seen = _scaled_fakes(monkeypatch, actual_weight)
+    args = _run_args(tmp_path, stints)
+    args.seed = 7  # not the default, so a run that passes 42 is caught
+    games = games_from_stints(stints)
+    _write_saved(args, games, sim=_probs(games, 0.62), r1=_probs(games, 0.5),
+                 r2=_probs(games, 0.52))  # fmt: skip
+
+    run_scaled_comparison(
+        _league_inp(stints, HELD_SEASONS), None, args, 0.5, tmp_path / "range.json"
+    )  # type: ignore[arg-type]
+
+    [(shares, factor, seed)] = seen["scaling"]  # one scaling call for the whole run
+    assert factor == 0.5  # the learned factor, not 1.0
+    assert seed == 7  # the run's seed
+    assert set(shares["season"].astype(str)) == set(HELD_SEASONS)
+    pd.testing.assert_frame_equal(shares, oncourt_shares(stints))
 
 
 def test_run_scaled_takes_r1_r2_and_unscaled_from_their_own_sources(
@@ -1151,6 +1182,63 @@ def test_rescore_refuses_a_saved_number_it_cannot_reproduce(
     path.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match="rescore changed"):
         app_lineups.rescore_scaled(None, args)  # type: ignore[arg-type]
+
+
+def _fresh_two_season_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A fresh unscaled run and a fresh scaled run on a two-season league; returns the args."""
+    stints = pd.concat(
+        [_league_stints("2024-25", 1), _league_stints("2025-26", 2)], ignore_index=True
+    )
+    actual_weight = int(lineup_table(stints)["weight"].sum())
+    _patch_runner(monkeypatch, actual_weight)
+    _scaled_fakes(monkeypatch, actual_weight)
+    monkeypatch.setattr(app_lineups, "_read_stints", lambda d, s: stints[stints["season"] == s])
+    monkeypatch.setattr(app_lineups, "TARGETS", HELD_SEASONS)
+    args = _run_args(tmp_path, stints)
+    games = games_from_stints(stints)
+    _write_saved(args, games, sim=_probs(games, 0.62), r1=_probs(games, 0.5),
+                 r2=_probs(games, 0.52))  # fmt: skip
+    inp = _league_inp(stints)
+    inp.heldout = list(HELD_SEASONS)
+    run_comparison(inp, None, args)  # type: ignore[arg-type]
+    run_scaled_comparison(inp, None, args, 0.5, tmp_path / "range.json")  # type: ignore[arg-type]
+    return args
+
+
+def test_rescore_refuses_a_saved_score_it_cannot_reproduce_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = _fresh_two_season_run(tmp_path, monkeypatch)
+    out = tmp_path / "out" / "scaled"
+    scores = pd.read_parquet(out / "scores.parquet")
+    scores["brier_diff"] = scores["brier_diff"] + 1e-9  # one part in a billion is still a change
+    scores.to_parquet(out / "scores.parquet", index=False)
+    names = ("games.parquet", "scores.parquet", "summary.json", "heldout_runs.jsonl")
+    before = {name: (out / name).read_bytes() for name in names}
+
+    with pytest.raises(ValueError, match="rescore changed scores column 'brier_diff'"):
+        app_lineups.rescore_scaled(None, args)  # type: ignore[arg-type]
+
+    assert {name: (out / name).read_bytes() for name in names} == before
+
+
+def test_rescore_keeps_every_column_and_key_the_fresh_run_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = _fresh_two_season_run(tmp_path, monkeypatch)
+    out = tmp_path / "out" / "scaled"
+    games_before = pd.read_parquet(out / "games.parquet")
+    summary_before = json.loads((out / "summary.json").read_text())
+    assert "unscaled_sampled" in games_before.columns  # the fresh run saves it
+
+    app_lineups.rescore_scaled(None, args)  # type: ignore[arg-type]
+
+    games_after = pd.read_parquet(out / "games.parquet")
+    summary_after = json.loads((out / "summary.json").read_text())
+    pd.testing.assert_frame_equal(games_after, games_before)
+    assert set(summary_before) <= set(summary_after)  # keys only ever added
+    for key, value in summary_before.items():
+        assert summary_after[key] == value, key
 
 
 # ---------------------------------------------------------------- scoring pieces

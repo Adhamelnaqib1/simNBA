@@ -978,7 +978,7 @@ def rescore_scaled(con: duckdb.DuckDBPyConnection, args: argparse.Namespace) -> 
     _assert_scores_unchanged(old_scores, scores)
     _record_run(out, args, float(old["factor"]), kind="rescore")
     summary = {**old, **new}
-    _write_scaled(out, frame.drop(columns=["unscaled_sampled"]), scores, summary)
+    _write_scaled(out, frame, scores, summary)
     return summary
 
 
