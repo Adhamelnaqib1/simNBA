@@ -378,3 +378,85 @@ test.describe("trade lab", () => {
     });
   }
 });
+
+interface PlayerLike {
+  id: number;
+  name: string;
+  [field: string]: unknown;
+}
+interface RosterSlotLike {
+  playerId: number;
+  minutes: number;
+}
+interface TeamLike {
+  id: number;
+  roster: RosterSlotLike[];
+}
+interface TeamsDoc {
+  teams: TeamLike[];
+}
+interface PlayersDoc {
+  players: PlayerLike[];
+}
+
+const FIFTEEN = 15;
+
+/**
+ * Grows one team's roster to fifteen players for this test only: four invented reserves are added,
+ * and the team's first player is named for the test. The fixture files on disk are not changed.
+ * The reserves play no minutes and have no rating, so the roster keeps its total and the draws.
+ */
+function fifteenPlayerRoster(teams: TeamsDoc, players: PlayersDoc, teamId: number): void {
+  const team = teams.teams.find((t) => t.id === teamId);
+  if (team === undefined) throw new Error(`the fixture has no team ${teamId}`);
+  const first = team.roster[0];
+  const star = players.players.find((p) => p.id === first?.playerId);
+  if (first === undefined || star === undefined) throw new Error("the team has no first player");
+  star.name = "Giannis Antetokounmpo";
+  let nextId = Math.max(...players.players.map((p) => p.id)) + 1;
+  while (team.roster.length < FIFTEEN) {
+    const template = team.roster[team.roster.length - 1] ?? first;
+    // Unrated, as the data has it: no draw column, so the draw columns stay unique.
+    players.players.push({ ...star, id: nextId, name: `Reserve ${nextId}`, draw: null, o: null, d: null, poss: null, usg: null, shot: null });
+    // A reserve plays no minutes, so the roster still adds up to the team's 240.
+    team.roster.push({ ...template, playerId: nextId, minutes: 0 });
+    nextId += 1;
+  }
+}
+
+/** Serves the fixture, with the team's roster grown to fifteen. Routes registered later answer first. */
+async function serveFifteenPlayerRoster(page: Page, teamId: number): Promise<void> {
+  const teams = JSON.parse(readFileSync(`${FIXTURE_DIR}teams.json`, "utf8")) as TeamsDoc;
+  const players = JSON.parse(readFileSync(`${FIXTURE_DIR}players.json`, "utf8")) as PlayersDoc;
+  fifteenPlayerRoster(teams, players, teamId);
+  await serveFixtureData(page);
+  await page.route("**/data/teams.json", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(teams) }),
+  );
+  await page.route("**/data/players.json", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(players) }),
+  );
+}
+
+test.describe("fifteen players on the site", () => {
+  test("the trade lab lists all fifteen players of a team, with a long name, at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await serveFifteenPlayerRoster(page, NORTHFIELD_ID);
+    await page.goto(`/trade/?a=${HALVARD_ID}&b=${NORTHFIELD_ID}`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Send a player" }).click();
+    const dialog = page.getByRole("dialog", { name: "Send a player from Northfield" });
+    await expect(dialog.getByText("Giannis Antetokounmpo")).toBeVisible();
+    await expect(dialog.getByText(/^Reserve \d+$/)).toHaveCount(FIFTEEN - 11);
+    await expectNoSidewaysScroll(page);
+  });
+
+  test("the simulator shows a fifteen-player roster with a long name at 390px, with no sideways scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await serveFifteenPlayerRoster(page, NORTHFIELD_ID);
+    await page.goto(`/simulator/?h=${HALVARD_ID}&a=${NORTHFIELD_ID}`);
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
+    await expect(page.getByText("Giannis Antetokounmpo").first()).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  });
+});
+
