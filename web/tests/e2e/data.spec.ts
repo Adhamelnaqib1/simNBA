@@ -8,7 +8,8 @@ test("the fixture data answers meta.json, and a failure is served once before it
 }) => {
   await useFixtureData(page);
   await failData(page, "meta.json", 1);
-  await page.goto("/");
+  // A page that loads no data, so the first request for meta.json is this test's own.
+  await page.goto("/parts/ui/");
 
   const first = await page.evaluate(async () => {
     try {
