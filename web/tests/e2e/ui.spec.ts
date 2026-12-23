@@ -54,6 +54,57 @@ test("focus goes into the dialog, Escape closes it, and focus returns to the but
   await expect(button).toBeFocused();
 });
 
+test("ArrowDown in the search box moves focus to the first option", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeFocused();
+});
+
+test("ArrowUp from the first option goes back to the search box", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
+test("Enter in the search box picks the one player left", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await expect(page.getByText("1 player matches.")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("Picked: player 103")).toBeVisible();
+});
+
+test("Enter in the search box picks nothing while more than one player is left", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("a");
+  await expect(page.getByText(/^\d+ players match\.$/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText(/^Picked: player/)).toHaveCount(0);
+});
+
+test("typing a letter in the list moves focus to the next enabled option that starts with it", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("o");
+  await expect(page.getByRole("option", { name: /^Owen Pike/ })).toBeFocused();
+});
+
 test("a click outside the dialog and the Close button both close it", async ({ page }) => {
   await page.goto(PAGE);
   await openPicker(page, "Add a player");

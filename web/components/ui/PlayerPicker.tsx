@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { Input, Label, SearchField } from "react-aria-components";
 
 import { Button } from "@/components/ui/Button";
@@ -51,15 +51,47 @@ export function optionsFor(
 export function PlayerPicker({ heading, players, onPick, isOpen, onOpenChange }: PlayerPickerProps) {
   const [query, setQuery] = useState("");
   const { options, total } = useMemo(() => optionsFor(players, query), [players, query]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const close = (open: boolean): void => {
     if (!open) setQuery("");
     onOpenChange(open);
+  };
+  const pick = (key: string): void => {
+    onPick(Number(key));
+    close(false);
+  };
+  // Enter picks only when one player is left: with more, the reader chooses from the list.
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === "ArrowDown" && options.length > 0) {
+      event.preventDefault();
+      listRef.current?.focus();
+    }
+    const [only] = options;
+    if (event.key === "Enter" && only !== undefined && options.length === 1) {
+      if (only.disabledReason !== undefined) return;
+      event.preventDefault();
+      pick(only.key);
+    }
+  };
+  // ArrowUp on the first option goes back to the search box, as in a combo box.
+  const onListKey = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const first = listRef.current?.querySelector('[role="option"]');
+    if (event.key === "ArrowUp" && event.target === first) {
+      event.preventDefault();
+      inputRef.current?.focus();
+    }
   };
   return (
     <PickerDialog heading={heading} isOpen={isOpen} onOpenChange={close}>
       <SearchField className={styles.search} value={query} onChange={setQuery} autoFocus>
         <Label>Search players</Label>
-        <Input className={styles.input} placeholder="Type a name" />
+        <Input
+          ref={inputRef}
+          className={styles.input}
+          placeholder="Type a name"
+          onKeyDown={onSearchKey}
+        />
       </SearchField>
       <p className={styles.count} aria-live="polite">
         {total === 0
@@ -70,16 +102,16 @@ export function PlayerPicker({ heading, players, onPick, isOpen, onOpenChange }:
           : ""}
       </p>
       {total === 0 ? <Button onPress={() => setQuery("")}>Clear search</Button> : null}
-      <OptionList
-        label="Players"
-        options={options}
-        emptyText="No player to choose."
-        autoFocus={false}
-        onPick={(key) => {
-          onPick(Number(key));
-          close(false);
-        }}
-      />
+      <div className={styles.pick} onKeyDown={onListKey}>
+        <OptionList
+          label="Players"
+          options={options}
+          emptyText="No player to choose."
+          autoFocus={false}
+          listRef={listRef}
+          onPick={pick}
+        />
+      </div>
     </PickerDialog>
   );
 }

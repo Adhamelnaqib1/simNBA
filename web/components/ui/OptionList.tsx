@@ -1,5 +1,6 @@
 "use client";
 
+import type { RefObject } from "react";
 import { ListBox, ListBoxItem } from "react-aria-components";
 
 import styles from "./OptionList.module.css";
@@ -24,6 +25,8 @@ export interface OptionListProps {
   readonly emptyText?: string;
   /** Whether the list takes focus on open. A dialog with a search box turns this off. */
   readonly autoFocus?: boolean;
+  /** Lets a search box above the list move focus into it. */
+  readonly listRef?: RefObject<HTMLDivElement | null>;
 }
 
 /**
@@ -37,9 +40,11 @@ export function OptionList({
   current,
   emptyText,
   autoFocus = true,
+  listRef,
 }: OptionListProps) {
   return (
     <ListBox
+      ref={listRef}
       aria-label={label}
       className={styles.list}
       items={options}
