@@ -343,3 +343,6 @@ Decision: the sign that more players follow on the bench gets its own space besi
 Task T13: complete (branch feat/simnba-p6-t13, commits 37858a2..7408806, Opus re-review approved | 3 minor go to T14: two one-sided tests, the a-before-b test with two five-man teams, total limit 1e-8); merged after T24, because it builds on that branch
 Task T24: last fix round (Opus) complete (aab6117..1a6b8e2): 3 important and 7 small points, 1066 unit tests with the real export, games-layout.spec twice 230 passed; scoped Opus re-review running
 Decision: T14 starts on a branch that holds T24 and T13 before T24's re-review is over; its files (source.ts, engine/index.ts, new real-export specs) are nobody else's — cost if wrong: a late T24 fix is merged into it
+Usage limit 21:30 to 23:50: four agents stopped and were resumed; no commit lost
+Task T26a: Sonnet review 1 changes required (1 critical: "Numbers updated" spoken without an update; 3 important: ArrowUp above a disabled row, figures out of line at some widths, untested "Working out"); fix round 1 to a fresh implementer
+Decision: questions replaced every 400 ms for more than 1 s keep saying "Working out the new numbers" once — the visitor has had no new number for a second, so the sentence is true — cost if wrong: one spoken line too many
