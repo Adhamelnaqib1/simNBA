@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-import { FitPage } from "@/app/fit/FitPage";
+import { FitPage } from "@/components/pages/eras/FitPage";
 import type { PageSource } from "@/lib/results/source";
 import { sampleSource } from "@/tests/fixtures/sampleSource";
 

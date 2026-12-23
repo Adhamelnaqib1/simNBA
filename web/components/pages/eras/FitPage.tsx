@@ -25,7 +25,7 @@ import { useAnswer } from "@/lib/results/useAnswer";
 import { type Dropped, type FitState, decodeFit, encodeFit, type KnownIds } from "@/lib/state/url";
 import { useLinkState } from "@/lib/state/useLinkState";
 
-import styles from "./FitPage.module.css";
+import styles from "@/components/pages/eras/FitPage.module.css";
 
 export interface FitPageProps {
   readonly source: PageSource;

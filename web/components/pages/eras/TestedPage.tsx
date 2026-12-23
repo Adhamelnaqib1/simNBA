@@ -18,7 +18,7 @@ import { tierWords } from "@/components/ui/words";
 import type { Coverage, Meta, TestResult, ToolPage } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 
-import styles from "./TestedPage.module.css";
+import styles from "@/components/pages/eras/TestedPage.module.css";
 
 const TOOL_NAMES: Record<ToolPage, string> = {
   team: "Team builder",
