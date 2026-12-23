@@ -96,7 +96,7 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
   const { homeWins, margin } = answer;
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   return (
-    <div className={stale ? styles.stale : undefined}>
+    <div className={stale ? `${styles.result} ${styles.stale}` : styles.result}>
       <h2 className={styles.winner}>{`${homeName} wins`}</h2>
       <p className={styles.share}>{sharePercent(homeWins.point)}</p>
       <p>{`Between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
