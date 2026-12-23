@@ -358,3 +358,20 @@ test.describe("remove on a phone", () => {
     expect(target.y).toBeGreaterThanOrEqual(rowBox.y);
   });
 });
+
+test.describe("the dropped-link note", () => {
+  for (const [page, route, next] of [
+    ["team builder", TEAM, "Projected rating"],
+    ["player swap", SWAP, "Change in net rating"],
+  ] as const) {
+    test(`on the ${page} page, the results start a section gap below the note`, async ({ page: browser }) => {
+      await browser.goto(`${route}?t=99999`);
+      const note = browser.getByRole("region", { name: "Left out of the shared link", exact: true });
+      await expect(note).toBeVisible();
+      const noteBox = await note.boundingBox();
+      const nextBox = await browser.getByRole("region", { name: next, exact: true }).boundingBox();
+      if (noteBox === null || nextBox === null) throw new Error("the note or the results have no box");
+      expect(nextBox.y - (noteBox.y + noteBox.height)).toBeGreaterThanOrEqual(24);
+    });
+  }
+});

@@ -233,7 +233,11 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
         <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
         <ShareButton />
       </PageHead>
-      <DroppedNote items={dropped} />
+      {dropped.length === 0 ? null : (
+        <div className={teamStyles.dropped}>
+          <DroppedNote items={dropped} />
+        </div>
+      )}
       <Columns>
         <div className={styles.side}>
           <ChoiceBoard

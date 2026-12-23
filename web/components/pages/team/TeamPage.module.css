@@ -1,5 +1,10 @@
 /* Shared by the team builder and the player swap. Colours, type and space come from tokens.css. */
 
+/* The dropped-link note sits a section above the results, the same gap as between the columns. */
+.dropped {
+  margin-block-end: var(--space-8);
+}
+
 .court {
   display: flex;
   flex-direction: column;

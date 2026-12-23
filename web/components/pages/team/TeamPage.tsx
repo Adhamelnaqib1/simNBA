@@ -312,7 +312,11 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
         <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
         <ShareButton />
       </PageHead>
-      <DroppedNote items={dropped} />
+      {dropped.length === 0 ? null : (
+        <div className={styles.dropped}>
+          <DroppedNote items={dropped} />
+        </div>
+      )}
       <Columns>
         <div className={styles.court}>
           <MagnetTable
