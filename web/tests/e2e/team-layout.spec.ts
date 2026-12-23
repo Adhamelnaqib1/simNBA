@@ -904,6 +904,16 @@ test.describe("layout, both pages", () => {
       }
     }
 
+    test(`${name}: every button is 44 pixels high on the phone project, 40 elsewhere`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 390, height: 900 });
+      await page.goto(route);
+      await ready(page);
+      const heights = await page.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().height));
+      const minimum = testInfo.project.name === "phone" ? 44 : 40;
+      expect(heights.length, "the page has buttons").toBeGreaterThan(0);
+      for (const height of heights) expect(height).toBeGreaterThanOrEqual(minimum);
+    });
+
     test(`${name}: the head's last button ends at the head's right edge, at 390 and 1360px`, async ({ page }) => {
       for (const width of [390, 1360]) {
         await page.setViewportSize({ width, height: 900 });
