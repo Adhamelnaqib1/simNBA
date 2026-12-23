@@ -16,7 +16,7 @@ import {
   withPlacement,
   withTeam,
 } from "@/components/pages/games/simState";
-import { unratedSentence } from "@/components/pages/games/words";
+import { pageNames, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
@@ -138,12 +138,15 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
 
   const teamName = (id: number | null): string =>
     loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
   // The result names the teams that played it, so a change of teams never renames an old result.
   const shown = played ?? page.state;
-  const shownHome = teamName(shown.home.team) || "Home";
-  const shownAway = teamName(shown.away.team) || "Away";
-  const homeName = teamName(page.state.home.team) || "Home";
-  const awayName = teamName(page.state.away.team) || "Away";
+  const [shownHomeLabel, shownAwayLabel] = pageNames(placeOf(shown.home.team), placeOf(shown.away.team));
+  const shownHome = shownHomeLabel || "Home";
+  const shownAway = shownAwayLabel || "Away";
+  const [homeLabel, awayLabel] = pageNames(placeOf(page.state.home.team), placeOf(page.state.away.team));
+  const homeName = homeLabel || "Home";
+  const awayName = awayLabel || "Away";
   const nameMap = useMemo(() => new Map(loaded.players.players.map((p) => [p.id, p.name] as const)), [loaded]);
   const nameOf = (id: number): string => nameMap.get(id) ?? `Player ${id}`;
   const zones = useMemo(() => simZones(homeName, awayName), [homeName, awayName]);

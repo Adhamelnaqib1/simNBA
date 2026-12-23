@@ -8,7 +8,13 @@ import type { Move, Placement, Zone } from "@/components/board";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
 import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
 import { samePlacement } from "@/components/pages/games/placement";
-import { changeSentence, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
+import {
+  changeSentence,
+  pageNames,
+  type TeamPlace,
+  unratedSentence,
+  zeroMinutesSentence,
+} from "@/components/pages/games/words";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
 import {
   type TradeHistory,
@@ -159,8 +165,10 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const dragStart = useRef<TradeHistory | null>(null);
 
   const cityOf = (id: number | null): string => loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
-  const aName = cityOf(trade.a) || "First team";
-  const bName = cityOf(trade.b) || "Second team";
+  const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
+  const [aLabel, bLabel] = pageNames(placeOf(trade.a), placeOf(trade.b));
+  const aName = aLabel || "First team";
+  const bName = bLabel || "Second team";
   const bothChosen = trade.a !== null && trade.b !== null;
   const nameMap = useMemo(() => new Map(loaded.players.players.map((p) => [p.id, p.name] as const)), [loaded]);
   const nameOf = (id: number): string => nameMap.get(id) ?? `Player ${id}`;

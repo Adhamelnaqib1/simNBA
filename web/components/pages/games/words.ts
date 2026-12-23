@@ -56,3 +56,28 @@ export function zeroMinutesSentence(names: readonly string[]): string | null {
   const subject = names.length === 1 ? `${names[0]} has` : `${joinWords([...names])} have`;
   return `${subject} 0 minutes here. Set them with Change minutes.`;
 }
+
+/** A team as a page names it: its place (the city) and its nickname. */
+export interface TeamPlace {
+  readonly city: string;
+  readonly name: string;
+}
+
+/** Two spellings of one place: the Los Angeles teams are "LA" in some data and "Los Angeles" in others. */
+function placeKey(city: string): string {
+  return city === "LA" ? "Los Angeles" : city;
+}
+
+/**
+ * The two teams' names on a page: their place alone, or place and name when both would show the same
+ * place, so "LA Clippers against Los Angeles Lakers" never reads "LA against Los Angeles". An empty
+ * string for a team not chosen yet.
+ */
+export function pageNames(a: TeamPlace | null, b: TeamPlace | null): readonly [string, string] {
+  const same = a !== null && b !== null && placeKey(a.city) === placeKey(b.city);
+  const label = (team: TeamPlace | null): string => {
+    if (team === null) return "";
+    return same ? `${team.city} ${team.name}` : team.city;
+  };
+  return [label(a), label(b)];
+}

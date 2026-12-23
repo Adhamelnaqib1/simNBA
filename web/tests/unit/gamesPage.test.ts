@@ -12,7 +12,7 @@ import {
   simLayout,
   simRule,
 } from "@/components/pages/games/simBoard";
-import { changeSentence, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
+import { changeSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
 import {
   startSim,
@@ -181,6 +181,28 @@ describe("minutesAfterMove", () => {
     const before = { "home-floor": [1, 2, 3, 4, 5], "home-bench": [6, 7] };
     const after = { "home-floor": [null, 2, 3, 4, 5], "home-bench": [6, 7, 1] };
     expect(minutesAfterMove(before, after, slots, "home")).toEqual(slots);
+  });
+});
+
+describe("team names on a page", () => {
+  const clippers = { city: "LA", name: "Clippers" };
+  const lakers = { city: "Los Angeles", name: "Lakers" };
+  const halvard = { city: "Halvard", name: "Tides" };
+
+  it("uses the place alone when the two teams have different places", () => {
+    expect(pageNames(halvard, { city: "Northfield", name: "Kestrels" })).toEqual(["Halvard", "Northfield"]);
+  });
+
+  it("uses place and name when both teams would show the same place, LA and Los Angeles alike", () => {
+    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "Los Angeles Lakers"]);
+    expect(pageNames({ city: "Los Angeles", name: "Clippers" }, { city: "LA", name: "Lakers" })).toEqual([
+      "Los Angeles Clippers",
+      "LA Lakers",
+    ]);
+  });
+
+  it("gives an empty name for a team not yet chosen, and the place of the one chosen", () => {
+    expect(pageNames(clippers, null)).toEqual(["LA", ""]);
   });
 });
 
