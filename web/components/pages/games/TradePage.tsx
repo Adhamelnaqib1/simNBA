@@ -30,7 +30,8 @@ import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
-import { plain } from "@/components/ui/format";
+import { BigFigure } from "@/components/ui/BigFigure";
+import { plain, signed } from "@/components/ui/format";
 import type { PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
@@ -103,10 +104,19 @@ function TeamResult({ name, side, answer, scales, nameOf }: TeamResultProps) {
   const tone = side === "a" ? "accent" : "other";
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   const format = (x: number) => plain(x, 1);
+  const signedText = (x: number) => signed(x, 1);
   return (
     <>
       <h2 className={styles.teamName}>{`${name} after the trade`}</h2>
-      <p className={styles.verdict}>{changeSentence(answer.change.net)}</p>
+      <div className={styles.verdict}>
+        <BigFigure
+          label="Change in net rating"
+          estimate={answer.change.net}
+          format={signedText}
+          size="side"
+          rangeWords={() => changeSentence(answer.change.net)}
+        />
+      </div>
       <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} tone={tone} />
       <BeforeAfter label="Offence" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
       <BeforeAfter label="Defence" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />

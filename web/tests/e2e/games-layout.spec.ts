@@ -226,6 +226,19 @@ test.describe("trade lab", () => {
     await expect(page.getByText("Nobody in the lane yet")).toBeVisible();
   });
 
+  test("the change in net rating is a big figure with its sentence beside it, and space before the bars", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const panel = page.getByRole("region", { name: "Halvard after the trade" });
+    await expect(panel.getByText("Change in net rating")).toBeVisible();
+    await expect(panel.getByText(/^(Better|Worse) by |^No change/)).toHaveCount(1);
+    const figure = await panel.locator("[data-size='side']").boundingBox();
+    const firstBar = await panel.getByText("Net rating", { exact: true }).boundingBox();
+    expect(figure).not.toBeNull();
+    expect(firstBar).not.toBeNull();
+    if (figure === null || firstBar === null) return;
+    expect(firstBar.y - (figure.y + figure.height)).toBeGreaterThanOrEqual(16);
+  });
+
   test("the minutes sliders open for one team after the trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();

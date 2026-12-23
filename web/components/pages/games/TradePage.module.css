@@ -92,9 +92,9 @@
   margin: 0 0 var(--space-3);
 }
 
-.teamName + p,
+/* The change in net rating sits clear of the first bar, so the bar reads as its own figure. */
 .verdict {
-  margin-top: 0;
+  margin-bottom: var(--space-5);
 }
 
 .quiet {
