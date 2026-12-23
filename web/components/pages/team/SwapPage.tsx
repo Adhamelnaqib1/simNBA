@@ -199,14 +199,18 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
 
   return (
     <>
-      <PageHead title={title}>
+      <PageHead
+        title={title}
+        main={
+          view.out === null ? null : (
+            <Button variant="main" onPress={ready ? keep : () => setPicking(true)} isDisabled={ready && answer.status !== "ready"}>
+              {ready ? "Keep this swap" : "Choose who comes in"}
+            </Button>
+          )
+        }
+      >
         <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
         <ShareButton />
-        {view.out === null ? null : (
-          <Button variant="main" onPress={ready ? keep : () => setPicking(true)} isDisabled={ready && answer.status !== "ready"}>
-            {ready ? "Keep this swap" : "Choose who comes in"}
-          </Button>
-        )}
       </PageHead>
       <DroppedNote items={dropped} />
       <Columns>

@@ -45,4 +45,37 @@ describe("PageHead actions", () => {
     expect(markup.indexOf("Change team")).toBeLessThan(markup.indexOf("Keep this swap"));
     expect(markup.indexOf("Keep this swap")).toBeLessThan(markup.indexOf("Copy link"));
   });
+
+  it("takes the main action as its own prop, set last on a row of its own", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        PageHead,
+        { title: "Team", main: createElement(Button, { variant: "main" }, "Add player") },
+        createElement(Button, null, "Change team"),
+        createElement(Button, null, "Copy link"),
+      ),
+    );
+    expect(count(markup, `class="${headStyles.main}"`)).toBe(1);
+    expect(count(markup, `class="${headStyles.quiet}"`)).toBe(2);
+    expect(markup.indexOf("Copy link")).toBeLessThan(markup.indexOf("Add player"));
+  });
+
+  it("leaves nothing behind for an action that is absent", () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        PageHead,
+        { title: "Team" },
+        null,
+        false,
+        createElement(Button, null, "Copy link"),
+      ),
+    );
+    expect(count(markup, `class="${headStyles.quiet}"`)).toBe(1);
+    expect(markup).not.toContain(headStyles.main);
+  });
+
+  it("has no action row at all when there are no actions", () => {
+    const markup = renderToStaticMarkup(createElement(PageHead, { title: "Team" }));
+    expect(markup).not.toContain(headStyles.pick);
+  });
 });

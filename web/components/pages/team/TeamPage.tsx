@@ -279,12 +279,14 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
       <PageHead
         title={title}
         note={`How good this group should be from here, not how it did in ${files.teams.season}.`}
+        main={
+          <Button variant="main" onPress={() => setPicking({ spot: null })}>
+            Add player
+          </Button>
+        }
       >
         <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
         <ShareButton />
-        <Button variant="main" onPress={() => setPicking({ spot: null })}>
-          Add player
-        </Button>
       </PageHead>
       <DroppedNote items={dropped} />
       <Columns>
