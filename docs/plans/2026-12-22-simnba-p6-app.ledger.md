@@ -215,3 +215,4 @@ Finding: web/tests/e2e/data.spec.ts still expected contract version 1; the gate 
 Task T18: fix round 1 done (a686131), rescored from saved games, no new held-out run; scoped review running
 Finding: under two-team standard errors no pooled simulator comparison is significant. The published Phase 4 result (unscaled better than rating-only) becomes a tie, z -1.91 (home-team clusters: -2.77). To be named in the phase report
 Task T27: data.spec.ts fixed (dfc361c)
+Task T27: review round 2 changes needed (state set inside React's insertion effect; two test gaps; small layout points); C1, C2, I1 to I7 closed. Second failed review: a fresh implementer takes over
