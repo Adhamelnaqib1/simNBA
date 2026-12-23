@@ -467,9 +467,29 @@ test.describe("team builder, focus after Add player", () => {
     await buttonNamed(page, "Change minutes").click();
     await page.getByRole("button", { name: /^Remove / }).first().click();
     await buttonNamed(page, "Done").click();
+    const magnets = teamBoard(page).locator("[data-player]");
+    const ids = () => magnets.evaluateAll((all) => all.map((magnet) => magnet.getAttribute("data-player")));
+    const before = await ids();
     await teamBoard(page).getByRole("button", { name: /, empty$/ }).first().click();
     await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
-    await expect(teamBoard(page).locator("[data-player]:focus")).toHaveCount(1);
+    const focused = teamBoard(page).locator("[data-player]:focus");
+    await expect(focused).toHaveCount(1);
+    expect(before).not.toContain(await focused.getAttribute("data-player"));
+  });
+
+  test("a player added with Add player leaves focus on Add player, so the next one can be added", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const magnets = teamBoard(page).locator("[data-player]");
+    const start = await magnets.count();
+    await buttonNamed(page, "Add player").focus();
+    for (const added of [1, 2]) {
+      await page.keyboard.press("Enter");
+      await page.getByRole("dialog").getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+      await expect(magnets).toHaveCount(start + added);
+      await expect(buttonNamed(page, "Add player")).toBeFocused();
+    }
   });
 });
 
