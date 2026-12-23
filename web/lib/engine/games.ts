@@ -4,7 +4,7 @@
  * minutes, then the two rosters after the trade, team a first. Nothing here is a formula of its
  * own.
  */
-import { type DataLoaders, type Draws, MAX_MINUTES } from "@/lib/data/load";
+import { type DataLoaders, type Draws, MAX_MINUTES, TEAM_MINUTES } from "@/lib/data/load";
 import type {
   League,
   Player,
@@ -137,6 +137,19 @@ function rosterProblem(slots: readonly Slot[], side: Side, table: RatingTable): 
   return { ...problem, side };
 }
 
+/** The simulator's share check needs a total of exactly the team's minutes, so a total off by more is named here. */
+const EXACT_TOTAL = 1e-6;
+
+/** A side's roster as the simulator takes it: the roster checks, then the exact total. */
+function simRosterProblem(slots: readonly Slot[], side: Side, table: RatingTable): Problem | null {
+  const problem = rosterProblem(slots, side, table);
+  if (problem !== null) return problem;
+  const total = slots.reduce((sum, slot) => sum + slot.minutes, 0);
+  return Math.abs(total - TEAM_MINUTES) > EXACT_TOTAL
+    ? { kind: "minutes_total", total, side }
+    : null;
+}
+
 /** One team's change: its roster before and after the trade, and what it projects to. */
 function sideAnswer(
   before: readonly Slot[],
@@ -161,13 +174,18 @@ async function trade(
 ): Promise<Outcome<TradeAnswer>> {
   checkNotAborted(signal);
   const { a, b } = state;
-  if (a === null || b === null || (state.aOut.length === 0 && state.bOut.length === 0)) {
+  // A team against itself has no trade to work out, and the same team is no two sides.
+  if (a === null || b === null || a === b || (state.aOut.length === 0 && state.bOut.length === 0)) {
     return incomplete();
   }
   const inputs = await loadTradeInputs(data, signal);
   const pair = pairRosters(inputs.teams, inputs.players, a, b);
   const problem = movesProblem(state, pair);
   if (problem !== null) return { ok: false, problem };
+  // The rosters before the trade are checked too, so an unknown team never reaches the maths.
+  const before = rosterProblem(pair.first, "a", inputs.table) ??
+    rosterProblem(pair.second, "b", inputs.table);
+  if (before !== null) return { ok: false, problem: before };
   const afterA = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "a");
   const afterB = minutesAfterTrade({ a: pair.first, b: pair.second }, state, "b");
   const rosters =
@@ -226,9 +244,9 @@ async function loadSimInputs(data: DataLoaders, signal: AbortSignal): Promise<Si
  * both sides.
  */
 function simulatorProblem(state: SimState, table: RatingTable): Problem | null {
-  const home = rosterProblem(state.home.slots, "home", table);
+  const home = simRosterProblem(state.home.slots, "home", table);
   if (home !== null) return home;
-  const away = rosterProblem(state.away.slots, "away", table);
+  const away = simRosterProblem(state.away.slots, "away", table);
   if (away !== null) return away;
   const awayIds = new Set(state.away.slots.map((slot) => slot.playerId));
   const shared = state.home.slots.find((slot) => awayIds.has(slot.playerId));
