@@ -160,3 +160,6 @@ Task T10: complete (feat/simnba-p6-t10, 2a930c3); closing check approved; merged
 Task T11: complete with T11b (feat/simnba-p6-t11, ab27d88); scoped review approved, 18 of 18 breaks caught; merged (fc46c1d). Parked (Minor, T26): a negative total prints a hyphen; 239.96 reads "240.0 and must add up to 240"
 Note: T10's commit joins fix rounds R1-R5 and M1-M4; T11b's implementer did not load its skills with the Skill tool, the reviewers found nothing missing for it
 Worktrees and branches of T21 and T22 removed (merged)
+Integration gate after T10 and T11 (0e12970): typecheck, lint, build clean; 485 unit passed, 5 skipped; e2e 446 passed, 44 skipped. No Python changed since the last full pytest run
+Task T7: implementer done (79f706f..17babd6), golden differences below 5e-12; review running
+Dispatched: T27 (shared frame)
