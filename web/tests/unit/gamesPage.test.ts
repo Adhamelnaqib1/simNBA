@@ -64,6 +64,20 @@ describe("orderByPosition", () => {
     expect(five.filter((id) => id !== null)).toHaveLength(5);
   });
 
+  it("gives the one centre the rim spot even when a forward has more minutes", () => {
+    // Forwards come first in minutes; the centre still takes the rim, the guards the outside.
+    const five = orderByPosition([
+      player(1, "F"),
+      player(2, "G-F"),
+      player(3, "F"),
+      player(4, "C"),
+      player(5, "G"),
+    ]);
+    expect(five[2]).toBe(4);
+    expect(five[0]).toBe(2);
+    expect(five[4]).toBe(5);
+  });
+
   it("gives a player with no position the first free place", () => {
     const five = orderByPosition([player(7, null), player(8, null)]);
     expect(five[0]).toBe(7);
