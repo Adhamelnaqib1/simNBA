@@ -370,12 +370,12 @@ function ChangeFigures({
         label="Change in net rating, points per 100 possessions"
         estimate={change.change.net}
         format={(x) => signed(x, 1)}
+        rangeWords={() => changeWords(change.change.net)}
       />
-      <p className={teamStyles.lead}>{changeWords(change.change.net)}</p>
       {unrated === null ? null : <p className={teamStyles.note}>{unrated}</p>}
       <BeforeAfter label="Net rating" before={change.before.net} after={change.after.net} domain={domainNet} format={(x) => signed(x, 1)} />
       <BeforeAfter label="Offence, points scored" before={change.before.ortg} after={change.after.ortg} domain={domainOff} format={(x) => plain(x, 1)} />
-      <BeforeAfter label="Defence, points allowed" before={change.before.drtg} after={change.after.drtg} domain={domainDef} format={(x) => plain(x, 1)} />
+      <BeforeAfter label="Defence, points allowed (fewer is better)" before={change.before.drtg} after={change.after.drtg} domain={domainDef} format={(x) => plain(x, 1)} />
     </div>
   );
 }

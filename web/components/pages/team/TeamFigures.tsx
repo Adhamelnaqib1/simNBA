@@ -41,7 +41,7 @@ export function TeamFigures({ answer, team, teams, field, real }: TeamFiguresPro
         />
         <BigFigure
           size="side"
-          label="Defence, points allowed"
+          label="Defence, points allowed (fewer is better)"
           estimate={answer.ratings.drtg}
           format={(x) => plain(x, 1)}
         />
