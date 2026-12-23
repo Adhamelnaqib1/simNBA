@@ -33,10 +33,10 @@ import {
   isRealRoster,
   moveStep,
   removeStep,
-  setMinutesStep,
   untouched,
 } from "@/components/pages/team/rosterState";
 import { PlayersSection } from "@/components/pages/team/PlayersSection";
+import { type DragState, dragEnd, dragTick } from "@/components/pages/team/minutesDrag";
 import { TeamFigures } from "@/components/pages/team/TeamFigures";
 import {
   type FileIndex,
@@ -132,18 +132,14 @@ interface BodyProps {
   readonly write: (state: TeamState) => void;
 }
 
-function sameMinutes(a: RosterState, b: RosterState): boolean {
-  return a.slots.every((slot) => b.slots.some((s) => s.playerId === slot.playerId && s.minutes === slot.minutes));
-}
-
 function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const index: FileIndex = useMemo(() => indexFiles(files), [files]);
   const players = useMemo(() => boardPlayers(files.players.players), [files]);
   const [log, setLog] = useState<Log>({ current: opening, past: [] });
   // The newest log, updated at once by every change, so two changes in one event both count.
   const latest = useRef<Log>(log);
-  // The roster before a minutes drag began: a drag is one undo step, however many ticks it has.
-  const dragFrom = useRef<RosterState | null>(null);
+  // Where the minutes drag in progress began: a drag is one undo step, however many ticks it has.
+  const dragRef = useRef<DragState>({ from: null });
   // Only a change the reader made is written to the address; the first draw is not.
   const edited = useRef(false);
   const [picking, setPicking] = useState<{ readonly spot: number | null } | null>(null);
@@ -216,16 +212,17 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   }
 
   function setMinutes(playerId: number, minutes: number): void {
-    if (dragFrom.current === null) dragFrom.current = latest.current.current;
-    live(setMinutesStep(latest.current.current, playerId, minutes, nameOf(index, playerId)));
+    const step = dragTick(dragRef.current, latest.current.current, playerId, minutes, nameOf(index, playerId));
+    dragRef.current = step.drag;
+    live(step.next);
   }
 
   function endMinutes(): void {
-    const from = dragFrom.current;
-    dragFrom.current = null;
+    const ended = dragEnd(dragRef.current, latest.current.current);
+    dragRef.current = ended.drag;
+    if (ended.undoTo === null) return;
     const now = latest.current.current;
-    if (from === null || sameMinutes(from, now)) return;
-    publish({ current: now, past: [...latest.current.past, from] });
+    publish({ current: now, past: [...latest.current.past, ended.undoTo] });
     announce(now);
   }
 
