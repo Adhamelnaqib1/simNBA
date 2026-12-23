@@ -125,6 +125,8 @@ def weighted_slope(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
         ("Free Throw Flagrant 1 of 1", False),
         ("Free Throw Clear Path 1 of 2", True),
         ("Free Throw Clear Path 2 of 2", False),
+        # bare first shot of a flagrant pair: its "Flagrant 1 of 2" partner starts the trip
+        ("Free Throw Clear Path", False),
     ],
 )
 def test_classify_ft_sub_type(sub_type: str, expected: bool) -> None:
@@ -132,11 +134,34 @@ def test_classify_ft_sub_type(sub_type: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    "sub_type", ["", "Free Throw", "Free Throw 4 of 2", "Jump Shot", "Free Throw X 1 of 2"]
+    "sub_type",
+    [
+        "",
+        "Free Throw",
+        "Free Throw Flagrant",
+        "Free Throw 4 of 2",
+        "Jump Shot",
+        "Free Throw X 1 of 2",
+    ],
 )
 def test_classify_ft_sub_type_unknown_raises(sub_type: str) -> None:
     with pytest.raises(ValueError, match="free-throw sub_type"):
         classify_ft_sub_type(sub_type)
+
+
+def test_flagrant_pair_counts_one_trip_and_two_shots() -> None:
+    # Old PBP labels a flagrant pair "Clear Path" (no "n of m") then "Flagrant 1 of 2"
+    pbp = pd.DataFrame(
+        {
+            "season": ["1996-97", "1996-97"],
+            "person_id": [213, 213],
+            "action_type": ["Free Throw", "Free Throw"],
+            "sub_type": ["Free Throw Clear Path", "Free Throw Flagrant 1 of 2"],
+        }
+    )
+    counts = count_ft_trips(pbp)
+    assert int(counts["fta"].sum()) == 2
+    assert int(counts["trips"].sum()) == 1
 
 
 def make_pbp(fta_per_player: dict[int, int], season: str = "2015-16") -> pd.DataFrame:

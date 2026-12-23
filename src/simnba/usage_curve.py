@@ -72,6 +72,8 @@ _LSTSQ_RCOND = 1e-10  # numerical rank cutoff (collinear age terms), not a model
 TIERS = ("box",)
 
 _FT_RE = re.compile(r"^Free Throw(?: (Technical|Flagrant|Clear Path))?(?: ([1-3]) of ([1-3]))?$")
+# Old-PBP label of the first shot of a flagrant pair (no "n of m"); see classify_ft_sub_type.
+_BARE_CLEAR_PATH = "Free Throw Clear Path"
 
 
 # ---------------------------------------------------------------- free-throw trips
@@ -81,8 +83,10 @@ def classify_ft_sub_type(sub_type: str) -> bool:
     """Return True when a free-throw event is the first shot of a 2- or 3-shot trip.
 
     Regular, flagrant and clear-path "1 of 2" / "1 of 3" start a possession-using trip.
-    "1 of 1" (an and-one; the FGA already counts) and technical free throws do not. Any other
-    pattern, including a bare "Free Throw", raises so a new sub_type cannot be silently misread.
+    "1 of 1" (an and-one; the FGA already counts) and technical free throws do not. A bare
+    "Free Throw Clear Path" (the first shot of an old-PBP flagrant pair) does not either: its
+    "Flagrant 1 of 2" partner starts the trip. Any other pattern, including a bare "Free Throw"
+    or "Free Throw Flagrant", raises so a new sub_type cannot be silently misread.
     """
     match = _FT_RE.match(sub_type)
     if match is None:
@@ -91,6 +95,8 @@ def classify_ft_sub_type(sub_type: str) -> bool:
     if kind == "Technical":
         return False
     if number is None or total is None:
+        if sub_type == _BARE_CLEAR_PATH:
+            return False
         raise ValueError(f"unknown free-throw sub_type {sub_type!r}")
     if int(number) > int(total):
         raise ValueError(f"unknown free-throw sub_type {sub_type!r}")
