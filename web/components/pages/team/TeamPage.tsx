@@ -144,6 +144,8 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const latest = useRef<Log>(log);
   // Where the minutes drag in progress began: a drag is one undo step, however many ticks it has.
   const dragRef = useRef<DragState>({ from: null, last: null });
+  // Whether a drag is open, so Undo is on while it is: its ticks are not in the history yet.
+  const [dragging, setDragging] = useState(false);
   // Only a change the reader made is written to the address; the first draw is not.
   const edited = useRef(false);
   const [picking, setPicking] = useState<{ readonly spot: number | null } | null>(null);
@@ -166,6 +168,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   }
 
   function record(next: RosterState): void {
+    settleDrag();
     const before = latest.current;
     publish({ current: next, past: [...before.past, before.current] });
     announce(next);
@@ -184,6 +187,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   }
 
   function addAt(playerId: number, spot: number | null): boolean {
+    settleDrag();
     const step = addStep(latest.current.current, playerId, ownMinutes(files, playerId), spot, nameOf(index, playerId));
     if (!step.ok) return refuse(step.reason);
     record(step.state);
@@ -191,6 +195,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   }
 
   function undo(): void {
+    settleDrag();
     const { past } = latest.current;
     const previous = past[past.length - 1];
     if (previous === undefined) return;
@@ -218,16 +223,26 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   function setMinutes(playerId: number, minutes: number): void {
     const step = dragTick(dragRef.current, latest.current.current, playerId, minutes, nameOf(index, playerId));
     dragRef.current = step.drag;
+    setDragging(true);
     live(step.next);
   }
 
   function endMinutes(): void {
     const ended = dragEnd(dragRef.current, latest.current.current);
     dragRef.current = ended.drag;
+    setDragging(false);
     if (ended.undoTo === null) return;
     const now = latest.current.current;
     publish({ current: now, past: [...latest.current.past, ended.undoTo] });
     announce(now);
+  }
+
+  /**
+   * A slider can move without a drag end (assistive technology sends only input events). Its open
+   * drag is then stored as one step before any other change, so no change is lost or merged.
+   */
+  function settleDrag(): void {
+    if (dragRef.current.from !== null) endMinutes();
   }
 
   function remove(playerId: number): void {
@@ -237,6 +252,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const boardView: Board = {
     placement: board.placement,
     move(move) {
+      settleDrag();
       const step = moveStep(latest.current.current, move, (id) => nameOf(index, id));
       if (!step.ok) return refuse(step.reason);
       record(step.state);
@@ -254,7 +270,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
       return true;
     },
     undo,
-    canUndo: log.past.length > 0,
+    canUndo: log.past.length > 0 || dragging,
     message: board.message,
     serial: board.serial,
   };
@@ -276,7 +292,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const onTeam = new Set(current.slots.map((s) => s.playerId));
   const isReal = team !== undefined && isRealRoster(current.slots, team);
   const isUntouched = team !== undefined && untouched(current, team);
-  const undoOff = log.past.length === 0;
+  const undoOff = log.past.length === 0 && !dragging;
   const resetOff = isUntouched;
   const offWhy = offReason(undoOff, resetOff);
   const title =

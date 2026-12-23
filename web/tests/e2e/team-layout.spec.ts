@@ -315,3 +315,20 @@ test.describe("player swap, focus and announcements", () => {
     await expect(status).toHaveText(/^[^.]+ is on the team now\.$/);
   });
 });
+
+test.describe("minutes slider without a drag end", () => {
+  test("changes with no drag end are one undo step, and Undo takes them all back", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const thumb = page.getByRole("slider", { name: /^Minutes for / }).first();
+    const before = Number(await thumb.inputValue());
+    // Assistive technology moves a slider with input events only, so no drag end comes.
+    await thumb.fill(String(before + 2));
+    await thumb.fill(String(before + 4));
+    await expect(buttonNamed(page, "Undo")).toBeEnabled();
+    await buttonNamed(page, "Undo").click();
+    await expect(thumb).toHaveValue(String(before));
+    await expect(buttonNamed(page, "Undo")).toHaveAttribute("aria-disabled", "true");
+  });
+});
