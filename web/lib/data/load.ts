@@ -3,6 +3,7 @@
  * load is not kept, so the next call fetches again. Each file is checked by hand against the
  * contract in `types.ts` before any caller sees it. Nothing here uses `any` or a blind cast.
  */
+import { MAX_MINUTES, TEAM_MINUTES } from "./limits";
 import {
   CONTRACT_VERSION,
   ERA_STATS,
@@ -37,10 +38,8 @@ import {
 } from "./types";
 
 export const DATA_BASE = "/data/";
-/** The full-game minutes cap used for rosters and minutes entered by a user. */
-export const MAX_MINUTES = 48;
-/** Team minutes must add to this, within `MINUTES_TOLERANCE`. */
-export const TEAM_MINUTES = 240;
+
+export { MAX_MINUTES, TEAM_MINUTES };
 const MINUTES_TOLERANCE = 0.01;
 const PI_TOLERANCE = 1e-9;
 

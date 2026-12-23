@@ -14,7 +14,8 @@
  * noise and learned miss as one sd. A change uses the same draw before and after, and its miss
  * scales with the square root of C, the squared movement of on-court share.
  */
-import { MAX_MINUTES, TEAM_MINUTES, type Draws } from "@/lib/data/load";
+import type { Draws } from "@/lib/data/load";
+import { MAX_MINUTES, TEAM_MINUTES } from "@/lib/data/limits";
 import type { League, Player, Slot } from "@/lib/data/types";
 import { mixtureEnds } from "@/lib/model/mixture";
 import type { Estimate, Problem, Ratings } from "@/lib/results/types";
