@@ -497,14 +497,21 @@ describe("golden match-ups", () => {
 /** A worker stand-in: the test delivers the replies, and records what the client did. */
 class FakePort implements WorkerPort {
   readonly posted: unknown[] = [];
-  terminated = false;
+  terminations = 0;
+  /** When set, postMessage throws it, as a DataCloneError would. */
+  postError: Error | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: ((event: MessageEvent) => void) | null = null;
+  get terminated(): boolean {
+    return this.terminations > 0;
+  }
   postMessage(message: unknown): void {
+    if (this.postError !== null) throw this.postError;
     this.posted.push(message);
   }
   terminate(): void {
-    this.terminated = true;
+    this.terminations += 1;
   }
 }
 
@@ -532,6 +539,50 @@ describe("worker client", () => {
     port.onmessage?.({ data: { error: "usage curve not connected" } } as MessageEvent);
     await expect(run).rejects.toThrow("usage curve not connected");
     expect(port.terminated).toBe(true);
+  });
+
+  it("rejects and ends the worker when the request cannot be posted", async () => {
+    const port = new FakePort();
+    port.postError = new DOMException("could not be cloned", "DataCloneError");
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), new AbortController().signal);
+    await expect(run).rejects.toMatchObject({ name: "DataCloneError" });
+    expect(port.terminations).toBe(1);
+  });
+
+  it("rejects and ends the worker when the worker reports an error event", async () => {
+    const port = new FakePort();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), new AbortController().signal);
+    port.onerror?.({ message: "worker crashed" } as ErrorEvent);
+    await expect(run).rejects.toThrow("worker crashed");
+    expect(port.terminations).toBe(1);
+  });
+
+  it("rejects and ends the worker when a message cannot be decoded", async () => {
+    const port = new FakePort();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), new AbortController().signal);
+    port.onmessageerror?.({} as MessageEvent);
+    await expect(run).rejects.toThrow();
+    expect(port.terminations).toBe(1);
+  });
+
+  it("removes its abort listener once the run ends", async () => {
+    const port = new FakePort();
+    const controller = new AbortController();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), controller.signal);
+    port.onmessage?.({ data: { answer: { homeWins: { point: 0.5, lo: 0, hi: 1 } } } } as MessageEvent);
+    await run.catch(() => undefined);
+    controller.abort();
+    expect(port.terminations).toBe(1);
+  });
+
+  it("removes its abort listener when the worker fails", async () => {
+    const port = new FakePort();
+    const controller = new AbortController();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), controller.signal);
+    port.onerror?.({ message: "boom" } as ErrorEvent);
+    await run.catch(() => undefined);
+    controller.abort();
+    expect(port.terminations).toBe(1);
   });
 
   it("aborting ends the worker at once and rejects with an AbortError", async () => {

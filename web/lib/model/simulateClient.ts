@@ -24,6 +24,7 @@ export interface WorkerPort {
   terminate(): void;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent) => void) | null;
 }
 
 function abortError(): DOMException {
@@ -72,9 +73,19 @@ export function runInWorker(
       settle();
       reject(new Error(event.message || "simulation worker failed"));
     };
+    worker.onmessageerror = () => {
+      settle();
+      reject(new Error("simulation worker sent a message that could not be read"));
+    };
     signal.addEventListener("abort", onAbort, { once: true });
     const request: SimRequest = { input };
-    worker.postMessage(request);
+    try {
+      worker.postMessage(request);
+    } catch (error: unknown) {
+      // The request could not be cloned (a DataCloneError): the worker is useless, so end it.
+      settle();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
   });
 }
 
