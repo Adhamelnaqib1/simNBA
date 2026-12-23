@@ -91,31 +91,78 @@
 
 .editRow {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 4.5em auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) minmax(4.5em, auto) auto;
   align-items: center;
   gap: var(--space-3);
-  padding-block: var(--space-2);
+  padding-block: var(--space-1);
   border-bottom: 1px solid var(--rule);
 }
 
 .editName {
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.delta {
+.editSlider {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.editMinutes {
+  grid-column: 3;
+  grid-row: 1;
   font-variant-numeric: tabular-nums;
   text-align: end;
+}
+
+.editRemove {
+  grid-column: 4;
+  grid-row: 1;
+  font-size: var(--size-small);
+}
+
+.delta {
   color: var(--ink-2);
 }
 
+.minutesTable caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 @media (max-width: 720px) {
+  /* Two lines per player: the name, minutes and Remove, then the slider across the row. */
   .editRow {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 var(--space-3);
+    padding-block: 0;
   }
 
   .editName {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .editMinutes {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .editRemove {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .editSlider {
     grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   .sides {

@@ -101,16 +101,24 @@ export function PlayersSection({
               return (
                 <li key={id} className={styles.editRow}>
                   <span className={styles.editName}>{nameCell(id, index, shared)}</span>
-                  <MinutesSlider
-                    playerName={name}
-                    minutes={slot.minutes}
-                    onChange={(m) => onMinutes(id, m)}
-                    onChangeEnd={() => onMinutesEnd()}
-                  />
-                  <span className={styles.delta}>{delta === undefined ? "" : signed(delta, 1)}</span>
-                  <Button onPress={() => onRemove(id)} aria-label={`Remove ${name}`}>
-                    Remove
-                  </Button>
+                  <span className={styles.editMinutes}>
+                    {plain(slot.minutes, 1)}
+                    {delta === undefined ? null : <span className={styles.delta}> {signed(delta, 1)}</span>}
+                  </span>
+                  <span className={styles.editRemove}>
+                    <Button onPress={() => onRemove(id)} aria-label={`Remove ${name}`}>
+                      Remove
+                    </Button>
+                  </span>
+                  <div className={styles.editSlider}>
+                    <MinutesSlider
+                      playerName={name}
+                      minutes={slot.minutes}
+                      hideHead
+                      onChange={(m) => onMinutes(id, m)}
+                      onChangeEnd={() => onMinutesEnd()}
+                    />
+                  </div>
                 </li>
               );
             })}
@@ -156,11 +164,14 @@ function MinutesTable({ roster, index, answer, working, shared }: TableProps) {
     };
   });
   return (
-    <RangeTable
-      caption="Players, most minutes first"
-      columns={COLUMNS}
-      rows={rows}
-      range={{ domain, format: (x) => signed(x, 1), label: "Likely range per 100 possessions" }}
-    />
+    // The caption names the table for screen readers; it is not drawn, the heading above says it.
+    <div className={styles.minutesTable}>
+      <RangeTable
+        caption="Players, most minutes first"
+        columns={COLUMNS}
+        rows={rows}
+        range={{ domain, format: (x) => signed(x, 1), label: "Likely range per 100 possessions", reference: 0 }}
+      />
+    </div>
   );
 }
