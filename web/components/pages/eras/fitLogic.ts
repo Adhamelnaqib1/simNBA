@@ -72,6 +72,19 @@ export function rangeReading(range: Estimate): string | null {
   return showsNoChange || signsDiffer ? "no clear change" : null;
 }
 
+/**
+ * The players the system fit picker offers: only those the fit data has, since the fit is worked
+ * out for them alone. Until that data has loaded, or when it failed, every player is offered.
+ */
+export function fitPickerPlayers<P extends { readonly id: number }>(
+  players: readonly P[],
+  fit: { readonly players: readonly { readonly playerId: number }[] } | null,
+): P[] {
+  if (fit === null) return [...players];
+  const withData = new Set(fit.players.map((p) => p.playerId));
+  return players.filter((p) => withData.has(p.id));
+}
+
 /** The value on screen: the ready one, or the old one kept while a new one loads for the same subject. */
 export function valueOnScreen<T>(state: AnswerState<T>, keeps: (key: string) => boolean): T | null {
   if (state.status === "ready") return state.value;

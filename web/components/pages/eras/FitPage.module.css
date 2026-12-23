@@ -114,3 +114,10 @@
     flex-basis: 100%;
   }
 }
+
+/* One quiet line under the two choices: the picker lists only players with fit data. */
+.pickNote {
+  margin: var(--space-2) 0 0;
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}

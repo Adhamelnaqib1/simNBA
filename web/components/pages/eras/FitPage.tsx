@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Answer, PageHead, Panel, ShareButton, WithData } from "@/components/pages/frame";
 import { TestNote } from "@/components/ui/TestNote";
 import {
   fitDomain,
   fitLead,
+  fitPickerPlayers,
   fitValue,
   fitVerdict,
   keepsFitAnswer,
@@ -20,7 +21,7 @@ import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { playerDetail } from "@/components/ui/playerDetail";
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { TeamPicker, type TeamPickerTeam } from "@/components/ui/TeamPicker";
-import type { Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { FitFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { FitAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -115,6 +116,22 @@ function FitTool({
 }) {
   const [state, setState] = useState<FitState>(initial);
   const [open, setOpen] = useState<"player" | "team" | null>(null);
+  // The fit data is read only when the player picker opens, so the first view never waits for it.
+  const [fit, setFit] = useState<FitFile | null>(null);
+  useEffect(() => {
+    if (open !== "player" || fit !== null) return undefined;
+    let live = true;
+    // A failed load leaves fit null, so the picker keeps offering every player.
+    source.data.loadFit().then(
+      (file) => {
+        if (live) setFit(file);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, fit, source]);
   const playerById = useMemo(
     () => new Map(files.players.players.map((p) => [p.id, p])),
     [files],
@@ -137,7 +154,7 @@ function FitTool({
     write(next);
   }
 
-  const pickerPlayers: PickerPlayer[] = files.players.players.map((p) => ({
+  const pickerPlayers: PickerPlayer[] = fitPickerPlayers(files.players.players, fit).map((p) => ({
     id: p.id,
     name: p.name,
     detail: playerDetail(p),
@@ -178,6 +195,7 @@ function FitTool({
             <span className={styles.value}>{team?.city ?? "Choose a team"}</span>
           </Button>
         </div>
+        {fit === null ? null : <p className={styles.pickNote}>Only players with enough data are listed.</p>}
       </Panel>
       <Panel label="System fit result">
         <Answer
