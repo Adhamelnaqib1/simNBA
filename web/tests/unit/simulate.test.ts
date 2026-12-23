@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
 
+import simGolden from "../golden/simulate.json";
 import tiltGolden from "../golden/tilt.json";
 import { createRng } from "@/lib/model/rng";
-import { fivesSource, sampleLineups, tilt } from "@/lib/model/simulate";
+import type { SimFile, UnitTable, UsageCurve } from "@/lib/data/types";
+import {
+  runInWorker,
+  type WorkerPort,
+} from "@/lib/model/simulateClient";
+import {
+  fivesSource,
+  sampleLineups,
+  simulate,
+  tilt,
+  wilsonInterval,
+  type SimInput,
+  type SimSide,
+} from "@/lib/model/simulate";
 
 describe("seeded generator (xoshiro128**)", () => {
   it("gives the same stream for the same seed and stream", () => {
@@ -193,5 +207,331 @@ describe("which fives a side uses", () => {
   it("always samples a changed team", () => {
     expect(fivesSource(changed, check("sampled_ok"))).toBe("sampled");
     expect(fivesSource(changed, check("sampled_worse"))).toBe("sampled");
+  });
+});
+
+// ---------------------------------------------------------------- game simulator
+
+const SIM_FILE: SimFile = {
+  pi: [0.25, 0.45, 0.25, 0.04, 0.01],
+  sims: 2000,
+  seed: 42,
+  regulationMinutes: 48,
+  overtimeMinutes: 5,
+  maxOvertimes: 20,
+  lineupCheck: { verdict: "sampled_worse", difference: 0, z: 2, n: 1, note: "" },
+};
+
+const ONE_FIVE: UnitTable = { fives: [[0, 1, 2, 3, 4]], weights: [1] };
+
+/** Two teams of five players each, one lineup per side, ratings constant over the draws. */
+function twoTeams(homeRating: number, awayRating: number, games?: number): SimInput {
+  const column = new Map(Array.from({ length: 10 }, (_, i) => [i + 1, i]));
+  const draws = 4;
+  const colsOf = (value: number): Float64Array[] =>
+    Array.from({ length: 10 }, () => new Float64Array(draws).fill(value));
+  const side = (players: number[], pace: number): SimSide => ({
+    slots: [],
+    pace,
+    units: { o: ONE_FIVE, d: ONE_FIVE, players },
+  });
+  return {
+    home: side([1, 2, 3, 4, 5], 100),
+    away: side([6, 7, 8, 9, 10], 100),
+    ratings: {
+      o: colsOf(0).map((c, i) => (i < 5 ? new Float64Array(draws).fill(homeRating) : c)),
+      d: colsOf(0).map((c, i) => (i >= 5 ? new Float64Array(draws).fill(awayRating) : c)),
+      column,
+    },
+    league: { level: 113, home: 2.5 },
+    sim: SIM_FILE,
+    usage: new Map(),
+    curve: { basis: "linear", center: 0, scale: 1, knots: [], coef: [] },
+    seed: 42,
+    games,
+  };
+}
+
+const NO_USAGE = (): number => 0;
+
+describe("simulate", () => {
+  it("gives the stronger team the higher win chance", () => {
+    const answer = simulate(twoTeams(20, 0, 1000), NO_USAGE);
+    expect(answer.homeWins.point).toBeGreaterThan(0.95);
+    expect(answer.margin.point).toBeGreaterThan(0);
+  });
+
+  it("is identical for the same seed and differs for another seed", () => {
+    const a = simulate(twoTeams(5, 0, 500), NO_USAGE);
+    const b = simulate(twoTeams(5, 0, 500), NO_USAGE);
+    const c = simulate({ ...twoTeams(5, 0, 500), seed: 43 }, NO_USAGE);
+    expect(a).toEqual(b);
+    expect(c.margin.point).not.toBe(a.margin.point);
+  });
+
+  it("mirrors the margin when home and away are swapped with home = 0", () => {
+    const n = 2000;
+    const base = { ...twoTeams(6, 0, n), league: { level: 113, home: 0 } };
+    const swapped = { ...base, home: base.away, away: base.home };
+    const ratings = {
+      o: base.ratings.d,
+      d: base.ratings.o,
+      column: base.ratings.column,
+    };
+    const forward = simulate(base, NO_USAGE);
+    const backward = simulate({ ...swapped, ratings }, NO_USAGE);
+    const se = (forward.margin.hi - forward.margin.lo) / 3.92 / Math.sqrt(n);
+    const seBack = (backward.margin.hi - backward.margin.lo) / 3.92 / Math.sqrt(n);
+    const combined = Math.sqrt(se * se + seBack * seBack);
+    expect(Math.abs(forward.margin.point + backward.margin.point)).toBeLessThan(4 * combined);
+  });
+
+  it("reports margins for every whole point from the lowest to the highest, zeros included", () => {
+    const answer = simulate(twoTeams(3, 0, 1500), NO_USAGE);
+    const values = answer.margins.map((m) => m.margin);
+    const lowest = values[0] ?? NaN;
+    const highest = values[values.length - 1] ?? NaN;
+    expect(values).toEqual(Array.from({ length: highest - lowest + 1 }, (_, i) => lowest + i));
+    expect(answer.margins.reduce((acc, m) => acc + m.games, 0)).toBe(answer.games);
+  });
+
+  it("counts a game still level after the overtimes as half a win for each side", () => {
+    const noOvertime = { ...twoTeams(0, 0, 1500), sim: { ...SIM_FILE, maxOvertimes: 0 } };
+    const answer = simulate(noOvertime, NO_USAGE);
+    const at = (value: number): number => answer.margins.find((m) => m.margin === value)?.games ?? 0;
+    let above = 0;
+    for (const m of answer.margins) if (m.margin > 0) above += m.games;
+    expect(at(0)).toBeGreaterThan(0);
+    expect(answer.homeWins.point).toBeCloseTo((above + 0.5 * at(0)) / answer.games, 12);
+  });
+
+  it("rejects a seed outside 32 bits", () => {
+    expect(() => simulate({ ...twoTeams(0, 0, 10), seed: -1 }, NO_USAGE)).toThrow(RangeError);
+  });
+
+  it("rejects a side with no lineup weight", () => {
+    const input = twoTeams(0, 0, 10);
+    const empty = { ...input.home, units: { ...input.home.units!, o: { fives: [], weights: [] } } };
+    expect(() => simulate({ ...input, home: empty }, NO_USAGE)).toThrow(RangeError);
+  });
+});
+
+describe("Wilson interval on the win share", () => {
+  it("matches the known value for 50 of 100", () => {
+    const { lo, hi } = wilsonInterval(0.5, 100);
+    expect(lo).toBeCloseTo(0.4038, 4);
+    expect(hi).toBeCloseTo(0.5962, 4);
+  });
+
+  it("gives a range at 0 and at 1", () => {
+    const zero = wilsonInterval(0, 2000);
+    const one = wilsonInterval(1, 2000);
+    expect(zero.lo).toBe(0);
+    expect(zero.hi).toBeGreaterThan(0);
+    expect(one.hi).toBe(1);
+    expect(one.lo).toBeLessThan(1);
+  });
+});
+
+// ---------------------------------------------------------------- the 50 golden match-ups
+
+interface GoldenMatchup {
+  readonly homeTeamId: number;
+  readonly awayTeamId: number;
+  readonly expected: { pHome: number; marginMean: number; marginLo: number; marginHi: number };
+}
+
+/** Real-unit tables of the golden file: one side per team, with its five-man units. */
+function goldenSides(): { sides: Map<number, SimSide>; uAdjust: (five: readonly number[]) => number } {
+  const adjust = new Map<string, number>();
+  const sides = new Map<number, SimSide>();
+  for (const team of simGolden.teams) {
+    const rows = simGolden.lineups.filter((l) => l.teamId === team.id);
+    const players = [...new Set(rows.flatMap((l) => l.players))].sort((a, b) => a - b);
+    const table = (side: "o" | "d"): UnitTable => {
+      const own = rows.filter((l) => l.side === side);
+      return {
+        fives: own.map((l) => l.players.map((pid) => players.indexOf(pid))),
+        weights: own.map((l) => l.weight),
+      };
+    };
+    for (const row of rows) {
+      if (row.side === "o") adjust.set(row.players.join(","), row.uAdj);
+    }
+    sides.set(team.id, {
+      slots: [],
+      pace: team.pace,
+      units: { o: table("o"), d: table("d"), players },
+    });
+  }
+  return {
+    sides,
+    uAdjust: (five) => {
+      const value = adjust.get(five.join(","));
+      if (value === undefined) throw new RangeError(`no golden usage for five ${five.join(",")}`);
+      return value;
+    },
+  };
+}
+
+function sideOf(sides: ReadonlyMap<number, SimSide>, teamId: number): SimSide {
+  const side = sides.get(teamId);
+  if (side === undefined) throw new RangeError(`no golden side for team ${teamId}`);
+  return side;
+}
+
+describe("golden match-ups", () => {
+  const { sides, uAdjust } = goldenSides();
+  const ratings = {
+    o: simGolden.players.map((_, c) =>
+      Float64Array.from(simGolden.draws.o, (row) => row[c] ?? NaN),
+    ),
+    d: simGolden.players.map((_, c) =>
+      Float64Array.from(simGolden.draws.d, (row) => row[c] ?? NaN),
+    ),
+    column: new Map(simGolden.players.map((pid, c) => [pid, c])),
+  };
+  const sim: SimFile = {
+    pi: [...simGolden.pi] as SimFile["pi"],
+    sims: simGolden.sims,
+    seed: 42,
+    regulationMinutes: 48,
+    overtimeMinutes: 5,
+    maxOvertimes: 20,
+    lineupCheck: { verdict: "sampled_worse", difference: 0, z: 0, n: 0, note: "" },
+  };
+  const curve: UsageCurve = {
+    basis: "spline",
+    center: simGolden.curve.center,
+    scale: simGolden.curve.scale,
+    knots: simGolden.curve.knots,
+    coef: simGolden.curve.coef,
+  };
+  const GAMES = 2000;
+
+  it("matches each golden win chance and margin within 4 combined Monte Carlo SEs", () => {
+    const failures: string[] = [];
+    const diffs: number[] = [];
+    const diffVars: number[] = [];
+    simGolden.matchups.forEach((m: GoldenMatchup, i) => {
+      // A seed of its own per match-up: with one shared seed the 50 runs share their noise and
+      // the mean signed difference below is no longer an average of independent errors.
+      const answer = simulate(
+        {
+          home: sideOf(sides, m.homeTeamId),
+          away: sideOf(sides, m.awayTeamId),
+          ratings,
+          league: { level: simGolden.level, home: simGolden.home },
+          sim,
+          usage: new Map(),
+          curve,
+          seed: 42 + i,
+          games: GAMES,
+        },
+        uAdjust,
+      );
+      const pG = m.expected.pHome;
+      const seG = Math.sqrt((pG * (1 - pG)) / simGolden.sims);
+      const seT = Math.sqrt((answer.homeWins.point * (1 - answer.homeWins.point)) / GAMES);
+      diffs.push(answer.homeWins.point - pG);
+      diffVars.push(seG * seG + seT * seT);
+      if (Math.abs(answer.homeWins.point - pG) > 4 * Math.sqrt(seG * seG + seT * seT)) {
+        failures.push(`match-up ${i}: win chance`);
+      }
+      const sdG = (m.expected.marginHi - m.expected.marginLo) / 3.92;
+      const sdT = (answer.margin.hi - answer.margin.lo) / 3.92;
+      const seM = Math.sqrt((sdG * sdG) / simGolden.sims + (sdT * sdT) / GAMES);
+      if (Math.abs(answer.margin.point - m.expected.marginMean) > 4 * seM) {
+        failures.push(`match-up ${i}: margin mean`);
+      }
+    });
+    expect(failures).toEqual([]);
+    const meanDiff = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+    const seMean = Math.sqrt(diffVars.reduce((a, b) => a + b, 0)) / diffs.length;
+    expect(Math.abs(meanDiff)).toBeLessThan(2 * seMean);
+  }, 20_000);
+});
+
+// ---------------------------------------------------------------- the worker client
+
+/** A worker stand-in: the test delivers the replies, and records what the client did. */
+class FakePort implements WorkerPort {
+  readonly posted: unknown[] = [];
+  terminated = false;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  postMessage(message: unknown): void {
+    this.posted.push(message);
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+describe("worker client", () => {
+  const answer = {
+    homeWins: { point: 0.5, lo: 0.4, hi: 0.6 },
+    margin: { point: 0, lo: -3, hi: 3 },
+    margins: [{ margin: 0, games: 1 }],
+    games: 1,
+    seed: 42,
+    lineups: { home: "real", away: "sampled" },
+  } as const;
+
+  it("resolves with the worker's answer and ends the worker", async () => {
+    const port = new FakePort();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), new AbortController().signal);
+    port.onmessage?.({ data: { answer } } as MessageEvent);
+    await expect(run).resolves.toEqual(answer);
+    expect(port.terminated).toBe(true);
+  });
+
+  it("rejects with the worker's error text", async () => {
+    const port = new FakePort();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), new AbortController().signal);
+    port.onmessage?.({ data: { error: "usage curve not connected" } } as MessageEvent);
+    await expect(run).rejects.toThrow("usage curve not connected");
+    expect(port.terminated).toBe(true);
+  });
+
+  it("aborting ends the worker at once and rejects with an AbortError", async () => {
+    const port = new FakePort();
+    const controller = new AbortController();
+    const run = runInWorker(() => port, twoTeams(0, 0, 10), controller.signal);
+    controller.abort();
+    expect(port.terminated).toBe(true);
+    const error = await run.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DOMException);
+    expect((error as DOMException).name).toBe("AbortError");
+  });
+
+  it("does not start a worker for a signal that has already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let made = 0;
+    const run = runInWorker(
+      () => {
+        made += 1;
+        return new FakePort();
+      },
+      twoTeams(0, 0, 10),
+      controller.signal,
+    );
+    await expect(run).rejects.toMatchObject({ name: "AbortError" });
+    expect(made).toBe(0);
+  });
+
+  it("gives each caller its own worker", () => {
+    const ports: FakePort[] = [];
+    const make = (): FakePort => {
+      const port = new FakePort();
+      ports.push(port);
+      return port;
+    };
+    const input = twoTeams(0, 0, 10);
+    runInWorker(make, input, new AbortController().signal).catch(() => undefined);
+    runInWorker(make, input, new AbortController().signal).catch(() => undefined);
+    expect(ports).toHaveLength(2);
+    expect(ports[0]).not.toBe(ports[1]);
   });
 });
