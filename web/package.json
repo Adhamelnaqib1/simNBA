@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "NEXT_TELEMETRY_DISABLED=1 next dev",
-    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "prebuild": "npm run lint",
+    "build": "SIMNBA_PARTS= NEXT_TELEMETRY_DISABLED=1 next build",
+    "postbuild": "SIMNBA_NORMAL_BUILD=1 npm test -- results --reporter=default --reporter=json --outputFile.json=test-results/normal-build.json && node -e \"const fs=require('fs');const all=JSON.parse(fs.readFileSync('test-results/normal-build.json','utf8')).testResults.flatMap((f)=>f.assertionResults);const checks=all.filter((a)=>a.ancestorTitles.includes('a normal build'));if(checks.length===0||checks.some((a)=>a.status!=='passed')){console.error('postbuild: the normal-build checks are missing, skipped or failing');process.exit(1);}\"",
+    "build:e2e": "SIMNBA_PARTS=1 NEXT_TELEMETRY_DISABLED=1 next build",
     "test": "vitest run",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
