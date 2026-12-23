@@ -7,6 +7,7 @@ import type { PickerPlayer } from "@/components/ui/PlayerPicker";
 import { playerDetail } from "@/components/ui/playerDetail";
 import type { TeamPickerTeam } from "@/components/ui/TeamPicker";
 import type { FieldFile, Player, PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { PageSource } from "@/lib/results/source";
 import type { KnownIds } from "@/lib/state/url";
 import {
   type RosterState,
@@ -26,6 +27,16 @@ export interface TeamFiles {
 export interface FileIndex {
   readonly playerById: ReadonlyMap<number, Player>;
   readonly teamById: ReadonlyMap<number, Team>;
+}
+
+/** The three files the team pages need, asked for together. */
+export async function loadTeamFiles(source: PageSource): Promise<TeamFiles> {
+  const [players, teams, field] = await Promise.all([
+    source.data.loadPlayers(),
+    source.data.loadTeams(),
+    source.data.loadField(),
+  ]);
+  return { players, teams, field };
 }
 
 export function indexFiles(files: TeamFiles): FileIndex {

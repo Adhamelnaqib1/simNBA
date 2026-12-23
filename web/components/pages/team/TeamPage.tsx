@@ -42,6 +42,7 @@ import {
   type FileIndex,
   type TeamFiles,
   boardPlayers,
+  loadTeamFiles,
   indexFiles,
   knownIds,
   nameOf,
@@ -67,16 +68,6 @@ export function TeamPage({ source }: TeamPageProps) {
       {(files) => <TeamLink files={files} source={source} />}
     </WithData>
   );
-}
-
-/** The three files the page needs, asked for together. */
-export async function loadTeamFiles(source: PageSource): Promise<TeamFiles> {
-  const [players, teams, field] = await Promise.all([
-    source.data.loadPlayers(),
-    source.data.loadTeams(),
-    source.data.loadField(),
-  ]);
-  return { players, teams, field };
 }
 
 /** Reads the address once the files are in, and passes the state it holds to the page. */

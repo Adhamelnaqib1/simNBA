@@ -5,6 +5,7 @@ import { plain, signed } from "@/components/ui/format";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { type RangeColumn, type RangeRow, RangeTable } from "@/components/ui/RangeTable";
 import { niceDomain } from "@/components/charts/scale";
+import { TEAM_MINUTES } from "@/lib/data/limits";
 import type { Position } from "@/lib/data/types";
 import type { TeamAnswer } from "@/lib/results/types";
 import { type RosterState, BENCH, FLOOR } from "@/components/pages/team/rosterState";
@@ -123,8 +124,8 @@ export function PlayersSection({
               );
             })}
           </ul>
-          {Math.abs(total - 240) < 0.05 ? (
-            <p className={styles.note}>Everyone else shares the difference, so the team stays at 240.</p>
+          {Math.abs(total - TEAM_MINUTES) < 0.05 ? (
+            <p className={styles.note}>Everyone else shares the difference, so the team stays at {TEAM_MINUTES}.</p>
           ) : null}
         </>
       ) : (

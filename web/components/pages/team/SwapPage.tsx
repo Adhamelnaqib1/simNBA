@@ -24,6 +24,7 @@ import {
   boardPlayers,
   indexFiles,
   knownIds,
+  loadTeamFiles,
   nameOf,
   openingTeam,
   pickerPlayers,
@@ -31,7 +32,6 @@ import {
   rosterOf,
   teamOptions,
 } from "@/components/pages/team/teamFiles";
-import { loadTeamFiles } from "@/components/pages/team/TeamPage";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
