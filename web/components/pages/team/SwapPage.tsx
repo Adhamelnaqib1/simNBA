@@ -163,6 +163,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   const placement: Placement = { floor: court.floor, bench: court.bench };
   const outgoing = view.out === null ? null : playerMap.get(view.out) ?? null;
   const incomingPlayer = view.incoming === null ? null : playerMap.get(view.incoming) ?? null;
+  // A player the answer lists as unrated gets the dashed disc; until an answer is in, nobody does.
+  const unratedIds = value?.unrated ?? [];
+  const outUnrated = view.out !== null && unratedIds.includes(view.out);
+  const inUnrated = view.incoming !== null && unratedIds.includes(view.incoming);
 
   function keep(): void {
     if (view.out === null || view.incoming === null) return;
@@ -229,10 +233,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
           </ChoiceBoard>
           <div className={styles.pair}>
             <div className={styles.seat}>
-              <Seat label="Going out" player={outgoing} minutes={minutesOf(view.slots, view.out)} />
+              <Seat label="Going out" player={outgoing} minutes={minutesOf(view.slots, view.out)} unrated={outUnrated} />
             </div>
             <AriaButton className={styles.seat} onPress={() => setPicking(true)}>
-              <Seat label="Coming in" player={incomingPlayer} minutes={minutesOf(view.slots, view.out)} />
+              <Seat label="Coming in" player={incomingPlayer} minutes={minutesOf(view.slots, view.out)} unrated={inUnrated} />
             </AriaButton>
           </div>
           {outgoing !== null && incomingPlayer !== null ? (
@@ -315,17 +319,19 @@ function Seat({
   label,
   player,
   minutes,
+  unrated,
 }: {
   readonly label: string;
   readonly player: BoardPlayer | null;
   readonly minutes: number | null;
+  readonly unrated: boolean;
 }) {
   return (
     <>
       {player === null ? (
         <span className={styles.ring} aria-hidden="true" />
       ) : (
-        <span className={styles.disc} aria-hidden="true">
+        <span className={unrated ? `${styles.disc} ${styles.unrated}` : styles.disc} aria-hidden="true">
           {positionLetters(player.pos)}
         </span>
       )}

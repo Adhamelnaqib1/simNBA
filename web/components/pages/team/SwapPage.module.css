@@ -90,3 +90,12 @@ button.seat:focus-visible {
 .seatMeta {
   font-variant-numeric: tabular-nums;
 }
+
+/* No rating: an empty dashed disc, the same as on the board, never a number. */
+.unrated {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--tag);
+  color: var(--tag);
+  box-shadow: none;
+}
