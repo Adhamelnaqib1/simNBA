@@ -272,3 +272,7 @@ Task T25: Opus review 2: changes needed. 1 critical in shared code (lib/state/ur
 Decision: System fit's player list offers only players with fit data (582 of 2,100) — cost if wrong: a visitor wonders why a player is missing; one line says why
 Task T24: fix round 1, second half done (13debc6..c0571db): minutes rule right, gap closed, action tests; builder reports 822 unit tests and 66 trade browser tests passed; left: slider drag test, breaks, pictures, full suite (brief-t24f)
 Task T5: file check and synthetic rule tests done (fad7d69, aea7b7b): all 17 planted errors caught without real data; export byte-identical to final3b (compared by the orchestrator); real league means lie at 53 and 59 of 100 draws; builder reports 2105 Python tests passed; Opus re-review dispatched
+Task T23: browser tests part 1 done (14e08cf..be29c68): states, links, actions; builder reports 123 page tests passed, 2 red for known reasons (sample minutes with extra decimals; a sentence corrected on T25's branch); part 2 dispatched (brief-t23e)
+Decision: T25 is merged before T23 (not plan order), because T25 corrects lib/state/url.ts, which a T23 test checks — cost if wrong: none, the gate runs after each merge
+Decision: no jsdom or testing-library: presses are proven in the browser tests — cost if wrong: slower feedback for board changes
+Finding: links carry whole tenths of a minute; the real export (658 of 658) and every change keep whole tenths, so a link gives the same numbers; only the sample teams did not
