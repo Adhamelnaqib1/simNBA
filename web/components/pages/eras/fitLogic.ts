@@ -54,9 +54,21 @@ export function fitValue(factor: number): string {
   return percent === "0" ? "no change" : `${percent}%`;
 }
 
-/** Words for a range that covers no change, so the reader does not take a small move for a real one. */
+/** The sign a shown change carries: "+", "\u2212", or none for "no change". */
+function shownSign(text: string): string {
+  if (text.startsWith("+")) return "+";
+  return text.startsWith("\u2212") ? "\u2212" : "";
+}
+
+/**
+ * Words for a range that may cover no change, so the reader does not take a small move for a real
+ * one. Judged by the two ends as shown: a shown "no change", or ends of different signs, keeps them.
+ */
 export function rangeReading(range: Estimate): string | null {
-  return range.lo <= 1 && range.hi >= 1 ? "no clear change" : null;
+  const ends = [fitValue(range.lo), fitValue(range.hi)];
+  const showsNoChange = ends.includes("no change");
+  const signsDiffer = shownSign(ends[0] ?? "") !== shownSign(ends[1] ?? "");
+  return showsNoChange || signsDiffer ? "no clear change" : null;
 }
 
 /**

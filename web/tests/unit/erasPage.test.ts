@@ -113,6 +113,10 @@ describe("era defaults", () => {
     expect(playerSpan(PLAYER, INDEX)).toBe("1995-96 to 2023-24");
     expect(playerSpan(SHORT, INDEX)).toBe("1995-96 to 2010-11");
   });
+
+  it("gives one season, not a range from a season to itself, for a player with one season", () => {
+    expect(playerSpan({ ...SHORT, seasons: [1] }, INDEX)).toBe("2010-11");
+  });
 });
 
 describe("season strip", () => {
@@ -344,6 +348,22 @@ describe("system fit lead and readings", () => {
     expect(fitValue(1)).toBe("no change");
     expect(fitValue(1.04)).toBe("+4%");
     expect(fitValue(0.97)).toBe("\u22123%");
+  });
+
+  it("reads a shown end of no change as no change, so a near-zero end keeps the words", () => {
+    expect(fitValue(0.996)).toBe("no change");
+    expect(fitValue(1.004)).toBe("no change");
+  });
+
+  it("says no clear change by the numbers shown, so the words stand whenever a shown end is no change or the signs differ", () => {
+    const pct = (p: number) => 1 + p / 100;
+    const range = (lo: number, hi: number) => ({ point: 1, lo: pct(lo), hi: pct(hi) });
+    // Shown to whole percent: -0.4 and +0.4 both read "no change", so the words stand for them.
+    expect(rangeReading(range(-0.4, 3.2))).toBe("no clear change");
+    expect(rangeReading(range(0.4, 3.2))).toBe("no clear change");
+    expect(rangeReading(range(-3.2, -0.4))).toBe("no clear change");
+    expect(rangeReading(range(0.6, 3.2))).toBeNull();
+    expect(rangeReading(range(-3.2, -1.4))).toBeNull();
   });
 
   it("says no clear change when a range covers no change", () => {

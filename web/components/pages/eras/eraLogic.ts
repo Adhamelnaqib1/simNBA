@@ -66,11 +66,11 @@ export function defaultsFor(
   return { from, to: newest === from ? 0 : newest };
 }
 
-/** The first and the last season the player played, as "1995-96 to 2023-24". */
+/** The first and the last season the player played, as "1995-96 to 2023-24", or one season alone. */
 export function playerSpan(player: EraPlayer, index: EraIndex): string {
   const first = index.seasons[Math.min(...player.seasons)] ?? "";
   const last = index.seasons[Math.max(...player.seasons)] ?? "";
-  return `${first} to ${last}`;
+  return first === last ? first : `${first} to ${last}`;
 }
 
 /** A swap is offered only when the player has a record in the season he would move to. */
