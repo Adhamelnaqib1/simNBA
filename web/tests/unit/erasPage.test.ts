@@ -28,6 +28,7 @@ import {
   fitLead,
   fitValue,
   fitVerdict,
+  fitPickerPlayers,
   keepsFitAnswer,
   rangeReading,
   valueOnScreen,
@@ -136,6 +137,20 @@ describe("a group of results is titled by the tools its rows show", () => {
       test({ key: "b", pages: [] }),
     ]);
     expect(groups.map(groupTitle)).toEqual(["Era machine", "Shown only here"]);
+  });
+});
+
+describe("the system fit picker offers the players with fit data", () => {
+  const players = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  it("offers every player until the fit data has loaded, and when it failed", () => {
+    expect(fitPickerPlayers(players, null)).toEqual(players);
+  });
+
+  it("offers only the players the fit data has, once it has loaded", () => {
+    expect(fitPickerPlayers(players, { players: [{ playerId: 3 }, { playerId: 1 }] })).toEqual([
+      { id: 1 },
+      { id: 3 },
+    ]);
   });
 });
 
@@ -467,6 +482,7 @@ describe("testing page wording", () => {
   it("says when a range held less often than it should", () => {
     expect(coverageWords(0.62, 0.95)).toBe("Fewer than it should.");
     expect(coverageWords(0.97, 0.95)).toBe("As it should, or more.");
+    expect(coverageWords(0.95, 0.95)).toBe("As it should, or more.");
   });
 
   it("groups the results by the first tool page they show, in the order of the file", () => {

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect, test } from "@playwright/test";
 
 import { expectNoSidewaysScroll } from "./helpers";
 
@@ -28,6 +28,15 @@ async function serveFixtures(page: Page): Promise<void> {
     const type = relative.endsWith(".bin") ? "application/octet-stream" : "application/json";
     await route.fulfill({ status: 200, contentType: type, body: readFileSync(file) });
   });
+}
+
+/** Presses Tab from where the focus is until the locator holds it, as a keyboard user would. */
+async function tabTo(page: Page, target: Locator): Promise<void> {
+  for (let presses = 0; presses < 60; presses += 1) {
+    if (await target.evaluate((el) => el.contains(document.activeElement))) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error("Tab did not reach the control in 60 presses");
 }
 
 async function chooseDarioAndTeam(page: Page): Promise<void> {
@@ -71,7 +80,7 @@ test("the season strip moves the target with the arrow keys, as one tab stop", a
     "aria-selected",
     "true",
   );
-  await strip.getByRole("option", { name: "1995-96, played, move to" }).focus();
+  await tabTo(page, strip);
   await page.keyboard.press("ArrowRight");
   await expect(strip.getByRole("option", { name: "2010-11, played, move to" })).toHaveAttribute(
     "aria-selected",
@@ -289,7 +298,7 @@ test("Swap seasons swaps the season played and the season to move to", async ({ 
   await page.goto(ERAS);
   await chooseMarlo(page);
   const strip = page.getByRole("listbox", { name: "Season to move to" });
-  await strip.getByRole("option", { name: "1995-96, played, move to" }).focus();
+  await tabTo(page, strip);
   await page.keyboard.press("ArrowRight");
   await page.getByRole("button", { name: "Swap seasons" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
@@ -304,7 +313,7 @@ test("the era page keeps the old caption until the new numbers come, and then sa
   const table = page.getByRole("region", { name: "Era result" }).getByRole("table");
   await expect(table).toHaveAccessibleName("Marlo Quill in 2023-24, moved to 1995-96", { timeout: 5000 });
   const strip = page.getByRole("listbox", { name: "Season to move to" });
-  await strip.getByRole("option", { name: "1995-96, played, move to" }).focus();
+  await tabTo(page, strip);
   await page.keyboard.press("ArrowRight");
   // While the slow answer is on its way, the caption never names the season it has not shown.
   await expect(table).not.toHaveAccessibleName("Marlo Quill in 2023-24, moved to 2010-11");
@@ -325,13 +334,13 @@ test("the System fit page shows no old numbers under another team's name while t
 
 test("the era choices can be reached and used from the keyboard alone", async ({ page }) => {
   await page.goto(ERAS);
-  await page.getByRole("button", { name: /^Player/ }).focus();
+  await tabTo(page, page.getByRole("button", { name: /^Player/ }));
   await page.keyboard.press("Enter");
   await page.keyboard.type("Marlo Quill");
-  await page.getByRole("option", { name: "Marlo Quill 1995-96 to 2023-24" }).focus();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
-  await page.getByRole("listbox", { name: "Season to move to" }).focus();
+  await tabTo(page, page.getByRole("listbox", { name: "Season to move to" }));
   await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toBeVisible();
 });
 
@@ -408,14 +417,14 @@ test("System fit can be used from the keyboard alone, from the first choice to t
   page,
 }) => {
   await page.goto(FIT);
-  await page.getByRole("button", { name: /^Player/ }).focus();
+  await tabTo(page, page.getByRole("button", { name: /^Player/ }));
   await page.keyboard.press("Enter");
   await page.keyboard.type("Dario");
-  await page.getByRole("option", { name: "Dario Velasquez" }).focus();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: /^Team/ }).focus();
+  await tabTo(page, page.getByRole("button", { name: /^Team/ }));
   await page.keyboard.press("Enter");
-  await page.getByRole("option").first().focus();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("region", { name: "System fit result" }).getByRole("table", { name: "On offence" }),
@@ -452,4 +461,38 @@ test("the 'Less accurate than' mark stands on the 3-point attempts row only", as
     result.getByRole("row", { name: /3-point attempts/ }).getByText("Less accurate than rank matching in our tests"),
   ).toBeVisible();
   await expect(result.getByText("Less accurate than rank matching in our tests")).toHaveCount(1);
+});
+
+test("the testing page titles the team group by every tool its rows show", async ({ page }) => {
+  await page.goto(TESTED);
+  await expect(
+    page.getByRole("region", { name: "Team builder, Player swap and Trade lab" }),
+  ).toBeVisible();
+});
+
+test("the possessions sentence stands directly under the Simulator table", async ({ page }) => {
+  await page.goto(TESTED);
+  const section = page.getByRole("region", { name: "Simulator" });
+  await expect(section.getByRole("table")).toBeVisible();
+  const last = await section.evaluate((el) => {
+    const child = el.lastElementChild;
+    return { tag: child?.tagName ?? "", text: child?.textContent ?? "" };
+  });
+  expect(last.tag).toBe("P");
+  expect(last.text).toMatch(/^In the simulator's test games, /);
+});
+
+test("the phone notes name only the marks and lines that are drawn at that width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  await expect(page.getByText("Moved is the same season in another league.")).toBeVisible();
+  await expect(page.getByText("The dot is the same season")).toHaveCount(0);
+  await page.goto(FIT);
+  await chooseDarioAndTeam(page);
+  await expect(page.getByText("The line marks no change.")).toBeHidden();
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await expect(page.getByText("The line marks no change.")).toBeVisible();
 });
