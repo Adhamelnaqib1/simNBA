@@ -367,6 +367,10 @@ describe("the 3-point percentage row says both numbers are estimates", () => {
     expect(rowMarks("fg3_pct", [], true)).toEqual([ESTIMATE_MARK, TOP_END_MARK]);
   });
 
+  it("says the top end is above every regular player's rate that season, not every real season", () => {
+    expect(TOP_END_MARK).toBe("The top end is above every regular player's rate that season");
+  });
+
   it("leaves the count rows unmarked when nothing else applies", () => {
     expect(rowMarks("fg3a", [], false)).toEqual([]);
   });

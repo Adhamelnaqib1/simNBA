@@ -256,7 +256,7 @@ export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"
 
 /** The 3-point rate is the model's estimate, evened out for few shots, never the recorded rate. */
 export const ESTIMATE_MARK = "Both are estimates, evened out for few shots";
-export const TOP_END_MARK = "The top end is above every real season";
+export const TOP_END_MARK = "The top end is above every regular player's rate that season";
 
 /** The marks under a row's stat name, in the order the page shows them. */
 export function rowMarks(
