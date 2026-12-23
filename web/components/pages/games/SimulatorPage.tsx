@@ -16,7 +16,7 @@ import {
   withPlacement,
   withTeam,
 } from "@/components/pages/games/simState";
-import { pageNames, sharedSentence, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
+import { courtsSentence, pageNames, sharedSentence, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
@@ -262,6 +262,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
               ))}
             </div>
           </MagnetTable>
+          <p className={styles.quiet}>{courtsSentence(loaded.teams.season)}</p>
           {/* Always mounted, so a screen reader hears the sentence when it appears; empty it takes no room. */}
           <p role="status" className={styles.note}>{note}</p>
           {picking === null ? null : (

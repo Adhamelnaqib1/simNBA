@@ -10,6 +10,7 @@ import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pag
 import { samePlacement } from "@/components/pages/games/placement";
 import {
   changeSentence,
+  courtsSentence,
   pageNames,
   sharedSentence,
   type TeamPlace,
@@ -393,6 +394,7 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
           {teamSection(teamB)}
         </div>
       </MagnetTable>
+      <p className={styles.quiet}>{courtsSentence(loaded.teams.season)}</p>
       {picking === null ? null : (
         <TeamPicker
           heading={`Choose the ${picking === "a" ? "first" : "second"} team`}

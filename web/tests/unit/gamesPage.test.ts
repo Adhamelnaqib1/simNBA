@@ -15,7 +15,7 @@ import {
   simLayout,
   simRule,
 } from "@/components/pages/games/simBoard";
-import { changeSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
+import { changeSentence, courtsSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
 import {
   startSim,
@@ -993,5 +993,11 @@ describe("the trade lab opens with the first-visit teams when the address names 
     expect(opensOnDefaults(`a=${teamIds[0]}`, defaults)).toBe(false);
     expect(opensOnDefaults("a=999999", defaults)).toBe(false);
     expect(opensOnDefaults("", null)).toBe(false);
+  });
+});
+
+describe("the courts line on the simulator and the trade lab", () => {
+  it("says the courts open with the five who played the most minutes in the data's season", () => {
+    expect(courtsSentence("2025-26")).toBe("Each court opens with the five who played the most minutes in 2025-26.");
   });
 });
