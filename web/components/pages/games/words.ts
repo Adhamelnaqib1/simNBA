@@ -5,10 +5,14 @@ import type { Estimate } from "@/lib/results/types";
 /** How many unrated players are named by name before the rest are counted. */
 const NAMED_LIMIT = 5;
 
+/** A change that rounds to 0.0 is no clear change, so no minus sign ever shows for it. */
+function isLevel(x: number): boolean {
+  return plain(Math.abs(x), 1) === "0.0";
+}
+
 /** The change in words, with the sign only as a word: "Better by 1.8", "Worse by 0.4". */
 function headline(point: number): string {
   const shown = plain(Math.abs(point), 1);
-  if (shown === "0.0") return "No change";
   return point > 0 ? `Better by ${shown}` : `Worse by ${shown}`;
 }
 
@@ -24,6 +28,10 @@ function endWords(x: number): string {
  * likely range. The sign is never the only clue, and a minus is never shown as a hyphen.
  */
 export function changeSentence(change: Estimate): string {
+  if (isLevel(change.point) && isLevel(change.lo) && isLevel(change.hi)) return "No change.";
+  if (isLevel(change.point)) {
+    return `No clear change, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
+  }
   return `${headline(change.point)}, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
 }
 

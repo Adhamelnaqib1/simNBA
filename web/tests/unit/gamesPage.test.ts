@@ -20,13 +20,13 @@ import {
   withTeam,
   type SimLoaded,
 } from "@/components/pages/games/simState";
-import { type KnownIds, type SimState, type TradeState, decodeSim } from "@/lib/state/url";
+import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade } from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
+import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import {
   chooseTeam,
   clearTrade,
   commitLayout,
-  minutesAfter,
   commitMinute,
   previewMinute,
   setMinute,
@@ -344,13 +344,13 @@ describe("tradeRule", () => {
 
 describe("trade history", () => {
   it("starts with nobody chosen and a layout with no players", () => {
-    const h = startTrade(blankTrade, tradeLoaded);
+    const h = startTrade(blankTrade, tradeLoaded).history;
     expect(h.now.trade.a).toBeNull();
     expect(h.now.layout["a-floor"]).toEqual([null, null, null, null, null]);
   });
 
   it("choosing both teams gives each a roster on its board", () => {
-    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
     expect(h2.now.trade.b).toBe(1);
     expect(h2.now.layout["b-floor"]?.filter((id) => id !== null)).toHaveLength(5);
@@ -358,7 +358,7 @@ describe("trade history", () => {
   });
 
   it("a move to the lane sends the player, and undo brings the state back", () => {
-    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
     const first = h2.now.layout["a-floor"]?.[0];
     if (first === null || first === undefined) throw new Error("no starter");
@@ -373,7 +373,7 @@ describe("trade history", () => {
   });
 
   it("clear trade empties the lane and the minutes, keeping the teams", () => {
-    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
     const cleared = clearTrade(setMinute(h2, 5, 30), tradeLoaded);
     expect(cleared.now.trade.minutes).toEqual([]);
@@ -383,7 +383,7 @@ describe("trade history", () => {
 
 describe("one undo step per slider drag", () => {
   it("a drag that moves through many ticks is one step back, not one per tick", () => {
-    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
     const start = h2;
     let during = previewMinute(start, 5, 20);
@@ -398,23 +398,6 @@ describe("one undo step per slider drag", () => {
   });
 });
 
-describe("minutesAfter", () => {
-  it("gives an incoming player the minutes the outgoing one gave up", () => {
-    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded), "a", 4, tradeLoaded);
-    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
-    const aRoster = teamsFile.teams.find((t) => t.id === 4)?.roster ?? [];
-    const bRoster = teamsFile.teams.find((t) => t.id === 1)?.roster ?? [];
-    const out = aRoster[0];
-    const incoming = bRoster[bRoster.length - 1];
-    if (out === undefined || incoming === undefined) throw new Error("no roster");
-    const trade: TradeState = { ...h2.now.trade, aOut: [out.playerId], bOut: [incoming.playerId] };
-    const after = minutesAfter(tradeLoaded, trade, "a");
-    const took = after.find((s) => s.playerId === incoming.playerId);
-    expect(took?.minutes).toBeCloseTo(out.minutes, 1);
-    expect(after.find((s) => s.playerId === out.playerId)).toBeUndefined();
-  });
-});
-
 describe("fitsWindow", () => {
   it("says the boards may stick when they and their top gap fit the window", () => {
     expect(fitsWindow(700, 800, 16)).toBe(true);
@@ -425,3 +408,90 @@ describe("fitsWindow", () => {
     expect(fitsWindow(785, 800, 16)).toBe(false);
   });
 });
+
+describe("startTrade and the links it is given", () => {
+  const knownIds: KnownIds = {
+    players: new Set((players as PlayersFile).players.map((p) => p.id)),
+    eraPlayers: new Set<number>(),
+    teams: new Set(teamsFile.teams.map((t) => t.id)),
+    seasons: new Set<string>(),
+  };
+  const rosterOf = (teamId: number): number[] =>
+    teamsFile.teams.find((t) => t.id === teamId)?.roster.map((s) => s.playerId) ?? [];
+  const open = (text: string) => {
+    const decoded = decodeTrade(text, knownIds);
+    const start = startTrade(decoded.state, tradeLoaded);
+    return { history: start.history, dropped: [...decoded.dropped, ...start.dropped] };
+  };
+
+  it("a=4&b=1&ao=101 leaves out a player who is not on Halvard, and says so in a sentence", () => {
+    const start = open("a=4&b=1&ao=101");
+    expect(start.history.now.trade.aOut).toEqual([]);
+    expect(start.dropped.map((d) => d.text)).toContain(
+      "Dario Velasquez is not on Halvard, so that part of the link was left out.",
+    );
+  });
+
+  it("a=4&b=1&ao=112 keeps Keanu Abara only when he is on Halvard", () => {
+    const start = open("a=4&b=1&ao=112");
+    const onHalvard = rosterOf(4).includes(112);
+    expect(start.history.now.trade.aOut).toEqual(onHalvard ? [112] : []);
+    expect(start.dropped.length).toBe(onHalvard ? 0 : 1);
+  });
+
+  it("a=4&b=4 keeps team a, drops team b, and sends nobody from it", () => {
+    const start = open("a=4&b=4");
+    expect(start.history.now.trade.a).toBe(4);
+    expect(start.history.now.trade.b).toBeNull();
+    expect(start.history.now.trade.bOut).toEqual([]);
+    expect(start.dropped.length).toBeGreaterThan(0);
+  });
+
+  it("a=4&ao=133 with one team sends nobody and says that both teams are needed", () => {
+    const start = open("a=4&ao=133");
+    expect(start.history.now.trade.aOut).toEqual([]);
+    expect(start.dropped.map((d) => d.text).join(" ")).toContain("once both teams are chosen");
+  });
+});
+
+describe("a hand-set minute follows its player to the other side", () => {
+  it("keeps the minute the player had when he is sent across the lane", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
+    const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
+    const first = h2.now.layout["a-floor"]?.[0];
+    if (first === null || first === undefined) throw new Error("no starter");
+    const timed = setMinute(h2, first, 30);
+    const sent = commitLayout(
+      timed,
+      { ...timed.now.layout, "a-floor": [null, ...(timed.now.layout["a-floor"] ?? []).slice(1)], "to-b": [first] },
+      tradeLoaded,
+    );
+    const onB = minutesAfterTrade(tradeLoaded.teams, sent.now.trade, "b").find((s) => s.playerId === first);
+    expect(onB?.minutes).toBe(30);
+  });
+});
+
+describe("change sentences", () => {
+  it("says No change only when the point and both ends are level", () => {
+    expect(changeSentence({ point: 0, lo: 0, hi: 0 })).toBe("No change.");
+  });
+
+  it("says No clear change when the point is level but the range is not", () => {
+    expect(changeSentence({ point: 0, lo: -5, hi: 5 })).toBe(
+      "No clear change, likely between 5.0 worse and 5.0 better.",
+    );
+  });
+
+  it("never shows a minus for a change that rounds to 0.0", () => {
+    expect(changeSentence({ point: -0.04, lo: -0.04, hi: 3 })).not.toContain("-");
+    expect(changeSentence({ point: -0.04, lo: -0.04, hi: 3 })).toContain("No clear change");
+  });
+
+  it("says Better exactly when the after net is above the before net, and Worse otherwise", () => {
+    const sentenceFor = (before: number, after: number) =>
+      changeSentence({ point: after - before, lo: after - before - 1, hi: after - before + 1 });
+    expect(sentenceFor(1, 3).startsWith("Better")).toBe(true);
+    expect(sentenceFor(3, 1).startsWith("Worse")).toBe(true);
+  });
+});
+

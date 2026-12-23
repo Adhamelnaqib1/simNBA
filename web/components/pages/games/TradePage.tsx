@@ -16,7 +16,6 @@ import {
   chooseTeam,
   clearTrade,
   commitLayout,
-  minutesAfter,
   resetMinutes,
   commitMinute,
   previewMinute,
@@ -37,6 +36,7 @@ import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
 import { decodeTrade, encodeTrade, type KnownIds, type TradeState } from "@/lib/state/url";
+import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import { type LinkState, useLinkState } from "@/lib/state/useLinkState";
 
 import { measureDomains, type MeasureDomains } from "./measureScale";
@@ -87,7 +87,6 @@ function laneSummary(trade: TradeState, aName: string, bName: string): string {
   return parts.join(", ");
 }
 
-/** The shared scale of every rating either team shows, so the two teams read on one ruler. */
 /** One scale per measure, shared by both teams: net rating, and offence and defence together. */
 function resultScales(answer: TradeAnswer): MeasureDomains {
   const ratings = [answer.a.before, answer.a.after, answer.b.before, answer.b.after];
@@ -126,8 +125,8 @@ function TeamResult({ name, side, answer, scales, nameOf }: TeamResultProps) {
         />
       </div>
       <BeforeAfter label="Net rating" before={answer.before.net} after={answer.after.net} domain={scales.net} format={format} tone={tone} />
-      <BeforeAfter label="Offence" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
-      <BeforeAfter label="Defence" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
+      <BeforeAfter label="Offence, points scored" before={answer.before.ortg} after={answer.after.ortg} domain={scales.rating} format={format} tone={tone} />
+      <BeforeAfter label="Defence, points allowed (fewer is better)" before={answer.before.drtg} after={answer.after.drtg} domain={scales.rating} format={format} tone={tone} />
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
     </>
   );
@@ -141,7 +140,8 @@ interface BoardProps {
 
 /** The lab once its files are loaded. Remounted when the address changes from outside. */
 function TradeBoard({ loaded, source, link }: BoardProps) {
-  const [history, setHistory] = useState<TradeHistory>(() => startTrade(link.initial, loaded));
+  const [start] = useState(() => startTrade(link.initial, loaded));
+  const [history, setHistory] = useState<TradeHistory>(start.history);
   const { trade, layout } = history.now;
   const [picking, setPicking] = useState<TradeSide | null>(null);
   const [sending, setSending] = useState<TradeSide | null>(null);
@@ -174,7 +174,9 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   // Nobody is in the lane yet, so there is no trade to answer: the page waits and says what to do.
   const inLane = trade.aOut.length + trade.bOut.length > 0;
   const asking = bothChosen && inLane;
-  const key = asking ? `${aName}|${encodeTrade(trade)}` : "";
+  // A question is about one pair of teams: the answer to an earlier trade of the same pair may stay, dimmed.
+  const subject = `${trade.a}-${trade.b}`;
+  const key = asking ? `${subject}|${encodeTrade(trade)}` : "";
   const ask = asking ? (signal: AbortSignal) => source.engine.trade(trade, signal) : null;
   const answer = useAnswer(ask, key);
   const result = answer.status === "ready" ? answer.value : null;
@@ -232,7 +234,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <Court zone={floor} />
       <Tray zone={bench} emptyText="Nobody on the bench" />
       <div className={styles.quietRow}>
-        <Button isDisabled={(side === "a" ? trade.a : trade.b) === null} onPress={() => setSending(side)}>
+        <Button isDisabled={!bothChosen} onPress={() => setSending(side)}>
           Send a player
         </Button>
         <Button
@@ -242,6 +244,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
           Change minutes
         </Button>
       </div>
+      {bothChosen ? null : <p className={styles.quiet}>{NO_TEAMS_TEXT}</p>}
     </section>
   );
 
@@ -257,7 +260,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         </div>
       </PageHead>
       <DroppedNote
-        items={link.dropped.map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
+        items={[...link.dropped, ...start.dropped].map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
       />
       {inLane ? null : <p className={styles.idle}>{idleText}</p>}
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
@@ -312,7 +315,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       {minutesOpen === null || (minutesOpen === "a" ? trade.a : trade.b) === null ? null : (
         <section className={styles.minutes} aria-label={`Minutes after the trade, ${minutesOpen === "a" ? aName : bName}`}>
           <Button onPress={() => setHistory(resetMinutes(history))}>Reset minutes</Button>
-          {minutesAfter(loaded, trade, minutesOpen).map((slot) => (
+          {minutesAfterTrade(loaded.teams, trade, minutesOpen).map((slot) => (
             <MinutesSlider
               key={slot.playerId}
               playerName={nameOf(slot.playerId)}
@@ -339,7 +342,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         nameOf={nameOf}
         idle={null}
         minHeight={asking ? 240 : 0}
-        canKeep={() => false}
+        sideName={(side) => (side === "a" ? aName : bName)}
+        canKeep={(k) => k.startsWith(`${subject}|`)}
       >
         {(value) => <ResultPanels answer={value} aName={aName} bName={bName} nameOf={nameOf} />}
       </Answer>

@@ -2,9 +2,8 @@ import type { Placement } from "@/components/board";
 import { samePlacement } from "@/components/pages/games/placement";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import type { TradeSide } from "@/components/pages/games/tradeBoard";
-import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
-import { replaceSlots, setMinutes } from "@/lib/state/minutes";
-import type { TradeState } from "@/lib/state/url";
+import type { PlayersFile, Position, Team, TeamsFile } from "@/lib/data/types";
+import type { Dropped, TradeState } from "@/lib/state/url";
 
 /** The files the trade lab needs besides its own state. */
 export interface TradeLoaded {
@@ -92,10 +91,57 @@ function pushed(history: TradeHistory, view: TradeView): TradeHistory {
   return { past: [...history.past, history.now], now: view };
 }
 
+/** Where the lab opens: the link's trade with its boards, and the parts of the link that were left out. */
+export interface TradeStart {
+  readonly history: TradeHistory;
+  readonly dropped: Dropped[];
+}
+
+const NEEDS_BOTH_TEAMS_TEXT = "Players can be sent once both teams are chosen, so the players the link sent were left out.";
+
+function playerNameOf(loaded: TradeLoaded, id: number): string {
+  return loaded.players.players.find((p) => p.id === id)?.name ?? `Player ${id}`;
+}
+
+/**
+ * The players a link sends from one team. Only players on that team's roster may go, and only when
+ * both teams are chosen; the rest are listed as left out, each with a sentence of its own.
+ */
+function sentFrom(
+  loaded: TradeLoaded,
+  team: Team | undefined,
+  sent: readonly number[],
+  bothChosen: boolean,
+  dropped: Dropped[],
+): number[] {
+  if (sent.length === 0) return [];
+  if (team === undefined || !bothChosen) {
+    dropped.push({ text: NEEDS_BOTH_TEAMS_TEXT, playerId: null });
+    return [];
+  }
+  const onTeam = new Set(team.roster.map((s) => s.playerId));
+  const kept: number[] = [];
+  for (const id of sent) {
+    if (onTeam.has(id)) {
+      kept.push(id);
+    } else {
+      const name = playerNameOf(loaded, id);
+      dropped.push({ text: `${name} is not on ${team.city}, so that part of the link was left out.`, playerId: null });
+    }
+  }
+  return kept;
+}
+
 /** Where the lab opens: the link's trade, with the boards laid out from it. */
-export function startTrade(decoded: TradeState, loaded: TradeLoaded): TradeHistory {
-  const trade = pruned(loaded, decoded);
-  return { past: [], now: { trade, layout: layoutFor(trade, loaded) } };
+export function startTrade(decoded: TradeState, loaded: TradeLoaded): TradeStart {
+  const dropped: Dropped[] = [];
+  const teamA = teamOf(loaded, decoded.a);
+  const teamB = teamOf(loaded, decoded.b);
+  const bothChosen = teamA !== undefined && teamB !== undefined;
+  const aOut = sentFrom(loaded, teamA, decoded.aOut, bothChosen, dropped);
+  const bOut = sentFrom(loaded, teamB, decoded.bOut, bothChosen, dropped);
+  const trade = pruned(loaded, { ...decoded, aOut, bOut });
+  return { history: { past: [], now: { trade, layout: layoutFor(trade, loaded) } }, dropped };
 }
 
 /** Chooses a team for one side. A new team starts a new trade, so the outgoing players and the minutes go. */
@@ -173,25 +219,4 @@ export function commitMinute(start: TradeHistory, playerId: number, minutes: num
 export function resetMinutes(history: TradeHistory): TradeHistory {
   const trade = { ...history.now.trade, minutes: [] };
   return pushed(history, { trade, layout: history.now.layout });
-}
-
-/**
- * One team's minutes after the trade: incoming players take the minutes the outgoing ones gave up, in
- * order, and then each manual minute the user set is applied. Only the sum of the team is fixed.
- */
-export function minutesAfter(loaded: TradeLoaded, trade: TradeState, side: TradeSide): Slot[] {
-  const team = teamOf(loaded, side === "a" ? trade.a : trade.b);
-  if (team === undefined) return [];
-  const outgoing = side === "a" ? trade.aOut : trade.bOut;
-  const incoming = side === "a" ? trade.bOut : trade.aOut;
-  const onTeam = new Set(team.roster.map((s) => s.playerId));
-  const leaving = outgoing.filter((id) => onTeam.has(id));
-  const joining = incoming.filter((id) => !onTeam.has(id));
-  let slots = replaceSlots(team.roster, leaving, joining).slots;
-  for (const manual of trade.minutes) {
-    if (slots.some((s) => s.playerId === manual.playerId)) {
-      slots = setMinutes(slots, manual.playerId, manual.minutes).slots;
-    }
-  }
-  return slots;
 }

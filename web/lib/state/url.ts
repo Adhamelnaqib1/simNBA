@@ -81,6 +81,7 @@ export interface TradeState {
   b: number | null;
   aOut: number[];
   bOut: number[];
+  /** `minutes` is a list of settings in the order they were made, not the final minutes; `minutesAfterTrade` turns them into minutes. Page and engine both use it. */
   minutes: Slot[];
 }
 
