@@ -1822,6 +1822,7 @@ test.describe("where a magnet will land on a bench", () => {
     await expect(board.locator("[data-end] [data-disc]")).toHaveCSS("outline-style", "none");
     await page.mouse.move(tray.x, tray.y, { steps: 14 });
     await expect(board.locator("[data-end] [data-disc]")).toHaveCSS("outline-style", "solid");
+    await expect(board.locator("[data-end] [data-disc]"), "the end place is shown in a drag").toHaveCSS("visibility", "visible");
     await page.mouse.up();
     await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
   });
@@ -1848,6 +1849,7 @@ test.describe("the end of a full bench that is scrolled", () => {
     await page.mouse.move(start.x + 3, start.y);
     await page.mouse.move(end.x, end.y, { steps: 14 });
     await expect(board.locator("[data-end] [data-disc]")).toHaveCSS("outline-style", "solid");
+    await expect(board.locator("[data-end] [data-disc]"), "the end place is shown in a drag").toHaveCSS("visibility", "visible");
     await page.mouse.up();
     await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
     expect((await benchOrder(board)).at(-1)).toBe("Velasquez");
