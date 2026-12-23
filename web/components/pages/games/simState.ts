@@ -241,7 +241,9 @@ export function withTeam(page: SimPage, side: SimSide, teamId: number, loaded: S
   const rosters = { home: after.home, away: after.away };
   const chosen = sideFor(teamId, { team: null, slots: [] }, rosters[side], after.shared);
   const otherTeam = other === "home" ? homeTeam : awayTeam;
-  const sharingKept = JSON.stringify(before.shared) === JSON.stringify(after.shared);
+  // A kept side that holds a player of the chosen side would stand on both sides, so it is laid out again.
+  const clash = page.state[other].slots.some((s) => chosen.slots.some((c) => c.playerId === s.playerId));
+  const sharingKept = !clash && JSON.stringify(before.shared) === JSON.stringify(after.shared);
   const kept = sharingKept
     ? page.state[other]
     : sideFor(otherTeam, { team: null, slots: [] }, rosters[other], after.shared);

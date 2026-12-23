@@ -352,6 +352,33 @@ describe("withTeam and swapSides", () => {
     expect(page.state.away.slots).toHaveLength(11);
   });
 
+  it("does not leave a player on both sides when a link held another team's player at home", () => {
+    // A hand-made link puts a Northfield player at home, next to Halvard. Choosing Northfield as
+    // away must lay the home side out again from Halvard's roster, so nobody stands on both sides.
+    const cold = teamsFile.teams.find((t) => t.abbr === "CRF")?.id ?? -1;
+    const halvardIds = new Set(teamsFile.teams.find((t) => t.id === halvard)?.roster.map((r) => r.playerId));
+    const northfieldOnly = teamsFile.teams
+      .find((t) => t.id === northfield)
+      ?.roster.map((r) => r.playerId)
+      .find((id) => !halvardIds.has(id));
+    expect(northfieldOnly).toBeDefined();
+    const knownIds: KnownIds = {
+      players: new Set((players as PlayersFile).players.map((p) => p.id)),
+      eraPlayers: new Set<number>(),
+      teams: new Set(teamsFile.teams.map((t) => t.id)),
+      seasons: new Set<string>(),
+    };
+    const decoded = decodeSim(`h=${halvard}&hs=${northfieldOnly}:24`, knownIds);
+    const start = startSim(decoded.state, loaded, { homeId: halvard, awayId: cold });
+    const page = withTeam(start.page, "away", northfield, loaded);
+    const homeIds = page.state.home.slots.map((s) => s.playerId);
+    const awayIds = page.state.away.slots.map((s) => s.playerId);
+    expect(page.state.away.team).toBe(northfield);
+    expect(awayIds.filter((id) => homeIds.includes(id))).toEqual([]);
+    expect(homeIds).not.toContain(northfieldOnly);
+    expect(page.state.home.slots).toHaveLength(11);
+  });
+
   it("swaps home and away, teams and placement together", () => {
     const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
     const page = swapSides(start.page);
