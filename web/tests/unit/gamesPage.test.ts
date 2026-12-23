@@ -383,6 +383,17 @@ describe("trade history", () => {
 });
 
 describe("one undo step per slider drag", () => {
+  it("a drag that ends on the value it started with adds no undo step", () => {
+    const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
+    const start = chooseTeam(h1, "b", 1, tradeLoaded);
+    const starter = start.now.layout["a-floor"]?.[0];
+    if (starter === null || starter === undefined) throw new Error("no starter");
+    const startedAt = minutesAfterTrade(tradeLoaded.teams, start.now.trade, "a").find((s) => s.playerId === starter);
+    if (startedAt === undefined) throw new Error("starter has no minutes");
+    const done = commitMinute(start, starter, startedAt.minutes, tradeLoaded);
+    expect(done).toBe(start);
+  });
+
   it("a drag that moves through many ticks is one step back, not one per tick", () => {
     const h1 = chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded);
     const h2 = chooseTeam(h1, "b", 1, tradeLoaded);
@@ -390,7 +401,7 @@ describe("one undo step per slider drag", () => {
     let during = previewMinute(start, 5, 20);
     during = previewMinute(during, 5, 25);
     during = previewMinute(during, 5, 31.5);
-    const done = commitMinute(start, 5, 31.5);
+    const done = commitMinute(start, 5, 31.5, tradeLoaded);
     expect(done.now.trade.minutes).toEqual([{ playerId: 5, minutes: 31.5 }]);
     expect(done.past).toHaveLength(start.past.length + 1);
     expect(undoTrade(done).now.trade.minutes).toEqual(start.now.trade.minutes);

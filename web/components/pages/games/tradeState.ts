@@ -4,6 +4,7 @@ import { orderByPosition } from "@/components/pages/games/lineup";
 import type { TradeSide } from "@/components/pages/games/tradeBoard";
 import type { PlayersFile, Position, Team, TeamsFile } from "@/lib/data/types";
 import type { Dropped, TradeState } from "@/lib/state/url";
+import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 
 /** The files the trade lab needs besides its own state. */
 export interface TradeLoaded {
@@ -233,9 +234,21 @@ export function previewMinute(history: TradeHistory, playerId: number, minutes: 
 
 /**
  * Ends a drag: the view from before the drag is the one undo step, and the final value is the
- * view now. `start` is the history from when the drag began.
+ * view now. `start` is the history from when the drag began. A drag that ends on the value it
+ * started with changes nothing and adds no step.
  */
-export function commitMinute(start: TradeHistory, playerId: number, minutes: number): TradeHistory {
+export function commitMinute(
+  start: TradeHistory,
+  playerId: number,
+  minutes: number,
+  loaded: TradeLoaded,
+): TradeHistory {
+  const side = sideIn(start.now.layout, playerId);
+  const startedAt =
+    side === undefined
+      ? undefined
+      : minutesAfterTrade(loaded.teams, start.now.trade, side).find((s) => s.playerId === playerId)?.minutes;
+  if (startedAt !== undefined && Math.round(minutes * 10) === Math.round(startedAt * 10)) return start;
   return pushed(start, viewWithMinute(start.now, playerId, minutes));
 }
 

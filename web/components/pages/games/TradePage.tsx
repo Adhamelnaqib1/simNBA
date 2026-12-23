@@ -239,7 +239,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
             onChangeEnd={(value) => {
               const start = dragStart.current ?? history;
               dragStart.current = null;
-              setHistory(commitMinute(start, slot.playerId, value));
+              setHistory(commitMinute(start, slot.playerId, value, loaded));
             }}
           />
         ))}
