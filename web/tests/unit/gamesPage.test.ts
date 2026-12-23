@@ -588,11 +588,11 @@ describe("startTrade and the links it is given", () => {
     return { history: start.history, dropped: [...decoded.dropped, ...start.dropped] };
   };
 
-  it("a=4&b=1&ao=101 leaves out a player who is not on Halvard, and says so in a sentence", () => {
+  it("a=4&b=1&ao=101 leaves out a player who is not on the Halvard team, and says so in a sentence", () => {
     const start = open("a=4&b=1&ao=101");
     expect(start.history.now.trade.aOut).toEqual([]);
     expect(start.dropped.map((d) => d.text)).toContain(
-      "Dario Velasquez is not on Halvard, so that part of the link was left out.",
+      "Dario Velasquez is not on the Halvard team, so that part of the link was left out.",
     );
   });
 
