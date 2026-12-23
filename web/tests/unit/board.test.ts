@@ -7,8 +7,8 @@ import { FIVE_SPOTS, tagSide } from "@/components/board/spots";
 import { addPlayer, applyMove } from "@/components/board/moves";
 import { startBoardChecked, stepAdd, stepMove, stepReplace, stepUndo, startBoard } from "@/components/board/history";
 import type { BoardState } from "@/components/board/history";
+import { hasMoreAfter, trayLayout } from "@/components/board/trayFit";
 import {
-  cutText,
   emptyPlaceLabel,
   magnetLabel,
   positionText,
@@ -317,11 +317,26 @@ describe("tag names", () => {
     expect(labels.get(1)).toBe("Montgomery-Okonkwo-Lindqvist III");
   });
 
-  it("cuts a long tag with an ellipsis and never goes over the limit", () => {
-    expect(cutText("Velasquez", 12)).toBe("Velasquez");
-    const cut = cutText("Montgomery-Okonkwo-Lindqvist III", 12);
-    expect(cut).toBe("Montgomery-…");
-    expect([...cut].length).toBe(12);
+  it("a tray is plain while every name fits the room whole, the landing place included", () => {
+    expect(trayLayout(312, 312, 200)).toBe("plain");
+    expect(trayLayout(312, 313, 200)).toBe("cut");
+  });
+
+  it("a tray cuts its names while the cut names fit the room, and scrolls only past that", () => {
+    expect(trayLayout(312, 400, 312)).toBe("cut");
+    expect(trayLayout(312, 400, 313)).toBe("scroll");
+  });
+
+  it("a wider room takes the same tray from scroll to plain, and never back", () => {
+    expect(trayLayout(320, 500, 400)).toBe("scroll");
+    expect(trayLayout(400, 500, 400)).toBe("cut");
+    expect(trayLayout(500, 500, 400)).toBe("plain");
+  });
+
+  it("a tray shows more to the right until the last item is in view", () => {
+    expect(hasMoreAfter(900, 12, 0, 358)).toBe(true);
+    expect(hasMoreAfter(900, 12, 554, 358)).toBe(false);
+    expect(hasMoreAfter(900, 12, 552, 358)).toBe(true);
   });
 
   it("gives the position letters, or a plain unknown", () => {

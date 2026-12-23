@@ -1,21 +1,12 @@
 import styles from "./board.module.css";
 import { cx } from "./cx";
-import { cutText, positionText } from "./labels";
+import { positionText } from "./labels";
 import type { TagSide } from "./spots";
 import type { BoardPlayer } from "./types";
 
-// A tray name is cut to this many characters. A court name is cut by the court's width instead.
-const TRAY_TAG_LIMIT = 16;
-
-/** How a magnet is drawn where it sits: on the bench, or on the court or in the air. */
-export interface Look {
-  tray: boolean;
-}
-
-/** The tag text a magnet shows. A tray name is cut here; a court name is cut by CSS, to the court's width. */
-export function tagText(player: BoardPlayer, tags: ReadonlyMap<number, string>, look: Look): string {
-  const name = tags.get(player.id) ?? player.name;
-  return look.tray ? cutText(name, TRAY_TAG_LIMIT) : name;
+/** The tag text a magnet shows. The whole name is always in the page; CSS cuts it where it must. */
+export function tagText(player: BoardPlayer, tags: ReadonlyMap<number, string>): string {
+  return tags.get(player.id) ?? player.name;
 }
 
 interface FaceProps {

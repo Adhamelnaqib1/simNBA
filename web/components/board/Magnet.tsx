@@ -5,7 +5,6 @@ import { useBoardContext } from "./context";
 import { cx } from "./cx";
 import { dropLabel, magnetLabel } from "./labels";
 import { MagnetFace, tagText } from "./MagnetFace";
-import type { Look } from "./MagnetFace";
 import { placePhrase } from "./spots";
 import type { TagSide } from "./spots";
 import type { BoardPlayer, Place, Zone } from "./types";
@@ -45,7 +44,6 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
   const ctx = useBoardContext();
   const place: Place = { zone: zone.id, index };
   const tray = zone.kind === "tray";
-  const look: Look = { tray };
   const isPicked = ctx.picked === player.id;
   const lifted = ctx.drag.kind === "dragging" && ctx.drag.playerId === player.id;
   const underDrop = ctx.over?.zone === zone.id && ctx.over.index === index;
@@ -76,7 +74,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
       <span className={styles.srOnly}>{label}</span>
       <MagnetFace
         player={player}
-        tag={tagText(player, ctx.tags, look)}
+        tag={tagText(player, ctx.tags)}
         align={tray ? "centre" : align}
         lifted={lifted}
       />
