@@ -6,6 +6,7 @@ import {
   removeSlot,
   replaceSlots,
   setMinutes,
+  teamTenths,
   totalMinutes,
 } from "@/lib/state/minutes";
 
@@ -255,6 +256,17 @@ describe("rounding a team's minutes", () => {
     const change = setMinutes(start, 5, 47.3);
     expect(minutesOf(change.slots)).toEqual([48, 48, 48, 48, 47.3, 0.7]);
     expect(change.moved).toEqual([]);
+  });
+});
+
+describe("teamTenths, the one rounding rule for a team's minutes", () => {
+  test("rounds 27.7 up to 277 when the team adds to 240, so the URL and the page agree", () => {
+    expect(teamTenths([27.7, 212.3], false)).toEqual([277, 2123]);
+  });
+
+  test("does not clamp minutes when asked not to, and clamps to 48 when asked", () => {
+    expect(teamTenths([50, 0], false)).toEqual([500, 0]);
+    expect(teamTenths([50, 0], true)).toEqual([480, 0]);
   });
 });
 
