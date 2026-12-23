@@ -1,0 +1,112 @@
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import AxeBuilder from "@axe-core/playwright";
+import { type Page, expect, test } from "@playwright/test";
+
+import { expectNoSidewaysScroll } from "./helpers";
+
+// The Era machine, System fit and How it was tested pages. The /parts/ routes show sample numbers;
+// the real routes read the fixture files through a route, and must show no figure.
+
+const ERAS = "/parts/eras/";
+const FIT = "/parts/fit/";
+const TESTED = "/parts/tested/";
+const DATA_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
+const WIDTHS = [320, 390, 768, 1024, 1360, 1920] as const;
+
+/** Serves the fixture data files for the real routes, as the site serves its own /data/ folder. */
+async function serveFixtures(page: Page): Promise<void> {
+  await page.route("**/data/**", async (route) => {
+    const relative = new URL(route.request().url()).pathname.replace(/^.*\/data\//, "");
+    const file = `${DATA_DIR}${relative}`;
+    if (!existsSync(file)) {
+      await route.fulfill({ status: 404, body: "" });
+      return;
+    }
+    const type = relative.endsWith(".bin") ? "application/octet-stream" : "application/json";
+    await route.fulfill({ status: 200, contentType: type, body: readFileSync(file) });
+  });
+}
+
+async function chooseMarlo(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Marlo");
+  await page.getByRole("option", { name: "Marlo Quill" }).click();
+}
+
+test("the first visit asks for a player and two seasons", async ({ page }) => {
+  await page.goto(ERAS);
+  await expect(page.getByRole("heading", { level: 1, name: "Move a player to another season" })).toBeVisible();
+  await expect(page.getByText("Choose a player and two seasons.").first()).toBeVisible();
+  await expect(page.getByText("Sample numbers, made up to test the look.")).toBeVisible();
+});
+
+test("choosing a player fills in the latest season and shows the table", async ({ page }) => {
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+  const result = page.getByRole("region", { name: "Era result" });
+  await expect(result.getByRole("table")).toBeVisible();
+  await expect(result.getByRole("columnheader", { name: "Then" })).toBeVisible();
+  await expect(result.getByRole("rowheader", { name: "Points" })).toBeVisible();
+  await expect(result.getByText("The dot is the same season in another league.")).toBeVisible();
+});
+
+test("the season strip moves the target with the arrow keys, as one tab stop", async ({ page }) => {
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  const strip = page.getByRole("listbox", { name: "Season to move to" });
+  // The newest season is the one played, so the target starts at the oldest.
+  await expect(strip.getByRole("option", { name: "1995-96, played, move to" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await strip.getByRole("option", { name: "1995-96, played, move to" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(strip.getByRole("option", { name: "2010-11, played, move to" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2023-24" })).toBeVisible();
+});
+
+test("a broken link opens with what is valid and says what was dropped", async ({ page }) => {
+  await page.goto(`${ERAS}?p=1001&from=1999-00`);
+  await expect(page.getByRole("region", { name: "Left out of the shared link" })).toBeVisible();
+  await expect(page.getByText("The season he played in is not in the data")).toBeVisible();
+});
+
+test("the era page has no sideways scroll at any width", async ({ page }) => {
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 });
+    // The strip measures its width after the resize (ResizeObserver), so the check waits for that.
+    await expect
+      .poll(() => page.evaluate(() => document.body.scrollWidth <= window.innerWidth))
+      .toBe(true);
+    await expectNoSidewaysScroll(page);
+  }
+});
+
+test("the real era page shows the not connected message and no figure", async ({ page }) => {
+  await serveFixtures(page);
+  await page.goto("/eras/");
+  await chooseMarlo(page);
+  await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toHaveCount(0);
+});
+
+test("the system fit page shows its verdict first", async ({ page }) => {
+  await page.goto(FIT);
+  await expect(page.getByText("Do not use this to pick players.")).toBeVisible();
+  await expect(page.getByText("Worse by 0.107, 2.7 standard errors.")).toBeVisible();
+});
+
+test("the testing page counts its results and names the Era machine", async ({ page }) => {
+  await page.goto(TESTED);
+  await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
+  await expect(page.getByText("1 win, 2 ties, 1 loss.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Era machine" })).toBeVisible();
+});

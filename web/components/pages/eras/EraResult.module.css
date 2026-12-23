@@ -1,0 +1,48 @@
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* A losing comparison in words, under the stat's name. Never colour alone. */
+.mark {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 68ch;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+/* On a phone the four columns share 288px: a fixed layout keeps the stat names and the range apart. */
+@media (max-width: 720px) {
+  .result table {
+    table-layout: fixed;
+  }
+
+  .result th,
+  .result td {
+    padding-inline: var(--space-1);
+  }
+
+  .result th:nth-child(1) {
+    width: 40%;
+  }
+
+  .result th:nth-child(2),
+  .result th:nth-child(3) {
+    width: 18%;
+  }
+
+  .result th:nth-child(4) {
+    width: 24%;
+  }
+}
