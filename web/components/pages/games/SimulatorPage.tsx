@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { type BoardPlayer, Court, MagnetTable, Tray, useBoard } from "@/components/board";
 import { Answer, Columns, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
+import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { type FirstVisit, firstVisitTeams } from "@/components/pages/games/firstVisit";
 import { samePlacement } from "@/components/pages/games/placement";
 import { type SimSide, simRule, simZones } from "@/components/pages/games/simBoard";
@@ -132,6 +133,8 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   const [note, setNote] = useState("");
   const [picking, setPicking] = useState<SimSide | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const boardsRef = useRef<HTMLDivElement>(null);
+  const pinnable = usePinnable(boardsRef);
 
   const teamName = (id: number | null): string =>
     loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
@@ -197,7 +200,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   ];
 
   return (
-    <>
+    <div className={styles.page}>
       <PageHead title={heading} note={bothChosen ? `${homeName} plays at home.` : NO_TEAM_TEXT}>
         <div className={styles.actions}>
           <Button onPress={swap}>Swap home and away</Button>
@@ -214,7 +217,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         }))}
       />
       <Columns>
-        <div>
+        <div ref={boardsRef} data-boards="" data-pinned={pinnable ? "yes" : "no"} className={pinnable ? styles.pinned : undefined}>
           <MagnetTable zones={zones} players={players} board={board} label="Simulator boards" canMove={simRule}>
             <div className={styles.courts}>
               {sides.map(({ side, name, zones: [floor, bench] }) => (
@@ -283,8 +286,33 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         </div>
       </Columns>
       {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
-    </>
+    </div>
   );
+}
+
+/** The sticky top of the boards, the same as the gap above them in the CSS. */
+const BOARDS_TOP = 16;
+
+/**
+ * Whether the boards may stick beside a long result: measured, so a column taller than the window
+ * is never pinned and its foot stays reachable. Measured again when the window or the column changes.
+ */
+function usePinnable(ref: RefObject<HTMLDivElement | null>): boolean {
+  const [pinnable, setPinnable] = useState(false);
+  useEffect(() => {
+    const column = ref.current;
+    if (column === null) return undefined;
+    const check = () => setPinnable(fitsWindow(column.offsetHeight, window.innerHeight, BOARDS_TOP));
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(column);
+    window.addEventListener("resize", check);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", check);
+    };
+  }, [ref]);
+  return pinnable;
 }
 
 interface ToolProps {

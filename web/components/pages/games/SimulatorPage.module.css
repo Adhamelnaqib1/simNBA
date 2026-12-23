@@ -1,3 +1,20 @@
+/* The page's sections sit one section gap apart: the boards and the result, then the note. */
+.page {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+/* Beside a result on a wide screen the boards stay in view while the result scrolls. The
+   script sets this class only when the boards fit the window. */
+@media (min-width: 1100px) {
+  .pinned {
+    position: sticky;
+    top: var(--space-4);
+    align-self: start;
+  }
+}
+
 .courts {
   display: grid;
   gap: var(--space-6);

@@ -5,6 +5,7 @@ import teams from "../fixtures/data/teams.json";
 import players from "../fixtures/data/players.json";
 import type { FieldFile, PlayersFile, Position, Slot, TeamsFile } from "@/lib/data/types";
 import { firstVisitTeams } from "@/components/pages/games/firstVisit";
+import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import {
   minutesAfterMove,
@@ -365,5 +366,16 @@ describe("minutesAfter", () => {
     const took = after.find((s) => s.playerId === incoming.playerId);
     expect(took?.minutes).toBeCloseTo(out.minutes, 1);
     expect(after.find((s) => s.playerId === out.playerId)).toBeUndefined();
+  });
+});
+
+describe("fitsWindow", () => {
+  it("says the boards may stick when they and their top gap fit the window", () => {
+    expect(fitsWindow(700, 800, 16)).toBe(true);
+    expect(fitsWindow(784, 800, 16)).toBe(true);
+  });
+
+  it("says they may not stick when they are taller than the window", () => {
+    expect(fitsWindow(785, 800, 16)).toBe(false);
   });
 });

@@ -165,6 +165,33 @@ test.describe("simulator page on a phone", () => {
   });
 });
 
+test.describe("simulator page layout", () => {
+  test("the test note keeps a section gap below the result panel", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await page.getByRole("button", { name: PLAY_NAME }).click();
+    const panel = await page.getByRole("region", { name: "Simulated games" }).boundingBox();
+    const note = await page.getByText("This is an estimate.").boundingBox();
+    if (panel === null || note === null) throw new Error("the result panel or the note is not drawn");
+    expect(note.y - (panel.y + panel.height)).toBeGreaterThanOrEqual(20);
+  });
+
+  test("on a wide screen the boards stay in view while the result scrolls, when they fit the window", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(SIMULATOR);
+    await page.getByRole("button", { name: PLAY_NAME }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Halvard wins" })).toBeVisible();
+    await expect(page.locator("[data-boards]")).toHaveAttribute("data-pinned", "yes");
+    await page.getByRole("region", { name: "Simulated games" }).evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await expect(page.getByRole("region", { name: "Halvard, home" }).getByRole("heading", { level: 2, name: "Halvard" })).toBeInViewport();
+  });
+
+  test("the boards do not stick when they are taller than the window", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 500 });
+    await page.goto(SIMULATOR);
+    await expect(page.locator("[data-boards]")).toHaveAttribute("data-pinned", "no");
+  });
+});
+
 test.describe("simulator page on the site", () => {
   test("shows that the numbers are not connected, and no figure", async ({ page }) => {
     await serveFixtureData(page);
