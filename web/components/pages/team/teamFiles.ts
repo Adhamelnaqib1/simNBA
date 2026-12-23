@@ -78,13 +78,18 @@ export function openingTeam(files: TeamFiles, teamId: number | null): Team | und
   return (best === null ? undefined : index.teamById.get(best)) ?? files.teams.teams[0];
 }
 
-/** The minutes a player had on their own team in the file, or 0.0 when the file has none for that team. */
+/**
+ * The minutes a player had in the file: the shares on every team list they are on, added up.
+ * Each list holds a share of the same season, so the shares add up. Capped at 48 (a game) and kept to whole tenths.
+ */
 export function ownMinutes(files: TeamFiles, playerId: number): number {
+  let tenths = 0;
   for (const team of files.teams.teams) {
-    const slot = team.roster.find((s) => s.playerId === playerId);
-    if (slot !== undefined) return slot.minutes;
+    for (const slot of team.roster) {
+      if (slot.playerId === playerId) tenths += Math.round(slot.minutes * 10);
+    }
   }
-  return 0;
+  return Math.min(tenths, 480) / 10;
 }
 
 export function boardPlayers(players: readonly Player[]): BoardPlayer[] {
