@@ -19,6 +19,8 @@ const SEED_TEXT = /^\d{1,10}$/;
 /** Whole tenths of a minute: 345 is 34.5. */
 const MINUTES_TEXT = /^-?\d{1,4}$/;
 const MAX_DROPPED = 5;
+/** Said of a player listed twice. The simulator page says it too, for a player on both of its sides. */
+export const ALREADY_PLACED_TEXT = "A player is already placed, so this place was left out.";
 const OVERFLOW_TEXT = "More parts of the link were left out.";
 
 /** The ids and seasons the data actually has. Anything else in a link is dropped. */
@@ -188,7 +190,7 @@ export function encodeTrade(state: TradeState): string {
  * and keeps at most MAX_DROPPED. When more remain, the last one says so, without a count: the
  * count would be of merged sentences, not of parts the link got wrong.
  */
-function summarise(parts: readonly Dropped[]): Dropped[] {
+export function summarise(parts: readonly Dropped[]): Dropped[] {
   const merged: Dropped[] = [];
   for (const part of parts) {
     const same = merged.find((m) => m.text === part.text);
@@ -282,7 +284,7 @@ function readSlot(
     return null;
   }
   if (taken.has(playerId)) {
-    parts.drop("A player is already placed, so this place was left out.", playerId);
+    parts.drop(ALREADY_PLACED_TEXT, playerId);
     return null;
   }
   const tenths = Number(minutesPart);
@@ -322,7 +324,7 @@ function readPlayerList(
     const id = readId(item, known, "player", parts);
     if (id === null) continue;
     if (taken.has(id)) {
-      parts.drop("A player is already placed, so this place was left out.", id);
+      parts.drop(ALREADY_PLACED_TEXT, id);
       continue;
     }
     taken.add(id);
@@ -412,13 +414,16 @@ export function decodeEra(text: string, known: KnownIds): Decoded<EraState> {
   return { state: { player, from, to }, dropped: parts.report() };
 }
 
+/**
+ * A player listed twice on one side is dropped here. A player on both sides is kept on both: which
+ * side that player leaves depends on the rosters, so the page settles it (`startSim`).
+ */
 export function decodeSim(text: string, known: KnownIds): Decoded<SimState> {
   const parts = new Parts(text);
-  const taken = new Set<number>();
   const homeTeam = readId(parts.get("h"), known.teams, "home team", parts);
-  const homeSlots = readSlots(parts.get("hs"), known.players, taken, parts);
+  const homeSlots = readSlots(parts.get("hs"), known.players, new Set(), parts);
   const awayTeam = readId(parts.get("a"), known.teams, "away team", parts);
-  const awaySlots = readSlots(parts.get("as"), known.players, taken, parts);
+  const awaySlots = readSlots(parts.get("as"), known.players, new Set(), parts);
   const seed = readSeed(parts.get("seed"), parts);
   return {
     state: {

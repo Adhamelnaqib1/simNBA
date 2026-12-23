@@ -3,8 +3,9 @@ import type { FirstVisit } from "@/components/pages/games/firstVisit";
 import { type SideLayout, type SimSide, minutesAfterMove, simLayout } from "@/components/pages/games/simBoard";
 import { pageNames, sharedLinkSentence, type TeamPlace } from "@/components/pages/games/words";
 import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { removeSlot } from "@/lib/state/minutes";
 import { type SharedPlayer, dropShared, pageRosters } from "@/lib/state/pairRosters";
-import type { Dropped, SideState, SimState } from "@/lib/state/url";
+import { ALREADY_PLACED_TEXT, type Dropped, type SideState, type SimState, summarise } from "@/lib/state/url";
 
 /** The files the simulator needs besides its own state. */
 export interface SimLoaded {
@@ -146,9 +147,40 @@ function labelsOf(loaded: SimLoaded, home: number | null, away: number | null): 
   return (teamId: number): string => (teamId === home ? homeLabel : awayLabel);
 }
 
+/** The slots without these players; the others take the minutes, so the side keeps its total. */
+function without(slots: readonly Slot[], ids: readonly number[]): Slot[] {
+  return ids.reduce<Slot[]>((left, id) => removeSlot(left, id).slots, [...slots]);
+}
+
+/**
+ * The away side beside a home side that is already settled. A player on both sides leaves away. The
+ * link's minutes are settled first, so a list with nobody left in it gives the team its roster; that
+ * roster can hold a home player of the link too, so it is settled the same way.
+ */
+function awayBeside(
+  home: SideState,
+  teamId: number | null,
+  linked: SideState,
+  roster: readonly Slot[] | null,
+  shared: readonly SharedPlayer[],
+): { side: SideState; dropped: Dropped[] } {
+  const atHome = new Set(home.slots.map((s) => s.playerId));
+  const alsoHome = (slots: readonly Slot[]): number[] => slots.map((s) => s.playerId).filter((id) => atHome.has(id));
+  const counted = teamId === null ? [] : dropShared(linked.slots, shared, teamId);
+  const fromLink = alsoHome(counted);
+  const side = sideFor(teamId, { ...linked, slots: without(counted, fromLink) }, roster, shared);
+  const fromRoster = alsoHome(side.slots);
+  const gone = new Set([...fromLink, ...fromRoster]);
+  return {
+    side: { ...side, slots: without(side.slots, fromRoster) },
+    dropped: summarise([...gone].map((playerId) => ({ text: ALREADY_PLACED_TEXT, playerId }))),
+  };
+}
+
 /**
  * Where the page starts. A team the link does not name is a first-visit team. A link naming both
- * teams plays at once; any other start waits for the Play button.
+ * teams plays at once; any other start waits for the Play button. A player on both sides ends on
+ * one: a player both teams share leaves the earlier team, any other player leaves away.
  */
 export function startSim(decoded: SimState, loaded: SimLoaded, defaults: FirstVisit | null): SimStart {
   const positions = positionsOf(loaded.players);
@@ -157,8 +189,8 @@ export function startSim(decoded: SimState, loaded: SimLoaded, defaults: FirstVi
   const linkedHome = linkedSideFor(picked.home, decoded.home);
   const linkedAway = linkedSideFor(picked.away, decoded.away);
   const home = sideFor(picked.home, linkedHome, rosters.home, rosters.shared);
-  const away = sideFor(picked.away, linkedAway, rosters.away, rosters.shared);
-  const state: SimState = { home, away, seed: decoded.seed };
+  const away = awayBeside(home, picked.away, linkedAway, rosters.away, rosters.shared);
+  const state: SimState = { home, away: away.side, seed: decoded.seed };
   const labelOf = labelsOf(loaded, picked.home, picked.away);
   const sharedDropped = [
     ...sharedDrops(loaded, linkedHome, rosters.shared, labelOf),
@@ -167,7 +199,7 @@ export function startSim(decoded: SimState, loaded: SimLoaded, defaults: FirstVi
   return {
     page: { state, placement: placementOf(state, positions) },
     played: picked.linkedBoth ? state : null,
-    dropped: [...picked.dropped, ...sharedDropped],
+    dropped: [...picked.dropped, ...sharedDropped, ...away.dropped],
   };
 }
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import field from "../fixtures/data/field.json";
@@ -21,8 +23,10 @@ import {
   withTeam,
   type SimLoaded,
 } from "@/components/pages/games/simState";
-import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade } from "@/lib/state/url";
+import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade, encodeSim } from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
+import { totalMinutes } from "@/lib/state/minutes";
+import { pairRosters } from "@/lib/state/pairRosters";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import {
   chooseTeam,
@@ -711,5 +715,113 @@ describe("a player on both teams of the simulator", () => {
     const swapped = swapSides(start.page);
     expect(rosterIds(swapped.state.home.slots)).toContain(shared);
     expect(rosterIds(swapped.state.away.slots)).not.toContain(shared);
+  });
+});
+
+describe("a simulator link that lists one player on both sides", () => {
+  const PLACED = "A player is already placed, so this place was left out.";
+  const idsOf = (slots: readonly Slot[]): number[] => slots.map((s) => s.playerId);
+  const knownOf = (files: SimLoaded): KnownIds => ({
+    players: new Set(files.players.players.map((p) => p.id)),
+    eraPlayers: new Set<number>(),
+    teams: new Set(files.teams.teams.map((t) => t.id)),
+    seasons: new Set<string>(),
+  });
+  const rosterIn = (files: SimLoaded, teamId: number): Slot[] =>
+    (files.teams.teams.find((t) => t.id === teamId)?.roster ?? []).map((s) => ({ ...s }));
+
+  /** Opens the link of these two sides as the page does, through its text. */
+  function open(files: SimLoaded, home: SimState["home"], away: SimState["away"]) {
+    const decoded = decodeSim(encodeSim({ home, away, seed: 42 }), knownOf(files));
+    const start = startSim(decoded.state, files, null);
+    return {
+      home: start.page.state.home.slots,
+      away: start.page.state.away.slots,
+      played: start.played,
+      state: start.page.state,
+      dropped: [...decoded.dropped, ...start.dropped],
+    };
+  }
+
+  /** The fixture's shared player with 10 minutes on Northfield too, and Northfield still at 240. */
+  const bothRosters = (teamId: number): Slot[] =>
+    teamId === 4
+      ? rosterIn(loaded, 4)
+      : [...rosterIn(loaded, 1).map((s, i) => (i === 0 ? { ...s, minutes: s.minutes - 10 } : s)), { playerId: shared, minutes: 10 }];
+
+  for (const [home, away] of [
+    [4, 1],
+    [1, 4],
+  ] as const) {
+    it(`takes a shared player off the earlier team only, with one sentence, for teams ${home} and ${away}`, () => {
+      const start = open(sharedLoaded, { team: home, slots: bothRosters(home) }, { team: away, slots: bothRosters(away) });
+      const earlier = home === 4 ? start.home : start.away;
+      const later = home === 4 ? start.away : start.home;
+      expect(idsOf(earlier)).not.toContain(shared);
+      expect(later.find((s) => s.playerId === shared)?.minutes).toBe(10);
+      expect(start.dropped).toEqual([
+        { text: `${name} now counts for Northfield, so that part of the link was left out.`, playerId: null },
+      ]);
+      expect(totalMinutes(start.home)).toBe(240);
+      expect(totalMinutes(start.away)).toBe(240);
+      expect(start.played).toEqual(start.state);
+    });
+  }
+
+  it("takes any other player off the away side, with today's sentence, and keeps both sides at 240.0", () => {
+    const home = rosterIn(loaded, 4);
+    const visitor = home[2]?.playerId ?? -1;
+    const away = rosterIn(loaded, 1).map((s, i) => (i === 3 ? { ...s, playerId: visitor } : s));
+    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: away });
+    expect(idsOf(start.home)).toEqual(idsOf(home));
+    expect(totalMinutes(start.home)).toBe(240);
+    expect(idsOf(start.away)).toEqual(idsOf(away).filter((id) => id !== visitor));
+    expect(start.dropped).toEqual([{ text: PLACED, playerId: visitor }]);
+    expect(totalMinutes(start.away)).toBe(240);
+  });
+
+  it("gives the away team its roster when every away player of the link is already at home", () => {
+    const home = rosterIn(loaded, 4);
+    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: home });
+    expect(idsOf(start.home)).toEqual(idsOf(home));
+    expect(start.away).toEqual(rosterIn(loaded, 1));
+    expect(start.dropped).toEqual([{ text: PLACED, playerId: null }]);
+  });
+
+  it("takes a home player of the link off the away team's own roster", () => {
+    const visitor = rosterIn(loaded, 1)[0]?.playerId ?? -1;
+    const home = rosterIn(loaded, 4).map((s, i) => (i === 0 ? { ...s, playerId: visitor } : s));
+    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: [] });
+    expect(idsOf(start.home)).toContain(visitor);
+    expect(idsOf(start.away)).not.toContain(visitor);
+    expect(start.dropped).toEqual([{ text: PLACED, playerId: visitor }]);
+    expect(totalMinutes(start.away)).toBe(240);
+  });
+
+  const realDir = process.env.SIMNBA_SITE_DATA;
+  it.skipIf(realDir === undefined)("holds for all 104 ordered pairs of the real export that share a player", () => {
+    const read = <T>(file: string): T => JSON.parse(readFileSync(`${realDir ?? ""}/${file}`, "utf8")) as T;
+    const real: SimLoaded = { teams: read<TeamsFile>("teams.json"), players: read<PlayersFile>("players.json") };
+    let pairs = 0;
+    for (const { id: home } of real.teams.teams) {
+      for (const { id: away } of real.teams.teams) {
+        if (home === away) continue;
+        const expected = pairRosters(real.teams, real.players.players, home, away).shared;
+        if (expected.length === 0) continue;
+        pairs += 1;
+        const start = open(real, { team: home, slots: rosterIn(real, home) }, { team: away, slots: rosterIn(real, away) });
+        const label = `${home} against ${away}`;
+        for (const { playerId, keptBy } of expected) {
+          expect(idsOf(start.home).includes(playerId), label).toBe(keptBy === home);
+          expect(idsOf(start.away).includes(playerId), label).toBe(keptBy === away);
+          const player = real.players.players.find((p) => p.id === playerId)?.name ?? "";
+          expect(start.dropped.filter((d) => d.text.startsWith(`${player} now counts for `)), label).toHaveLength(1);
+        }
+        expect(start.dropped, label).toHaveLength(expected.length);
+        expect(totalMinutes(start.home), label).toBe(240);
+        expect(totalMinutes(start.away), label).toBe(240);
+      }
+    }
+    expect(pairs).toBe(104);
   });
 });
