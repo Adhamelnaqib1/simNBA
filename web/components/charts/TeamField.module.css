@@ -17,6 +17,13 @@
   color: var(--ink-2);
 }
 
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .plot {
   position: relative;
   outline: none;

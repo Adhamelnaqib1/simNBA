@@ -152,7 +152,7 @@ export default async function UiPartsPage() {
                   key: String(entry.playerId),
                   cells: {
                     name: player?.name ?? "Unknown player",
-                    pos: player?.pos ?? "no position",
+                    pos: player?.pos ?? "none",
                     minutes: plain(slot?.minutes ?? 0),
                   },
                   range: entry.impact,
@@ -163,6 +163,48 @@ export default async function UiPartsPage() {
             />
           </>
         )}
+        <RangeTable
+          caption="A long name and a double position"
+          columns={[
+            { id: "name", label: "Player", rowHeader: true },
+            { id: "pos", label: "Pos." },
+            { id: "minutes", label: "Minutes", numeric: true },
+          ]}
+          rows={[
+            {
+              key: "long",
+              cells: { name: "Wolfeschlegelsteinhausenbergerdorff", pos: "C-F", minutes: "33.2" },
+              range: { point: -21, lo: -127.5, hi: 114 },
+            },
+          ]}
+          range={{ label: "Likely range per 100 possessions", domain: SCALE, format: signed, reference: 0 }}
+        />
+        <RangeTable
+          caption="A sample line in another era"
+          columns={[
+            { id: "stat", label: "Stat", rowHeader: true },
+            { id: "then", label: "Then", numeric: true },
+            { id: "translated", label: "Translated", numeric: true },
+          ]}
+          rows={[
+            {
+              key: "points",
+              cells: { stat: "Points", then: "30.1", translated: "34.2" },
+              range: { point: 34, lo: 30, hi: 38 },
+            },
+            {
+              key: "rebounds",
+              cells: { stat: "Offensive rebounds", then: "not recorded", translated: "3.1" },
+              missingText: "not recorded",
+            },
+            {
+              key: "threes",
+              cells: { stat: "Three-point percentage", then: "28.4%", translated: "33.0%" },
+              range: { point: 33, lo: 27, hi: 39 },
+            },
+          ]}
+          range={{ label: "Likely range per 36 minutes", domain: [0, 50], format: plain }}
+        />
       </section>
 
       <section className={styles.section}>

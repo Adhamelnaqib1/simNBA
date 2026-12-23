@@ -5,7 +5,8 @@
  * nearest its true place, so it is never more than half a column from where it belongs, and it is
  * never moved sideways into another value's column. Dots stack up their column from the baseline.
  * When the tallest stack would pass the top of the plot, the dots shrink (radius and gap together)
- * until it fits, so the dots never leave the plot.
+ * until it fits, so the dots never leave the plot. When even the smallest dots do not fit there is
+ * no layout, because overlapping dots would misstate the values.
  */
 import type { Estimate } from "@/lib/results/types";
 import { linearScale } from "@/components/charts/scale";
@@ -15,7 +16,7 @@ export const PLOT_INSET = 4;
 
 /** Each shrink step keeps this share of the size. */
 const SHRINK = 0.9;
-/** The dots never shrink below this radius; the layout always fits well before it. */
+/** The dots stop shrinking once they reach this share of the size wanted. */
 const MIN_SCALE = 0.15;
 
 export interface StackOptions {
@@ -44,22 +45,18 @@ export interface StackLayout {
 }
 
 /**
- * Places each value; `dots` keeps the order of `values` in `index`. Throws a RangeError only when
- * even the smallest dots cannot fit, which the charts' sizes never reach: drawing them overlapping
- * would misstate the values.
+ * Places each value; `dots` keeps the order of `values` in `index`. Null when even the smallest
+ * dots cannot fit: a box a few pixels wide, or too many equal values for one column.
  */
 export function stackDots(
   values: readonly number[],
   domain: readonly [number, number],
   options: StackOptions,
-): StackLayout {
+): StackLayout | null {
   let scale = 1;
   for (;;) {
     const layout = tryLayout(values, domain, options, scale);
-    if (layout !== null) return layout;
-    if (scale <= MIN_SCALE) {
-      throw new RangeError(`Cannot fit ${values.length} dots in a ${options.height}px plot`);
-    }
+    if (layout !== null || scale <= MIN_SCALE) return layout;
     scale *= SHRINK;
   }
 }

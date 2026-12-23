@@ -10,4 +10,4 @@ export { RangeTable } from "@/components/ui/RangeTable";
 export { SeasonPicker } from "@/components/ui/SeasonPicker";
 export { TeamPicker } from "@/components/ui/TeamPicker";
 export { TestNote } from "@/components/ui/TestNote";
-export { plain, percent, signed, span } from "@/components/ui/format";
+export { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";

@@ -38,20 +38,17 @@ export function OptionList({
   emptyText,
   autoFocus = true,
 }: OptionListProps) {
-  const selecting = current !== undefined;
   return (
     <ListBox
       aria-label={label}
       className={styles.list}
       items={options}
       autoFocus={autoFocus}
-      selectionMode={selecting ? "single" : "none"}
-      selectedKeys={selecting ? [current] : []}
-      // With a current option, Escape must reach the dialog, not clear the selection.
-      escapeKeyBehavior={selecting ? "none" : "clearSelection"}
-      // Each item reports its own press. Selection-change and action handlers miss a press on the
-      // option that is already selected, so they are not used when a current option exists.
-      onAction={selecting ? undefined : (key) => onPick(String(key))}
+      // Single selection also without a current option: only then does Space press a row.
+      selectionMode="single"
+      selectedKeys={current === undefined ? [] : [current]}
+      // Escape must reach the dialog, not clear the selection.
+      escapeKeyBehavior="none"
       renderEmptyState={() => <p className={styles.empty}>{emptyText ?? "Nothing to choose."}</p>}
     >
       {(option: Option) => {
@@ -62,7 +59,8 @@ export function OptionList({
             id={option.key}
             textValue={option.text}
             isDisabled={option.disabledReason !== undefined}
-            onPress={selecting ? () => onPick(option.key) : undefined}
+            // The item's own press, because a selection change misses the option already selected.
+            onPress={() => onPick(option.key)}
             className={styles.item}
           >
             <span className={styles.text}>{option.text}</span>

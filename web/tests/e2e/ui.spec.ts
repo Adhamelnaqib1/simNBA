@@ -5,6 +5,7 @@ import { expectNoSidewaysScroll } from "./helpers";
 
 const PAGE = "/parts/ui/";
 const FIELD_PROMPT = "Point at a dot, tap it, or use the arrow keys.";
+const FIELD_NO_ROOM = "The dots do not fit here, so switch on Show as table to see every season.";
 const HISTOGRAM_PROMPT = "Point at a bar, tap it, or use the arrow keys.";
 
 async function openPicker(page: Page, button: string): Promise<void> {
@@ -230,6 +231,7 @@ const CURRENT_PICKERS = [
     button: "Pick a season",
     current: "2025-26",
     other: "2024-25",
+    third: "2023-24",
     pickedCurrent: "Picked: season 2025-26",
     pickedOther: "Picked: season 2024-25",
   },
@@ -237,6 +239,7 @@ const CURRENT_PICKERS = [
     button: "Pick a team",
     current: "Northfield Kestrels",
     other: "Bayport Lanterns",
+    third: "Halvard Tides",
     pickedCurrent: "Picked: team 1",
     pickedOther: "Picked: team 2",
   },
@@ -345,6 +348,35 @@ test("with forced colours, range mark bars and dots stand out and team field dot
   for (const fill of result.fields) expect(fill).toBe(result.text);
 });
 
+test("with forced colours, the table switch shows its track and its knob, off and on", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  await page.goto(PAGE);
+  const control = page.locator("label").filter({ hasText: "Show as table" }).first();
+  const track = control.locator("[aria-hidden='true']");
+  for (const state of ["off", "on"]) {
+    if (state === "on") await control.click();
+    await expect(control.getByRole("switch")).toBeChecked({ checked: state === "on" });
+    const colours = await track.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        page: getComputedStyle(document.body).backgroundColor,
+        track: style.backgroundColor,
+        borderWidth: parseFloat(style.borderTopWidth),
+        borderStyle: style.borderTopStyle,
+        border: style.borderTopColor,
+        knob: getComputedStyle(el, "::after").backgroundColor,
+      };
+    });
+    expect(colours.borderStyle, state).toBe("solid");
+    expect(colours.borderWidth, state).toBeGreaterThanOrEqual(1);
+    expect(colours.border, state).not.toBe(colours.page);
+    expect(colours.knob, state).not.toBe(colours.track);
+    expect(colours.knob, state).not.toBe(colours.page);
+  }
+});
+
 for (const picker of CURRENT_PICKERS) {
   test(`${picker.button}: the current item says Current and its row looks selected`, async ({
     page,
@@ -363,6 +395,25 @@ for (const picker of CURRENT_PICKERS) {
       other.evaluate((el) => getComputedStyle(el).backgroundColor),
     ]);
     expect(backgrounds[0]).not.toBe(backgrounds[1]);
+  });
+
+  test(`${picker.button}: the current row keeps its tint when focus is on another row`, async ({
+    page,
+  }) => {
+    await page.goto(PAGE);
+    await openPicker(page, picker.button);
+    // The pointer must rest on no row, because a hovered row has a colour of its own.
+    await page.mouse.move(1, 1);
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("option", { name: picker.other })).toBeFocused();
+    // The colour once its change has ended: during the change it is still the focus colour.
+    const background = (name: string): Promise<string> =>
+      page.getByRole("option", { name }).evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((animation) => animation.finished));
+        return getComputedStyle(el).backgroundColor;
+      });
+    // The third row has neither focus nor the current mark, so only the tint can tell them apart.
+    expect(await background(picker.current)).not.toBe(await background(picker.third));
   });
 }
 
@@ -484,5 +535,176 @@ for (const picker of CURRENT_PICKERS) {
     const viewport = page.viewportSize();
     const minimum = viewport !== null && viewport.width <= 720 ? 44 : 40;
     expect(box.height).toBeGreaterThanOrEqual(minimum);
+  });
+}
+
+test("a long player name keeps its row tall enough for all its text at 390px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const row = await page.getByRole("option", { name: /Thaddeus/ }).evaluate((el) => {
+    const first = el.firstElementChild?.getBoundingClientRect();
+    const last = el.lastElementChild?.getBoundingClientRect();
+    if (first === undefined || last === undefined) throw new Error("the row has no text");
+    const style = getComputedStyle(el);
+    return {
+      content: last.bottom - first.top,
+      padding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+      height: el.getBoundingClientRect().height,
+    };
+  });
+  expect(row.content).toBeGreaterThan(0);
+  expect(row.padding).toBeGreaterThan(0);
+  // A hundredth of a pixel covers rounding in the browser's own numbers.
+  expect(row.content + row.padding).toBeLessThanOrEqual(row.height + 0.01);
+});
+
+test("a figure with a space in it stays on one line in the roster table at 390px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(PAGE);
+  const lines = await page
+    .getByRole("table", { name: "Players on the sample roster" })
+    .getByRole("row")
+    .nth(1)
+    .locator("td")
+    .nth(1)
+    .evaluate((cell) => {
+      cell.textContent = "12.5 of 48.0 min";
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      return new Set([...text.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    });
+  expect(lines).toBe(1);
+});
+
+for (const width of [721, 768, 1360]) {
+  test(`the reference lines of the roster table share one place at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const table = page.getByRole("table", { name: "Players on the sample roster" });
+    const places = await table
+      .locator("[data-role='reference']")
+      .evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().x));
+    expect(places.length).toBeGreaterThan(1);
+    expect(Math.max(...places) - Math.min(...places)).toBeLessThanOrEqual(0.5);
+    const overflow = await table.evaluate((el) => {
+      const wrap = el.parentElement;
+      return (wrap?.scrollWidth ?? 0) - (wrap?.clientWidth ?? 0);
+    });
+    expect(overflow).toBe(0);
+  });
+}
+
+/** How many pixels a table is wider than the box it scrolls in. */
+function overflowOf(table: Element): number {
+  const box = table.parentElement;
+  if (box === null) throw new Error("the table has no box around it");
+  return box.scrollWidth - box.clientWidth;
+}
+
+/** The words of a table drawn on more than one line. A hyphen ends a word, as a space does. */
+function brokenWords(table: Element): string[] {
+  const broken: string[] = [];
+  const walker = document.createTreeWalker(table, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    for (const match of (node.textContent ?? "").matchAll(/[^\s-]+-?/g)) {
+      const word = document.createRange();
+      word.setStart(node, match.index);
+      word.setEnd(node, match.index + match[0].length);
+      const tops = new Set([...word.getClientRects()].map((rect) => Math.round(rect.top)));
+      if (tops.size > 1) broken.push(match[0]);
+    }
+  }
+  return broken;
+}
+
+for (const width of [320, 360, 390]) {
+  test(`no word of the roster table breaks inside at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const table = page.getByRole("table", { name: "Players on the sample roster" });
+    await expect(table.getByRole("cell", { name: "none", exact: true })).toBeVisible();
+    expect(await table.evaluate(brokenWords)).toEqual([]);
+  });
+
+  test(`a single name longer than its column breaks instead of widening the table at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const table = page.getByRole("table", { name: "A long name and a double position" });
+    expect(await table.evaluate(brokenWords)).toEqual(["Wolfeschlegelsteinhausenbergerdorff"]);
+    expect(await table.evaluate(overflowOf)).toBe(0);
+    await expectNoSidewaysScroll(page);
+  });
+}
+
+for (const width of [320, 360, 390, 721, 768, 1360]) {
+  test(`a double position stays on one line at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const lines = await page
+      .getByRole("table", { name: "A long name and a double position" })
+      .getByRole("cell", { name: "C-F", exact: true })
+      .evaluate((cell) => {
+        const text = document.createRange();
+        text.selectNodeContents(cell);
+        return new Set([...text.getClientRects()].map((rect) => Math.round(rect.top))).size;
+      });
+    expect(lines).toBe(1);
+  });
+
+  test(`the table with a very long name fits its box at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const table = page.getByRole("table", { name: "A long name and a double position" });
+    expect(await table.evaluate(overflowOf)).toBe(0);
+  });
+
+  test(`the era table fits with no word broken inside at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    const table = page.getByRole("table", { name: "A sample line in another era" });
+    await expect(table.getByRole("cell", { name: "not recorded" }).first()).toBeVisible();
+    expect(await table.evaluate(overflowOf)).toBe(0);
+    expect(await table.evaluate(brokenWords)).toEqual([]);
+    await expectNoSidewaysScroll(page);
+  });
+}
+
+test("a team field with no room for its dots says so, and draws them again when there is room", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(PAGE);
+  const figure = page.getByRole("figure").filter({ hasText: "570 real team seasons" });
+  const dots = figure.locator("circle[data-inside]");
+  await expect(dots).toHaveCount(570);
+  await figure.evaluate((el) => {
+    el.style.width = "12px";
+  });
+  await expect(figure.getByText(FIELD_NO_ROOM)).toBeAttached();
+  await expect(dots).toHaveCount(0);
+  await figure.evaluate((el) => {
+    el.style.width = "";
+  });
+  await expect(dots).toHaveCount(570);
+  expect(errors).toEqual([]);
+});
+
+for (const [name, key] of [
+  ["Enter", "Enter"],
+  ["Space", " "],
+] as const) {
+  test(`${name} on a row of the player picker picks it and closes the dialog`, async ({ page }) => {
+    await page.goto(PAGE);
+    await openPicker(page, "Add a player");
+    await page.getByRole("searchbox").fill("mateo");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(page.getByText("Picked: player 103")).toBeVisible();
   });
 }

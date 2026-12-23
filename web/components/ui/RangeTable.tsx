@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { mayBreakInside, staysWhole } from "@/components/ui/cellWords";
 import { RangeMark } from "@/components/ui/RangeMark";
 import type { Estimate } from "@/lib/results/types";
 
@@ -71,13 +72,20 @@ export function RangeTable({ caption, columns, rows, range }: RangeTableProps) {
             <tr key={row.key}>
               {columns.map((column) =>
                 column.rowHeader === true ? (
-                  <th key={column.id} scope="row">
+                  <th
+                    key={column.id}
+                    scope="row"
+                    className={mayBreakInside(row.cells[column.id]) ? styles.long : undefined}
+                  >
                     {row.cells[column.id]}
                   </th>
                 ) : (
                   <td
                     key={column.id}
-                    className={column.numeric === true ? styles.num : undefined}
+                    className={[
+                      column.numeric === true ? styles.num : "",
+                      staysWhole(row.cells[column.id], column.numeric === true) ? styles.whole : "",
+                    ].join(" ")}
                   >
                     {row.cells[column.id]}
                   </td>

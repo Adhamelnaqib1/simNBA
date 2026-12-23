@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { count, signed, span } from "@/components/ui/format";
+import { count, signed } from "@/components/ui/format";
 import { useWidth } from "@/components/charts/useWidth";
 import { TableSwitch } from "@/components/charts/TableSwitch";
 import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
@@ -29,7 +29,8 @@ export interface TeamFieldProps {
 /**
  * Every real team season as a dot on a net rating axis. Dots inside the team's range are green,
  * the rest grey, and a line marks the estimate. Pointing, tapping and the arrow keys read one dot
- * out; a tap keeps its read-out after the finger lifts.
+ * out; a tap keeps its read-out after the finger lifts. With no room for the dots it says so and
+ * points to the table, and the summary stays.
  */
 export function TeamField({ seasons, estimate }: TeamFieldProps) {
   const [plotRef, width] = useWidth<HTMLDivElement>(DEFAULT_WIDTH);
@@ -68,6 +69,7 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
   };
 
   const readAt = (event: PointerEvent<HTMLDivElement>): void => {
+    if (layout === null) return;
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
     const py = event.clientY - box.top;
@@ -111,7 +113,7 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
 
   const summary =
     `${count(seasons.length)} real team seasons by net rating. This team is likely between ` +
-    `${span(estimate.lo, estimate.hi, signed)}, at ${signed(estimate.point)}. ` +
+    `${signed(estimate.lo)} and ${signed(estimate.hi)}, at ${signed(estimate.point)}. ` +
     `${count(inside)} of ${count(seasons.length)} seasons fall inside that range.`;
 
   return (
@@ -145,92 +147,98 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
           </table>
         </div>
       ) : (
-        <>
-          <div
-            ref={plotRef}
-            className={styles.plot}
-            role="group"
-            tabIndex={0}
-            aria-label="Team seasons by net rating. Use the arrow keys to read out one dot at a time."
-            aria-describedby={readoutId}
-            onPointerDown={readAt}
-            onPointerMove={(event) => {
-              if (event.pointerType === "mouse") readAt(event);
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType === "mouse") setRank(null);
-            }}
-            onKeyDown={onKeyDown}
-          >
-            <svg
-              width={width}
-              height={HEIGHT}
-              viewBox={`0 0 ${width} ${HEIGHT}`}
-              aria-hidden="true"
-              focusable="false"
-            >
-              <rect
-                data-role="band"
-                className={styles.band}
-                x={scale(estimate.lo)}
-                y={0}
-                width={Math.max(0, scale(estimate.hi) - scale(estimate.lo))}
-                height={HEIGHT}
-              />
-              <line
-                data-role="estimate"
-                className={styles.estimate}
-                x1={scale(estimate.point)}
-                x2={scale(estimate.point)}
-                y1={0}
-                y2={HEIGHT}
-              />
-              {layout.dots.map((dot) => {
-                const value = values[dot.index] ?? 0;
-                return (
-                  <circle
-                    key={dot.index}
-                    data-inside={isInside(value, estimate) ? "yes" : "no"}
-                    className={isInside(value, estimate) ? styles.dotIn : styles.dotOut}
-                    cx={dot.x}
-                    cy={dot.y}
-                    r={layout.radius}
-                  />
-                );
-              })}
-              {activeIndex === null ? null : (
-                <circle
-                  data-role="active"
-                  className={styles.active}
-                  cx={layout.dots[activeIndex]?.x ?? 0}
-                  cy={layout.dots[activeIndex]?.y ?? 0}
-                  r={layout.radius + 3}
-                />
-              )}
-            </svg>
-          </div>
-          <div className={styles.axis} aria-hidden="true">
-            {ticks.map((tick) => (
-              <span
-                key={tick}
-                className={styles.tick}
-                style={{ left: `${(scale(tick) / width) * 100}%` }}
+        // Measured on the outside, so the chart comes back when its box grows again.
+        <div ref={plotRef} className={styles.chart}>
+          {layout === null ? (
+            <p>The dots do not fit here, so switch on Show as table to see every season.</p>
+          ) : (
+            <>
+              <div
+                className={styles.plot}
+                role="group"
+                tabIndex={0}
+                aria-label="Team seasons by net rating. Use the arrow keys to read out one dot at a time."
+                aria-describedby={readoutId}
+                onPointerDown={readAt}
+                onPointerMove={(event) => {
+                  if (event.pointerType === "mouse") readAt(event);
+                }}
+                onPointerLeave={(event) => {
+                  if (event.pointerType === "mouse") setRank(null);
+                }}
+                onKeyDown={onKeyDown}
               >
-                {signed(tick, 0)}
-              </span>
-            ))}
-          </div>
-          <p className={styles.key}>
-            Each dot is one real team season, {count(seasons.length)} in all. Green dots fall inside
-            this team&apos;s range. The line marks the estimate. Net rating is points per 100
-            possessions.
-          </p>
-          <p id={readoutId} className={styles.readout} aria-live="polite">
-            {active === null
-              ? "Point at a dot, tap it, or use the arrow keys."
-              : `${active.name}, ${active.season}: ${signed(active.net)}`}
-          </p>
-        </>
+                <svg
+                  width={width}
+                  height={HEIGHT}
+                  viewBox={`0 0 ${width} ${HEIGHT}`}
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <rect
+                    data-role="band"
+                    className={styles.band}
+                    x={scale(estimate.lo)}
+                    y={0}
+                    width={Math.max(0, scale(estimate.hi) - scale(estimate.lo))}
+                    height={HEIGHT}
+                  />
+                  <line
+                    data-role="estimate"
+                    className={styles.estimate}
+                    x1={scale(estimate.point)}
+                    x2={scale(estimate.point)}
+                    y1={0}
+                    y2={HEIGHT}
+                  />
+                  {layout.dots.map((dot) => {
+                    const value = values[dot.index] ?? 0;
+                    return (
+                      <circle
+                        key={dot.index}
+                        data-inside={isInside(value, estimate) ? "yes" : "no"}
+                        className={isInside(value, estimate) ? styles.dotIn : styles.dotOut}
+                        cx={dot.x}
+                        cy={dot.y}
+                        r={layout.radius}
+                      />
+                    );
+                  })}
+                  {activeIndex === null ? null : (
+                    <circle
+                      data-role="active"
+                      className={styles.active}
+                      cx={layout.dots[activeIndex]?.x ?? 0}
+                      cy={layout.dots[activeIndex]?.y ?? 0}
+                      r={layout.radius + 3}
+                    />
+                  )}
+                </svg>
+              </div>
+              <div className={styles.axis} aria-hidden="true">
+                {ticks.map((tick) => (
+                  <span
+                    key={tick}
+                    className={styles.tick}
+                    style={{ left: `${(scale(tick) / width) * 100}%` }}
+                  >
+                    {signed(tick, 0)}
+                  </span>
+                ))}
+              </div>
+              <p className={styles.key}>
+                Each dot is one real team season, {count(seasons.length)} in all. Green dots fall inside
+                this team&apos;s range. The line marks the estimate. Net rating is points per 100
+                possessions.
+              </p>
+              <p id={readoutId} className={styles.readout} aria-live="polite">
+                {active === null
+                  ? "Point at a dot, tap it, or use the arrow keys."
+                  : `${active.name}, ${active.season}: ${signed(active.net)}`}
+              </p>
+            </>
+          )}
+        </div>
       )}
     </figure>
   );

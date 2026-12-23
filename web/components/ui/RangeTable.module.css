@@ -49,17 +49,31 @@
   min-width: 0;
 }
 
-/* A phone has no room for the widest word of a name or a header: such words wrap instead. */
+.whole {
+  white-space: nowrap;
+}
+
+/* A name with a very long part may break inside, so it cannot push the table out of its box. Its
+   column still keeps room for a part of about 13 letters. */
+.table .long {
+  min-width: 7.25em;
+  overflow-wrap: anywhere;
+}
+
+/* A phone gives the words the room, not the padding. */
 @media (max-width: 720px) {
   .table th,
   .table td {
     padding-inline: var(--space-1);
-    overflow-wrap: anywhere;
   }
 
-  /* A figure stays whole; only names and words may break. */
-  .table .num {
-    overflow-wrap: normal;
-    white-space: nowrap;
+  .table th:first-child,
+  .table td:first-child {
+    padding-inline-start: 0;
+  }
+
+  .table th:last-child,
+  .table td:last-child {
+    padding-inline-end: 0;
   }
 }

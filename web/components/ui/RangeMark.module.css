@@ -24,10 +24,17 @@
   min-width: 0;
 }
 
-/* A wide table gives its marks the mockup's width; the column grows past it, never shrinks under. */
+/* A wide table gives its marks the mockup's width, or less on a tablet; the column grows past it,
+   never shrinks under. The ends take one width in every row, enough for a range with an arrow at
+   both ends, so all tracks are equally long and their reference lines line up. */
 @media (min-width: 721px) {
   .compact.fill .track {
-    min-width: var(--size-track);
+    min-width: min(var(--size-track), 28vw);
+  }
+
+  .compact.fill .ends {
+    flex: none;
+    width: 16ch;
   }
 }
 
@@ -95,7 +102,6 @@
   color: var(--ink-2);
   font-size: var(--size-small);
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
 .missing {

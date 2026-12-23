@@ -118,7 +118,7 @@ export function MarginHistogram({
   const summary =
     `${count(games)} simulated games. ${homeName} won ${shares.home} and ${awayName} won ` +
     `${shares.away}. The average margin is ${signed(margin.point)} points, and the middle 95% ` +
-    `of games fall between ${span(margin.lo, margin.hi, signed)}.`;
+    `of games fall between ${signed(margin.lo)} and ${signed(margin.hi)}.`;
 
   return (
     <figure className={styles.figure}>

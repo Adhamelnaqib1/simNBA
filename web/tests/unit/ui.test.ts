@@ -2,11 +2,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import * as ui from "@/components/ui";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { LoadState } from "@/components/ui/LoadState";
 import { Button } from "@/components/ui/Button";
 import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
+import { mayBreakInside, staysWhole } from "@/components/ui/cellWords";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
 import { playerDetail } from "@/components/ui/playerDetail";
@@ -21,7 +23,7 @@ import teamFieldStyles from "@/components/charts/TeamField.module.css";
 import { TeamField } from "@/components/charts/TeamField";
 import { homeAwayShares } from "@/components/charts/shares";
 import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
-import { insideRange, isInside, PLOT_INSET, stackDots } from "@/components/charts/stack";
+import { insideRange, isInside, PLOT_INSET, stackDots, type StackLayout } from "@/components/charts/stack";
 import type { Estimate } from "@/lib/results/types";
 import type { FieldPoint, Player } from "@/lib/data/types";
 
@@ -102,6 +104,13 @@ describe("plain and count", () => {
     expect(count(999)).toBe("999");
     expect(count(1234567)).toBe("1,234,567");
     expect(count(0)).toBe("0");
+  });
+});
+
+describe("the one entry of the shared parts", () => {
+  it("gives the pages the count and share formats", () => {
+    expect(ui.count(2000)).toBe("2,000");
+    expect(ui.sharePercent(0.999)).toBe("over 99%");
   });
 });
 
@@ -327,6 +336,26 @@ describe("scales", () => {
     expect(niceTicks([0, 1], 4)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
   });
 
+  it("gives one tick for a domain without spread", () => {
+    expect(niceTicks([5, 5], 6)).toEqual([5]);
+  });
+
+  it("takes ends that differ only by float noise as one value", () => {
+    expect(niceTicks([0.3, 0.30000000000000004], 6)).toEqual([0.3]);
+    expect(niceTicks([1e15, 1e15 + 1], 6)).toEqual([1e15]);
+    expect(niceDomain([0.3, 0.30000000000000004])).toEqual(niceDomain([0.3]));
+  });
+
+  it("gives round ticks for large values that do differ", () => {
+    expect(niceTicks([1e9, 1e9 + 100], 5)).toEqual([0, 20, 40, 60, 80, 100].map((x) => 1e9 + x));
+  });
+
+  it("gives no ticks, and always ends, for a domain that is no domain", () => {
+    for (const domain of [[5, -5], [Number.NaN, 1], [0, Number.POSITIVE_INFINITY]] as const) {
+      expect(niceTicks(domain, 6)).toEqual([]);
+    }
+  });
+
   it("covers every value with a domain that ends on round numbers", () => {
     const values = [-12.3, 0.4, 8.9, 21.05];
     const [lo, hi] = niceDomain(values);
@@ -340,11 +369,18 @@ describe("scales", () => {
 });
 
 describe("stackDots", () => {
+  /** The layout of a field that is known to fit. */
+  function placed(...input: Parameters<typeof stackDots>): StackLayout {
+    const layout = stackDots(...input);
+    if (layout === null) throw new Error("the dots do not fit");
+    return layout;
+  }
+
   /** Checks one layout: every dot near its value, inside the plot, no two touching. */
   function checkLayout(values: readonly number[], width: number, height: number): void {
     const domain = niceDomain(values);
     const scale = linearScale(domain, [PLOT_INSET, width - PLOT_INSET]);
-    const layout = stackDots(values, domain, { width, height, radius: 3.5, gap: 2 });
+    const layout = placed(values, domain, { width, height, radius: 3.5, gap: 2 });
     const { radius, gap, cell, dots } = layout;
     expect(dots).toHaveLength(values.length);
     dots.forEach((dot, i) => {
@@ -380,7 +416,7 @@ describe("stackDots", () => {
     const band: Estimate = { point: 0, lo: -4, hi: 4 };
     const domain = niceDomain(values);
     const scale = linearScale(domain, [PLOT_INSET, width - PLOT_INSET]);
-    const layout = stackDots(values, domain, { width, height: 240, radius: 3.5, gap: 2 });
+    const layout = placed(values, domain, { width, height: 240, radius: 3.5, gap: 2 });
     const slack = layout.cell / 2 + 1e-9;
     layout.dots.forEach((dot, i) => {
       const value = values[i] ?? 0;
@@ -392,27 +428,32 @@ describe("stackDots", () => {
   it("shrinks the dots until the tallest stack fits, and never throws", () => {
     const values = gaussian(700, 0, 5, 11);
     const domain = niceDomain(values);
-    const layout = stackDots(values, domain, { width: 208, height: 60, radius: 3.5, gap: 2 });
+    const layout = placed(values, domain, { width: 208, height: 60, radius: 3.5, gap: 2 });
     expect(layout.radius).toBeLessThan(3.5);
     expect(layout.dots).toHaveLength(700);
     for (const dot of layout.dots) expect(dot.y).toBeLessThanOrEqual(60 - layout.radius);
   });
 
-  it("refuses, rather than overlap dots, when even the smallest dots cannot fit", () => {
+  it("gives no layout, rather than overlap dots, when even the smallest dots cannot fit", () => {
     const stacked = Array.from({ length: 1000 }, () => 0);
-    expect(() =>
-      stackDots(stacked, [-10, 10], { width: 208, height: 10, radius: 3.5, gap: 2 }),
-    ).toThrow(RangeError);
+    expect(stackDots(stacked, [-10, 10], { width: 208, height: 10, radius: 3.5, gap: 2 })).toBeNull();
+  });
+
+  it("gives no layout for a full field in a box a few pixels wide", () => {
+    const values = gaussian(570, 0, 5, 5);
+    expect(
+      stackDots(values, niceDomain(values), { width: 12, height: 240, radius: 3.5, gap: 2 }),
+    ).toBeNull();
   });
 
   it("keeps each dot's index with its value and stacks from the baseline", () => {
-    const layout = stackDots([0, 0, 0, 5], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
+    const layout = placed([0, 0, 0, 5], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
     expect(layout.dots.map((d) => d.index)).toEqual([0, 1, 2, 3]);
     expect(layout.dots[0]?.y).toBe(240 - layout.radius);
   });
 
   it("puts a dot further right for a higher value", () => {
-    const layout = stackDots([-8, 8], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
+    const layout = placed([-8, 8], [-10, 10], { width: 300, height: 240, radius: 3.5, gap: 2 });
     expect(layout.dots[1]?.x).toBeGreaterThan(layout.dots[0]?.x ?? Number.POSITIVE_INFINITY);
   });
 
@@ -465,6 +506,42 @@ describe("TeamField markup", () => {
   it("states the count in its summary", () => {
     expect(markup).toContain("570 real team seasons by net rating");
   });
+
+  it("says the likely range in one whole sentence", () => {
+    expect(markup).toContain(
+      ` This team is likely between ${MINUS}15.9 and ${MINUS}1.9, at ${MINUS}8.9. `,
+    );
+  });
+
+  it("says how many seasons fall inside the range, ends included", () => {
+    const nets = [-16, -15.9, -8, -1.9, -1.8, 4];
+    const small = renderToStaticMarkup(
+      createElement(TeamField, { seasons: seasonsOf(nets), estimate }),
+    );
+    expect(small).toContain(" 3 of 6 seasons fall inside that range.");
+  });
+});
+
+describe("TeamField with no room for its dots", () => {
+  const render = (estimate: Estimate): string =>
+    renderToStaticMarkup(
+      createElement(TeamField, { seasons: seasonsOf(Array.from({ length: 570 }, () => 5)), estimate }),
+    );
+
+  it("draws no dots, says so in one sentence and offers the table", () => {
+    const markup = render({ point: 4, lo: 0, hi: 8 });
+    expect(markup).not.toContain("<circle");
+    expect(markup).toContain(
+      "The dots do not fit here, so switch on Show as table to see every season.",
+    );
+    expect(markup).toContain('role="switch"');
+    expect(markup).not.toContain("arrow keys");
+    expect(markup).toContain("570 of 570 seasons fall inside that range.");
+  });
+
+  it("survives ratings and an estimate that are all one number", () => {
+    expect(render({ point: 5, lo: 5, hi: 5 })).toContain("The dots do not fit here");
+  });
 });
 
 describe("MarginHistogram markup", () => {
@@ -491,6 +568,12 @@ describe("MarginHistogram markup", () => {
     expect(markup.split('data-sign="home"').length - 1).toBe(1);
     expect(markup.split('data-sign="away"').length - 1).toBe(1);
     expect(markup.split('data-sign="level"').length - 1).toBe(1);
+  });
+
+  it("says the average and the middle 95% of games in one whole sentence", () => {
+    expect(markup).toContain(
+      ` The average margin is +0.5 points, and the middle 95% of games fall between ${MINUS}20.0 and +21.0.</p>`,
+    );
   });
 
   it("writes the game count with thousands separators and calls the range the middle 95% of games", () => {
@@ -598,6 +681,14 @@ describe("BeforeAfter markup", () => {
     expect(render({ reference: 0 })).toContain('data-role="reference"');
   });
 
+  it("writes the before range beside Before and the after range beside After", () => {
+    const [beforePart, afterPart] = render().split(">After<");
+    expect(beforePart).toContain(`${MINUS}3.0 to +1.0`);
+    expect(beforePart).not.toContain("0.0 to +4.0");
+    expect(afterPart).toContain("0.0 to +4.0");
+    expect(afterPart).not.toContain(`${MINUS}3.0 to +1.0`);
+  });
+
   it("shows its visible name", () => {
     expect(render()).toContain("Change in net");
   });
@@ -670,6 +761,28 @@ describe("RangeTable markup", () => {
 
   it("says a row's own text for a missing value", () => {
     expect(markup).toContain("not recorded");
+  });
+});
+
+describe("how the words of a table cell wrap", () => {
+  it("keeps figures and single words whole, and lets several words wrap", () => {
+    expect(staysWhole("24.0", true)).toBe(true);
+    expect(staysWhole("12 of 48", true)).toBe(true);
+    expect(staysWhole("C-F", false)).toBe(true);
+    expect(staysWhole("not recorded", true)).toBe(false);
+    expect(staysWhole("Cold River Foxes", false)).toBe(false);
+  });
+
+  it("goes by the column for a cell that is not plain text", () => {
+    expect(staysWhole(createElement("b", null, "24.0"), true)).toBe(true);
+    expect(staysWhole(createElement("b", null, "C-F"), false)).toBe(false);
+  });
+
+  it("lets only a name with a part over 12 letters break inside", () => {
+    expect(mayBreakInside("Thaddeus Montgomery-Okonkwo-Lindqvist III")).toBe(false);
+    expect(mayBreakInside("Ravi Chandrasekar-Holt")).toBe(false);
+    expect(mayBreakInside("Giannis Antetokounmpo")).toBe(true);
+    expect(mayBreakInside(createElement("a", null, "Ana"))).toBe(true);
   });
 });
 

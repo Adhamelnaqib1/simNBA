@@ -20,7 +20,8 @@
   transition: background-color var(--fast) var(--ease);
 }
 
-/* The current option keeps the accent tint, so it reads as chosen before the reader moves. */
+/* The current option has the accent tint. While it has focus, as on open, the focus colour below
+   covers the tint; the tint shows once focus moves to another option. */
 .item[data-selected] {
   background: var(--band);
 }
