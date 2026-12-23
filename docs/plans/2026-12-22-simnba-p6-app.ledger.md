@@ -307,3 +307,4 @@ Task T23: Opus review 2: numbers, minutes (9,600 random changes on 30 real teams
 Decision: a traded player joins a team with the sum of his minutes on all his teams' lists (shares of one season add up; Harden 10.6 + 18.9 = 29.5), at most 48 — cost if wrong: a starting value the visitor can change
 Task T12: Opus review 1: engine right (sweep of about 100,000 real questions: nothing threw, nothing non-finite; 30 teams, 3 swaps, 55 fit factors, 7 era players equal Python; ratings pulled toward the average only once); 4 rules without a test that can fail; fix round 1 with the same implementer
 Task T12: fix round 1 complete (ffbb229..cbfed61): tests only, golden file now written by a script in the repository; 883 unit tests passed; scoped re-review by the same Opus reviewer
+Task T12: complete (branch feat/simnba-p6-t12, commits f935b5b..cbfed61, review approved | 1 minor left)
