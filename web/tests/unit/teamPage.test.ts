@@ -17,6 +17,7 @@ import {
   topFive,
   untouched,
 } from "@/components/pages/team/rosterState";
+import { changeWords, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
 import type { FieldFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
 
 const POS: Record<number, Position | null> = {
@@ -267,5 +268,48 @@ describe("the five on the floor", () => {
 
   it("says nothing when the five are not known", () => {
     expect(fiveSentence(null)).toBe(null);
+  });
+});
+
+describe("the player swap", () => {
+  it("says a change in words for every sign", () => {
+    expect(changeWords({ point: 2.1, lo: -1, hi: 5.2 })).toBe(
+      "Better by 2.1, likely between 1.0 worse and 5.2 better.",
+    );
+    expect(changeWords({ point: -1, lo: -3, hi: 0.5 })).toBe(
+      "Worse by 1.0, likely between 3.0 worse and 0.5 better.",
+    );
+    expect(changeWords({ point: 0, lo: -1, hi: 1 })).toBe(
+      "No change, likely between 1.0 worse and 1.0 better.",
+    );
+  });
+
+  it("puts a ring where the player going out stands on the court", () => {
+    const five = courtFive(SLOTS, 4, posOf);
+    expect(five.floor).toContain(null);
+    expect(five.floor.filter((id) => id !== null).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([1, 2, 3, 5]);
+    expect(five.bench).toEqual([6, 7, 8]);
+  });
+
+  it("lets the player going out stand in for the lowest of the five when he is not in it", () => {
+    const five = courtFive(SLOTS, 7, posOf);
+    // The lowest of the top five, Chet Holmgren at 30, leaves the court for the bench.
+    expect(five.bench).toContain(5);
+    expect(five.floor.filter((id) => id !== null).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([1, 2, 3, 4]);
+    expect(five.floor).toContain(null);
+  });
+
+  it("names the unrated players who are in the swap", () => {
+    expect(unratedSentence([])).toBe(null);
+    expect(unratedSentence(["Luguentz Dort"])).toBe("Luguentz Dort has no rating yet and counts as 0.");
+    expect(unratedSentence(["Luguentz Dort", "Ajay Mitchell"])).toBe(
+      "Luguentz Dort and Ajay Mitchell have no rating yet and count as 0.",
+    );
+  });
+
+  it("gives the incoming player the minutes of the one going out", () => {
+    expect(minutesSentence("Jrue Holiday", "Cason Wallace", 24.8)).toBe(
+      "Jrue Holiday takes the 24.8 minutes of Cason Wallace.",
+    );
   });
 });
