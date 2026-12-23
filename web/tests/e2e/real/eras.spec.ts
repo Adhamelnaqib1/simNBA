@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 
-import type { Meta } from "../../../lib/data/types";
+import { fitExample } from "../../../components/pages/eras/example";
+import type { FieldFile, FitFile, Meta, PlayersFile, TeamsFile } from "../../../lib/data/types";
 
 import { REAL_DATA_SKIP, expectCleanText, realFile, watchPage } from "./realData";
 
@@ -21,6 +22,47 @@ async function pick(page: Page, field: "Player" | "Team", name: RegExp): Promise
   await page.getByRole("option", { name }).click();
   await page.waitForTimeout(800);
 }
+
+test("the Era machine opens with its example and shows the numbers within 5 s, address bare", async ({
+  page,
+}) => {
+  const watch = watchPage(page);
+  await page.goto("/eras/");
+  await expect(page.getByText("Michael Jordan").first()).toBeVisible();
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(page.getByText("Choose a player and two seasons.")).toHaveCount(0);
+  await expect(page.getByText("Numbers updated")).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
+
+test("system fit opens with its example and shows the numbers within 5 s, address bare", async ({
+  page,
+}) => {
+  const fit = JSON.parse(realFile("fit.json")) as FitFile;
+  const field = JSON.parse(realFile("field.json")) as FieldFile;
+  const teams = JSON.parse(realFile("teams.json")) as TeamsFile;
+  const example = fitExample(field, teams, new Set(fit.players.map((p) => p.playerId)));
+  if (example === null) throw new Error("the real export has no fit example");
+  const players = JSON.parse(realFile("players.json")) as PlayersFile;
+  const name = players.players.find((p) => p.id === example.player)?.name ?? "";
+  const city = teams.teams.find((t) => t.id === example.team)?.city ?? "";
+  const watch = watchPage(page);
+  await page.goto("/fit/");
+  await expect(
+    page.getByRole("heading", { level: 2, name: `What team style would do to ${name}'s numbers on ${city}` }),
+  ).toBeVisible({ timeout: 5000 });
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(page.getByText("Numbers updated")).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
 
 test("system fit opens with its verdict that team style made predictions worse", async ({
   page,

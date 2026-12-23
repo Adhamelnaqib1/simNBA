@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 
-import type { PlayersFile, TeamsFile } from "../../../lib/data/types";
+import { firstVisitTeams } from "../../../components/pages/games/firstVisit";
+import type { FieldFile, PlayersFile, TeamsFile } from "../../../lib/data/types";
 import type { TradeState } from "../../../lib/state/url";
 import { REAL_DATA_SKIP, expectCleanText, realEngine, realFile, signed, watchPage } from "./realData";
 
@@ -39,8 +40,9 @@ async function expectedChange(state: TradeState, side: "a" | "b"): Promise<strin
 }
 
 /** Chooses a team in the trade lab's team chooser, by its full name. A chosen team's button is renamed, so the first "Choose team" left is the next empty side. */
-async function chooseTeam(page: Page, name: RegExp): Promise<void> {
-  await page.getByRole("button", { name: "Choose team" }).first().click();
+async function chooseTeam(page: Page, side: number, name: RegExp): Promise<void> {
+  // A first visit opens with two teams, so the buttons say "Change team" as well as "Choose team".
+  await page.getByRole("button", { name: /^(Choose|Change) team$/ }).nth(side).click();
   await page.getByRole("option", { name }).click();
   await page.waitForTimeout(500);
 }
@@ -51,6 +53,25 @@ async function sendPlayer(page: Page, index: number, name: RegExp): Promise<void
   await page.getByRole("option", { name }).click();
   await page.waitForTimeout(1200);
 }
+
+test("the trade lab on a first visit opens with the two first-visit teams and a bare address", async ({
+  page,
+}) => {
+  const field = JSON.parse(realFile("field.json")) as FieldFile;
+  const defaults = firstVisitTeams(field, TEAMS);
+  expect(defaults).not.toBeNull();
+  const watch = watchPage(page);
+  await page.goto("/trade/");
+  await expect(page.getByText("Tap a player to send them to the other team.")).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(page.getByRole("button", { name: "Change team" })).toHaveCount(2);
+  await expect(page.getByText("Choose two teams, then tap a player.")).toHaveCount(0);
+  await expect(page.getByText("Choose both teams first.")).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
 
 test("a one-for-one trade shows each team's change, which is the engine's own", async ({
   page,
@@ -64,8 +85,8 @@ test("a one-for-one trade shows each team's change, which is the engine's own", 
   };
   const watch = watchPage(page);
   await page.goto("/trade/");
-  await chooseTeam(page, /^Atlanta Hawks/);
-  await chooseTeam(page, /^Washington Wizards/);
+  await chooseTeam(page, 0, /^Atlanta Hawks/);
+  await chooseTeam(page, 1, /^Washington Wizards/);
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 1, /^Bub Carrington/);
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).toBe(
@@ -88,8 +109,8 @@ test("a two-for-one trade shows the engine's change, and the pair note names the
     minutes: [],
   };
   await page.goto("/trade/");
-  await chooseTeam(page, /^Atlanta Hawks/);
-  await chooseTeam(page, /^Washington Wizards/);
+  await chooseTeam(page, 0, /^Atlanta Hawks/);
+  await chooseTeam(page, 1, /^Washington Wizards/);
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 0, /^Dyson Daniels/);
   await sendPlayer(page, 1, /^Bub Carrington/);
@@ -107,8 +128,8 @@ test("the trade link opened in a new page repeats both teams' changes", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(page.url()).origin,
   });
-  await chooseTeam(page, /^Atlanta Hawks/);
-  await chooseTeam(page, /^Washington Wizards/);
+  await chooseTeam(page, 0, /^Atlanta Hawks/);
+  await chooseTeam(page, 1, /^Washington Wizards/);
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 1, /^Bub Carrington/);
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).not.toBe("");
