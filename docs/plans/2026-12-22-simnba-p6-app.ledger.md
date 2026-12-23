@@ -243,3 +243,6 @@ Task T25: built (e229b02..2f437e3), all 18 points answered, builder reports 790 
 Task T25: Opus review 1: changes needed (1 critical, 9 important, 10 minor). Critical: with the real file System fit would say style made predictions better; the fixture had the opposite sign
 Decision: one sign rule for every z and difference in meta.json: positive = our model is better — two rules were in use — cost if wrong: the page says the opposite of the truth, so a test now holds the real numbers
 Decision: shrink.n counts different training team seasons (390), not projections (750); the style test becomes a normal row (key system-fit-style, loses) so the count of wins and losses includes it
+Task T5: second export (e0ec954..b011eb8): 49 statements; minutes of 2025-26 without ball use data 21.9% -> 0.0%; orchestrator check found the two "compared with the season's average" rows repeating the plain rows (lookup key lost in the wording change); sent back with a test that pins every team row
+Finding: the held-out comparison of the pull (z about -0.49, tie) comes from saved rows, no new scoring of the test seasons
+Decision: System fit provenance keeps 1985-86 as saved by Phase 3 — it is what the file says — cost if wrong: one date on the testing page
