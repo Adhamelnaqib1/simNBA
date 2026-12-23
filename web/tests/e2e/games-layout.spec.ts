@@ -759,4 +759,38 @@ test.describe("trade lab moves", () => {
     await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toHaveCount(0);
   });
 
+  test("a minutes slider dragged with the mouse moves ten or more ticks; one undo brings every number back", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    const list = page.getByRole("region", { name: "Minutes for Northfield after the trade" });
+    const slider = page.getByRole("slider", { name: SLIDER });
+    const answer = page.getByRole("region", { name: "Halvard after the trade", exact: true });
+    const readValues = () => list.getByRole("slider").evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+    const valuesBefore = await readValues();
+    const answerBefore = (await answer.textContent()) ?? "";
+    const before = Number(await slider.inputValue());
+    // The native input is visually hidden inside the visible thumb, and the thumb sits in the track.
+    const thumbEl = slider.locator("xpath=../..");
+    await thumbEl.scrollIntoViewIfNeeded();
+    const thumb = await thumbEl.boundingBox();
+    const track = await thumbEl.locator("..").boundingBox();
+    if (thumb === null || track === null) throw new Error("the slider has no box");
+    const y = thumb.y + thumb.height / 2;
+    await page.mouse.move(thumb.x + thumb.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width * 0.9, y, { steps: 20 });
+    await page.mouse.up();
+    const after = Number(await slider.inputValue());
+    expect(Math.abs(after - before), `from ${before} to ${after}`).toBeGreaterThanOrEqual(1);
+    await expect(page.getByRole("group", { name: SLIDER }).locator("output")).toHaveText(after.toFixed(1));
+    await expect(answer).not.toHaveText(answerBefore);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(Number(await slider.inputValue())).toBe(before);
+    expect(await readValues()).toEqual(valuesBefore);
+    await expect(answer).toHaveText(answerBefore);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  });
+
 });
