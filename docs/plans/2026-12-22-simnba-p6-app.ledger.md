@@ -357,3 +357,4 @@ Decision: after a problem or a failure the next ready answer is always announced
 Decision: browser tests that depend on waiting times use Playwright's fake clock — a busy computer made the burst test fail — cost if wrong: none seen
 Task T26c part 1: done (ce9aa61..e1fd073; points 4, 5, 6, 8, 11, 12, 13), 1129 unit and 548 browser tests of three specs passed; reviewed together with part 2
 Task T26a: fix round 1 complete (8278f4e..1b653a2), burst test 390 of 390 beside 8 busy loops; scoped Sonnet re-review running
+Decision: T26c part 2 starts on a branch that holds T26a before its re-review is over — the pieces it needs (sharedNames, TestNote) are not in question — cost if wrong: a late T26a fix is merged into it
