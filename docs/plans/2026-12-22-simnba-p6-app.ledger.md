@@ -156,3 +156,7 @@ Decision: the Era machine uses the league-average regression for all eleven stat
 Decision: seasons on the Era machine start at 1980-81, because 1979-80 has no pace — cost if wrong: one season missing, said on the page
 Decision: new task T28 (data contract version 2 for the eras); normal.ts moves from T8 to T7; waves recomputed — cost if wrong: none, nothing is live
 Dispatched: T7, T9 (maths in TypeScript, own worktrees, disjoint files), T28
+Task T10: complete (feat/simnba-p6-t10, 2a930c3); closing check approved; merged (5d37ce0). Parked (Minor): a bench player dropped nearest to the one just after him shows a ring but does not move (T26)
+Task T11: complete with T11b (feat/simnba-p6-t11, ab27d88); scoped review approved, 18 of 18 breaks caught; merged (fc46c1d). Parked (Minor, T26): a negative total prints a hyphen; 239.96 reads "240.0 and must add up to 240"
+Note: T10's commit joins fix rounds R1-R5 and M1-M4; T11b's implementer did not load its skills with the Skill tool, the reviewers found nothing missing for it
+Worktrees and branches of T21 and T22 removed (merged)
