@@ -747,13 +747,13 @@ describe("the shared-player line", () => {
   });
 
   it("counts several players and groups them by the team that keeps them", () => {
-    const shared = [
+    const four = [
       { playerId: 2, keptBy: 2 },
       { playerId: 3, keptBy: 2 },
       { playerId: 1, keptBy: 1 },
       { playerId: 4, keptBy: 2 },
     ];
-    expect(sharedSentence(shared, "2025-26", nameOf, labelOf)).toBe(
+    expect(sharedSentence(four, "2025-26", nameOf, labelOf)).toBe(
       "4 players played for both teams in 2025-26. Each counts only for the later one: Utah has A, B and C; Washington has Trae Young.",
     );
   });

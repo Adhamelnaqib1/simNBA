@@ -12,9 +12,10 @@ import { longRosterSource } from "../simulator/longRoster.parts";
 import { sharedTradeSource } from "./sharedTrade.parts";
 
 // The trade lab's test page. Every number is a sample. The case is read from ?case= once the page is
-// on the client: quick (default), slow (answers wait), failed (the first answer fails, so Retry can
-// be tested), firstFails (the first file request fails), problem (the engine names the first team's
-// problem). This file is a *.parts.tsx file, so it may import the sample wiring.
+// on the client: quick (default), loading (the files wait), slow (answers wait), failed (the first
+// answer fails, so Retry can be tested), firstFails (the first file request fails), problem (the
+// engine names the first team's problem), roster21 and roster33 (a long roster), shared (two players
+// on both teams). This file is a *.parts.tsx file, so it may import the sample wiring.
 
 type Case = "quick" | "loading" | "slow" | "failed" | "firstFails" | "problem" | "roster21" | "roster33" | "shared";
 
