@@ -369,3 +369,5 @@ Task T26c part 2: done except point 7 (b80c8a3..2d2cbf7), 1145 unit tests, 1122 
 Decision: Trade lab keeps its own minutes row — sharing Team builder's row means taking it apart in both pages — cost if wrong: two rows that look slightly different
 Decision: System fit says "Only players with enough data are listed." once, on the page, not again in the picker — cost if wrong: the reader has to have read the page
 Decision: T14b works on a branch that joins feat/simnba-p6, T14 and T26c before their reviews are over — cost if wrong: late fixes are merged into it
+User, 2026-12-24: "pick up the pace and finish phase 6"
+Decision: only Critical and Important findings block from here, Minor ones are listed in the report; one design check and one final whole-branch review run at the same time, with one fix pass after both; the orchestrator writes the T16 docs — cost if wrong: small flaws ship and are named
