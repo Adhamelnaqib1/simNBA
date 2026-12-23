@@ -359,3 +359,6 @@ Task T26c part 1: done (ce9aa61..e1fd073; points 4, 5, 6, 8, 11, 12, 13), 1129 u
 Task T26a: fix round 1 complete (8278f4e..1b653a2), burst test 390 of 390 beside 8 busy loops; scoped Sonnet re-review running
 Decision: T26c part 2 starts on a branch that holds T26a before its re-review is over — the pieces it needs (sharedNames, TestNote) are not in question — cost if wrong: a late T26a fix is merged into it
 Task T26a: complete (branch feat/simnba-p6-t26a, commits eadaaa5..1b653a2, Sonnet re-review approved | 1 minor and 1 follow-up go to T26c part 2); merged; the full gate runs together with T14 and T26b, which are close
+Task T14: engine switched on (a8f8b41..cba2a88): 50 of 50 real-data browser tests on the normal build, 1132 unit tests; JS +11.9 to +13.4 KB gzip a page, first visit at most 1.32 MB gzip; 14 old browser tests still expect "not connected"; Sonnet review running
+Decision: the "not connected" problem, its sentence and the 14 old expectations are removed in a small task T14b after T26c is merged, because T26c edits the same page and test files; T14 is merged together with T14b — cost if wrong: T14 waits a little
+Decision: the simulator prints no running time on the page; the browser test keeps it under 5 s — a visitor has no use for it — cost if wrong: one line of text
