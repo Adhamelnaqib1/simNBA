@@ -194,8 +194,9 @@ function leagueChange(
   source: LeagueState,
   target: LeagueState,
 ): { dz: number[]; distance: number } {
-  checkLeague(source, model);
-  checkLeague(target, model);
+  checkModel(model);
+  checkLeague(source);
+  checkLeague(target);
   const dz = ERA_ENV.map((_, k) => (target.env[k]! - source.env[k]!) / model.envSd[k]!);
   const d = target.mean - source.mean;
   const sumSquares = dz.reduce((acc, x) => acc + x * x, 0) + (d / model.meanSd) ** 2;
@@ -203,14 +204,30 @@ function leagueChange(
   return { dz, distance };
 }
 
-function checkLeague(league: LeagueState, model: EraModel): void {
+/** The model's coefficient lists must match the environment; a sd of 0 or NaN would divide by it. */
+function checkModel(model: EraModel): void {
+  for (const [name, values] of [
+    ["env", model.env],
+    ["envRel", model.envRel],
+    ["envSd", model.envSd],
+  ] as const) {
+    if (values.length !== ENV_COUNT) {
+      throw new RangeError(`era model field ${name} must have ${ENV_COUNT} values`);
+    }
+  }
+  if (!model.envSd.every((sd) => sd > 0)) throw new RangeError("environment sds must be positive");
+  if (!(Number.isFinite(model.meanSd) && model.meanSd > 0)) {
+    throw new RangeError(`the mean sd must be positive and finite, got ${model.meanSd}`);
+  }
+}
+
+function checkLeague(league: LeagueState): void {
   if (league.env.length !== ENV_COUNT) {
     throw new RangeError(`environment must have ${ENV_COUNT} values, got ${league.env.length}`);
   }
-  if (model.envSd.length !== ENV_COUNT || model.env.length !== ENV_COUNT) {
-    throw new RangeError(`the era model must have ${ENV_COUNT} environment coefficients`);
+  if (![league.mean, ...league.env].every((v) => Number.isFinite(v))) {
+    throw new RangeError("league values must be finite");
   }
-  assertFinite([league.mean, ...league.env]);
   if (league.mean <= 0) {
     throw new RangeError(`league average must be positive, got ${league.mean}`);
   }
