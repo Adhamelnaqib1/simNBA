@@ -28,16 +28,23 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from simnba.config import DUCKDB_PATH, PROCESSED_DIR, ROOT, SEED, season_start_year, season_str
+from simnba.config import (
+    DUCKDB_PATH,
+    HELDOUT_SEASONS,
+    PROCESSED_DIR,
+    ROOT,
+    SEED,
+    TRAIN_LAST,
+    season_start_year,
+    season_str,
+)
 from simnba.exposure import COUNT_STATS
-from simnba.phase2 import HELDOUT_SEASONS, git_commit
 from simnba.phase3 import (
     EXPOSURE_FIRST,
     EXPOSURE_LAST,
     RAPM_FIRST,
     TIERS_FACTORS_BOX,
     TIERS_RAPM,
-    TRAIN_LAST,
     FactorInputs,
     _load_phase2,
     load_factor_data,
@@ -54,6 +61,7 @@ from simnba.rapm import (
     bootstrap_rapm_draws,
     rapm_design,
 )
+from simnba.report_util import git_commit
 from simnba.system_factors import (
     FactorFit,
     build_design,
