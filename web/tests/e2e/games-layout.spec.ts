@@ -1329,3 +1329,23 @@ test.describe("trade lab minutes and Undo", () => {
     await expectUndoSteps(page, states.slice(1));
   });
 });
+
+test.describe("simulator focus after a Play again with no result", () => {
+  for (const [ending, sign] of [
+    ["secondFails", "Retry"],
+    ["secondProblem", "A team needs five players"],
+  ] as const) {
+    test(`a later Play leaves the focus on Play when the Play again ended in ${ending}`, async ({ page }) => {
+      await page.goto(`${SIMULATOR}?case=${ending}`);
+      await playButton(page).click();
+      await expect(page.getByRole("heading", { level: 2, name: /wins$/ })).toBeVisible();
+      await page.getByRole("button", { name: "Swap home and away" }).click();
+      await page.getByRole("button", { name: "Play again" }).click();
+      await expect(page.getByText(sign).first()).toBeVisible();
+      await page.getByRole("button", { name: "Swap home and away" }).click();
+      await playButton(page).click();
+      await expect(page.getByRole("heading", { level: 2, name: /wins$/ })).toBeVisible();
+      await expect(playButton(page)).toBeFocused();
+    });
+  }
+});

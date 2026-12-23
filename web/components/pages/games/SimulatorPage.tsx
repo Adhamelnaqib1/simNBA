@@ -198,16 +198,13 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
     board.replace(next.placement, "Home and away swapped.");
   }
 
-  function playNow(state: SimState): void {
+  // Play again removes its own button, so the focus is moved to the new result once it is drawn. Every
+  // run sets this anew: a Play again that ended with no result must not move the focus of a later Play.
+  const focusResult = useRef(false);
+  function playNow(state: SimState, moveFocus = false): void {
+    focusResult.current = moveFocus;
     setPlayed(state);
     revealResult(resultRef.current);
-  }
-
-  // Play again removes its own button, so the focus is moved to the new result once it is drawn.
-  const focusResult = useRef(false);
-  function playAgain(): void {
-    focusResult.current = true;
-    playNow(page.state);
   }
   useEffect(() => {
     if (!focusResult.current || answer.status !== "ready") return;
@@ -292,7 +289,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
             {stale ? (
               <div className={styles.staleRow}>
                 <p className={styles.staleText}>{STALE_TEXT}</p>
-                <Button onPress={playAgain}>Play again</Button>
+                <Button onPress={() => playNow(page.state, true)}>Play again</Button>
               </div>
             ) : null}
             <Answer
