@@ -681,3 +681,68 @@ def test_shrink_team_seasons_match_the_team_seasons_in_the_database() -> None:
         "raw_leaguedashteamstats__base WHERE season BETWEEN '2011-12' AND '2023-24')"
     ).fetchone()
     assert ex.shrink_team_seasons(teams=30) == count == 390
+
+
+def _team_range_doc() -> dict[str, Any]:
+    """A range document whose ortg and ortg_c (and drtg, drtg_c) rows carry different numbers."""
+    values = {
+        ("model", "net"): 4.5,
+        ("B1", "net"): 5.5,
+        ("B1s", "net"): 6.3,
+        ("model", "ortg"): 3.3,
+        ("B1", "ortg"): 3.8,
+        ("model", "ortg_c"): 2.6,
+        ("B1", "ortg_c"): 3.7,
+        ("model", "drtg"): 3.4,
+        ("B1", "drtg"): 3.2,
+        ("model", "drtg_c"): 2.7,
+        ("B1", "drtg_c"): 3.0,
+    }
+    after = [
+        {
+            "predictor": pred,
+            "rating": rating,
+            "target_season": "both",
+            "rmse": rmse,
+            "n": 60,
+            "z": 1.0,
+        }
+        for (pred, rating), rmse in values.items()
+    ]
+    return {"heldout_validation": {"after": after, "before": []}}
+
+
+def test_centred_team_rows_use_their_own_centred_numbers() -> None:
+    by_key = {s["key"]: s for s in ex.team_statements(_team_range_doc())}
+    centred = by_key["team-ortg-last-season-centred"]
+    plain = by_key["team-ortg-last-season"]
+    assert centred["modelScore"] == pytest.approx(2.6)
+    assert centred["baselineScore"] == pytest.approx(3.7)
+    assert plain["modelScore"] == pytest.approx(3.3)
+    assert plain["baselineScore"] == pytest.approx(3.8)
+    drtg_c = by_key["team-drtg-last-season-centred"]
+    assert drtg_c["modelScore"] == pytest.approx(2.7)
+    assert drtg_c["baselineScore"] == pytest.approx(3.0)
+
+
+@real
+def test_six_team_rows_match_their_own_rating_in_range_json(tmp_path: Path) -> None:
+    assert REAL_APP is not None
+    meta = _real_meta(tmp_path)
+    range_doc = json.loads((Path(REAL_APP) / "models/app/range.json").read_text())
+    rows = range_doc["heldout_validation"]["after"]
+    expect = {
+        "team-net-last-season": ("model", "net", "B1", "net"),
+        "team-net-base-season": ("model", "net", "B1s", "net"),
+        "team-ortg-last-season": ("model", "ortg", "B1", "ortg"),
+        "team-drtg-last-season": ("model", "drtg", "B1", "drtg"),
+        "team-ortg-last-season-centred": ("model", "ortg_c", "B1", "ortg_c"),
+        "team-drtg-last-season-centred": ("model", "drtg_c", "B1", "drtg_c"),
+    }
+    by = {t["key"]: t for t in meta["tests"]}
+    for key, (mp, mr, bp, br) in expect.items():
+        model = ex._range_row(rows, mp, mr)
+        base = ex._range_row(rows, bp, br)
+        assert by[key]["modelScore"] == pytest.approx(model["rmse"], abs=1e-12), key
+        assert by[key]["baselineScore"] == pytest.approx(base["rmse"], abs=1e-12), key
+        assert by[key]["z"] == pytest.approx(base["z"], abs=1e-12), key

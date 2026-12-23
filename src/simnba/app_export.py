@@ -667,14 +667,14 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
             "Points allowed per 100 possessions by a team, both test seasons",
         ),
         (
-            "ortg",
+            "ortg_c",
             "team-ortg-last-season-centred",
             "B1",
             "Last season's rating carried over",
             "Offence of a team, compared with the season's average, both test seasons",
         ),
         (
-            "drtg",
+            "drtg_c",
             "team-drtg-last-season-centred",
             "B1",
             "Last season's rating carried over",
