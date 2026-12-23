@@ -149,7 +149,7 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
       const meta = loadMeta();
       const [raw, known] = await Promise.all([
         behindMeta(meta, readJson(io, "teams.json")),
-        behindMeta(meta, loadPlayers().then(playerIds)),
+        behindMeta(meta, loadPlayers().then(playerTeams)),
       ]);
       return parseTeams(raw, known);
     });
@@ -449,7 +449,7 @@ class Reader {
 }
 
 const POSITIONS: readonly Position[] = ["G", "F", "C", "G-F", "F-G", "F-C", "C-F"];
-const TIERS: readonly Tier[] = ["pbp", "rotation", "box", "shot zones"];
+const TIERS: readonly Tier[] = ["pbp", "rotation", "box", "shot zones", "tracking", "play types"];
 const VERDICTS: readonly Verdict[] = ["beats", "ties", "loses"];
 const TOOL_PAGES: readonly ToolPage[] = ["team", "swap", "fit", "eras", "simulator", "trade"];
 const TEST_STATS: readonly (EraStat | "fg3_pct")[] = [...ERA_STATS, "fg3_pct"];
@@ -458,6 +458,13 @@ const LINEUP_VERDICTS: readonly SimFile["lineupCheck"]["verdict"][] = ["sampled_
 
 function playerIds(file: PlayersFile): ReadonlySet<number> {
   return new Set(file.players.map((p) => p.id));
+}
+
+/** Each player's teams of the latest season, by player id. */
+type PlayerTeams = ReadonlyMap<number, readonly number[]>;
+
+function playerTeams(file: PlayersFile): PlayerTeams {
+  return new Map(file.players.map((p) => [p.id, p.teams]));
 }
 
 function teamIds(file: TeamsFile): ReadonlySet<number> {
@@ -500,13 +507,10 @@ function readTest(r: Reader, value: unknown, path: string): TestResult {
   const num = (key: string): number => r.num(r.field(o, key, path), `${path}.${key}`);
   return {
     key: str("key"),
-    pages: r.nonEmpty(
-      r
-        .list(r.field(o, "pages", path), `${path}.pages`)
-        .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
-      `${path}.pages`,
-      "page",
-    ),
+    // An empty list is valid: the test is shown only on the testing page.
+    pages: r
+      .list(r.field(o, "pages", path), `${path}.pages`)
+      .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
     stat: r.nullable(r.field(o, "stat", path), `${path}.stat`, (v, p) => r.oneOf(v, p, TEST_STATS)),
     model: str("model"),
     target: str("target"),
@@ -653,11 +657,16 @@ function readPlayer(r: Reader, value: unknown, path: string, drawCount: number):
   for (const [key, share] of [["usg", usg], ["shot", shot]] as const) {
     if (share !== null && (share < 0 || share > 1)) r.fail(`${path}.${key}`, "between 0 and 1");
   }
+  const teams = r
+    .list(r.field(o, "teams", path), `${path}.teams`)
+    .map((t, i) => r.int(t, `${path}.teams[${i}]`));
+  r.unique(teams, `${path}.teams`);
   return {
     id: r.int(r.field(o, "id", path), `${path}.id`),
     name: r.str(r.field(o, "name", path), `${path}.name`),
     pos: r.nullable(r.field(o, "pos", path), `${path}.pos`, (v, p) => r.oneOf(v, p, POSITIONS)),
     lastSeason: r.str(r.field(o, "lastSeason", path), `${path}.lastSeason`),
+    teams,
     draw,
     o: o1,
     d: d1,
@@ -683,20 +692,27 @@ export function parsePlayers(raw: unknown, drawCount: number): PlayersFile {
   return { players };
 }
 
-function readSlot(r: Reader, value: unknown, path: string, known?: ReadonlySet<number>): Slot {
+function readSlot(
+  r: Reader, value: unknown, path: string, teamId: number, known: PlayerTeams,
+): Slot {
   const o = r.obj(value, path);
   const playerId = r.int(r.field(o, "playerId", path), `${path}.playerId`);
-  if (known && !known.has(playerId)) r.fail(`${path}.playerId`, "a player in players.json");
+  const teams = known.get(playerId);
+  if (!teams) r.fail(`${path}.playerId`, "a player in players.json");
+  if (!teams.includes(teamId)) {
+    r.fail(`${path}.playerId`, `a player who lists team ${teamId} in players.json`);
+  }
   const minutes = r.num(r.field(o, "minutes", path), `${path}.minutes`);
   if (minutes < 0 || minutes > MAX_MINUTES) r.fail(`${path}.minutes`, "from 0 to 48");
   return { playerId, minutes };
 }
 
-function readTeam(r: Reader, value: unknown, path: string, known: ReadonlySet<number>): Team {
+function readTeam(r: Reader, value: unknown, path: string, known: PlayerTeams): Team {
   const o = r.obj(value, path);
+  const id = r.int(r.field(o, "id", path), `${path}.id`);
   const roster = r
     .list(r.field(o, "roster", path), `${path}.roster`)
-    .map((s, i) => readSlot(r, s, `${path}.roster[${i}]`, known));
+    .map((s, i) => readSlot(r, s, `${path}.roster[${i}]`, id, known));
   r.unique(
     roster.map((s) => s.playerId),
     `${path}.roster`,
@@ -706,7 +722,7 @@ function readTeam(r: Reader, value: unknown, path: string, known: ReadonlySet<nu
     r.fail(`${path}.roster`, `minutes adding to ${TEAM_MINUTES} (found ${total.toFixed(2)})`);
   }
   return {
-    id: r.int(r.field(o, "id", path), `${path}.id`),
+    id,
     abbr: r.str(r.field(o, "abbr", path), `${path}.abbr`),
     city: r.str(r.field(o, "city", path), `${path}.city`),
     name: r.str(r.field(o, "name", path), `${path}.name`),
@@ -715,7 +731,8 @@ function readTeam(r: Reader, value: unknown, path: string, known: ReadonlySet<nu
   };
 }
 
-export function parseTeams(raw: unknown, known: ReadonlySet<number>): TeamsFile {
+/** `known` holds each player's own team list, so the two files are checked against each other. */
+export function parseTeams(raw: unknown, known: PlayerTeams): TeamsFile {
   const r = new Reader("teams.json");
   const o = r.obj(raw, "teams");
   const teams = r
@@ -725,6 +742,16 @@ export function parseTeams(raw: unknown, known: ReadonlySet<number>): TeamsFile 
     teams.map((t) => t.id),
     "teams ids",
   );
+  const ids = new Set(teams.map((t) => t.id));
+  for (const [player, listed] of known) {
+    const stray = listed.find((id) => !ids.has(id));
+    if (stray !== undefined) {
+      new Reader("players.json").fail(
+        `player ${player} teams`,
+        `teams in teams.json (found ${stray})`,
+      );
+    }
+  }
   return { season: r.str(r.field(o, "season", "teams"), "teams.season"), teams };
 }
 
