@@ -229,3 +229,5 @@ Decision: T24 is built in three steps by the same implementer (logic + Simulator
 Decision (T24): a starter may be moved to the bench and leave an empty place, as in the Team builder; it changes no minutes — cost if wrong: small wording change
 Task T24 step (a): Simulator page built (1db643c..eaa7c72); nine look and test points sent back with step (b)
 Note: another chat of the user has an approved plan to use play-by-play from 1996-97 (docs/plans/2026-12-23-simnba-pbp-1996.md, main checkout). It says the site needs its own change and a new export afterwards. Phase 6 goes on with the saved 2007-08 models; T5 and T15 are commands that can be run again. To be named in the phase report
+Task T25: first build done (e229b02..b0ce269); orchestrator look: 18 points sent back (season strip, spacing, unrounded numbers with the real file, comparisons counted but not shown, state tests) before the Opus review
+Decision (T25): the Era machine's title names the season the player is moved to — cost if wrong: one string
