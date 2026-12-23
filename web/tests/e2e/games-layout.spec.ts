@@ -64,6 +64,20 @@ async function serveFixtureData(page: Page): Promise<void> {
   });
 }
 
+/** Moves the page's fake clock on in 50 ms steps, so React draws each change before the next timer fires. */
+async function advanceClock(page: Page, ms: number): Promise<void> {
+  for (let left = ms; left > 0; left -= 50) await page.clock.runFor(Math.min(50, left));
+}
+
+/** Advances the fake clock until the check passes, failing after 20 s of fake time. */
+async function advanceUntil(page: Page, check: () => Promise<boolean>): Promise<void> {
+  for (let step = 0; step < 400; step += 1) {
+    if (await check()) return;
+    await advanceClock(page, 50);
+  }
+  throw new Error("the check never passed");
+}
+
 const playButton = (page: Page) => page.getByRole("button", { name: PLAY_NAME });
 const resultHeading = (page: Page, text: string) => page.getByRole("heading", { level: 2, name: text });
 
@@ -699,7 +713,7 @@ test.describe("games pages: width, states and long rosters", () => {
   test("a problem on the simulator names the team", async ({ page }) => {
     await page.goto(`${SIMULATOR}?case=problem`);
     await playButton(page).click();
-    await expect(page.getByText("A team needs five players, and Halvard has 3", { exact: false })).toBeVisible();
+    await expect(page.getByText("A team needs five players with minutes. Halvard has 3", { exact: false })).toBeVisible();
   });
 
   test("the simulator with a fifteen-player roster draws the result with a long name, at 390px", async ({ page }) => {
@@ -733,7 +747,7 @@ test.describe("games pages: width, states and long rosters", () => {
     await page.goto(`${TRADE}?case=problem&a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
     await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
-    await expect(page.getByText("A team needs five players, and Halvard has 3", { exact: false })).toBeVisible();
+    await expect(page.getByText("A team needs five players with minutes. Halvard has 3", { exact: false })).toBeVisible();
   });
 
   test("the trade lab says the files are loading, then shows the page", async ({ page }) => {
@@ -818,16 +832,25 @@ test.describe("trade lab fixes", () => {
     }
   });
 
-  test("a change to the same two teams keeps the old result on the page while the new one is worked out", async ({ page }) => {
-    // The slow case answers after 600 ms, so the check below happens while the new answer is pending.
+  test("a change to the same two teams keeps the old result, dimmed, and says Numbers updated once after it", async ({ page }) => {
     await page.goto(`${TRADE}?case=slow&a=4&b=1&ao=133`);
     const old = page.getByRole("region", { name: "Halvard after the trade", exact: true });
     await expect(old).toBeVisible();
+    // From here the fake clock runs the sample answer's 600 ms, so the test can look while it is pending.
+    await page.clock.install({ time: new Date("2026-12-23T10:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-12-23T10:00:01Z"));
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
     await page.getByRole("slider").first().focus();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("status").filter({ hasText: "Working out the new numbers" })).toHaveCount(1);
+    // The kept answer's body is dimmed and marked busy until the new answer is ready.
+    await expect(page.locator('[data-answer-body="true"]')).toHaveAttribute("aria-busy", "true");
     await expect(old).toBeVisible();
+    // The sample answer takes 600 ms, under the 1,000 ms a question must take to be said as working out.
+    await advanceClock(page, 500);
+    await expect(page.getByRole("status").filter({ hasText: "Working out the new numbers" })).toHaveCount(0);
+    await advanceUntil(page, async () => (await page.getByRole("status").filter({ hasText: "Numbers updated" }).count()) === 1);
+    await expect(old).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
   });
 
   test("a failed trade on a phone leaves only the normal section gap under Retry", async ({ page }) => {
