@@ -518,7 +518,30 @@ VERDICT_WORDS = {
     "worse": "loses",
 }
 PAGES_TEAM = ["team", "swap", "trade"]
-HELDOUT = "Test seasons 2024-25 and 2025-26"
+
+
+def season_span(seasons: Sequence[str]) -> str:
+    """'2014-15 to 2016-17' for the first and last of a set of seasons, or the one season."""
+    ordered = sorted(set(seasons))
+    if not ordered:
+        raise ValueError("no seasons to name")
+    return ordered[0] if len(ordered) == 1 else f"{ordered[0]} to {ordered[-1]}"
+
+
+def heldout_text(seasons: Sequence[str]) -> str:
+    """'Test seasons 2024-25 and 2025-26' from the saved held-out seasons, in their saved order."""
+    if not seasons:
+        raise ValueError("no held-out seasons to name")
+    if len(seasons) == 1:
+        return f"Test season {seasons[0]}"
+    return f"Test seasons {', '.join(seasons[:-1])} and {seasons[-1]}"
+
+
+def forward_targets(forward_origins: Sequence[str]) -> list[str]:
+    """The seasons the forward projections predict, from the saved forward origins."""
+    return sorted({t for o in forward_origins for t in backtest_targets(o, LAST_LEARNING)})
+
+
 # Words a visitor must not meet: the site is for people who do not know the project's codes.
 # Checked on every visitor text (model, target, baseline, metric, heldout, coverage labels).
 _JARGON = re.compile(
@@ -642,6 +665,7 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
     rating carried over for every target. Both use the scaled model with its learned miss.
     """
     rows = range_doc["heldout_validation"]["after"]
+    heldout = heldout_text(range_doc["seasons"]["heldout"])
     specs = [
         (
             "net",
@@ -705,7 +729,7 @@ def team_statements(range_doc: Mapping[str, Any]) -> list[dict[str, Any]]:
                 z=z,
                 verdict=verdict_for(z),
                 n=as_int(base_row["n"]),
-                heldout=HELDOUT,
+                heldout=heldout,
             )
         )
     return out
@@ -782,7 +806,7 @@ def three_statements(three: pd.Series) -> list[dict[str, Any]]:
     return out
 
 
-def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
+def usage_statement(usage: pd.DataFrame, pair: Sequence[str]) -> dict[str, Any]:
     """The usage curve against last season's efficiency carried over. The saved difference is the
     carry-over error minus the curve's, so its z = difference / se is positive when the curve is
     better."""
@@ -805,15 +829,16 @@ def usage_statement(usage: pd.DataFrame) -> dict[str, Any]:
         z=z,
         verdict=verdict_for(z),
         n=as_int(by.loc["usage_curve", "n"]),
-        heldout="Test season 2024-25, compared with 2023-24",
+        heldout=f"Test season {pair[1]}, compared with {pair[0]}",
     )
 
 
-def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
+def fit_statements(factors: pd.DataFrame, seasons: Sequence[str]) -> list[dict[str, Any]]:
     """System fit (style terms) against last season's rates and against pace-adjusted rates,
     pooled over the eleven stats and both held-out seasons. Scores are the pooled mean Poisson
     deviance of the counts (phase3 factor_validation); the saved dev_diff_vs_model is baseline
     minus model, so positive z = model better."""
+    heldout = heldout_text(seasons)
     pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
     by = pooled.set_index("predictor")
     specs = (
@@ -845,7 +870,7 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
                 z=z,
                 verdict=verdict_for(z),
                 n=as_int(by.loc["model", "n"]),
-                heldout=HELDOUT,
+                heldout=heldout,
             )
         )
     return out
@@ -876,6 +901,7 @@ def shrink_heldout_statement(
     model = float(np.sqrt(np.mean(np.square(s_err))))
     baseline = float(np.sqrt(np.mean(np.square(u_err))))
     rows = range_doc["heldout_validation"]
+    heldout = heldout_text(range_doc["seasons"]["heldout"])
     for name, got, block in (("scaled", model, "after"), ("unscaled", baseline, "before")):
         saved = as_float(_range_row(rows[block], "model", "net")["rmse"])
         if abs(got - saved) > 1e-6:
@@ -895,7 +921,7 @@ def shrink_heldout_statement(
         z=z,
         verdict=verdict_for(z),
         n=len(merged),
-        heldout=HELDOUT,
+        heldout=heldout,
     )
 
 
@@ -906,20 +932,28 @@ def shrink_statements(
     only on the testing page (pages []). Positive z = the pulled ratings are better."""
     crit = range_doc["criterion"]
     z = as_float(crit["z"])
+    heldout = heldout_text(range_doc["seasons"]["heldout"])
+    targets = forward_targets(range_doc["forward_origins"])
+    forward_n = as_int(crit["n"])
+    team_seasons = len(targets) * as_int(range_doc["shrink"]["teams"])
+    tested = season_span(targets)
     train = statement(
         key="shrink-train",
         pages=[],
         stat=None,
         model="Team ratings after the pull toward the average",
-        target="Net rating of teams, earlier seasons 2014-15 to 2023-24",
+        target=(
+            f"Net rating of teams, earlier seasons {tested}: {forward_n} forward projections of "
+            f"{team_seasons} team seasons"
+        ),
         baseline="The same ratings before the pull toward the average",
         metric="Typical miss in net rating, points per 100 possessions (RMSE), lower is better",
         model_score=as_float(crit["net_rmse_scaled"]),
         baseline_score=as_float(crit["net_rmse_unscaled"]),
         z=z,
         verdict=verdict_for(z),
-        n=as_int(crit["n"]),
-        heldout="Earlier seasons, forward tests 2014-15 to 2023-24",
+        n=forward_n,
+        heldout=f"Earlier seasons, forward tests {tested}",
     )
     both = summary["baselines"]["unscaled"]["both"]
     sim = statement(
@@ -935,13 +969,13 @@ def shrink_statements(
         z=as_float(both["z_two_team"]),
         verdict=verdict_word(both["verdict_two_team"]),
         n=as_int(both["n"]),
-        heldout=HELDOUT,
+        heldout=heldout,
         z_sign=-1.0,
     )
     return [train, sim]
 
 
-def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
+def simulator_statements(summary: Mapping[str, Any], heldout: str) -> list[dict[str, Any]]:
     """Win probabilities against the two rating baselines, on the two-team standard error."""
     specs = (
         ("simulator-rating-only", "r1", SIM_BASELINES["r1"]),
@@ -964,7 +998,7 @@ def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
                 z=as_float(both["z_two_team"]),
                 verdict=verdict_word(both["verdict_two_team"]),
                 n=as_int(both["n"]),
-                heldout=HELDOUT,
+                heldout=heldout,
                 z_sign=-1.0,
             )
         )
@@ -1180,6 +1214,7 @@ def build_tests(
     factors: pd.DataFrame,
     scaled_rows: pd.DataFrame,
     unscaled_rows: pd.DataFrame,
+    pair: Sequence[str],
 ) -> list[dict[str, Any]]:
     """Every test statement the site shows, each checked. Keys are fixed; pages say where it shows.
 
@@ -1190,11 +1225,11 @@ def build_tests(
         *team_statements(range_doc),
         *era_statements(era),
         *three_statements(three),
-        usage_statement(usage),
-        *fit_statements(factors),
+        usage_statement(usage, pair),
+        *fit_statements(factors, range_doc["seasons"]["heldout"]),
         *shrink_statements(range_doc, summary),
         shrink_heldout_statement(scaled_rows, unscaled_rows, range_doc),
-        *simulator_statements(summary),
+        *simulator_statements(summary, heldout_text(range_doc["seasons"]["heldout"])),
     ]
 
 
@@ -1366,8 +1401,18 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     unscaled_rows = pd.read_parquet(require_input(main / PHASE4_PROJECTION)).loc[
         :, ["season", "team_id", "net_hat", "net_actual"]
     ]
+    if list(phase3["heldout_seasons"]) != list(range_doc["seasons"]["heldout"]):
+        raise ValueError("phase3 and range.json name different held-out seasons")
     tests = build_tests(
-        range_doc, summary, era, three, usage_val, factors, scaled_rows, unscaled_rows
+        range_doc,
+        summary,
+        era,
+        three,
+        usage_val,
+        factors,
+        scaled_rows,
+        unscaled_rows,
+        phase3["parts"]["usage"]["validation_pair"],
     )
     meta = meta_payload(
         range_doc=range_doc,

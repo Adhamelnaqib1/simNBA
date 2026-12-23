@@ -22,6 +22,8 @@ from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings
 
 LATEST = "2025-26"
+HELD_SEASONS = ["2024-25", "2025-26"]
+HELD = "Test seasons 2024-25 and 2025-26"
 
 REAL_MAIN = os.environ.get("SIMNBA_MAIN")
 REAL_APP = os.environ.get("SIMNBA_APP")
@@ -337,7 +339,7 @@ def test_simulator_z_is_positive_only_when_the_model_is_better() -> None:
             "r2": {"both": _sim_row(scaled=0.2264, ref=0.2247, z=0.56, verdict="tie")},
         }
     }
-    by_key = {s["key"]: s for s in ex.simulator_statements(summary)}
+    by_key = {s["key"]: s for s in ex.simulator_statements(summary, HELD)}
     assert by_key["simulator-normal"]["z"] == pytest.approx(-0.56)
     assert by_key["simulator-rating-only"]["z"] == pytest.approx(1.46)
 
@@ -368,7 +370,7 @@ def test_every_metric_states_its_direction_and_matches_the_scores() -> None:
         z=3.0,
         verdict="beats",
         n=10,
-        heldout=ex.HELDOUT,
+        heldout=HELD,
     )
     assert "lower is better" in stmt["metric"]
     with pytest.raises(ValueError, match="direction"):
@@ -385,7 +387,7 @@ def test_every_metric_states_its_direction_and_matches_the_scores() -> None:
             z=3.0,
             verdict="beats",
             n=10,
-            heldout=ex.HELDOUT,
+            heldout=HELD,
         )
 
 
@@ -585,7 +587,7 @@ def _fit_frame() -> pd.DataFrame:
 
 
 def test_fit_rows_put_the_loss_of_team_style_first_with_its_saved_scores() -> None:
-    fit = ex.fit_statements(_fit_frame())
+    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS)
     first = fit[0]
     assert first["key"] == "system-fit-style"
     assert first["pages"] == ["fit"]
@@ -610,7 +612,10 @@ def test_shrink_statements_show_no_page_and_keep_the_sign_of_the_saved_scores() 
             "z": 3.5794,
             "n": 570,
             "met": True,
-        }
+        },
+        "forward_origins": ["2013-14", "2014-15"],
+        "shrink": {"teams": 2},
+        "seasons": {"heldout": ["2024-25", "2025-26"]},
     }
     summary = {
         "baselines": {
@@ -711,7 +716,10 @@ def _team_range_doc() -> dict[str, Any]:
         }
         for (pred, rating), rmse in values.items()
     ]
-    return {"heldout_validation": {"after": after, "before": []}}
+    return {
+        "heldout_validation": {"after": after, "before": []},
+        "seasons": {"heldout": HELD_SEASONS},
+    }
 
 
 def test_centred_team_rows_use_their_own_centred_numbers() -> None:
@@ -772,10 +780,11 @@ def test_shrink_heldout_is_a_paired_team_clustered_comparison_with_no_page() -> 
         }
     )
     range_doc = {
+        "seasons": {"heldout": HELD_SEASONS},
         "heldout_validation": {
             "before": [_net_row("model", float(np.sqrt(np.mean(np.square(unscaled_err)))), 8)],
             "after": [_net_row("model", float(np.sqrt(np.mean(np.square(scaled_err)))), 8)],
-        }
+        },
     }
     stmt = ex.shrink_heldout_statement(rows, proj, range_doc)
     assert stmt["key"] == "shrink-heldout"
@@ -822,7 +831,7 @@ def test_usage_statement_says_what_the_baseline_predicts() -> None:
             {"model": "difference", "rmse": 0.010, "se": 0.005, "n": 100},
         ]
     )
-    row = ex.usage_statement(usage)
+    row = ex.usage_statement(usage, ["2023-24", "2024-25"])
     assert row["baseline"] == "Last season's efficiency carried over"
     assert row["target"] == (
         "Shooting efficiency of players in the test season, given how much of the ball they "
@@ -849,7 +858,7 @@ def test_three_carry_over_names_the_players_own_earlier_era_percentage() -> None
 
 
 def test_system_fit_metric_is_the_poisson_deviance_not_a_squared_deviation() -> None:
-    fit = ex.fit_statements(_fit_frame())
+    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS)
     for row in fit:
         assert row["metric"] == "Average miss score for counts (Poisson deviance), lower is better"
 
@@ -857,7 +866,7 @@ def test_system_fit_metric_is_the_poisson_deviance_not_a_squared_deviation() -> 
 def test_system_fit_target_names_who_was_tested_and_counts_the_saved_players() -> None:
     """The target names the tested players and their count is the saved n_players (123 here,
     not the real 347), so the text cannot drift from the data."""
-    fit = ex.fit_statements(_fit_frame())
+    fit = ex.fit_statements(_fit_frame(), HELD_SEASONS)
     for row in fit:
         assert row["target"] == (
             "Per-possession stats of players who changed team or head coach: player, team and "
@@ -932,7 +941,7 @@ def test_rating_only_simulator_baseline_names_the_season_before_net_ratings() ->
             },
         }
     }
-    rows = {r["key"]: r for r in ex.simulator_statements(summary)}
+    rows = {r["key"]: r for r in ex.simulator_statements(summary, HELD)}
     assert rows["simulator-rating-only"]["baseline"] == (
         "Win chance from both teams' net ratings of the season before"
     )
@@ -1025,3 +1034,63 @@ def test_team_names_come_back_in_team_id_order_whatever_the_insert_order() -> No
     names = ex.team_names(con, LATEST)
     assert names["team_id"].tolist() == [10, 20, 30]
     con.close()
+
+
+def test_forward_shrink_target_counts_projections_and_team_seasons_from_the_saved_origins() -> None:
+    """570 is the saved count of forward projections; the team seasons come from the forward
+    origins' target seasons (2014-15 to 2016-17 here) times the teams in range.json."""
+    range_doc = {
+        "criterion": {
+            "net_rmse_scaled": 3.2564,
+            "net_rmse_unscaled": 3.5047,
+            "z": 3.5794,
+            "n": 570,
+            "met": True,
+        },
+        "forward_origins": ["2013-14", "2014-15"],
+        "shrink": {"teams": 2},
+        "seasons": {"heldout": ["2024-25", "2025-26"]},
+    }
+    summary = {
+        "baselines": {
+            "unscaled": {
+                "both": {
+                    "scaled_brier": 0.2,
+                    "reference_brier": 0.2,
+                    "z_two_team": 0.0,
+                    "verdict_two_team": "ties",
+                    "n": 10,
+                }
+            }
+        }
+    }
+    train = {s["key"]: s for s in ex.shrink_statements(range_doc, summary)}["shrink-train"]
+    assert train["target"] == (
+        "Net rating of teams, earlier seasons 2014-15 to 2016-17: 570 forward projections of "
+        "6 team seasons"
+    )
+    assert train["heldout"] == "Earlier seasons, forward tests 2014-15 to 2016-17"
+
+
+def test_held_out_text_is_read_from_the_saved_seasons_not_typed() -> None:
+    doc = _team_range_doc()
+    doc["seasons"] = {"heldout": ["2030-31", "2031-32"]}
+    rows = ex.team_statements(doc)
+    assert {r["heldout"] for r in rows} == {"Test seasons 2030-31 and 2031-32"}
+
+
+def test_fit_held_out_text_comes_from_the_seasons_given() -> None:
+    rows = ex.fit_statements(_fit_frame(), ["2030-31", "2031-32"])
+    assert {r["heldout"] for r in rows} == {"Test seasons 2030-31 and 2031-32"}
+
+
+def test_usage_test_season_and_comparison_come_from_the_saved_pair() -> None:
+    usage = pd.DataFrame(
+        [
+            {"model": "usage_curve", "rmse": 0.020, "se": 0.0, "n": 100},
+            {"model": "carry_over", "rmse": 0.030, "se": 0.0, "n": 100},
+            {"model": "difference", "rmse": 0.010, "se": 0.005, "n": 100},
+        ]
+    )
+    row = ex.usage_statement(usage, ["2022-23", "2023-24"])
+    assert row["heldout"] == "Test season 2023-24, compared with 2022-23"
