@@ -113,6 +113,20 @@ test.describe("team builder, sample numbers", () => {
   });
 });
 
+test("the rule under the five line is as wide as the rule above the offence and defence figures, at 1360px", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 850 });
+  await page.goto(TEAM);
+  await waitForRating(page);
+  const five = page.locator("p", { hasText: "The five on the floor" });
+  const upper = await five.evaluate((el) => {
+    const box = el.previousElementSibling?.getBoundingClientRect();
+    return box === undefined ? null : box.right;
+  });
+  const lower = await five.boundingBox();
+  if (upper === null || lower === null) throw new Error("the rules are not drawn");
+  expect(lower.x + lower.width).toBeCloseTo(upper, 0);
+});
+
 test.describe("team builder, the real route", () => {
   test("says the numbers are not connected, and shows no figure", async ({ page }) => {
     await useFixtureData(page);
