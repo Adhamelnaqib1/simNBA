@@ -1,0 +1,83 @@
+{
+  "source": "Python outputs, not the TypeScript engine. Oklahoma City: simnba.projection.project_teams on the 2025-26 on-court shares of the main folder (data/processed) and the app's ratings (RAPM x shrink factor, draws), league.json of the export. Michael Jordan (893): outputs/era_regression/example.parquet, reg_point/reg_lo/reg_hi, all eleven ERA_STATS.",
+  "command": "PYTHONPATH=/Users/a/simNBA-worktrees/p6-t5/src /Users/a/simNBA-worktrees/p6-t5/.venv/bin/python -I /private/tmp/claude-501/s/820018765447/scratchpad/t12/write_golden.py",
+  "oklahomaCity": {
+    "teamId": 1610612760,
+    "net": 7.400264371762873,
+    "ortg": 117.21651253699385,
+    "drtg": 109.81624816523097
+  },
+  "jordan": {
+    "playerId": 893,
+    "from": "1995-96",
+    "to": "2023-24",
+    "rows": [
+      {
+        "stat": "pts",
+        "point": 33.19341584145232,
+        "lo": 16.152270747553256,
+        "hi": 39.02350801207796
+      },
+      {
+        "stat": "fga",
+        "point": 23.93373326438314,
+        "lo": 13.270444070505503,
+        "hi": 28.354115574155266
+      },
+      {
+        "stat": "fg3a",
+        "point": 6.213267839286501,
+        "lo": 1.683507414291899,
+        "hi": 13.000227356016753
+      },
+      {
+        "stat": "fta",
+        "point": 6.484029472130294,
+        "lo": 2.103832708687658,
+        "hi": 10.141462758938399
+      },
+      {
+        "stat": "oreb",
+        "point": 1.5670372864477156,
+        "lo": 0.6120574559119644,
+        "hi": 2.9852841145478264
+      },
+      {
+        "stat": "dreb",
+        "point": 5.503002758740152,
+        "lo": 3.484699741846286,
+        "hi": 7.839302236084944
+      },
+      {
+        "stat": "ast",
+        "point": 4.914973647230125,
+        "lo": 2.1274501940835195,
+        "hi": 8.28342661623059
+      },
+      {
+        "stat": "stl",
+        "point": 2.019338224713942,
+        "lo": 1.0420523137493236,
+        "hi": 2.782027404515672
+      },
+      {
+        "stat": "blk",
+        "point": 0.5614319045517974,
+        "lo": 0.21931147428534103,
+        "hi": 1.2440911303492959
+      },
+      {
+        "stat": "tov",
+        "point": 1.9026679009044716,
+        "lo": 0.9210063491576688,
+        "hi": 3.269096306192165
+      },
+      {
+        "stat": "pf",
+        "point": 1.836846953422186,
+        "lo": 1.2029847874436035,
+        "hi": 3.6541082130227704
+      }
+    ]
+  }
+}
