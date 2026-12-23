@@ -1088,3 +1088,58 @@ test.describe("simulator late answers", () => {
   });
 });
 
+
+// The shared case: Quincy Aldous and Hugo Teague, Halvard players, also stand on Northfield's list
+// (teams 4 then 1), so each counts for Northfield only.
+const SHARED_CASE = "case=shared";
+const QUINCY = "Quincy Aldous";
+const SHARED_LINE =
+  "2 players played for both teams in 2025-26. Each counts only for the later one: Northfield has Quincy Aldous and Hugo Teague.";
+
+test.describe("a player on both teams", () => {
+  test("the simulator stands both players with Northfield only, and says so in one line", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?${SHARED_CASE}`);
+    await expect(page.getByText(SHARED_LINE)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard, home" }).getByText(QUINCY)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Northfield, away" }).getByText(QUINCY).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: /, empty$/ })).toHaveCount(0);
+  });
+
+  test("the simulator keeps each shared player with his later team when the sides are swapped", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?${SHARED_CASE}`);
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await expect(page.getByRole("region", { name: "Northfield, home" }).getByText(QUINCY).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard, away" }).getByText(QUINCY)).toHaveCount(0);
+    await expect(page.getByText(SHARED_LINE)).toBeVisible();
+  });
+
+  test("the trade lab opens from a link with the line, the player on Northfield only, and full courts", async ({ page }) => {
+    await page.goto(`${TRADE}?${SHARED_CASE}&a=${HALVARD_ID}&b=${NORTHFIELD_ID}`);
+    await expect(page.getByText(SHARED_LINE)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard players" }).getByText(QUINCY)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Northfield players" }).getByText(QUINCY).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: /, empty$/ })).toHaveCount(0);
+  });
+
+  test("picking the two teams by hand gives the same lab, with the line and the player on Northfield only", async ({ page }) => {
+    await page.goto(`${TRADE}?${SHARED_CASE}`);
+    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
+    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
+    await expect(page.getByText(SHARED_LINE)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard players" }).getByText(QUINCY)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Northfield players" }).getByText(QUINCY).first()).toBeVisible();
+  });
+
+  test("a trade from Halvard to a sharing pair works, and Undo takes it back", async ({ page }) => {
+    await page.goto(`${TRADE}?${SHARED_CASE}&a=${HALVARD_ID}&b=${NORTHFIELD_ID}`);
+    await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+    await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Ines Varga").click();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Ines Varga")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Northfield after the trade" })).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Ines Varga")).toHaveCount(0);
+  });
+});
+
