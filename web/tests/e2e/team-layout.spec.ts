@@ -32,7 +32,8 @@ test.describe("team builder, sample numbers", () => {
     await page.goto(TEAM);
     await waitForRating(page);
     await expect(buttonNamed(page, "Undo")).toBeDisabled();
-    await expect(page.getByText("Nothing to take back yet.")).toBeVisible();
+    // Both are off on the real roster, so one sentence says why both are off.
+    await expect(page.getByText("Nothing to take back, and the team is already its real roster.")).toBeVisible();
     await expect(buttonNamed(page, "Reset team")).toBeDisabled();
   });
 
