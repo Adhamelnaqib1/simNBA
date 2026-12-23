@@ -262,3 +262,17 @@ test("the real testing page says when its data fails, and Retry loads it", async
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByText("1 win, 2 ties, 1 loss.")).toBeVisible();
 });
+
+test("the testing page's numbers and their headers sit at the end of their column on a desktop", async ({
+  page,
+}) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 720, "the phone layout stacks each cell with its label");
+  await serveFixtures(page);
+  await page.goto(TESTED_REAL);
+  const table = page.getByRole("table", { name: "Test seasons the model had not seen" });
+  const header = table.getByRole("columnheader", { name: "Share" });
+  const value = table.getByRole("cell", { name: "62%" }).first();
+  for (const cell of [header, value]) {
+    await expect(cell).toHaveCSS("text-align", "end");
+  }
+});
