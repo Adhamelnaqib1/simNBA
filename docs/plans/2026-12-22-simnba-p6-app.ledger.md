@@ -337,3 +337,6 @@ Decision: the testing page says that the site's simulator draws each five from t
 Finding for the phase report: line 25's "sampled lineups are worse" (z 2.34, unscaled ratings) became a tie with the learned shrink (z 1.24), so the site samples fives for every team, unedited ones too, and line 26's real units have no effect today
 Task T26a: 9 of 10 points done (d10d766..3dad019), the white space point does not exist; blocked on one old sentence in team-layout.spec.ts:746, allowed by the orchestrator; Sonnet review next
 Task T13: fix round 1 in (582730d, 7408806): 9 of 10 points, the tenth (both rosters invalid after a trade) said to be impossible; 1051 unit tests with the real export; scoped re-review by the same Opus reviewer
+Task T26a: complete on the builder's side (d10d766..c485a00), 463 browser tests of the three specs passed; Sonnet review running
+Task T26b: 4 of 5 points done (b73936e..d098708), 836 browser tests passed; point 3 (lifted magnet behind a dialog) does not exist: it is drawn above, guarded by a test
+Decision: the sign that more players follow on the bench gets its own space beside the discs and is a real button that scrolls — the builder's version covered the position on the next disc and looked like a button without being one — cost if wrong: 44 px less bench on a phone while it scrolls
