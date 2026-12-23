@@ -1453,7 +1453,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         style=style_test(factors, load_json(main / PHASE4_SUMMARY)["gate"]),
         draws_info={
             "file": "draws.bin",
-            "players": as_int(len(table)),
+            "players": as_int(drawn.sum()),
             "draws": as_int(ratings.draws_o.shape[0]),
             "scale": DRAW_SCALE,
         },

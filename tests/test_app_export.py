@@ -20,7 +20,9 @@ import pytest
 
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
-from simnba.app_model import AppRatings
+from simnba.app_model import AppRatings, read_stints
+from simnba.projection import oncourt_shares, project_teams, team_ratings
+from simnba.stats_util import clustered_se
 
 LATEST = "2025-26"
 HELD_SEASONS = ["2024-25", "2025-26"]
@@ -1169,3 +1171,428 @@ def test_roster_player_with_no_minutes_is_left_out_and_named_in_the_summary(
     players = ex.player_records(rated, roster, {1: "Played Player"}, {1: LATEST}, usage)
     assert [p["id"] for p in players] == [1]
     assert "Thomas Sorber (1642850)" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- real data, from the sources
+# These checks read the saved sources themselves, never through app_export helpers, and compare
+# the exported files with them. They skip unless SIMNBA_MAIN and SIMNBA_APP are set.
+
+ROUND_LIMIT_POINTS = 0.005  # the brief's largest draw rounding error (points), restated here
+NORMAL_95 = 1.96  # |z| below this is a tie; restated here, not imported
+SAVED_WORDS = {"beats": "beats", "better": "beats", "ties": "ties", "tie": "ties"}
+SAVED_WORDS["loses to"] = "loses"
+TEAM_ROWS = (
+    ("team-net-last-season", "net", "B1"),
+    ("team-net-base-season", "net", "B1s"),
+    ("team-ortg-last-season", "ortg", "B1"),
+    ("team-drtg-last-season", "drtg", "B1"),
+    ("team-ortg-last-season-centred", "ortg_c", "B1"),
+    ("team-drtg-last-season-centred", "drtg_c", "B1"),
+)
+FIT_ROWS = (
+    ("system-fit-style", "ablation"),
+    ("system-fit-last-season", "B1"),
+    ("system-fit-pace", "B2"),
+)
+ERA_STATS = ("fga", "fg3a", "fta", "ast", "oreb", "dreb", "tov", "stl", "blk", "pf", "pts")
+
+
+def _band(z: float) -> str:
+    """The verdict a signed z gives: a tie inside the 95% band, else beats or loses."""
+    if abs(z) < NORMAL_95:
+        return "ties"
+    return "beats" if z > 0 else "loses"
+
+
+def _real_inputs() -> tuple[Path, Path]:
+    assert REAL_MAIN is not None and REAL_APP is not None
+    return Path(REAL_MAIN), Path(REAL_APP)
+
+
+@pytest.fixture(scope="module")
+def real_export(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One export of the real sources into a fresh folder, shared by the real-data checks."""
+    if REAL_MAIN is None or REAL_APP is None:
+        pytest.skip("SIMNBA_MAIN/SIMNBA_APP not set")
+    out = tmp_path_factory.mktemp("real-export")
+    rc = ex.main(
+        [
+            "--db",
+            f"{REAL_MAIN}/data/simnba.duckdb",
+            "--main",
+            REAL_MAIN,
+            "--app",
+            REAL_APP,
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    return out
+
+
+def _json(path: Path) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _drawn(ratings: pd.DataFrame) -> np.ndarray:
+    """A player has a draw column only with possessions on both sides (independent restatement)."""
+    return ((ratings["poss_o"] > 0) & (ratings["poss_d"] > 0)).to_numpy()
+
+
+@real
+def test_real_draws_are_the_saved_draws_times_the_shrink_once(real_export: Path) -> None:
+    main, app = _real_inputs()
+    k = float(_json(app / "models/app/range.json")["shrink"]["factor"])
+    ratings = pd.read_parquet(app / "outputs/app/ratings.parquet")
+    saved = np.load(app / "outputs/app/draws.npz")
+    assert [int(x) for x in saved["players"]] == [int(x) for x in ratings["player_id"]]
+    drawn = _drawn(ratings)
+    meta = _json(real_export / "meta.json")["drawsFile"]
+    raw = np.fromfile(real_export / "draws.bin", dtype="<i2")
+    assert meta["players"] == int(drawn.sum())
+    cells = raw.reshape(int(drawn.sum()), 2, int(meta["draws"])).astype(float) * float(
+        meta["scale"]
+    )
+    point_o = ratings["o_rapm"].to_numpy(dtype=float)[drawn] * k
+    point_d = ratings["d_rapm"].to_numpy(dtype=float)[drawn] * k
+    want_o = np.where(
+        np.isnan(saved["draws_o"][:, drawn].T * k),
+        point_o[:, None],
+        saved["draws_o"][:, drawn].T * k,
+    )
+    want_d = np.where(
+        np.isnan(saved["draws_d"][:, drawn].T * k),
+        point_d[:, None],
+        saved["draws_d"][:, drawn].T * k,
+    )
+    assert np.abs(cells[:, 0, :] - want_o).max() < ROUND_LIMIT_POINTS
+    assert np.abs(cells[:, 1, :] - want_d).max() < ROUND_LIMIT_POINTS
+
+
+@real
+def test_real_players_carry_the_scaled_saved_points_and_unrated_rows_are_empty(
+    real_export: Path,
+) -> None:
+    _, app = _real_inputs()
+    k = float(_json(app / "models/app/range.json")["shrink"]["factor"])
+    ratings = pd.read_parquet(app / "outputs/app/ratings.parquet")
+    drawn = _drawn(ratings)
+    by_id = {p["id"]: p for p in _json(real_export / "players.json")["players"]}
+    column = 0
+    for row, is_drawn in zip(ratings.itertuples(index=False), drawn, strict=True):
+        player = by_id[int(row.player_id)]
+        if is_drawn:
+            assert player["draw"] == column
+            assert player["o"] == pytest.approx(k * row.o_rapm, abs=1e-9)
+            assert player["d"] == pytest.approx(k * row.d_rapm, abs=1e-9)
+            assert player["poss"] == pytest.approx(row.poss_o + row.poss_d, abs=1e-9)
+            column += 1
+        else:
+            assert player["draw"] is None and player["o"] is None and player["d"] is None
+    assert column == int(drawn.sum())
+    assert by_id[201191]["name"] == "JamesOn Curry" and by_id[201191]["draw"] is None
+
+
+@real
+def test_real_league_level_and_bars_follow_the_scaled_formula(real_export: Path) -> None:
+    main, app = _real_inputs()
+    k = float(_json(app / "models/app/range.json")["shrink"]["factor"])
+    ratings = pd.read_parquet(app / "outputs/app/ratings.parquet")
+    rating_doc = _json(app / "models/app/ratings.json")
+    shares = oncourt_shares(read_stints(main / "data/processed", "2025-26"))
+    o_pt = dict(zip(ratings["player_id"].astype(int), ratings["o_rapm"], strict=True))
+    d_pt = dict(zip(ratings["player_id"].astype(int), ratings["d_rapm"], strict=True))
+    team = (
+        shares.assign(
+            o=shares["player_id"].map(o_pt).fillna(0.0) * shares["share_o"],
+            d=shares["player_id"].map(d_pt).fillna(0.0) * shares["share_d"],
+        )
+        .groupby("team_id")
+        .agg(
+            o=("o", "sum"), d=("d", "sum"), wo=("team_poss_o", "first"), wd=("team_poss_d", "first")
+        )
+    )
+    obar = float((team["o"] * team["wo"]).sum() / team["wo"].sum())
+    dbar = float((team["d"] * team["wd"]).sum() / team["wd"].sum())
+    league = _json(real_export / "league.json")
+    level = float(rating_doc["level"]["2025-26"])
+    assert league["level"] == pytest.approx(level + (1 - k) * (obar - dbar), abs=1e-6)
+    assert league["oBar"] == pytest.approx(k * obar, abs=1e-6)
+    assert league["dBar"] == pytest.approx(k * dbar, abs=1e-6)
+    assert league["home"] == pytest.approx(float(rating_doc["home"]["2025-26"]))
+    assert abs(league["oBar"] - league["dBar"]) > 0.1  # the two bars are not the same number
+
+
+@real
+def test_real_miss_sds_are_the_saved_ones(real_export: Path) -> None:
+    _, app = _real_inputs()
+    rng = _json(app / "models/app/range.json")
+    league = _json(real_export / "league.json")
+    for name in ("ortg", "drtg", "net"):
+        assert league["missSd"][name] == pytest.approx(float(rng["miss_sd"][name]), abs=1e-12)
+        assert league["changeMissSd"][name] == pytest.approx(
+            float(rng["change"][name]["sd"]), abs=1e-12
+        )
+
+
+@real
+def test_real_coverage_cells_are_the_saved_cells(real_export: Path) -> None:
+    main, app = _real_inputs()
+    rng = _json(app / "models/app/range.json")
+    summary = _json(app / "outputs/app_lineups/scaled/summary.json")
+    levels = rng["coverage"]["levels"]
+    changes = rng["coverage"]["changes"]
+    cells = {
+        "net": levels["net"]["after"]["by_season"]["both"],
+        "ortg": levels["ortg"]["after"]["by_season"]["both"],
+        "drtg": levels["drtg"]["after"]["by_season"]["both"],
+        "netBefore": levels["net"]["before_phase4_as_published"]["by_season"]["both"],
+        "change": changes["net"]["after_slope"],
+        "changeWithSeason": changes["net"]["after_intercept"],
+        "margin": summary["coverage"]["scaled_actual"]["both"],
+    }
+    exported = _json(real_export / "meta.json")["coverage"]
+    assert set(exported) == set(cells)
+    for name, cell in cells.items():
+        assert exported[name]["held"] == int(cell["hits"]), name
+        assert exported[name]["n"] == int(cell["n"]), name
+        assert exported[name]["coverage"] == pytest.approx(float(cell["rate"]), abs=1e-12), name
+    # netBefore: the 37 of 60 held-out team seasons whose actual net sits in the published range.
+    proj = pd.read_parquet(main / "outputs/phase4/projection.parquet")
+    held = proj[proj["season"].isin(["2024-25", "2025-26"])]
+    inside = (held["net_actual"] >= held["net_lo"]) & (held["net_actual"] <= held["net_hi"])
+    assert int(inside.sum()) == int(cells["netBefore"]["hits"]) == 37
+
+
+def _expected_tests(main: Path, app: Path) -> dict[str, dict[str, Any]]:
+    """Every meta.tests row as its own saved source gives it: model and baseline scores, z (positive
+    = model better), verdict from z, and n. Nothing is read from app_export."""
+    rng = _json(app / "models/app/range.json")
+    after = rng["heldout_validation"]["after"]
+    out: dict[str, dict[str, Any]] = {}
+
+    def team_cell(rows: list[dict[str, Any]], predictor: str, rating: str) -> dict[str, Any]:
+        found = [
+            r
+            for r in rows
+            if r["predictor"] == predictor
+            and r["rating"] == rating
+            and r["target_season"] == "both"
+        ]
+        assert len(found) == 1, (predictor, rating)
+        return found[0]
+
+    for key, rating, predictor in TEAM_ROWS:
+        model = team_cell(after, "model", rating)
+        base = team_cell(after, predictor, rating)
+        out[key] = {
+            "model": model["rmse"],
+            "baseline": base["rmse"],
+            "z": base["z"],
+            "n": base["n"],
+        }
+    crit = rng["criterion"]
+    out["shrink-train"] = {
+        "model": crit["net_rmse_scaled"],
+        "baseline": crit["net_rmse_unscaled"],
+        "z": crit["z"],
+        "n": crit["n"],
+    }
+    rows = pd.read_parquet(app / "outputs/app_range/rows.parquet")
+    held = rows[rows["stage"] == "heldout"][["season", "team_id", "proj_net", "actual_net"]]
+    unscaled = pd.read_parquet(main / "outputs/phase4/projection.parquet")[
+        ["season", "team_id", "net_hat", "net_actual"]
+    ]
+    pair = held.merge(unscaled, on=["season", "team_id"], how="inner", validate="one_to_one")
+    assert len(pair) == 60
+    s_err = (pair["actual_net"] - pair["proj_net"]).to_numpy(dtype=float)
+    u_err = (pair["net_actual"] - pair["net_hat"]).to_numpy(dtype=float)
+    diff = u_err**2 - s_err**2
+    se = clustered_se(diff, pair["team_id"].to_numpy())
+    out["shrink-heldout"] = {
+        "model": float(np.sqrt(np.mean(s_err**2))),
+        "baseline": float(np.sqrt(np.mean(u_err**2))),
+        "z": float(diff.mean() / se),
+        "n": len(pair),
+    }
+    era = pd.read_parquet(main / "outputs/era_regression/summary.parquet")
+    for row in era.itertuples(index=False):
+        for tag in ("rank", "pace", "raw"):
+            out[f"era-{row.stat}-{tag}"] = {
+                "model": row.rmse_regression,
+                "baseline": getattr(row, f"rmse_{tag}"),
+                "z": getattr(row, f"z_{tag}"),
+                "n": row.n,
+                "word": getattr(row, f"verdict_{tag}"),
+            }
+    three = pd.read_parquet(main / "outputs/phase5/three_summary.parquet").iloc[0]
+    out["three-carry-over"] = {
+        "model": three["mse_model"],
+        "baseline": three["mse_b1"],
+        "z": three["z_b1"],
+        "n": three["n_pairs"],
+    }
+    out["three-no-prior"] = {
+        "model": three["mse_model"],
+        "baseline": three["mse_ablation"],
+        "z": three["z_ablation"],
+        "n": three["n_pairs"],
+    }
+    usage = pd.read_parquet(main / "outputs/phase3/usage_validation.parquet").set_index("model")
+    out["usage-curve"] = {
+        "model": usage.loc["usage_curve", "rmse"],
+        "baseline": usage.loc["carry_over", "rmse"],
+        "z": usage.loc["difference", "rmse"] / usage.loc["difference", "se"],
+        "n": usage.loc["usage_curve", "n"],
+    }
+    factors = pd.read_parquet(main / "outputs/phase3/factor_validation.parquet")
+    pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
+    by = pooled.set_index("predictor")
+    for key, predictor in FIT_ROWS:
+        out[key] = {
+            "model": by.loc["model", "mean_dev"],
+            "baseline": by.loc[predictor, "mean_dev"],
+            "z": by.loc[predictor, "dev_diff_vs_model"] / by.loc[predictor, "se_dev_diff"],
+            "n": by.loc["model", "n"],
+        }
+    summary = _json(app / "outputs/app_lineups/scaled/summary.json")
+    for key, ref in (
+        ("simulator-rating-only", "r1"),
+        ("simulator-normal", "r2"),
+        ("simulator-shrink", "unscaled"),
+    ):
+        both = summary["baselines"][ref]["both"]
+        out[key] = {
+            "model": both["scaled_brier"],
+            "baseline": both["reference_brier"],
+            "z": -float(both["z_two_team"]),
+            "n": both["n"],
+        }
+    return out
+
+
+@real
+def test_real_meta_tests_are_the_saved_rows_with_their_own_verdicts(real_export: Path) -> None:
+    main, app = _real_inputs()
+    expected = _expected_tests(main, app)
+    exported = {t["key"]: t for t in _json(real_export / "meta.json")["tests"]}
+    assert len(exported) == 50
+    assert set(exported) == set(expected)
+    for key, want in expected.items():
+        got = exported[key]
+        assert got["modelScore"] == pytest.approx(float(want["model"]), rel=1e-9, abs=1e-12), key
+        assert got["baselineScore"] == pytest.approx(
+            float(want["baseline"]), rel=1e-9, abs=1e-12
+        ), key
+        assert got["z"] == pytest.approx(float(want["z"]), rel=1e-9, abs=1e-12), key
+        assert got["n"] == int(want["n"]), key
+        band = _band(float(want["z"]))
+        assert got["verdict"] == band, key
+        if "word" in want:
+            assert SAVED_WORDS[str(want["word"])] == band, key  # the saved word agrees with its z
+
+
+@real
+def test_real_lineup_style_and_missing_usage_are_the_saved_values(real_export: Path) -> None:
+    main, app = _real_inputs()
+    summary = _json(app / "outputs/app_lineups/scaled/summary.json")
+    check = summary["sampled_check"]
+    sim = _json(real_export / "sim.json")["lineupCheck"]
+    assert sim["verdict"] == check["verdict"]
+    assert sim["difference"] == pytest.approx(float(check["difference"]), rel=1e-12)
+    assert sim["z"] == pytest.approx(float(check["z_two_team"]), rel=1e-12)
+    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2454
+    assert sim["verdict"] == (
+        "sampled_worse" if float(check["z_two_team"]) >= NORMAL_95 else "sampled_ok"
+    )
+    meta = _json(real_export / "meta.json")
+    assert meta["simulatorUsageMissing"] == pytest.approx(
+        float(summary["missing_usage_possession_share"]["sampled"]), rel=1e-12
+    )
+    phase4 = _json(main / "outputs/phase4/phase4_summary.json")
+    factors = pd.read_parquet(main / "outputs/phase3/factor_validation.parquet")
+    pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
+    by = pooled.set_index("predictor")
+    style = meta["styleTest"]
+    assert style["used"] is bool(phase4["gate"]["style_used"]) is False
+    assert style["difference"] == pytest.approx(
+        float(by.loc["ablation", "dev_diff_vs_model"]), rel=1e-12
+    )
+    assert style["z"] == pytest.approx(
+        float(by.loc["ablation", "dev_diff_vs_model"] / by.loc["ablation", "se_dev_diff"]),
+        rel=1e-12,
+    )
+
+
+@real
+def test_real_field_and_units_and_pace_match_the_stints(real_export: Path) -> None:
+    main, _ = _real_inputs()
+    field = _json(real_export / "field.json")["seasons"]
+    assert len(field) == 570
+    by_season: dict[str, dict[int, dict[str, Any]]] = {}
+    for row in field:
+        by_season.setdefault(row["season"], {})[int(row["teamId"])] = row
+    for season, rows in by_season.items():
+        ratings = team_ratings(read_stints(main / "data/processed", season)).set_index("team_id")
+        for team_id, row in rows.items():
+            tr = ratings.loc[team_id]
+            assert row["ortg"] == pytest.approx(float(tr["ortg"]), abs=1e-9), (season, team_id)
+            assert row["drtg"] == pytest.approx(float(tr["drtg"]), abs=1e-9), (season, team_id)
+            assert row["net"] == pytest.approx(float(tr["net"]), abs=1e-9), (season, team_id)
+    latest = team_ratings(read_stints(main / "data/processed", "2025-26")).set_index("team_id")
+    teams = {int(t["id"]): t for t in _json(real_export / "teams.json")["teams"]}
+    assert len(teams) == 30
+    for team_id, team in teams.items():
+        assert team["pace"] == pytest.approx(
+            float(latest.loc[team_id, "poss_o"] / latest.loc[team_id, "games"]), abs=1e-9
+        )
+    units = {int(t["teamId"]): t for t in _json(real_export / "units.json")["teams"]}
+    for team_id, unit in units.items():
+        assert sum(unit["o"]["weights"]) == pytest.approx(
+            float(latest.loc[team_id, "poss_o"]), rel=1e-6
+        )
+        assert sum(unit["d"]["weights"]) == pytest.approx(
+            float(latest.loc[team_id, "poss_d"]), rel=1e-6
+        )
+
+
+@real
+def test_real_oklahoma_city_rebuilt_from_the_exported_files_matches_project_teams(
+    real_export: Path,
+) -> None:
+    main, app = _real_inputs()
+    k = float(_json(app / "models/app/range.json")["shrink"]["factor"])
+    ratings = pd.read_parquet(app / "outputs/app/ratings.parquet")
+    saved = np.load(app / "outputs/app/draws.npz")
+    rating_doc = _json(app / "models/app/ratings.json")
+    shares = oncourt_shares(read_stints(main / "data/processed", "2025-26"))
+    scaled_table = ratings[["player_id", "o_rapm", "d_rapm"]].copy()
+    scaled_table[["o_rapm", "d_rapm"]] = scaled_table[["o_rapm", "d_rapm"]] * k
+    league = _json(real_export / "league.json")
+    projected = project_teams(
+        shares,
+        scaled_table,
+        float(league["level"]),
+        float(league["home"]),
+        saved["draws_o"] * k,
+        saved["draws_d"] * k,
+        [int(x) for x in saved["players"]],
+        {"ortg": 0.0, "drtg": 0.0, "net": 0.0},
+    ).set_index("team_id")
+    okc = next(t for t in _json(real_export / "teams.json")["teams"] if t["abbr"] == "OKC")
+    players = {int(p["id"]): p for p in _json(real_export / "players.json")["players"]}
+    o_sum = d_sum = 0.0
+    for slot in okc["roster"]:
+        player = players[int(slot["playerId"])]
+        assert player["o"] is not None, f"unrated player {slot['playerId']} in the OKC roster"
+        o_sum += slot["minutes"] / 48 * player["o"]
+        d_sum += slot["minutes"] / 48 * player["d"]
+    half_home = float(league["home"]) / 2
+    rebuilt_o = float(league["level"]) + half_home + o_sum - float(league["dBar"])
+    rebuilt_d = float(league["level"]) + half_home + float(league["oBar"]) - d_sum
+    team_id = int(okc["id"])
+    assert abs(rebuilt_o - float(projected.loc[team_id, "ortg_hat"])) < 0.05
+    assert abs(rebuilt_d - float(projected.loc[team_id, "drtg_hat"])) < 0.05
+    assert rating_doc["level"]["2025-26"] > 0
