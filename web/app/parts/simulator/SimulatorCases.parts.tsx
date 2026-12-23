@@ -9,13 +9,14 @@ import type { Outcome, SimAnswer } from "@/lib/results/types";
 import { sampleSource } from "@/tests/fixtures/sampleSource";
 
 import { longRosterSource } from "./longRoster.parts";
+import { sharedRosterSource } from "./sharedRoster.parts";
 
 // The simulator's test page. Every number is a sample. The case is read from ?case= once the page is
 // on the client: quick (default), slow (answers wait), failed (the first answer fails, so Retry can
 // be tested), firstFails (the first file request fails), problem (the engine names a team's problem).
 // This file is a *.parts.tsx file, so it may import the sample wiring.
 
-type Case = "quick" | "loading" | "slow" | "failed" | "firstFails" | "problem" | "roster21" | "roster33" | "tie";
+type Case = "quick" | "loading" | "slow" | "failed" | "firstFails" | "problem" | "roster21" | "roster33" | "tie" | "shared";
 
 const quick = sampleSource();
 
@@ -58,6 +59,7 @@ const SOURCES: Record<Case, PageSource> = {
   failed: failingOnce(),
   firstFails: sampleSource({ dataFails: true }),
   roster21: longRosterSource(4, 21),
+  shared: sharedRosterSource(),
   roster33: longRosterSource(4, 33),
   problem: {
     data: quick.data,
@@ -71,7 +73,7 @@ const SOURCES: Record<Case, PageSource> = {
   },
 };
 
-const CASES: readonly string[] = ["loading", "slow", "failed", "firstFails", "problem", "roster21", "roster33", "tie"];
+const CASES: readonly string[] = ["loading", "slow", "failed", "firstFails", "problem", "roster21", "roster33", "tie", "shared"];
 
 function caseFromAddress(): Case {
   const text = new URLSearchParams(window.location.search).get("case");
