@@ -63,6 +63,11 @@
   margin-top: var(--space-8);
 }
 
+/* The test note is a section below the table it belongs to, like every other section. */
+.testNote {
+  margin-top: var(--space-8);
+}
+
 .playersHead {
   display: flex;
   flex-wrap: wrap;

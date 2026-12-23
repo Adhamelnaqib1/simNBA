@@ -352,7 +352,11 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
         onMinutesEnd={endMinutes}
         onRemove={remove}
       />
-      {shown === null ? null : <TestNote tiers={shown.tiers} />}
+      {shown === null ? null : (
+        <div className={styles.testNote}>
+          <TestNote tiers={shown.tiers} />
+        </div>
+      )}
       <PlayerPicker
         heading={pickHeading}
         players={pickerPlayers(files.players.players, onTeam)}

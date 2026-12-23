@@ -118,6 +118,20 @@ async function waitForChange(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
 
+test.describe("spacing between the tool and its note", () => {
+  test("the test note sits a section below the players table, not against it", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const players = await page.getByRole("region", { name: "Players" }).boundingBox();
+    const note = await page.locator("aside", { hasText: "This is an estimate." }).boundingBox();
+    expect(players && note).toBeTruthy();
+    if (players === null || note === null) return;
+    const gap = note.y - (players.y + players.height);
+    expect(gap, "the gap is the section gap, space-8").toBeGreaterThanOrEqual(30);
+  });
+});
+
 test.describe("page head on a phone", () => {
   test("at 320px the main action has a row of its own and the quiet ones share the row above, one line each", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });

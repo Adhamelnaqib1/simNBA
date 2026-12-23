@@ -242,7 +242,11 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
           )}
         </Panel>
       </Columns>
-      {value === null ? null : <TestNote tiers={value.tiers} />}
+      {value === null ? null : (
+        <div className={teamStyles.testNote}>
+          <TestNote tiers={value.tiers} />
+        </div>
+      )}
       <PlayerPicker
         heading="Choose who comes in"
         players={pickerPlayers(files.players.players, onTeam)}
