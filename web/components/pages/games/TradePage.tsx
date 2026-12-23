@@ -11,12 +11,12 @@ import { samePlacement } from "@/components/pages/games/placement";
 import {
   changeSentence,
   pageNames,
+  sharedSentence,
   type TeamPlace,
   unratedSentence,
   zeroMinutesSentence,
 } from "@/components/pages/games/words";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
-import { sharedSentence } from "@/components/pages/games/words";
 import {
   type TradeHistory,
   type TradeLoaded,

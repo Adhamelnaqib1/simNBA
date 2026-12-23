@@ -74,6 +74,10 @@ function keeperOf(
   return inFirst > inSecond ? first : second;
 }
 
+/**
+ * One team's slots without the shared players the other team keeps. The rest take the minutes, so
+ * the team keeps its total. With nobody to drop, the slots come back as the same object.
+ */
 export function dropShared(
   slots: Slot[],
   shared: readonly SharedPlayer[],
