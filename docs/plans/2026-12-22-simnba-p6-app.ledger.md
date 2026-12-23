@@ -294,3 +294,4 @@ Task T25: complete (branch feat/simnba-p6-t25, commits 7630e3d..ea856ea, review 
 Task T5: fix round 2 complete (aea7b7b..ac8b827): 2122 Python tests passed in the full run, own file 144 passed with real data, 14 of 15 planted errors caught (the 15th changes nothing: team names are the same in both seasons); scoped Opus re-review dispatched
 Task T23: fix round 1 complete (58c6611..5d0f5af): builder reports 806 unit and 665 browser tests passed; red: one sentence corrected on T25's branch (2 projects) and one speed test under load; orchestrator looked at four dark pictures: good, one purple link; Opus re-review dispatched
 Decision: T23's test "change team" stays although no page break fails it — cost if wrong: a guard that guards little; the reviewer judges it
+Merged T25 into feat/simnba-p6 (d0dff18), web gate green: typecheck, lint, 826 unit passed / 5 skipped, builds, 623 browser passed / 45 skipped / 0 failed (Python untouched)
