@@ -494,6 +494,11 @@
   cursor: pointer;
 }
 
+/* Kept in the row so the row does not change width; not shown or focusable until a magnet is in the air. */
+.endIdle {
+  visibility: hidden;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .magnet {
     transition: none;

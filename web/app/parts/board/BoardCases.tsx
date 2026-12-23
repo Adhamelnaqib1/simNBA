@@ -285,11 +285,61 @@ function NamesCase() {
   );
 }
 
+const NO_BENCH: Placement = { floor: [101, 102, 103, 104, 105], bench: [] };
+
+function EmptyBenchCase() {
+  const board = useBoard(TEAM_ZONES, NO_BENCH, PLAYERS);
+  return (
+    <section className={styles.case} aria-labelledby="case-no-bench">
+      <h2 id="case-no-bench">Empty bench</h2>
+      <p>Five on the floor and nobody on the bench.</p>
+      <MagnetTable zones={TEAM_ZONES} players={PLAYERS} board={board} label="Empty bench">
+        <Court zone={FLOOR} />
+        <Tray zone={BENCH} emptyText="Nobody on the bench" />
+      </MagnetTable>
+      <Message text={board.message} />
+    </section>
+  );
+}
+
+// Thirteen on the bench, as a full team has: more than a tray shows at once, so it scrolls.
+const BENCH_NAMES = [
+  "Ada Quill", "Bruno Kessler", "Cass Obi", "Dev Anand", "Eli Strand", "Farah Idris", "Gus Moreau",
+  "Hana Lind", "Ivo Petrak", "June Area", "Kofi Mensah", "Liam Dorsey", "Mina Okafor",
+];
+const BENCH_PLAYERS: readonly BoardPlayer[] = BENCH_NAMES.map((name, index) => ({
+  id: 301 + index,
+  name,
+  pos: "F",
+  rated: true,
+}));
+const FULL_BENCH: Placement = {
+  floor: [101, 102, 103, 104, 105],
+  bench: BENCH_PLAYERS.map((player) => player.id),
+};
+
+function FullBenchCase() {
+  const board = useBoard(TEAM_ZONES, FULL_BENCH, [...PLAYERS, ...BENCH_PLAYERS]);
+  return (
+    <section className={styles.case} aria-labelledby="case-full-bench">
+      <h2 id="case-full-bench">Full bench</h2>
+      <p>Five on the floor and thirteen on the bench, more than the bench shows at once.</p>
+      <MagnetTable zones={TEAM_ZONES} players={[...PLAYERS, ...BENCH_PLAYERS]} board={board} label="Full bench">
+        <Court zone={FLOOR} />
+        <Tray zone={BENCH} emptyText="Nobody on the bench" />
+      </MagnetTable>
+      <Message text={board.message} />
+    </section>
+  );
+}
+
 export function BoardCases() {
   return (
     <div className={styles.cases}>
       <TeamCase start={{ floor: [101, 102, 103, 104, 105], bench: [106, 107, 120, 140, 130, 131] }} />
       <EmptySpotsCase />
+      <EmptyBenchCase />
+      <FullBenchCase />
       <TradeCase />
       <SwapCase />
       <NamesCase />

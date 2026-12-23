@@ -2,6 +2,7 @@
 
 import styles from "./board.module.css";
 import { pickedName, unknownPlayer, useBoardContext } from "./context";
+import { cx } from "./cx";
 import { emptyPlaceLabel } from "./labels";
 import { Magnet } from "./Magnet";
 import type { Zone } from "./types";
@@ -43,24 +44,24 @@ export function Tray({ zone, emptyText, showLabel = false }: Props) {
             </li>
           );
         })}
-        {active ? (
-          <li
-            className={styles.item}
-            data-zone={zone.id}
-            data-index={list.length}
-            data-kind="tray"
-            data-end=""
-            data-over={over?.zone === zone.id && over.index === list.length ? "" : undefined}
-          >
-            <button
-              type="button"
-              className={styles.endSlot}
-              aria-label={emptyPlaceLabel(zone, list.length, ctx.multi, mover)}
-              data-disc
-              onClick={() => ctx.activatePlace({ zone: zone.id, index: list.length })}
-            />
-          </li>
-        ) : null}
+        {/* Always in the row, hidden when no magnet is in the air: a row that grew when a drag began
+            would push the end place out of sight on a scrolled bench, and it could not be dropped on. */}
+        <li
+          className={styles.item}
+          data-zone={zone.id}
+          data-index={list.length}
+          data-kind="tray"
+          data-end=""
+          data-over={over?.zone === zone.id && over.index === list.length ? "" : undefined}
+        >
+          <button
+            type="button"
+            className={cx(styles.endSlot, !active && styles.endIdle)}
+            aria-label={emptyPlaceLabel(zone, list.length, ctx.multi, mover)}
+            data-disc
+            onClick={() => ctx.activatePlace({ zone: zone.id, index: list.length })}
+          />
+        </li>
       </ul>
     </div>
   );

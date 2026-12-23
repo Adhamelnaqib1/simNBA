@@ -1787,3 +1787,48 @@ test.describe("touch and the context menu", () => {
     await page.mouse.up();
   });
 });
+
+test.describe("where a magnet will land on a bench", () => {
+  test("an empty bench shows the ring where the magnet will land", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, "Empty bench");
+    await board.scrollIntoViewIfNeeded();
+    const start = centre(await magnet(board, "Dario Velasquez").boundingBox());
+    const tray = centre(await board.locator("[data-tray='bench']").boundingBox());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 3, start.y);
+    await expect(board.locator("[data-end] [data-disc]")).toHaveCSS("outline-style", "none");
+    await page.mouse.move(tray.x, tray.y, { steps: 14 });
+    await expect(board.locator("[data-end] [data-disc]")).toHaveCSS("outline-style", "solid");
+    await page.mouse.up();
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
+  });
+});
+
+test.describe("the end of a full bench that is scrolled", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the end place shows its ring, and a drop there lands last", async ({ page }) => {
+    await page.goto(PAGE);
+    const board = group(page, "Full bench");
+    await board.scrollIntoViewIfNeeded();
+    const tray = board.locator("[data-tray='bench']");
+    await tray.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    const start = centre(await magnet(board, "Dario Velasquez").boundingBox());
+    // The end place sits just after the last player, to the right: a point on its disc, not past it.
+    const last = (await board.getByRole("list", { name: "Bench" }).locator("[data-player]").last().boundingBox()) ?? null;
+    if (last === null) throw new Error("the last bench player has no box");
+    const end = { x: last.x + last.width + 30, y: last.y + last.height / 2 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 3, start.y);
+    await page.mouse.move(end.x, end.y, { steps: 14 });
+    await expect(board.locator("[data-end] [data-disc]")).toHaveCSS("outline-style", "solid");
+    await page.mouse.up();
+    await expect(magnet(board, "Dario Velasquez")).toHaveAccessibleName(/on the bench/);
+    expect((await benchOrder(board)).at(-1)).toBe("Velasquez");
+  });
+});
