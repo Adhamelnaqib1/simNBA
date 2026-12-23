@@ -339,6 +339,23 @@ test.describe("trade lab", () => {
     expect(firstBar.y - (figure.y + figure.height)).toBeGreaterThanOrEqual(16);
   });
 
+  test("the words say better or worse in step with the before and after numbers of the net row", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const panel = page.getByRole("region", { name: "Halvard after the trade", exact: true });
+    const netRow = panel.locator("figure").filter({ hasText: "Net rating" });
+    // The row's two ends read "A to B": the first is before, the second after. Each one's middle is compared.
+    const middles = (await netRow.getByText(/ to /).allTextContents()).map((text) => {
+      const match = /(\S+) to (\S+)/.exec(text.replace("\u2212", "-"));
+      return (Number(match?.[1]) + Number(match?.[2])) / 2;
+    });
+    expect(middles).toHaveLength(2);
+    const [before = NaN, after = NaN] = middles;
+    const words = (await panel.getByText(/^(Better|Worse) by |^No change/).textContent()) ?? "";
+    // Differences under a tenth are too small to be sure of from the ends, so only a clear one is checked.
+    if (after - before > 0.1) expect(words).toMatch(/^Better by /);
+    if (before - after > 0.1) expect(words).toMatch(/^Worse by /);
+  });
+
   test("on a wide screen the first team, the lane and the second team sit left to right, the courts the same width", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${TRADE}?a=4&b=1&ao=133`);
