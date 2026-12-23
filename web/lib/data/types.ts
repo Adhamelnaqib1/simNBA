@@ -5,7 +5,7 @@
  * change to `CONTRACT_VERSION`, the exporters, the golden generator and the fixtures together.
  * A missing value is `null` or an absent key. It is never 0 and never a league average.
  */
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 2;
 
 export type Tier = "pbp" | "rotation" | "box" | "shot zones";
 export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
@@ -214,33 +214,43 @@ export const ERA_STATS = [
 ] as const;
 export type EraStat = (typeof ERA_STATS)[number];
 
+/** The order of every array of environment values. */
+export const ERA_ENV = ["pace", "ortg", "fg3_pct", "fg3a_share"] as const;
+
 /** eras/index.json. Season-indexed arrays follow `seasons`. */
 export interface EraIndex {
   seasons: string[];
   eras: { id: number; first: string; last: string; label: string }[];
-  /** distance[s][t], symmetric, zero on the diagonal. */
-  distance: number[][];
-  models: Record<EraStat, EraIntervalModel>;
-  /** null where the season did not record the stat. */
-  noise: Record<EraStat, (NoiseModel | null)[]>;
+  models: Record<EraStat, EraModel>;
+  /** League average per 36 minutes in each season. */
+  means: Record<EraStat, number[]>;
+  /** env[season] in ERA_ENV order: pace, points per 100 possessions, 3-point percentage and share of shots, as fractions. */
+  env: number[][];
   /** Largest actual per-36 rate among players above 1,000 minutes, the group of the Phase 5 finding. */
   actualMax: Record<EraStat, (number | null)[]>;
-  three: { intercept: (number | null)[]; drift: number };
+  /**
+   * For 3-point percentage only: the Phase 5 season distance[s][t] (simnba.era_translate.era_distance),
+   * symmetric with zero diagonal, and skill drift. It is not the regression's league distance that
+   * EraModel.variance.distance multiplies; the site computes that one from env, means, envSd and meanSd.
+   */
+  three: { intercept: (number | null)[]; drift: number; distance: number[][] };
 }
-export interface EraIntervalModel {
-  const: number;
-  distance: number;
-  invMinutes: number;
-  rankSq: number;
+/** The league-average regression of one stat (simnba.era_regression.EraRegression). */
+export interface EraModel {
+  shift: number;
+  stretch: number;
+  /** Coefficients of the standardised environment change, in ERA_ENV order. */
+  env: number[];
+  /** Coefficients of the environment change times the player's relative rate, in ERA_ENV order. */
+  envRel: number[];
+  /** Environment standard deviations, in ERA_ENV order. */
+  envSd: number[];
+  meanSd: number;
   intercept: number;
   slope: number;
+  variance: { const: number; distance: number; invMinutes: number; pointSq: number };
   qLo: number;
   qHi: number;
-}
-export interface NoiseModel {
-  mean: number;
-  tau2: number;
-  s2: number;
 }
 
 /** eras/players.json: everyone the era machine knows, also players from before 2007-08. */
@@ -259,8 +269,6 @@ export interface EraSeason {
   season: string;
   ids: number[];
   names: string[];
-  /** Training player: his own row is part of the season's reference. */
-  train: boolean[];
   /** Totals and the minutes they were recorded in; null where not recorded. */
   total: Partial<Record<EraStat, (number | null)[]>>;
   minutes: Partial<Record<EraStat, (number | null)[]>>;
