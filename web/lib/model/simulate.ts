@@ -207,7 +207,11 @@ export function sampleLineups(
   const positions = sampleFives(shares, n, rng);
   const counts = new Map<string, Lineup>();
   for (const row of positions) {
-    const players = row.map((pos) => slots[pos]?.playerId ?? NaN);
+    const players = row.map((pos) => {
+      const slot = slots[pos];
+      if (slot === undefined) throw new RangeError(`sampled position ${pos} is outside the roster`);
+      return slot.playerId;
+    });
     const key = players.join(",");
     const seen = counts.get(key);
     counts.set(key, { players, weight: (seen?.weight ?? 0) + 1 });
@@ -441,7 +445,9 @@ function unitLineups(table: UnitTable, players: readonly number[]): Lineup[] {
     if (ids.length !== ON_COURT || new Set(ids).size !== ON_COURT) {
       throw new RangeError("a unit must hold five distinct players");
     }
-    return { players: ids.sort((a, b) => a - b), weight: table.weights[i] ?? NaN };
+    const weight = table.weights[i];
+    if (weight === undefined) throw new RangeError("units need one weight per five");
+    return { players: ids.sort((a, b) => a - b), weight };
   });
 }
 
