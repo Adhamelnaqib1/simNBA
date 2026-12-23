@@ -206,7 +206,7 @@ function TradeCase() {
 // One player is resting on the swap board: nobody may change places with the player.
 const RESTING_ID = 104;
 const refuseResting: MoveGuard = (_move, occupant) =>
-  occupant === RESTING_ID ? "Ben Harlow is resting, so nobody changes places with the player." : null;
+  occupant === RESTING_ID ? "Ben Harlow is resting, so nobody changes places with Ben Harlow." : null;
 
 function SwapCase() {
   const start: Placement = { floor: [101, 102, 103, 104, null], bench: [105, 106] };

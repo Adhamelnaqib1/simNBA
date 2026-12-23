@@ -1217,7 +1217,7 @@ test.describe("the page's own rules and messages", () => {
     const swap = group(page, "Player swap");
     await magnet(swap, "Dario Velasquez").click();
     await swap.getByRole("button", { name: "Put Dario Velasquez on the left wing, in place of Ben Harlow" }).click();
-    await expect(swap.getByRole("status")).toHaveText("Ben Harlow is resting, so nobody changes places with the player.");
+    await expect(swap.getByRole("status")).toHaveText("Ben Harlow is resting, so nobody changes places with Ben Harlow.");
     await expect(magnet(swap, "Dario Velasquez")).toHaveAccessibleName(/on the top/);
   });
 });
