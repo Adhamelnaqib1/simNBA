@@ -101,6 +101,13 @@ async function stillBox(target: Locator): Promise<{ x: number; y: number; width:
   return box;
 }
 
+/** The value of every slider in the section, read once the sliders are drawn. */
+async function sliderValues(section: Locator): Promise<string[]> {
+  const sliders = section.getByRole("slider");
+  await expect(sliders.first()).toBeVisible();
+  return sliders.evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+}
+
 /** Presses Tab until the control has focus: how a keyboard reader gets there. Fails if it never does. */
 async function tabTo(page: Page, control: Locator): Promise<void> {
   for (let presses = 0; presses < 150; presses += 1) {
@@ -254,6 +261,7 @@ test.describe("simulator page, controls and states", () => {
 
   test("the keyboard alone gets from the top of the page to the result", async ({ page }) => {
     await page.goto(SIMULATOR);
+    await expect(playButton(page)).toBeVisible();
     for (let i = 0; i < 60; i += 1) {
       await page.keyboard.press("Tab");
       const onPlay = await page.evaluate(() => document.activeElement?.textContent === "Play 2,000 games");
@@ -294,6 +302,8 @@ test.describe("simulator page layout", () => {
   test("the test note keeps a section gap below the result panel", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: PLAY_NAME }).click();
+    // Both boxes are read once the result is drawn, so they belong to the same layout.
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
     const panel = await page.getByRole("region", { name: "Simulated games" }).boundingBox();
     const note = await page.getByText("This is an estimate.").boundingBox();
     if (panel === null || note === null) throw new Error("the result panel or the note is not drawn");
@@ -392,22 +402,29 @@ test.describe("trade lab", () => {
     expect(firstBar.y - (figure.y + figure.height)).toBeGreaterThanOrEqual(16);
   });
 
-  test("the words say better or worse in step with the before and after numbers of the net row", async ({ page }) => {
-    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
-    const panel = page.getByRole("region", { name: "Halvard after the trade", exact: true });
-    const netRow = panel.locator("figure").filter({ hasText: "Net rating" });
-    // The row's two ends read "A to B": the first is before, the second after. Each one's middle is compared.
-    const middles = (await netRow.getByText(/ to /).allTextContents()).map((text) => {
-      const match = /(\S+) to (\S+)/.exec(text.replace("\u2212", "-"));
-      return (Number(match?.[1]) + Number(match?.[2])) / 2;
+  // One trade that makes Halvard worse and one that makes it better; the second one's range before
+  // the trade is below zero at both ends.
+  for (const [sent, word] of [
+    [133, "Worse"],
+    [141, "Better"],
+  ] as const) {
+    test(`the words say ${word.toLowerCase()} in step with the before and after numbers of the net row`, async ({ page }) => {
+      await page.goto(`${TRADE}?a=4&b=1&ao=${sent}`);
+      const panel = page.getByRole("region", { name: "Halvard after the trade", exact: true });
+      const netRow = panel.locator("figure").filter({ hasText: "Net rating" });
+      // The row's two ends read "A to B": the first is before, the second after. Each one's middle is compared.
+      const ends = netRow.getByText(/ to /);
+      await expect(ends).toHaveCount(2);
+      const [before = NaN, after = NaN] = (await ends.allTextContents()).map((text) => {
+        const match = /(\S+) to (\S+)/.exec(text.replaceAll("\u2212", "-"));
+        return (Number(match?.[1]) + Number(match?.[2])) / 2;
+      });
+      expect(Number.isFinite(before), `before: ${before}`).toBe(true);
+      expect(Number.isFinite(after), `after: ${after}`).toBe(true);
+      expect(word === "Better" ? after > before : after < before, `from ${before} to ${after}`).toBe(true);
+      await expect(panel.getByText(/^(Better|Worse) by |^No change/)).toHaveText(new RegExp(`^${word} by `));
     });
-    expect(middles).toHaveLength(2);
-    const [before = NaN, after = NaN] = middles;
-    const words = (await panel.getByText(/^(Better|Worse) by |^No change/).textContent()) ?? "";
-    // Differences under a tenth are too small to be sure of from the ends, so only a clear one is checked.
-    if (after - before > 0.1) expect(words).toMatch(/^Better by /);
-    if (before - after > 0.1) expect(words).toMatch(/^Worse by /);
-  });
+  }
 
   test("on a wide screen the first team, the lane and the second team sit left to right, the courts the same width", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
@@ -441,6 +458,7 @@ test.describe("trade lab", () => {
   test("the two teams' send buttons line up, and the results keep a section gap from the buttons and the note", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await expect(page.getByText("This is an estimate.")).toBeVisible();
     const sendFirst = await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).boundingBox();
     const sendSecond = await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Send a player" }).boundingBox();
     const minutesFirst = await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).boundingBox();
@@ -456,6 +474,7 @@ test.describe("trade lab", () => {
 
   test("the system fit line comes before the test note, and its link is not browser blue", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await expect(page.getByText("This is an estimate.")).toBeVisible();
     const line = await page.getByText("System fit is not counted").boundingBox();
     const note = await page.getByText("This is an estimate.").boundingBox();
     if (line === null || note === null) throw new Error("the system fit line or the note is not drawn");
@@ -615,6 +634,7 @@ test.describe("games pages: width, states and long rosters", () => {
       await page.setViewportSize({ width, height: 900 });
       for (const path of [SIMULATOR, TRADE]) {
         await page.goto(path);
+        await expect(page.getByRole("button", { name: /^(Change|Choose) team$/ })).toHaveCount(2);
         await expectNoSidewaysScroll(page);
       }
     });
@@ -746,9 +766,11 @@ test.describe("trade lab fixes", () => {
     await expect(status).toBeVisible();
     expect(await oneLine(), "nobody chosen").toBe(true);
     await page.goto(`${TRADE}?a=4&b=1`);
+    await expect(status).toHaveText("Tap or drag a player into the middle.");
     expect(await oneLine(), "two teams, lane empty").toBe(true);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
     await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+    await expect(status).toHaveText("1 to Northfield");
     expect(await oneLine(), "one player in the lane").toBe(true);
   });
 
@@ -759,6 +781,7 @@ test.describe("trade lab fixes", () => {
       const before = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
       await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
       await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+      await expect(page.locator("p[data-lane]")).toHaveText("1 to Northfield");
       const after = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
       expect(after?.y).toBe(before?.y);
     }
@@ -864,7 +887,7 @@ test.describe("trade lab history and links", () => {
   test("a link with hand-set minutes opens with them for the player on the team the player joins", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1&ao=133&m=133:300`);  // tenths of a minute: 300 is 30
     await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
-    expect(Number(await page.getByRole("slider", { name: "Minutes for Quincy Aldous" }).inputValue())).toBe(30);
+    await expect(page.getByRole("slider", { name: "Minutes for Quincy Aldous" })).toHaveValue("30");
   });
 });
 
@@ -945,7 +968,7 @@ test.describe("trade lab moves", () => {
     await tabTo(page, slider);
     const before = Number(await slider.inputValue());
     await page.keyboard.press("ArrowRight");
-    expect(Number(await slider.inputValue())).toBeGreaterThan(before);
+    await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(before);
     await tabTo(page, page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }));
     await page.keyboard.press("Enter");
     await tabTo(page, page.getByRole("button", { name: BACK_HOME }));
@@ -990,7 +1013,7 @@ test.describe("trade lab moves", () => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
-    const home = Number(await page.getByRole("slider", { name: SLIDER }).inputValue());
+    const home = await page.getByRole("slider", { name: SLIDER }).inputValue();
     await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
     await page.getByRole("button", { name: SEND_TO_LANE }).click();
     await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
@@ -1000,7 +1023,7 @@ test.describe("trade lab moves", () => {
     await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
     await page.getByRole("button", { name: BACK_HOME }).click();
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
-    expect(Number(await page.getByRole("slider", { name: SLIDER }).inputValue())).toBe(home);
+    await expect(page.getByRole("slider", { name: SLIDER })).toHaveValue(home);
   });
 
   test("a late answer for a trade the page has left is not shown", async ({ page }) => {
@@ -1019,7 +1042,7 @@ test.describe("trade lab moves", () => {
     const list = page.getByRole("region", { name: "Minutes for Northfield after the trade" });
     const slider = page.getByRole("slider", { name: SLIDER });
     const answer = page.getByRole("region", { name: "Halvard after the trade", exact: true });
-    const readValues = () => list.getByRole("slider").evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+    const readValues = () => sliderValues(list);
     const valuesBefore = await readValues();
     const answerBefore = (await answer.textContent()) ?? "";
     const before = Number(await slider.inputValue());
@@ -1040,8 +1063,8 @@ test.describe("trade lab moves", () => {
     await expect(answer).not.toHaveText(answerBefore);
     await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
     await page.getByRole("button", { name: "Undo" }).click();
+    await expect.poll(readValues).toEqual(valuesBefore);
     expect(Number(await slider.inputValue())).toBe(before);
-    expect(await readValues()).toEqual(valuesBefore);
     await expect(answer).toHaveText(answerBefore);
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   });
@@ -1051,7 +1074,7 @@ test.describe("trade lab moves", () => {
     await page.goto(`${TRADE}?a=4&b=1&ao=133`);
     await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
     const list = page.getByRole("region", { name: "Minutes for Northfield after the trade" });
-    const readValues = () => list.getByRole("slider").evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
+    const readValues = () => sliderValues(list);
     const engine = await readValues();
     const aldous = page.getByRole("slider", { name: SLIDER });
     const others = list.getByRole("slider", { name: /^Minutes for (?!Quincy Aldous$)/ });
@@ -1059,12 +1082,12 @@ test.describe("trade lab moves", () => {
     await page.keyboard.press("ArrowRight");
     await others.first().focus();
     await page.keyboard.press("ArrowLeft");
+    await expect.poll(readValues).not.toEqual(engine);
     const changed = await readValues();
-    expect(changed).not.toEqual(engine);
     await page.getByRole("button", { name: "Reset minutes" }).first().click();
-    expect(await readValues()).toEqual(engine);
+    await expect.poll(readValues).toEqual(engine);
     await page.getByRole("button", { name: "Undo" }).click();
-    expect(await readValues()).toEqual(changed);
+    await expect.poll(readValues).toEqual(changed);
     await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();
   });
 
@@ -1085,7 +1108,7 @@ test.describe("trade lab moves", () => {
     await page.mouse.move(x + 40, y, { steps: 8 });
     await page.mouse.move(x, y, { steps: 8 });
     await page.mouse.up();
-    expect(await slider.inputValue()).toBe(before);
+    await expect(slider).toHaveValue(before);
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   });
 
@@ -1183,9 +1206,8 @@ test.describe("trade lab minutes and Undo", () => {
 
   /** Every slider's minutes on the open team, in the order of the page. They always add up to 240.0. */
   async function minutesOf(page: Page): Promise<number[]> {
-    const sliders = page.getByRole("region", { name: "Minutes for Northfield after the trade" }).getByRole("slider");
-    await expect(sliders.first()).toBeVisible();
-    const minutes = await sliders.evaluateAll((els) => els.map((el) => Number((el as HTMLInputElement).value)));
+    const values = await sliderValues(page.getByRole("region", { name: "Minutes for Northfield after the trade" }));
+    const minutes = values.map(Number);
     expect(minutes.reduce((sum, value) => sum + value, 0)).toBeCloseTo(240, 6);
     return minutes;
   }
@@ -1305,7 +1327,7 @@ test.describe("trade lab minutes and Undo", () => {
     const start = await minutesOf(page);
     const before = Number(await slider.inputValue());
     await pressKeys(page, slider, "ArrowLeft", 10);
-    expect(Number(await slider.inputValue())).toBeCloseTo(before - 1, 6);
+    await expect.poll(async () => Number(await slider.inputValue())).toBeCloseTo(before - 1, 6);
     await expectUndoSteps(page, [start]);
   });
 
