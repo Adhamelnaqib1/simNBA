@@ -328,7 +328,9 @@ test.describe("player swap, sample numbers", () => {
     await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
     await buttonNamed(page, "Keep this swap").click();
     await expect(page.getByText("is on the team now.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "open the team in Team builder" })).toHaveAttribute("href", /^\/\?/);
+    const swapLink = page.getByRole("link", { name: "open the team in Team builder" });
+    await expect(swapLink).toHaveAttribute("href", /^\/\?/);
+    await expectSiteLink(page, swapLink);
   });
 });
 
@@ -1243,3 +1245,20 @@ test.describe("layout, both pages", () => {
     });
   }
 });
+
+/** The site's link: ink and underlined in both schemes, with a hit area at least 24 px high. */
+async function expectSiteLink(page: Page, link: Locator): Promise<void> {
+  for (const [scheme, ink] of [
+    ["light", "rgb(13, 21, 38)"],
+    ["dark", "rgb(233, 237, 244)"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const style = await link.evaluate((el) => {
+      const computed = getComputedStyle(el);
+      return { color: computed.color, decoration: computed.textDecorationLine };
+    });
+    expect(style.color, `link colour in ${scheme}`).toBe(ink);
+    expect(style.decoration, `link underline in ${scheme}`).toContain("underline");
+    expect((await link.boundingBox())?.height ?? 0, `link height in ${scheme}`).toBeGreaterThanOrEqual(24);
+  }
+}

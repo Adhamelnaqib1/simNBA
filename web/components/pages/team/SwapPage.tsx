@@ -312,7 +312,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
             {view.kept ? (
               <p className={teamStyles.note}>
                 Swap someone else or{" "}
-                <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
+                <Link
+                  className={styles.link}
+                  href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}
+                >
                   open the team in Team builder
                 </Link>
                 .
