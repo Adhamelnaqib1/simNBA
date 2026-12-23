@@ -130,6 +130,47 @@ test("Enter in the search box picks nothing while more than one player is left",
   await expect(page.getByText(/^Picked: player/)).toHaveCount(0);
 });
 
+test("ArrowUp from the first option that can be picked goes back to the search box, past disabled rows", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  // The unfiltered list starts with a row that cannot be picked; the first pickable row is below it.
+  await expect(page.getByRole("option").first()).toContainText("already on this team");
+  await page.keyboard.press("ArrowDown");
+  const firstPickable = page.locator('[role="option"]:not([aria-disabled="true"])').first();
+  await expect(firstPickable).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
+test("ArrowDown from the search box goes to the first option that can be picked, after Shift+Tab too", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const firstPickable = page.locator('[role="option"]:not([aria-disabled="true"])').first();
+  await expect(page.getByRole("option").first()).toContainText("already on this team");
+  await page.keyboard.press("ArrowDown");
+  await expect(firstPickable).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator('[role="option"]:not([aria-disabled="true"])').nth(1)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(firstPickable).toBeFocused();
+});
+
+test("ArrowDown from the search box does nothing when every match is disabled", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("velasquez");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("option")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
 test("typing a letter in the list moves focus to the next enabled option that starts with it", async ({
   page,
 }) => {
