@@ -14,6 +14,11 @@ export const REAL_DATA_SKIP: string | null = existsSync(`${REAL_DATA_DIR}meta.js
   ? null
   : `skipped: ${REAL_DATA_DIR}meta.json is missing, so there is no real export to test against.`;
 
+/** One file of the real export, read as text. */
+export function realFile(name: string): string {
+  return readFileSync(`${REAL_DATA_DIR}${name}`, "utf8");
+}
+
 /** Loaders over the real export files on disk, the same loaders the browser uses over HTTP. */
 export function realLoaders(): DataLoaders {
   const io: DataIo = {
