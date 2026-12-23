@@ -189,24 +189,22 @@ function seasonSpan(heldout: string): string | null {
   return first === last ? first : `${first} to ${last}`;
 }
 
-/** The seasons a test covers in words, or else the file's own wording for them, as it is. */
-function coverage(heldout: string): string | null {
-  const text = heldout.trim();
-  if (text === "") return null;
-  return seasonSpan(text) ?? text;
-}
-
 /**
  * The line above the era grid: for each metric, its cases and seasons, in words. The grid can mix
- * metrics, so each one keeps its own case count rather than sharing one line of counts.
+ * metrics, so each one keeps its own case count rather than sharing one line of counts. Held-out
+ * text without a season is the file's own sentence, so it stands as one after the counts.
  */
 export function gridCaption(tests: readonly TestResult[]): string {
   return unique(tests.map((t) => t.metric))
     .map((metric) => {
       const own = tests.filter((t) => t.metric === metric);
       const cases = unique(own.map((t) => count(t.n))).join(" and ");
-      const spans = unique(own.map((t) => coverage(t.heldout)).filter((s): s is string => s !== null));
-      return `${[metric, `${cases} cases`, ...spans].join(", ")}.`;
+      const heldout = unique(own.map((t) => t.heldout.trim())).filter((text) => text !== "");
+      const spans = unique(heldout.map(seasonSpan).filter((span): span is string => span !== null));
+      const sentences = heldout.filter((text) => seasonSpan(text) === null);
+      return [[metric, `${cases} cases`, ...spans].join(", "), ...sentences]
+        .map((sentence) => `${sentence}.`)
+        .join(" ");
     })
     .join(" ");
 }

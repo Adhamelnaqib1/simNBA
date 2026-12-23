@@ -600,16 +600,25 @@ describe("testing page wording", () => {
         test({ key: "b", metric: "Squared error", n: 5781, heldout: "Test pairs, held back from the fit" }),
       ]),
     ).toBe(
-      "Typical miss, 6,444 cases, Test players, held back from the fit. Squared error, 5,781 cases, Test pairs, held back from the fit.",
+      "Typical miss, 6,444 cases. Test players, held back from the fit. Squared error, 5,781 cases. Test pairs, held back from the fit.",
     );
   });
 
-  it("prints the file's own wording for the held-out players when it names no season", () => {
+  it("gives the file's own wording a sentence of its own when it names no season", () => {
     expect(
       gridCaption([
         test({ metric: "Mean squared error", n: 300, heldout: "Test players, held back from the fit" }),
       ]),
-    ).toBe("Mean squared error, 300 cases, Test players, held back from the fit.");
+    ).toBe("Mean squared error, 300 cases. Test players, held back from the fit.");
+  });
+
+  it("keeps the seasons beside the cases when another test of the metric names none", () => {
+    expect(
+      gridCaption([
+        test({ key: "a", metric: "Squared error", n: 300, heldout: "Test players, held back from the fit" }),
+        test({ key: "b", metric: "Squared error", n: 300, heldout: "1995-96 to 2023-24" }),
+      ]),
+    ).toBe("Squared error, 300 cases, 1995-96 to 2023-24. Test players, held back from the fit.");
   });
 
   it("words the simulator's pull by the verdict and gives both scores with enough decimals", () => {
