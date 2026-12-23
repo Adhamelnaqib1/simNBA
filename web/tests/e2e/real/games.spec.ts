@@ -123,12 +123,19 @@ test("the trade link opened in a new page repeats both teams' changes", async ({
   await second.close();
 });
 
-/** The simulator's result text, with its shares, margin and seed sentences. */
+/** The simulator's result, from its first "wins" line to its chart: shares, margin and seed. */
 async function simulatorResult(page: Page): Promise<string> {
   const text = await page.locator("body").innerText();
-  const start = text.indexOf(" wins");
-  if (start < 0) throw new Error("the simulator shows no win shares yet");
-  return text.slice(start - 40, text.indexOf("This is an estimate", start));
+  const start = text.search(/wins\s+\d+%/);
+  const end = start < 0 ? -1 : text.indexOf("Show as table", start);
+  if (start < 0 || end < 0) throw new Error("the simulator shows no win shares yet");
+  return text.slice(start, end);
+}
+
+/** The result once it has both shares; while a run is in progress the old text is still shown. */
+async function finishedResult(page: Page): Promise<string> {
+  const result = await simulatorResult(page).catch(() => "");
+  return sharesOf(result).length === 2 ? result : "";
 }
 
 /** The two win shares, as whole percents, from the "wins" lines (the range in the text is not a share). */
@@ -169,7 +176,18 @@ test("the simulator's link repeats the same result, and New games changes it", a
   await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
     timeout: 5000,
   });
-  const result = await simulatorResult(page);
+  await expect.poll(() => finishedResult(page), { timeout: 5000 }).not.toBe("");
+  const first = await finishedResult(page);
+  // New games moves the seed away from the default, so a link that dropped the seed would show
+  // the games of seed 42 and fail here.
+  await page.getByRole("button", { name: "New games", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const current = await finishedResult(page);
+      return current !== "" && current !== first;
+    }, { timeout: 5000 })
+    .toBe(true);
+  const result = await finishedResult(page);
   await page.getByRole("button", { name: "Copy link", exact: true }).click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   const second = await context.newPage();
@@ -177,10 +195,8 @@ test("the simulator's link repeats the same result, and New games changes it", a
   await expect(second.getByRole("button", { name: "New games", exact: true })).toBeVisible({
     timeout: 5000,
   });
-  expect(await simulatorResult(second)).toBe(result);
+  await expect.poll(() => finishedResult(second), { timeout: 5000 }).toBe(result);
   await second.close();
-  await page.getByRole("button", { name: "New games", exact: true }).click();
-  await expect.poll(() => simulatorResult(page), { timeout: 5000 }).not.toBe(result);
 });
 
 test("leaving the simulator during a run gives no error", async ({ page }) => {

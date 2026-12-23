@@ -116,3 +116,16 @@ test("the testing page shows every comparison in meta.json with its baseline and
   }
   await expectCleanText(page);
 });
+
+test("the era machine and the testing page load neither draws.bin nor the simulator worker", async ({
+  page,
+}) => {
+  for (const route of ["/eras/", "/tested/"]) {
+    const watch = watchPage(page);
+    await page.goto(route);
+    await page.waitForLoadState("networkidle");
+    const requests = watch.requests();
+    expect(requests.filter((url) => url.includes("draws.bin")), `${route} asks for draws.bin`).toEqual([]);
+    expect(requests.filter((url) => url.includes("worker")), `${route} starts the worker`).toEqual([]);
+  }
+});
