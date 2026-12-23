@@ -473,6 +473,23 @@ test("the minutes slider can be shown disabled", async ({ page }) => {
   await expect(page.getByRole("slider", { name: /Minutes for Ty Harlow/ })).toBeDisabled();
 });
 
+test("each kind of problem shows its sentence in a status note", async ({ page }) => {
+  await page.goto(PAGE);
+  const sentences = [
+    "Something is still missing: finish your choices to see the numbers.",
+    "The minutes for Kestrels add up to 236 and must add up to 240: change them until they do.",
+    "The minutes do not add up to a number, so set them again.",
+    "The minutes for Mateo Ñúñez-Ruiz are not a number from 0 to 48, so set them again.",
+    "A team needs five players, and Lanterns has 4, so add players until it has five.",
+    "Mateo Ñúñez-Ruiz is on both sides, so take Mateo Ñúñez-Ruiz off one of them.",
+    "There is not enough data on Mateo Ñúñez-Ruiz for this, so pick someone else.",
+    "Mateo Ñúñez-Ruiz did not play in 1995-96, so pick another season.",
+  ];
+  for (const sentence of sentences) {
+    await expect(page.getByRole("status").filter({ hasText: sentence })).toBeVisible();
+  }
+});
+
 test("a big figure says its range in the words the page gives", async ({ page }) => {
   await page.goto(PAGE);
   await expect(

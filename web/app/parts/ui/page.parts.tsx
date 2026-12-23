@@ -16,7 +16,7 @@ import fieldFile from "@/tests/fixtures/data/field.json";
 import playersFile from "@/tests/fixtures/data/players.json";
 import teamsFile from "@/tests/fixtures/data/teams.json";
 import type { FieldFile, FieldPoint, Player, PlayersFile, TeamsFile } from "@/lib/data/types";
-import type { Outcome, Problem } from "@/lib/results/types";
+import type { Outcome, Problem, Side } from "@/lib/results/types";
 
 import { ButtonDemo, LoadStateDemo, MinutesDemo, PickerDemo, RetryDemo } from "./Demos";
 import styles from "./page.module.css";
@@ -35,6 +35,11 @@ const SEASONS = ["2025-26", "2024-25", "2023-24", "2022-23"];
 
 function nameOf(playerId: number): string {
   return players.find((player) => player.id === playerId)?.name ?? "this player";
+}
+
+/** The two teams of the sample game, as the problem notes name them. */
+function sideName(side: Side): string {
+  return side === "home" || side === "a" ? "Kestrels" : "Lanterns";
 }
 
 /** A sample field of 570 team seasons, made up and seeded, for the full-size dot field. */
@@ -232,7 +237,7 @@ export default async function UiPartsPage() {
             homeName="Kestrels"
             awayName="Lanterns"
             margin={simulated.margin}
-            homeWins={{ point: simulated.homeWins, lo: simulated.homeWins, hi: simulated.homeWins }}
+            homeWins={simulated.homeWins}
           />
         )}
       </section>
@@ -283,10 +288,18 @@ export default async function UiPartsPage() {
         <DroppedNote items={[{ text: "The second team is not on this season" }, { text: "Minutes were out of range", playerName: "Ty Harlow" }]} />
         <ul className={styles.list}>
           <li><ProblemNote problem={{ kind: "not_connected" }} nameOf={nameOf} /></li>
-          <li><ProblemNote problem={{ kind: "minutes_total", total: 236 }} nameOf={nameOf} /></li>
-          <li><ProblemNote problem={{ kind: "minutes_player", playerId: 103, minutes: 52 }} nameOf={nameOf} /></li>
-          <li><ProblemNote problem={{ kind: "too_few_players", count: 3 }} nameOf={nameOf} /></li>
-          <li><ProblemNote problem={{ kind: "not_recorded", season: "1995-96" }} nameOf={nameOf} /></li>
+          <li><ProblemNote problem={{ kind: "incomplete" }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "minutes_total", total: 236 }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "minutes_total", total: 236, side: "home" }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "minutes_total", total: Number.NaN }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "minutes_player", playerId: 103, minutes: 52 }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "minutes_player", playerId: 103, minutes: Number.NaN }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "too_few_players", count: 3 }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "too_few_players", count: 4, side: "away" }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "duplicate_player", playerId: 103 }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "unknown_player", playerId: 9999 }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "no_player_data", playerId: 103 }} nameOf={nameOf} sideName={sideName} /></li>
+          <li><ProblemNote problem={{ kind: "did_not_play", playerId: 103, season: "1995-96" }} nameOf={nameOf} sideName={sideName} /></li>
         </ul>
       </section>
 
