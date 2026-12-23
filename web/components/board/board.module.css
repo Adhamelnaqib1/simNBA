@@ -499,6 +499,31 @@
   visibility: hidden;
 }
 
+/* A name is cut with an ellipsis only while its tray scrolls (see Tray). Otherwise it takes the
+   width it needs, and the free space of the tray. */
+.tray[data-cut] .tag {
+  max-width: 16ch;
+}
+
+/* The sign for more players to the right: a small quiet mark at the disc's height on the right edge,
+   drawn over the row. Not a button, so the row itself carries focus and scrolling. */
+.moreSign {
+  position: absolute;
+  right: var(--space-1);
+  top: calc(var(--space-3) + var(--board-target) / 2);
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--ink-2);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--ink-2);
+  font: 600 var(--size-min) / 1 var(--body);
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .magnet {
     transition: none;

@@ -339,13 +339,23 @@ test.describe("moving by tap and by keyboard", () => {
 });
 
 test.describe("the names and cases on the page", () => {
-  test("long names are cut with an ellipsis, the full name is the accessible name and no title repeats it", async ({
+  test("a long name is whole when its tray has room, the full name is the accessible name and no title repeats it", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1360, height: 1000 });
     await page.goto(PAGE);
     const long = magnet(group(page, TEAM), "Thaddeus Montgomery-Okonkwo-Lindqvist III");
     await expect(long).not.toHaveAttribute("title");
-    await expect(long.getByText(/^Montgomery-Okon…$/)).toBeAttached();
+    await expect(long.getByText("Montgomery-Okonkwo-Lindqvist III", { exact: true })).toBeAttached();
+    expect(await isCut(long.locator("[data-tag]")), "whole").toBe(false);
+  });
+
+  test("a long name on a tray that scrolls is cut with an ellipsis", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto(PAGE);
+    const long = magnet(group(page, TEAM), "Thaddeus Montgomery-Okonkwo-Lindqvist III");
+    expect(await isCut(long.locator("[data-tag]")), "cut").toBe(true);
+    await expect(long.locator("[data-tag]")).toHaveText("Montgomery-Okonkwo-Lindqvist III");
   });
 
   test("two players with one last name get initials", async ({ page }) => {
@@ -446,7 +456,7 @@ test.describe("touch", () => {
     await team.scrollIntoViewIfNeeded();
     const start = await discOf(team, "Sami Kowal");
     const before = await benchOrder(team);
-    expect(before.slice(0, 3)).toEqual(["Montgomery-Okon…", "Brannock", "Kowalno rating"]);
+    expect(before.slice(0, 3)).toEqual(["Montgomery-Okonkwo-Lindqvist III", "Brannock", "Kowalno rating"]);
     const brannock = await discOf(team, "Ilse Brannock");
     const session = await page.context().newCDPSession(page);
     await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
@@ -461,12 +471,12 @@ test.describe("touch", () => {
     await session.detach();
     await expect(magnet(team, "Sami Kowal")).toHaveAccessibleName(/on the bench/);
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
-    expect(await benchOrder(team)).toEqual(["Montgomery-Okon…", "Kowalno rating", "Brannock", ...before.slice(3)]);
+    expect(await benchOrder(team)).toEqual(["Montgomery-Okonkwo-Lindqvist III", "Kowalno rating", "Brannock", ...before.slice(3)]);
   });
 
   for (const [side, order] of [
-    ["left", ["Kowalno rating", "Montgomery-Okon…", "Brannock"]],
-    ["right", ["Montgomery-Okon…", "Kowalno rating", "Brannock"]],
+    ["left", ["Kowalno rating", "Montgomery-Okonkwo-Lindqvist III", "Brannock"]],
+    ["right", ["Montgomery-Okonkwo-Lindqvist III", "Kowalno rating", "Brannock"]],
   ] as const) {
     test(`a drop in the gap between two bench players, ${side} of the middle, goes before the nearer one`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -951,7 +961,7 @@ test.describe("a drag, and where the magnet is drawn", () => {
     const team = group(page, TEAM);
     await team.scrollIntoViewIfNeeded();
     const thaddeus = magnet(team, "Thaddeus Montgomery-Okonkwo-Lindqvist III");
-    const tag = await thaddeus.getByText(/^Montgomery-Okon…$/).boundingBox();
+    const tag = await thaddeus.getByText("Montgomery-Okonkwo-Lindqvist III", { exact: true }).boundingBox();
     if (tag === null) throw new Error("the tag has no box");
     const grab = { x: tag.x + tag.width - 3, y: tag.y + tag.height / 2 };
     const disc = await discOf(team, "Thaddeus Montgomery-Okonkwo-Lindqvist III");
@@ -1865,4 +1875,54 @@ test.describe("a magnet lifted inside a dialog", () => {
     await page.mouse.up();
     await expect(page.locator("[data-drag-layer]")).toHaveCount(0);
   });
+});
+
+test.describe("the names on a tray that does not scroll", () => {
+  test("a name takes the free space of the trade lane, whole, and its disc stays centred over it", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 1000 });
+    await page.goto(PAGE);
+    const lane = group(page, TRADE).locator("[data-tray='lane']");
+    const shai = magnet(lane, "Shai Gilgeous-Alexander");
+    await expect(shai.locator("[data-tag]")).toHaveText("Gilgeous-Alexander");
+    expect(await isCut(shai.locator("[data-tag]")), "the name is whole").toBe(false);
+    const tag = await shai.locator("[data-tag]").boundingBox();
+    const disc = await shai.locator("[data-disc]").boundingBox();
+    if (tag === null || disc === null) throw new Error("no box");
+    expect(Math.abs(centre(tag).x - centre(disc).x), "disc centred over its name").toBeLessThanOrEqual(1);
+    const other = await magnet(lane, "Owen Pike").boundingBox();
+    const shaiBox = await shai.boundingBox();
+    if (other === null || shaiBox === null) throw new Error("no box");
+    const apart = shaiBox.x >= other.x + other.width || other.x >= shaiBox.x + shaiBox.width;
+    expect(apart, "the names do not overlap").toBe(true);
+  });
+});
+
+test.describe("a tray that scrolls shows that more players follow", () => {
+  for (const width of [320, 390, 768, 1360]) {
+    test(`at ${width} px the sign is there while a player lies past the edge, and goes at the end`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAGE);
+      const full = group(page, "Full bench");
+      await full.scrollIntoViewIfNeeded();
+      const bench = full.locator("[data-tray='bench']");
+      const sign = full.locator("[data-more]");
+      const lastPlayer = bench.locator("[data-player]").last();
+      const edge = async () => {
+        const box = await bench.boundingBox();
+        const last = await lastPlayer.boundingBox();
+        if (box === null || last === null) throw new Error("no box");
+        return { box, last, visibleRight: box.x + box.width - 12 };
+      };
+      const before = await edge();
+      const beyond = before.last.x + before.last.width > before.visibleRight + 1;
+      await expect(sign, "sign while players lie past the edge").toHaveCount(beyond ? 1 : 0);
+      if (beyond) {
+        await expect(sign).toBeVisible();
+        await bench.evaluate((el) => {
+          el.scrollLeft = el.scrollWidth;
+        });
+        await expect(sign, "no sign at the end of the scroll").toHaveCount(0);
+      }
+    });
+  }
 });

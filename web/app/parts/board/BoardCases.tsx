@@ -182,7 +182,7 @@ function EmptySpotsCase() {
 function TradeCase() {
   const start: Placement = {
     home: [101, 102, null, null, null],
-    lane: [108],
+    lane: [108, 150],
     away: [111, 112, null, null, null],
   };
   const board = useBoard(TRADE_ZONES, start, PLAYERS);
