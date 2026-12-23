@@ -217,7 +217,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const teamA: TeamSlot = { side: "a", name: aName, floor: aZone, bench: aBench };
   const teamB: TeamSlot = { side: "b", name: bName, floor: bZone, bench: bBench };
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
-  const laneText = bothChosen ? LANE_EMPTY_TEXT : NO_TEAMS_TEXT;
+  // The first thing to do sits above the boards, where the eye starts, until a player is in the lane.
+  const idleText = bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT;
   const summary = laneSummary(trade, aName, bName);
   /** One team's court, bench and buttons. The lane sits between the two teams in the DOM too. */
   const teamSection = ({ side, name, floor, bench }: TeamSlot) => (
@@ -258,13 +259,18 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <DroppedNote
         items={link.dropped.map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
       />
+      {inLane ? null : <p className={styles.idle}>{idleText}</p>}
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
           {teamSection(teamA)}
           <div className={styles.lane}>
-            <p className={styles.summary} aria-hidden="true">{summary}</p>
-            <Tray zone={toB} emptyText={laneText} showLabel />
-            <Tray zone={toA} emptyText={laneText} showLabel />
+            {bothChosen ? (
+              <p className={styles.summary} aria-hidden="true">{summary}</p>
+            ) : (
+              <p className={styles.summary}>{NO_TEAMS_TEXT}</p>
+            )}
+            <Tray zone={toB} emptyText={bothChosen ? `Tap or drag a ${aName} player here.` : ""} showLabel={bothChosen} />
+            <Tray zone={toA} emptyText={bothChosen ? `Tap or drag a ${bName} player here.` : ""} showLabel={bothChosen} />
           </div>
           {teamSection(teamB)}
         </div>
@@ -326,8 +332,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <Answer
         state={answer}
         nameOf={nameOf}
-        idle={bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT}
-        minHeight={240}
+        idle={null}
+        minHeight={asking ? 240 : 0}
         canKeep={() => false}
       >
         {(value) => <ResultPanels answer={value} aName={aName} bName={bName} nameOf={nameOf} />}

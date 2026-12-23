@@ -295,6 +295,30 @@ test.describe("trade lab", () => {
     expect(color).not.toBe("rgb(0, 0, 255)");
   });
 
+  test("with nobody chosen the first thing to do sits at the top, over two empty courts, and the lane says one thing", async ({ page }) => {
+    await page.goto(TRADE);
+    const idle = await page.getByText("Choose two teams, then tap the players to trade.").first().boundingBox();
+    const first = await page.getByRole("region", { name: "First team players" }).boundingBox();
+    expect(idle).not.toBeNull();
+    expect(first).not.toBeNull();
+    if (idle === null || first === null) return;
+    expect(idle.y).toBeLessThan(first.y);
+    await expect(page.locator("[data-court]")).toHaveCount(2);
+    await expect(page.getByText("Choose both teams first.").and(page.locator(":visible"))).toHaveCount(1);
+    // The tray keeps its name for screen readers; it says nothing in the page.
+    await expect(page.getByRole("list", { name: "To Second team" })).toHaveText("");
+  });
+
+  test("each lane tray says what to do for its side", async ({ page }) => {
+    await page.goto(TRADE);
+    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
+    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Tap or drag a Halvard player here.")).toBeVisible();
+    await expect(page.getByRole("list", { name: "To Halvard" }).getByText("Tap or drag a Northfield player here.")).toBeVisible();
+  });
+
   test("the minutes sliders open for one team after the trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
