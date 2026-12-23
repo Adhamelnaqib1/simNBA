@@ -668,3 +668,16 @@ def test_every_sign_agrees_with_its_scores_in_the_real_export(tmp_path: Path) ->
     style_row = by["system-fit-style"]
     assert (style["difference"] > 0) == (style_row["baselineScore"] > style_row["modelScore"])
     assert (style["z"] > 0) == (style["difference"] > 0)
+
+
+@real
+def test_shrink_team_seasons_match_the_team_seasons_in_the_database() -> None:
+    # The count is computed from the schedule; the database must hold exactly that many distinct
+    # team-seasons for the shrink's target seasons, 2011-12 to 2023-24.
+    assert REAL_MAIN is not None
+    con = duckdb.connect(f"{REAL_MAIN}/data/simnba.duckdb", read_only=True)
+    (count,) = con.execute(
+        "SELECT COUNT(*) FROM (SELECT DISTINCT season, team_id FROM "
+        "raw_leaguedashteamstats__base WHERE season BETWEEN '2011-12' AND '2023-24')"
+    ).fetchone()
+    assert ex.shrink_team_seasons(teams=30) == count == 390
