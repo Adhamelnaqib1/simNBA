@@ -161,13 +161,19 @@ function seasonSpan(heldout: string): string | null {
   return first === last ? first : `${first} to ${last}`;
 }
 
-/** The line above the era grid: its metrics, cases and seasons, in words, from the tests in it. */
+/**
+ * The line above the era grid: for each metric, its cases and seasons, in words. The grid can mix
+ * metrics, so each one keeps its own case count rather than sharing one line of counts.
+ */
 export function gridCaption(tests: readonly TestResult[]): string {
-  const metrics = unique(tests.map((t) => t.metric)).join("; ");
-  const cases = unique(tests.map((t) => count(t.n))).join(" and ");
-  const spans = unique(tests.map((t) => seasonSpan(t.heldout)).filter((s): s is string => s !== null));
-  const parts = [metrics, `${cases} cases`, ...spans];
-  return `${parts.join(", ")}.`;
+  return unique(tests.map((t) => t.metric))
+    .map((metric) => {
+      const own = tests.filter((t) => t.metric === metric);
+      const cases = unique(own.map((t) => count(t.n))).join(" and ");
+      const spans = unique(own.map((t) => seasonSpan(t.heldout)).filter((s): s is string => s !== null));
+      return `${[metric, `${cases} cases`, ...spans].join(", ")}.`;
+    })
+    .join(" ");
 }
 
 function unique(values: readonly string[]): string[] {

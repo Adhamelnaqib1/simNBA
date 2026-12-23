@@ -490,6 +490,15 @@ describe("testing page wording", () => {
     ).toBe("Mean squared error, 300 cases, 1995-96 to 2023-24.");
   });
 
+  it("captions each metric with its own cases when the grid mixes two metrics", () => {
+    expect(
+      gridCaption([
+        test({ key: "a", metric: "Typical miss", n: 6444, heldout: "Phase 5 held-out players" }),
+        test({ key: "b", metric: "Squared error", n: 5781, heldout: "Phase 5 held-out pairs" }),
+      ]),
+    ).toBe("Typical miss, 6,444 cases. Squared error, 5,781 cases.");
+  });
+
   it("leaves out a season span the file does not give as seasons, rather than print its wording", () => {
     expect(
       gridCaption([test({ metric: "Mean squared error", n: 300, heldout: "Phase 5 held-out players" })]),
