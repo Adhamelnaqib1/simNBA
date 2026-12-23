@@ -17,8 +17,10 @@ import { fitFactors } from "@/lib/model/fit";
 /** Golden files are written by src/simnba/app_golden.py; the shapes below follow that generator. */
 interface EraGolden {
   seasons: string[];
-  models: Record<EraStat, EraModel>;
-  means: Record<EraStat, number[]>;
+  /** The stats the golden file has models for (currently pts and dreb). */
+  stats: EraStat[];
+  models: Partial<Record<EraStat, EraModel>>;
+  means: Partial<Record<EraStat, number[]>>;
   env: number[][];
   cases: {
     label: string;
@@ -60,11 +62,19 @@ function indexFrom(g: EraGolden, intercept: (number | null)[]): EraIndex {
   const n = g.seasons.length;
   const actualMax = {} as Record<EraStat, (number | null)[]>;
   for (const stat of ERA_STATS) actualMax[stat] = Array.from({ length: n }, () => null);
+  // The index holds every stat; the golden file has only the stats in g.stats, and no test reads
+  // a stat outside them.
+  const models = {} as Record<EraStat, EraModel>;
+  const means = {} as Record<EraStat, number[]>;
+  for (const stat of g.stats) {
+    models[stat] = goldenModel(stat);
+    means[stat] = g.means[stat] ?? [];
+  }
   return {
     seasons: g.seasons,
     eras: [],
-    models: g.models,
-    means: g.means,
+    models,
+    means,
     env: g.env,
     actualMax,
     three: {
@@ -73,6 +83,12 @@ function indexFrom(g: EraGolden, intercept: (number | null)[]): EraIndex {
       distance: Array.from({ length: n }, () => Array.from({ length: n }, () => 0)),
     },
   };
+}
+
+function goldenModel(stat: EraStat): EraModel {
+  const model = ERA.models[stat];
+  if (model === undefined) throw new Error(`the golden file has no model for ${stat}`);
+  return model;
 }
 
 const INDEX = indexFrom(
@@ -94,7 +110,7 @@ function flatModel(model: EraModel): EraModel {
 describe("translateRate against the golden era file", () => {
   for (const c of ERA.cases) {
     it(`${c.stat}, ${c.label}: point, ends and distance match`, () => {
-      const model = ERA.models[c.stat];
+      const model = goldenModel(c.stat);
       const source = leagueState(INDEX, c.stat, c.source);
       const target = leagueState(INDEX, c.stat, c.target);
       const est = translateRate(model, c.rate, c.minutes, source, target);
@@ -108,22 +124,22 @@ describe("translateRate against the golden era file", () => {
 
 describe("translateRate properties", () => {
   it("the same season translated to itself gives the rate", () => {
-    for (const stat of ERA_STATS) {
+    for (const stat of ERA.stats) {
       const season = ERA.seasons[0] ?? "";
       const ls = leagueState(INDEX, stat, season);
       const rate = 0.5 * ls.mean;
-      expectClose(translateRate(ERA.models[stat], rate, 800, ls, ls).point, rate);
+      expectClose(translateRate(goldenModel(stat), rate, 800, ls, ls).point, rate);
     }
   });
 
   it("the point is never below 0 and lo <= point <= hi with lo >= 0", () => {
-    for (const stat of ERA_STATS) {
+    for (const stat of ERA.stats) {
       for (const source of ERA.seasons) {
         for (const target of ERA.seasons) {
           const src = leagueState(INDEX, stat, source);
           const tgt = leagueState(INDEX, stat, target);
           for (const rate of [0, 0.1, 1, 5, 20]) {
-            const est = translateRate(ERA.models[stat], rate, 900, src, tgt);
+            const est = translateRate(goldenModel(stat), rate, 900, src, tgt);
             expect(est.point).toBeGreaterThanOrEqual(0);
             expect(est.lo).toBeGreaterThanOrEqual(0);
             expect(est.lo).toBeLessThanOrEqual(est.point);
@@ -135,7 +151,7 @@ describe("translateRate properties", () => {
   });
 
   it("the range widens with the league distance", () => {
-    const model = flatModel(ERA.models.pts);
+    const model = flatModel(goldenModel("pts"));
     const season = ERA.seasons[0] ?? "";
     const src = leagueState(INDEX, "pts", season);
     const others = ERA.seasons
@@ -154,7 +170,7 @@ describe("translateRate properties", () => {
   });
 
   it("the range widens as the minutes fall", () => {
-    const model = flatModel(ERA.models.pts);
+    const model = flatModel(goldenModel("pts"));
     const src = leagueState(INDEX, "pts", ERA.seasons[0] ?? "");
     const tgt = leagueState(INDEX, "pts", ERA.seasons[ERA.seasons.length - 1] ?? "");
     const width = (minutes: number): number => {
@@ -165,7 +181,7 @@ describe("translateRate properties", () => {
   });
 
   it("throws RangeError on bad input rather than returning NaN", () => {
-    const model = ERA.models.pts;
+    const model = goldenModel("pts");
     const ls = leagueState(INDEX, "pts", ERA.seasons[0] ?? "");
     expect(() => translateRate(model, 10, 0, ls, ls)).toThrow(RangeError);
     expect(() => translateRate(model, 10, -5, ls, ls)).toThrow(RangeError);
@@ -254,7 +270,7 @@ describe("translateSeason", () => {
     expect(fga).toEqual({ stat: "fga", then: null, translated: null, aboveReal: false });
   });
 
-  it("fg3_pct: then is the posterior median; no intercept in either season gives translated null", () => {
+  it("fg3_pct: then is the posterior median; no intercept gives translated null", () => {
     const rows = translateSeason(row({}), 7, target, INDEX);
     if (rows === null) throw new Error("player 7 is in the season");
     const fg3 = rows.find((r) => r.stat === "fg3_pct");
@@ -315,12 +331,13 @@ describe("translateSeason", () => {
 describe("fitFactors", () => {
   // Two roles, two axes on side o, one on side d. Player 1 has role shares [0.6, 0.4]; team 7
   // has o axes [2, 1] and d axes [0.5]. For pts (side o), the terms are (role 0, axis 0) and
-  // (role 1, axis 1), so the weights p*axis are [0.6*2, 0.4*1] = [1.2, 0.4] and beta = [0.1, -0.2].
-  // Point: exp(0.1*1.2 - 0.2*0.4) = exp(0.04). Draws give linear predictors 0.04, 0.16, 0.08
-  // (draw 3 is [0.1, -0.1]: 0.12 - 0.04 = 0.08). Factors sorted: exp(0.04), exp(0.08), exp(0.16).
+  // (role 1, axis 0), so the weights p*axis are [0.6*2, 0.4*2] = [1.2, 0.8] and beta = [0.1, -0.2].
+  // Point: exp(0.1*1.2 - 0.2*0.8) = exp(-0.04). Draws give linear predictors -0.04, 0.08, 0.04
+  // (draw 2 is [0.2, -0.2]: 0.24 - 0.16 = 0.08; draw 3 is [0.1, -0.1]: 0.12 - 0.08 = 0.04).
+  // Factors sorted: exp(-0.04), exp(0.04), exp(0.08).
   // numpy percentile, linear: 2.5 is at position 0.05 of 2, 97.5 at 1.95.
-  //   lo = exp(0.04) + 0.05 * (exp(0.08) - exp(0.04))
-  //   hi = exp(0.08) + 0.95 * (exp(0.16) - exp(0.08))
+  //   lo = exp(-0.04) + 0.05 * (exp(0.04) - exp(-0.04))
+  //   hi = exp(0.04) + 0.95 * (exp(0.08) - exp(0.04))
   const FIT: FitFile = {
     season: "2025-26",
     roles: ["r0", "r1"],
@@ -331,7 +348,7 @@ describe("fitFactors", () => {
         side: "o",
         terms: [
           { role: 0, axis: 0 },
-          { role: 1, axis: 1 },
+          { role: 1, axis: 0 },
         ],
         beta: [0.1, -0.2],
         draws: [
@@ -351,12 +368,12 @@ describe("fitFactors", () => {
     expect(stats).toHaveLength(1);
     expect(pts?.stat).toBe("pts");
     expect(pts?.side).toBe("o");
+    const em04 = Math.exp(-0.04);
     const e04 = Math.exp(0.04);
     const e08 = Math.exp(0.08);
-    const e16 = Math.exp(0.16);
-    expectClose(pts?.factor.point ?? Number.NaN, e04);
-    expectClose(pts?.factor.lo ?? Number.NaN, e04 + 0.05 * (e08 - e04));
-    expectClose(pts?.factor.hi ?? Number.NaN, e08 + 0.95 * (e16 - e08));
+    expectClose(pts?.factor.point ?? Number.NaN, em04);
+    expectClose(pts?.factor.lo ?? Number.NaN, em04 + 0.05 * (e04 - em04));
+    expectClose(pts?.factor.hi ?? Number.NaN, e04 + 0.95 * (e08 - e04));
   });
 
   it("betas of 0 give factor 1 with both ends 1", () => {
