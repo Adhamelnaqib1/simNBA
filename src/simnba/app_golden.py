@@ -198,7 +198,7 @@ ERA_MODEL_SPECS: dict[str, dict[str, Any]] = {
         "env": (0.30, -0.20, 0.15, 0.10),
         "env_rel": (0.05, 0.02, -0.03, 0.04),
         "lam": 1.0,
-        "intercept": -0.2,
+        "intercept": 1.3,
         "slope": 0.90,
         "var": {"const": 0.02, "distance": 0.3, "inv_minutes": 0.05, "rank_sq": 0.002},
     },
@@ -221,6 +221,7 @@ ERA_CASE_SPECS: tuple[tuple[str, str, str, float, float], ...] = (
     ("backward, large change", "2023-24", "1995-96", 1.2, 2000.0),
     ("backward, middle", "2015-16", "2005-06", 0.8, 500.0),
     ("forward, small rate", "1995-96", "2023-24", 0.3, 150.0),
+    ("low end clipped to the point", "2015-16", "2015-16", 1.0, 3000.0),
 )
 # The three-point cases: (median, lo, hi, source, target, drift variance). Drift is 0 when the
 # era distance is 0, which the first case covers.
@@ -912,10 +913,11 @@ def _league_state(stat: str, season: str) -> LeagueState:
 
 
 def _era_distance(model: EraRegression, source: LeagueState, target: LeagueState) -> float:
-    """The league distance ``era_regression`` uses: the RMS of four environment and one mean change.
+    """The league distance of one translation, computed the way ``era_regression`` computes it.
 
-    The environment changes are standardised by the model's sds, and the mean change by its mean
-    sd. The golden tests check this against the stored distance of every case.
+    The formula is the one in ``era_regression._league_change``: the RMS of the four standardised
+    environment changes and the mean change over its sd. The golden tests compare every stored
+    distance with that function itself, not with a copy of it.
     """
     dz = [(target.env[k] - source.env[k]) / model.env_sd[k] for k in ENV]
     d = (target.mean - source.mean) / model.mean_sd

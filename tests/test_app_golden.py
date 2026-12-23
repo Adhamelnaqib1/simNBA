@@ -18,6 +18,7 @@ import pandas as pd
 import pytest
 
 from simnba import app_golden as golden
+from simnba.era_regression import _league_change
 from simnba.projection import project_teams
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -367,7 +368,10 @@ def test_era_cases_span_the_regression_edges() -> None:
     assert any(c["rate"] == 0 and c["point"] == 0 for c in cases)
     assert any(c["rate"] > 0 and c["point"] == 0 for c in cases)
     assert any(c["lo"] == 0 and c["point"] > 0 for c in cases)
-    assert any(c["lo"] == c["point"] > 0 or c["hi"] == c["point"] for c in cases)
+    assert any(
+        c["label"] == "low end clipped to the point" and c["lo"] == c["point"] > 0 for c in cases
+    )
+    assert any(c["label"] == "end clipped to the point" and c["hi"] == c["point"] for c in cases)
     assert any(c["minutes"] == 30 for c in cases)
     assert any(c["minutes"] == 3000 for c in cases)
     assert any(c["source"] == c["target"] and c["point"] == c["rate"] for c in cases)
@@ -388,12 +392,15 @@ def test_era_distance_is_the_regression_distance() -> None:
         model = era["models"][case["stat"]]
         means = era["means"][case["stat"]]
         s, t = seasons.index(case["source"]), seasons.index(case["target"])
-        dz = (np.array(env[case["target"]]) - np.array(env[case["source"]])) / np.array(
-            model["envSd"]
+        _, distance = _league_change(
+            np.array([means[s]]),
+            np.array([means[t]]),
+            np.array([env[case["source"]]]),
+            np.array([env[case["target"]]]),
+            np.array(model["envSd"]),
+            model["meanSd"],
         )
-        d = (means[t] - means[s]) / model["meanSd"]
-        expected = float(np.sqrt((np.sum(dz**2) + d**2) / (len(dz) + 1)))
-        assert abs(case["distance"] - expected) < 1e-12, case["label"]
+        assert abs(case["distance"] - float(distance[0])) < 1e-12, case["label"]
 
 
 def test_interval_models_have_distinct_non_zero_intercepts() -> None:
