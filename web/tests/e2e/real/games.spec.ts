@@ -72,6 +72,7 @@ test("a one-for-one trade shows each team's change, which is the engine's own", 
     await expectedChange(state, "a"),
   );
   expect(await changeOf(page, "Washington")).toBe(await expectedChange(state, "b"));
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible();
   await expectCleanText(page);
   expect(watch.problems()).toEqual([]);
 });

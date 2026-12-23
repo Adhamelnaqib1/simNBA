@@ -1,5 +1,7 @@
+import { gzipSync } from "node:zlib";
+
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import { type Browser, type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
 import { loadTeamFiles, openingState } from "../../../components/pages/team/teamFiles";
@@ -140,6 +142,68 @@ test("a star swapped for a player from outside the roster lowers the net rating,
   await page.getByRole("searchbox", { name: "Search players" }).fill("Shai Gilgeous");
   await page.getByRole("option", { name: /^Shai Gilgeous-Alexander/ }).click();
   await expect.poll(() => changeText(page), { timeout: 5000 }).toContain(`AfterLikelyat${expected}`);
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible();
   await expectCleanText(page);
   expect(watch.problems()).toEqual([]);
+});
+
+/** Every page of the site. Each page's own test checks its estimate line once it has an answer. */
+const PAGES: readonly { route: string; name: string }[] = [
+  { route: "/", name: "Team builder" },
+  { route: "/swap/", name: "Player swap" },
+  { route: "/trade/", name: "Trade lab" },
+  { route: "/simulator/", name: "Simulator" },
+  { route: "/fit/", name: "System fit" },
+  { route: "/eras/", name: "Era machine" },
+  { route: "/tested/", name: "How it was tested" },
+];
+
+for (const target of PAGES) {
+  test(`${target.name} opens cleanly on real data, and passes axe`, async ({ page }) => {
+    const watch = watchPage(page);
+    await page.goto(target.route);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 5000 });
+    await expectNoSidewaysScroll(page);
+    await expectCleanText(page);
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations).toEqual([]);
+    expect(watch.problems()).toEqual([]);
+    const dataFiles = watch.requests().filter((url) => url.includes("/data/"));
+    expect(new Set(dataFiles).size, "a data file asked for twice").toBe(dataFiles.length);
+  });
+}
+
+/** Bytes a first visit moves over the network, gzipped the way a host would send them. */
+async function firstVisitBytes(
+  browser: Browser,
+  route: string,
+): Promise<{ total: number; files: number }> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const sizes: Promise<number>[] = [];
+  page.on("response", (response) => {
+    sizes.push(
+      response
+        .body()
+        .then((body) => gzipSync(body).length)
+        .catch(() => 0),
+    );
+  });
+  await page.goto(route);
+  await page.waitForLoadState("networkidle");
+  const all = await Promise.all(sizes);
+  await context.close();
+  return { total: all.reduce((sum, size) => sum + size, 0), files: all.length };
+}
+
+test("the first visit of every page moves under 1.5 MB gzipped, and the table is printed", async ({
+  browser,
+}) => {
+  const rows: string[] = [];
+  for (const target of PAGES) {
+    const { total, files } = await firstVisitBytes(browser, target.route);
+    rows.push(`${target.name.padEnd(22)} ${String(total).padStart(9)} bytes gzip  ${files} files`);
+    expect(total, `${target.name} first visit`).toBeLessThan(1.5 * 1024 * 1024);
+  }
+  console.log(`First visit, gzipped, per page:\n${rows.join("\n")}`);
 });
