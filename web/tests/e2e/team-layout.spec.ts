@@ -332,3 +332,29 @@ test.describe("minutes slider without a drag end", () => {
     await expect(buttonNamed(page, "Undo")).toHaveAttribute("aria-disabled", "true");
   });
 });
+
+test.describe("remove on a phone", () => {
+  test("Remove has no border or fill, a small label, a 44 pixel target, and stays off the row's line", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone", "the phone layout is the one that changes");
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const remove = page.getByRole("button", { name: /^Remove / }).first();
+    const row = remove.locator("xpath=ancestor::li[1]");
+    const look = await remove.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { border: style.borderTopWidth, fill: style.backgroundColor, size: parseFloat(style.fontSize) };
+    });
+    expect(look.border).toBe("0px");
+    expect(look.fill).toMatch(/^rgba\(0, 0, 0, 0\)$|^transparent$/);
+    expect(look.size).toBeLessThanOrEqual(14);
+    const target = await remove.boundingBox();
+    const rowBox = await row.boundingBox();
+    if (target === null || rowBox === null) throw new Error("Remove or its row has no box");
+    expect(target.height).toBeGreaterThanOrEqual(44);
+    expect(target.width).toBeGreaterThanOrEqual(44);
+    // The row's own line is its bottom edge; the target must end above it.
+    expect(target.y + target.height).toBeLessThan(rowBox.y + rowBox.height - 1);
+    expect(target.y).toBeGreaterThanOrEqual(rowBox.y);
+  });
+});

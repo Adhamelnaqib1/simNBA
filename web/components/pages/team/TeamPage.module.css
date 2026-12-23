@@ -182,6 +182,19 @@
     grid-row: 1;
   }
 
+  /* On a phone Remove is a text action: no box, so the target is the 44 pixel hit area alone. */
+  .editRemove button,
+  .editRemove button[data-hovered],
+  .editRemove button[data-pressed] {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--space-1);
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    font-size: var(--size-small);
+  }
+
   .editSlider {
     grid-column: 1 / -1;
     grid-row: 2;
