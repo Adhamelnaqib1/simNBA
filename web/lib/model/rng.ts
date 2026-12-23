@@ -34,13 +34,12 @@ export function createRng(seed: number, stream: number): Rng {
     throw new RangeError(`stream must be a non-negative integer, got ${stream}`);
   }
   const base = mix32(seed) ^ mix32(Math.imul(stream + 1, 0x9e3779b9));
-  const state = [1, 2, 3, 4].map((k) => mix32(base + Math.imul(k, 0x6a09e667)));
-  if (state.every((word) => word === 0)) state[0] = 1; // the all-zero state is a fixed point
-
-  let s0 = state[0] ?? 1;
-  let s1 = state[1] ?? 2;
-  let s2 = state[2] ?? 3;
-  let s3 = state[3] ?? 4;
+  const words = [1, 2, 3, 4].map((k) => mix32(base + Math.imul(k, 0x6a09e667)));
+  const allZero = words.every((word) => word === 0); // the all-zero state is a fixed point
+  let s0 = allZero ? 1 : (words[0] ?? 1);
+  let s1 = words[1] ?? 2;
+  let s2 = words[2] ?? 3;
+  let s3 = words[3] ?? 4;
 
   return {
     next(): number {
