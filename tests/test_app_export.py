@@ -16,8 +16,11 @@ import pytest
 
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
+
+LATEST = "2025-26"
 from simnba.app_model import AppRatings
 
+LATEST = "2025-26"
 REAL_MAIN = os.environ.get("SIMNBA_MAIN")
 REAL_APP = os.environ.get("SIMNBA_APP")
 real = pytest.mark.skipif(
@@ -201,3 +204,70 @@ def test_same_inputs_give_the_same_bytes() -> None:
     payload = {"b": [1, 2.5], "a": "x"}
     assert dumps(payload) == dumps(payload)
     assert b" " not in dumps({"a": 1})
+
+
+# ---------------------------------------------------------------- roster and team rules
+
+
+def test_unknown_or_blank_position_is_null() -> None:
+    assert ex.position_code("G-F") == "G-F"
+    assert ex.position_code("X") is None
+    assert ex.position_code("") is None
+    assert ex.position_code(None) is None
+
+
+def test_roster_player_without_rating_is_listed_unrated_and_rated_player_takes_log_name() -> None:
+    rated = pd.DataFrame({"player_id": [1], "o": [0.5], "d": [-0.25], "poss": [900.0]})
+    roster = pd.DataFrame(
+        {
+            "player_id": [1, 2],
+            "name": ["Roster Name", "Unrated Player"],
+            "pos": ["G", "F"],
+            "season": ["2024-25", LATEST],
+        }
+    )
+    names = {1: "Log Name One", 3: "Log Name Three"}
+    last = {1: "2025-26", 2: "2025-26"}
+    usage = pd.DataFrame({"player_id": [1], "usg": [0.2], "shot": [float("nan")]})
+    players = ex.player_records(rated, roster, names, last, usage)
+    assert [p["id"] for p in players] == [1, 2]
+    assert players[0]["draw"] == 0 and players[0]["o"] == 0.5 and players[0]["poss"] == 900.0
+    assert players[0]["usg"] == 0.2 and players[0]["shot"] is None  # missing stays null
+    assert players[1]["draw"] is None and players[1]["o"] is None and players[1]["poss"] is None
+    assert players[1]["name"] == "Unrated Player"
+
+
+def test_traded_player_is_on_each_team_with_that_teams_minutes() -> None:
+    # Player 5 is on team 1 for a full share and on team 2 for half a share. Each team's
+    # shares sum to 5, so each team's minutes sum to 240 and player 5 carries his own minutes.
+    team_a = [(1, 1.0), (2, 1.0), (3, 1.0), (4, 1.0), (5, 1.0)]
+    team_b = [(5, 0.5), (6, 1.0), (7, 1.0), (8, 1.0), (9, 1.0), (10, 0.5)]
+
+    def frame(team_id: int, rows: list[tuple[int, float]]) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "season": LATEST,
+                "team_id": team_id,
+                "player_id": [r[0] for r in rows],
+                "share_o": [r[1] for r in rows],
+                "share_d": [r[1] for r in rows],
+                "team_poss_o": 100.0,
+                "team_poss_d": 100.0,
+            }
+        )
+
+    shares = pd.concat([frame(1, team_a), frame(2, team_b)], ignore_index=True)
+    info = pd.DataFrame(
+        {
+            "team_id": [1, 2],
+            "abbr": ["AAA", "BBB"],
+            "name": ["Team Alpha", "Team Beta"],
+        }
+    )
+    teams = ex.team_records(info, shares, {1: 100.0, 2: 100.0}, set(range(1, 11)))
+    by_abbr = {t["abbr"]: t for t in teams}
+    minutes_a = {s["playerId"]: s["minutes"] for s in by_abbr["AAA"]["roster"]}
+    minutes_b = {s["playerId"]: s["minutes"] for s in by_abbr["BBB"]["roster"]}
+    assert minutes_a[5] == 48.0
+    assert minutes_b[5] == 24.0
+    assert sum(minutes_a.values()) == 240.0 and sum(minutes_b.values()) == 240.0

@@ -13,6 +13,7 @@ where ``--main`` holds ``models/``, ``outputs/`` and ``data/`` and ``--app`` hol
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 from collections.abc import Mapping, Sequence
@@ -24,7 +25,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from simnba.app_export_eras import FileRow, Output, require_input, write_outputs
+from simnba.app_export_eras import FIT_TIER, FileRow, Output, require_input, write_outputs
 from simnba.app_lineups import SIMULATION_NOISE_NOTE
 from simnba.app_model import AppRatings, read_stints, season_range
 from simnba.app_range import Z95, ScaledRatings, scale_ratings
@@ -1047,7 +1048,8 @@ def write_draws(out: Path, data: bytes, players: int, draws: int) -> FileRow:
     temporary = target.with_name(target.name + ".tmp")
     temporary.write_bytes(data)
     os.replace(temporary, target)
-    return FileRow("draws.bin", players, len(data), len(data))
+    gzip_size = len(gzip.compress(data, compresslevel=9, mtime=0))
+    return FileRow("draws.bin", players, len(data), gzip_size)
 
 
 def run(args: argparse.Namespace) -> list[FileRow]:
@@ -1135,7 +1137,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         projection_doc=projection_doc,
         sim_doc=sim_doc,
         era_doc=era_doc,
-        factors_doc=phase3["parts"]["factors"],
+        factors_doc={**phase3["parts"]["factors"], "tiers": [FIT_TIER]},
         tests=tests,
         style=style_test(factors),
         draws_info={
