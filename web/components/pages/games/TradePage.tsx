@@ -221,28 +221,31 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const summary = laneSummary(trade, aName, bName);
   /** One team's court, bench and buttons. The lane sits between the two teams in the DOM too. */
   const teamSection = ({ side, name, floor, bench }: TeamSlot) => (
-          <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
-            <div className={styles.head}>
-              <h2 className={styles.name}>{name}</h2>
-              <div className={styles.change}>
-                <Button onPress={() => setPicking(side)}>{(side === "a" ? trade.a : trade.b) === null ? "Choose team" : "Change team"}</Button>
-              </div>
-            </div>
-            {(side === "a" ? trade.a : trade.b) === null ? null : (
-              <>
-                <Court zone={floor} />
-                <Tray zone={bench} emptyText="Nobody on the bench" />
-                <div className={styles.quietRow}>
-                  <Button onPress={() => setSending(side)}>Send a player</Button>
-                  <Button onPress={() => setMinutesOpen(minutesOpen === side ? null : side)}>Change minutes</Button>
-                </div>
-              </>
-            )}
-          </section>
+    <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
+      <div className={styles.head}>
+        <h2 className={styles.name}>{name}</h2>
+        <div className={styles.change}>
+          <Button onPress={() => setPicking(side)}>{(side === "a" ? trade.a : trade.b) === null ? "Choose team" : "Change team"}</Button>
+        </div>
+      </div>
+      <Court zone={floor} />
+      <Tray zone={bench} emptyText="Nobody on the bench" />
+      <div className={styles.quietRow}>
+        <Button isDisabled={(side === "a" ? trade.a : trade.b) === null} onPress={() => setSending(side)}>
+          Send a player
+        </Button>
+        <Button
+          isDisabled={(side === "a" ? trade.a : trade.b) === null}
+          onPress={() => setMinutesOpen(minutesOpen === side ? null : side)}
+        >
+          Change minutes
+        </Button>
+      </div>
+    </section>
   );
 
   return (
-    <>
+    <div className={styles.page}>
       <PageHead title={heading} note={NOTE_TEXT}>
         <div className={styles.actions}>
           <ShareButton />
@@ -333,7 +336,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <p className={styles.quiet}>
         {SYSTEM_FIT_TEXT} <Link href="/fit/">See System fit</Link>
       </p>
-    </>
+    </div>
   );
 }
 

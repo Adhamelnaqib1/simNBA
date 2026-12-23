@@ -5,15 +5,35 @@
   gap: var(--space-2);
 }
 
+/* The page's sections sit one section gap apart: the boards, the results and the note. */
+.page {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
 .boards {
   display: grid;
   gap: var(--space-6);
   align-items: start;
 }
 
+/* On a wide screen the two teams share four rows with the lane, so their courts, benches and
+   buttons line up across the page. A phone stacks each team as its own block. */
 @media (min-width: 1100px) {
   .boards {
     grid-template-columns: minmax(0, 1fr) minmax(220px, 0.8fr) minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto);
+    row-gap: var(--space-2);
+  }
+
+  .team,
+  .lane {
+    grid-row: 1 / span 4;
+  }
+
+  .team {
+    grid-template-rows: subgrid;
   }
 }
 

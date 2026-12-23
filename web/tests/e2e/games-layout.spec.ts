@@ -268,6 +268,22 @@ test.describe("trade lab", () => {
     expect(lane.y + lane.height).toBeLessThanOrEqual(second.y);
   });
 
+  test("the two teams' send buttons line up, and the results keep a section gap from the buttons and the note", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const sendFirst = await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).boundingBox();
+    const sendSecond = await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Send a player" }).boundingBox();
+    const minutesFirst = await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).boundingBox();
+    const panel = await page.getByRole("region", { name: "Halvard after the trade" }).boundingBox();
+    const note = await page.getByText("This is an estimate.").boundingBox();
+    if (sendFirst === null || sendSecond === null || minutesFirst === null || panel === null || note === null) {
+      throw new Error("a button, the results panel or the note is not drawn");
+    }
+    expect(Math.abs(sendFirst.y - sendSecond.y)).toBeLessThan(1);
+    expect(panel.y - (minutesFirst.y + minutesFirst.height)).toBeGreaterThanOrEqual(20);
+    expect(note.y - (panel.y + panel.height)).toBeGreaterThanOrEqual(20);
+  });
+
   test("the minutes sliders open for one team after the trade", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
