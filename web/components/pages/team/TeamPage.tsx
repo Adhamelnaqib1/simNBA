@@ -321,27 +321,29 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
             Minutes decide the rating. Trading places with a magnet trades minutes too.
           </p>
         </div>
-        <Panel label="Projected rating" busy={answer.status === "working"}>
-          <Answer
-            state={answer}
-            nameOf={(id) => nameOf(index, id)}
-            idle={<p>Choose a team to see the numbers.</p>}
-            minHeight={420}
-            canKeep={(key) => key.startsWith(`${current.team}|`)}
-          >
-            {(value) =>
-              team === undefined ? null : (
-                <TeamFigures
-                  answer={value}
-                  team={team}
-                  teams={files.teams}
-                  field={files.field}
-                  real={isReal}
-                />
-              )
-            }
-          </Answer>
-        </Panel>
+        <div className={styles.result}>
+          <Panel label="Projected rating" busy={answer.status === "working"}>
+            <Answer
+              state={answer}
+              nameOf={(id) => nameOf(index, id)}
+              idle={<p>Choose a team to see the numbers.</p>}
+              minHeight={0}
+              canKeep={(key) => key.startsWith(`${current.team}|`)}
+            >
+              {(value) =>
+                team === undefined ? null : (
+                  <TeamFigures
+                    answer={value}
+                    team={team}
+                    teams={files.teams}
+                    field={files.field}
+                    real={isReal}
+                  />
+                )
+              }
+            </Answer>
+          </Panel>
+        </div>
       </Columns>
       <PlayersSection
         roster={current}

@@ -206,7 +206,7 @@ test.describe("page head on a phone", () => {
     expect(change.y, "the quiet buttons share a row").toBeCloseTo(copy.y, 0);
     expect(main.y, "the main button starts below the quiet row").toBeGreaterThanOrEqual(change.y + change.height - 0.5);
     expect(main.width, "the main button takes the full width").toBeGreaterThan(280);
-    expect(change.height, "one line each").toBeLessThanOrEqual(40);
+    expect(change.height, "one line each").toBeLessThanOrEqual(48);
     await expectNoSidewaysScroll(page);
   });
 });

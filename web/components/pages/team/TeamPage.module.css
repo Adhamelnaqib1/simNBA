@@ -71,6 +71,12 @@
   margin-top: var(--space-8);
 }
 
+/* The result panel is only as tall as its answer: it does not stretch to the column beside it. */
+.result {
+  align-self: start;
+  min-width: 0;
+}
+
 /* The test note is a section below the table it belongs to, like every other section. */
 .testNote {
   margin-top: var(--space-8);
@@ -119,10 +125,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Half the thumb of room at each end, so a thumb at 0 or 48 does not run into the figures beside it. */
 .editSlider {
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
+  padding-inline: 12px;
 }
 
 .editMinutes {

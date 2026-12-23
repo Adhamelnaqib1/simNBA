@@ -214,33 +214,35 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
             </p>
           ) : null}
         </div>
-        <Panel label="Change in net rating" busy={answer.status === "working"}>
-          <Answer
-            state={answer}
-            nameOf={(id) => nameOf(index, id)}
-            idle={<p>{view.out === null ? "Tap the player who goes out." : "Choose who comes in."}</p>}
-            minHeight={0}
-            canKeep={(key) => key.startsWith(`${view.team}|`)}
-          >
-            {(change) => (
-              <ChangeFigures
-                change={change}
-                outId={view.out}
-                inId={view.incoming}
-                index={index}
-              />
+        <div className={teamStyles.result}>
+          <Panel label="Change in net rating" busy={answer.status === "working"}>
+            <Answer
+              state={answer}
+              nameOf={(id) => nameOf(index, id)}
+              idle={<p>{view.out === null ? "Tap the player who goes out." : "Choose who comes in."}</p>}
+              minHeight={0}
+              canKeep={(key) => key.startsWith(`${view.team}|`)}
+            >
+              {(change) => (
+                <ChangeFigures
+                  change={change}
+                  outId={view.out}
+                  inId={view.incoming}
+                  index={index}
+                />
+              )}
+            </Answer>
+            {view.message === "" ? null : (
+              <p className={teamStyles.note}>
+                {view.message} Swap someone else or{" "}
+                <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
+                  open the team in Team builder
+                </Link>
+                .
+              </p>
             )}
-          </Answer>
-          {view.message === "" ? null : (
-            <p className={teamStyles.note}>
-              {view.message} Swap someone else or{" "}
-              <Link href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}>
-                open the team in Team builder
-              </Link>
-              .
-            </p>
-          )}
-        </Panel>
+          </Panel>
+        </div>
       </Columns>
       {value === null ? null : (
         <div className={teamStyles.testNote}>
