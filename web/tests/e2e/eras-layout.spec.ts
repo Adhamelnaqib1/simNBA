@@ -83,7 +83,7 @@ test("the season strip moves the target with the arrow keys, as one tab stop", a
 test("a broken link opens with what is valid and says what was dropped", async ({ page }) => {
   await page.goto(`${ERAS}?p=1001&from=1999-00`);
   await expect(page.getByRole("region", { name: "Left out of the shared link" })).toBeVisible();
-  await expect(page.getByText("The season he played in is not in the data")).toBeVisible();
+  await expect(page.getByText("The season played is not in the data")).toBeVisible();
 });
 
 const PAGES = [

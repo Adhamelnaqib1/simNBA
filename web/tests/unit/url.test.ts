@@ -91,6 +91,74 @@ describe("every tool round-trips its state", () => {
   });
 });
 
+// The real data's ids have these lengths (teams.json, players.json): team ids have 10 digits,
+// newer player ids 7. A reader that takes fewer digits drops every team from a shared link.
+const REAL_TEAM_ID = 1610612737;
+const REAL_TEAM_ID_2 = 1610612738;
+const REAL_PLAYER_ID = 1629638;
+const REAL_KNOWN: KnownIds = {
+  players: new Set([REAL_PLAYER_ID, REAL_PLAYER_ID + 1, REAL_PLAYER_ID + 2]),
+  eraPlayers: new Set([REAL_PLAYER_ID, 1001]),
+  teams: new Set([REAL_TEAM_ID, REAL_TEAM_ID_2]),
+  seasons: new Set(["2023-24", "1995-96"]),
+};
+
+describe("real ids round-trip on every page", () => {
+  const p1 = REAL_PLAYER_ID;
+  const p2 = REAL_PLAYER_ID + 1;
+  const p3 = REAL_PLAYER_ID + 2;
+
+  it("keeps the team and its minutes", () => {
+    const state = {
+      team: REAL_TEAM_ID,
+      slots: [slot(p1, 34.5), slot(p2, 12)],
+      floor: [p1, p2],
+    };
+    expect(decodeTeam(encodeTeam(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("keeps the swap page's team, players and incoming player", () => {
+    const state = { team: REAL_TEAM_ID, slots: [slot(p1, 20)], out: p1, in: p3 };
+    expect(decodeSwap(encodeSwap(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("keeps the system fit's player and team", () => {
+    const state = { player: p1, team: REAL_TEAM_ID_2 };
+    expect(decodeFit(encodeFit(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("keeps the era machine's player and both seasons", () => {
+    const state = { player: REAL_PLAYER_ID, from: "1995-96", to: "2023-24" };
+    expect(decodeEra(encodeEra(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("keeps the simulator's two teams and their players", () => {
+    const state: SimState = {
+      home: { team: REAL_TEAM_ID, slots: [slot(p1, 30)] },
+      away: { team: REAL_TEAM_ID_2, slots: [slot(p2, 25)] },
+      seed: 42,
+    };
+    expect(decodeSim(encodeSim(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("keeps the trade lab's two teams and minutes", () => {
+    const state = {
+      a: REAL_TEAM_ID,
+      b: REAL_TEAM_ID_2,
+      aOut: [p1],
+      bOut: [p2],
+      minutes: [slot(p3, 18)],
+    };
+    expect(decodeTrade(encodeTrade(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("drops a team id with one digit too many", () => {
+    const { state, dropped } = decodeFit(`p=${p1}&t=${REAL_TEAM_ID}0`, REAL_KNOWN);
+    expect(state.team).toBeNull();
+    expect(dropped).toHaveLength(1);
+  });
+});
+
 describe("minutes are whole tenths and keep the team total", () => {
   it("writes each minute as tenths of a minute", () => {
     const text = encodeTeam({ team: 1, slots: [slot(101, 34.5), slot(102, 12.3)], floor: [] });
@@ -234,12 +302,12 @@ describe("each dropped part is a plain sentence with the player it names", () =>
     }
   });
 
-  it("says the season he played in and the season to move him to", () => {
+  it("says the season played and the season to move to", () => {
     const { dropped } = decodeEra("p=1001&from=1800-01&to=1700-02", KNOWN);
     expect(dropped).toEqual([
-      { text: "The season he played in is not in the data, so it was left out.", playerId: null },
+      { text: "The season played is not in the data, so it was left out.", playerId: null },
       {
-        text: "The season to move him to is not in the data, so it was left out.",
+        text: "The season to move to is not in the data, so it was left out.",
         playerId: null,
       },
     ]);
@@ -261,12 +329,12 @@ describe("era players come from the era data", () => {
 });
 
 describe("swaps and floors are checked against the team", () => {
-  it("drops a player swapped for himself", () => {
+  it("drops an incoming player who is the player going out", () => {
     const { state, dropped } = decodeSwap("t=1&s=101:100,102:100&o=101&i=101", KNOWN);
     expect(state.in).toBeNull();
     expect(dropped).toEqual([
       {
-        text: "A player cannot be swapped for himself, so the incoming player was left out.",
+        text: "The player going out cannot also come in, so the incoming player was left out.",
         playerId: 101,
       },
     ]);
@@ -276,7 +344,7 @@ describe("swaps and floors are checked against the team", () => {
     const { state, dropped } = decodeSwap("t=1&s=101:100,102:100&o=101&i=102", KNOWN);
     expect(state.in).toBeNull();
     expect(dropped).toEqual([
-      { text: "The incoming player is already on the team, so he was left out.", playerId: 102 },
+      { text: "The incoming player is already on the team, so that player was left out.", playerId: 102 },
     ]);
   });
 
@@ -291,7 +359,7 @@ describe("swaps and floors are checked against the team", () => {
     expect(state.floor).toEqual([101]);
     expect(dropped).toEqual([
       {
-        text: "A player on the floor is not in the team's minutes, so he was left out.",
+        text: "A player on the floor is not in the team's minutes, so that player was left out.",
         playerId: 110,
       },
     ]);
