@@ -127,6 +127,31 @@ test("the rule under the five line is as wide as the rule above the offence and 
   expect(lower.x + lower.width).toBeCloseTo(upper, 0);
 });
 
+for (const width of [508, 1188]) {
+  test(`the two side figures' range lines start at the same height, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const figures = page.locator('[data-size="side"]');
+    await expect(figures).toHaveCount(2);
+    // The range is the last span of the number row. Its offset from its own figure's top is compared,
+    // because at a narrow width the two figures stack and their tops differ by a whole figure.
+    const tops = await figures.evaluateAll((els) =>
+      els.map((el) => {
+        const range = el.querySelectorAll("p")[1]?.querySelector("span:last-child");
+        return range === undefined || range === null
+          ? null
+          : range.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      }),
+    );
+    const [first, second] = tops;
+    if (first === null || first === undefined || second === null || second === undefined) {
+      throw new Error("the range lines are not drawn");
+    }
+    expect(Math.abs(first - second)).toBeLessThanOrEqual(1);
+  });
+}
+
 test.describe("team builder, the real route", () => {
   test("says the numbers are not connected, and shows no figure", async ({ page }) => {
     await useFixtureData(page);
