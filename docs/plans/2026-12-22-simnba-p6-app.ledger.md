@@ -147,3 +147,38 @@ Task T10: round 1 changes needed, split in parts A and B; part A re-review N1-N5
 Decision (T10): the empty ring at a lifted magnet's place stays; touch lifts after a 200 ms hold; no settle animation; discs 52 to 68 px by court width; two very long neighbours may be cut at 358 px — cost if wrong: small visual changes
 Decision: new task T27 (shared frame: page source, link state, minutes, answer states) before T23 to T25, because the three would each write it. Waves recomputed — cost if wrong: one more small task
 Task T11b: words for the new problem kinds and four small table points; T22 merged into the T11 branch first; implementer running
+Main merged: c2505a7 (era regression) into feat/simnba-p6 (d64ace7); two imports of moved functions fixed (30230c7); ruff, format, mypy clean, pytest 1859 passed, 24 skipped
+Check: old code (88e491c) against merged code, one origin, 5 draws: every rating, level, draw and share identical, so T2, T3 and T17 numbers need no new run
+Task T22: merged (1b060ae)
+Task T11b: implementer reports 393 unit, parts e2e 188 passed (b706e72..ab27d88); review running
+Reviews running: T10 (four small fixes), T11b, T17 round 3
+Decision: the Era machine uses the league-average regression for all eleven stats, not the Phase 5 rank method; 3P% stays Phase 5 — it loses to the pace adjustment on nothing where rank lost on two, and the user asked for that work — cost if wrong: 3-point attempts are better with rank (z -2.5), shown on the row; going back means the old contract
+Decision: seasons on the Era machine start at 1980-81, because 1979-80 has no pace — cost if wrong: one season missing, said on the page
+Decision: new task T28 (data contract version 2 for the eras); normal.ts moves from T8 to T7; waves recomputed — cost if wrong: none, nothing is live
+Dispatched: T7, T9 (maths in TypeScript, own worktrees, disjoint files), T28
+Task T10: complete (feat/simnba-p6-t10, 2a930c3); closing check approved; merged (5d37ce0). Parked (Minor): a bench player dropped nearest to the one just after him shows a ring but does not move (T26)
+Task T11: complete with T11b (feat/simnba-p6-t11, ab27d88); scoped review approved, 18 of 18 breaks caught; merged (fc46c1d). Parked (Minor, T26): a negative total prints a hyphen; 239.96 reads "240.0 and must add up to 240"
+Note: T10's commit joins fix rounds R1-R5 and M1-M4; T11b's implementer did not load its skills with the Skill tool, the reviewers found nothing missing for it
+Worktrees and branches of T21 and T22 removed (merged)
+Integration gate after T10 and T11 (0e12970): typecheck, lint, build clean; 485 unit passed, 5 skipped; e2e 446 passed, 44 skipped. No Python changed since the last full pytest run
+Task T7: implementer done (79f706f..17babd6), golden differences below 5e-12; review running
+Dispatched: T27 (shared frame)
+Task T28: implementer done (be8d25e, 28f1306); real era file fills the contract for 44 seasons; review running
+Task T9: implementer done (a329824..cf933a4), 37 tests, golden max z 2.51; reported blocked on one proof (his rm -rf of a scratch folder was denied; nothing was retried). Orchestrator proved it in a new scratch copy without deleting: the worker is in the static build, starts in the browser, errors come back. The build also ships the raw .ts file as an unused asset (minor). Review running
+Task T17: complete (feat/simnba-p6-t17, 46bbb23); round 3 approved, 59 of 64 breaks caught, saved numbers recomputed; merged. Outputs copied to p6 (identical)
+Held-out runs of T17: 2026-12-22 14:36 and 17:30 (before the run log existed); the second replaced the first after code fixes, nothing was tuned on either
+Note: d3fc54e does not run on its own (missing import), fixed in 46bbb23
+Task T7: review round 1 changes needed (guards and tests; maths right on 320 independent cases); fix running
+Task T28: review round 1 changes needed (tests, one comment; numbers right); fix running
+Decision: T18 also gets the three missing runner tests of app_range.py and one docstring — nobody else touches that file — cost if wrong: none
+Dispatched: T18
+Integration gate after T17: ruff, format, mypy clean; pytest 1923 passed, 24 skipped (three parts, 2:23)
+Task T28: complete (feat/simnba-p6-t28, e2896f7); scoped review approved, 25 of 25 loader breaks caught; merged
+Decision: three.distance is the Phase 5 season distance the 3-point drift was fitted on, not the regression's league distance — cost if wrong: 3-point ranges widen at the wrong pace
+Decision: co-author lines of Haiku implementers stay as they are — cost if wrong: none
+Task T7: fix round 1 done (6617d62, 2210080), scoped review running
+Dispatched: T6, T8
+Task T7: complete (feat/simnba-p6-t7, 2210080); scoped review approved, 320 independent cases within 4.9e-12, all planted breaks caught; merged
+Task T9: review round 1 changes needed (NaN ratings give a confident wrong answer; worker leak; test gaps; maths unbiased over 160,000 games per match-up); fix running
+Task T27: implementer done (8026da1..51341c4); review running
+Decision: T9 gets the feature branch merged in, connects the worker to ./usage and moves MAX_MINUTES and TEAM_MINUTES to web/lib/data/limits.ts (re-exported by load.ts) — importing load.ts pulls the whole loader into a bundle — cost if wrong: none

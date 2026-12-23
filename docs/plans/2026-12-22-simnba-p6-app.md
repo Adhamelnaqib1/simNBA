@@ -39,7 +39,10 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 
 **M4. Simulator.** Phase 4 H, ported: tilted points distribution, home term, usage rescale U(L), overtime, 2,000 games, seed 42. Built teams have no real five-man units, so each possession's five is drawn by systematic sampling over a freshly shuffled roster with inclusion probability s_i, which hits every player's minutes exactly. **Baseline check before use (T3):** on the 2,454 held-out games, Brier of sampled fives against actual fives, paired, SE clustered by home team. If sampled fives are worse with z >= 1.96, real unedited teams use their actual units and the app says which one it used. Pace is the base team's; an all-new team uses the league mean.
 
-**M5. Era translation and 3-point skill.** Phase 5 M3d, M3c, M5b, ported as they are: source mid-rank among training players (member or outsider formula), target quantile, centre a + b z, sigma from the four fitted terms, noise-matched target reference, ends clipped around the point. Noise parameters, era distances and 3-point posteriors are exported, not refitted. Seasons 1979-80 to 2023-24. Warn when the upper end is above the largest actual rate of the target season (Phase 5 finding on tiny source minutes).
+**M5. Era translation and 3-point skill (changed 2026-12-23).** The eleven stats use the league-average regression (`src/simnba/era_regression.py`, `models/era_regression/era_regression.json`, merged into main at c2505a7), not the Phase 5 rank method. Point: `max(0, rate + shift d + stretch rel d + env dZ + envRel rel dZ)`; range: centre a + b point, sigma from distance, minutes and point, learned quantiles, ends clipped around the point (`EraRegression.predict`). Nothing is refitted. 3-point percentage stays Phase 5 M5b (posterior plus drift by era distance). Seasons 1980-81 to 2023-24: 1979-80 has no pace, so it is left out.
+- Why: on the same 261 held-out players the regression loses to pace-only on nothing (beats 7, ties 4), where the rank method lost on two stats; against the rank method it beats 6, ties 4 and loses 3-point attempts (z -2.5). One method for all eleven stats, also where rank did better, so the page says one thing; the 3-point attempts loss is shown on its row.
+- To be said on the page or the testing page: only 12 of the 33 comparisons hold after correction for many tests; points only tie the pace adjustment; these players had been scored before for Phase 5; the point means the same season in another league, the range covers a real later season with ageing, so it is lopsided for stars; each stat is translated alone.
+- Warn when the upper end is above the largest actual rate of the target season.
 
 **M6. System fit.** `w = exp(sum_r p_r sum_j beta_rj axis_j)` per stat from the box factor fits, with the 200 bootstrap betas for the range; if the saved models hold only point betas, T2 regenerates the draws with the Phase 3 code and seed and must match the saved `w_lo`/`w_hi`. No other tool uses it.
 
@@ -74,7 +77,7 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 | Team, swap, trade, simulator | If M1 is approved: the test used ratings trained to 2023-24; the app adds two seasons |
 | Trade | System fit is left out because it did not improve predictions |
 | System fit | The style terms lost to the same model without them (0.107 worse, 2.7 SE). First line of the page |
-| Era machine | The translation lost to a pace-only adjustment for field goal attempts and defensive rebounds. Shown on those rows |
+| Era machine | Every row says where the regression lost to a baseline (3-point attempts, against rank matching); nothing is said where it won or tied |
 | Simulator | Result against the rating-only baseline and the simple normal model, and margin coverage, from the T18 rerun (with unscaled ratings: Brier 0.224 against 0.234, a tie with the normal model, 97% coverage) |
 
 ## Design direction
@@ -111,9 +114,9 @@ Each line has a test in the named task.
 4. A player with no rating, no position or no usage row: shown as unrated, never as 0.0 with a range (T7, T9).
 5. Data file fails to load, or a phone goes offline midway: error state with Retry, chosen team kept (T4).
 
-## UI first (user, 2026-12-22)
-Another branch is changing the formulas. Until it is done: work on the site's look and menus only (`web/`), no maths, no `src/`, no `main` merge, no model runs.
-- **On hold:** T17 (built, last review stopped, not merged), T18, T5, T6, T7, T8, T9, T12, T13, T14, T15.
+## UI first (user, 2026-12-22; ended 2026-12-23)
+Ended: the formula branch is merged into main (c2505a7) and main is merged here; the tasks on hold go on. As it was: another branch is changing the formulas. Until it is done: work on the site's look and menus only (`web/`), no maths, no `src/`, no `main` merge, no model runs.
+- **Was on hold (now going on):** T17 (built, last review stopped, not merged), T18, T5, T6, T7, T8, T9, T12, T13, T14, T15.
 - **Go on:** T21, T22, T10, T11, T23, T24, T25, T26.
 - Pages never calculate. They ask an `Engine` (T22) and draw its answer. The site ships with the engine "not connected", which shows a plain message and no number. T12 to T14 later connect the real maths.
 - Sample numbers exist only in test pages under `/parts/`. A normal build leaves those pages out.
@@ -229,16 +232,16 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 ### T6 — Export: eras and system fit
 - **Files:** `src/simnba/app_export_eras.py`, `tests/test_app_export_eras.py`
 - **Shared resources:** `web/public/data eras`
-- **Depends on:** T2, T4
+- **Depends on:** T2, T4, T28
 - **Acceptance criteria:**
-  - [ ] One file per season 1979-80 to 2023-24 with player totals, minutes, training flag, 3-point posterior; index with noise parameters, distances, interval models, eras, actual maxima
+  - [ ] One file per season 1980-81 to 2023-24 with player totals, minutes, 3-point posterior; index with the regression models, league averages, environment, distances, eras, actual maxima
   - [ ] `fit.json` with role shares, 2025-26 team axes, betas and draws
   - [ ] Stats a season did not record are absent, not zero
 - **Tests:** `uv run pytest -q tests/test_app_export_eras.py`
 - **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** python-pro, pandas-pro
 
 ### T7 — Model: projection, swap, trade, usage
-- **Files:** `web/lib/model/project.ts`, `web/lib/model/usage.ts`, `web/lib/model/mixture.ts`, `web/tests/unit/project.test.ts`
+- **Files:** `web/lib/model/project.ts`, `web/lib/model/usage.ts`, `web/lib/model/mixture.ts`, `web/lib/model/normal.ts`, `web/tests/unit/project.test.ts`
 - **Shared resources:** none
 - **Depends on:** T4
 - **Acceptance criteria:**
@@ -247,12 +250,21 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 - **Tests:** `npm --prefix web test -- project`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** typescript-pro
 
-### T8 — Model: era translation, 3-point, system fit
-- **Files:** `web/lib/model/normal.ts`, `web/lib/model/reference.ts`, `web/lib/model/era.ts`, `web/lib/model/fit.ts`, `web/tests/unit/era.test.ts`
-- **Shared resources:** none
-- **Depends on:** T4
+### T28 — Data contract version 2 for the eras
+- **Files:** `web/lib/data/types.ts`, `web/lib/data/load.ts`, `web/tests/fixtures/make_fixtures.py`, `web/tests/fixtures/data`, `web/tests/golden/era.json`, `src/simnba/app_golden.py`, `tests/test_app_golden.py`, `web/tests/unit/data.test.ts`
+- **Shared resources:** `web data contract`
+- **Depends on:** T4, T22
 - **Acceptance criteria:**
-  - [ ] Normal cdf and inverse within 1e-9 of scipy on the golden grid, tails included
+  - [ ] eras/index.json holds the regression models, league averages and environment; noise and training flags are gone; every field checked on load
+  - [ ] era.json golden cases come from `EraRegression.predict`; all other golden files keep their bytes
+- **Tests:** `npm --prefix web test -- data`; `uv run pytest -q tests/test_app_golden.py`
+- **Model:** haiku. **Reviewer:** `reviewer` (public interface). **Skills:** typescript-pro, python-pro
+
+### T8 — Model: era translation, 3-point, system fit
+- **Files:** `web/lib/model/era.ts`, `web/lib/model/fit.ts`, `web/tests/unit/era.test.ts`
+- **Shared resources:** none
+- **Depends on:** T4, T28
+- **Acceptance criteria:**
   - [ ] `translateSeason(row, source, target, index)` matches golden point, low and high to 1e-6; sets the warning flag of M5
 - **Tests:** `npm --prefix web test -- era`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** typescript-pro
@@ -332,7 +344,7 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 ### T25 — Layout: Era machine, System fit, How it was tested
 - **Files:** `web/components/pages/eras`, `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/app/parts/eras`, `web/app/parts/fit`, `web/app/parts/tested`, `web/tests/e2e/eras-layout.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T10, T11, T22, T27
+- **Depends on:** T10, T11, T22, T27, T28
 - **Acceptance criteria:**
   - [ ] The three screens match the design table, with sample numbers under `/parts/`; System fit opens with its verdict
   - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
@@ -377,7 +389,7 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 - **Acceptance criteria:**
   - [ ] Era: all 11 stats and 3-point percentage with ranges; the two losing stats marked; warning flag shown
   - [ ] System fit opens with its verdict; testing page lists each model, its baseline, win, tie or loss, coverage, seasons, tiers, and the exact meaning of "likely"
-  - [ ] Michael Jordan 1995-96 to 2023-24 equals `example_chi_1995_96.parquet` to 0.1
+  - [ ] Michael Jordan 1995-96 to 2023-24 equals `outputs/era_regression/example.parquet` to 0.1
 - **Tests:** `npm --prefix web run e2e -- eras`
 - **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, dataviz
 
@@ -408,21 +420,20 @@ Another branch is changing the formulas. Until it is done: work on the site's lo
 - T5 and T6 write different files under `web/public/data`; T15 is the only task that writes both.
 
 ## Execution waves
-Tasks on hold (see "UI first") are skipped until the formulas are done; the UI tasks keep this order among themselves.
+Nothing is on hold any more (2026-12-23). A task starts as soon as what it waits for is merged, at most four builders at once.
 
 | Wave | Tasks (run simultaneously) | Waits for |
 |---|---|---|
 | 1 | T1 Web project, tokens, shell, T2 App ratings, T3 Sampled fives check | — |
 | 2 | T17 Learned miss for the ranges, T19 Leftovers in the app ratings, T20 Leftovers in the web shell, T4 Data contract, loader, URL state, golden cases | W1 |
-| 3 | T18 Simulator check with scaled ratings, T21 Test server that drops no requests, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage | W2 |
-| 4 | T8 Model: era translation, 3-point, system fit, T9 Model: simulator and worker | W3 |
-| 5 | T5 Export: teams, ratings, statements, T22 Results interface and test pages | W4 |
-| 6 | T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes, T15 Full export run and output check | W5 |
-| 7 | T27 Shared frame of the tool pages | W6 |
-| 8 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested | W7 |
-| 9 | T26 UI audit before the numbers | W8 |
-| 10 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W9 |
-| 11 | T16 Finish pass, docs, commands | W10 |
+| 3 | T18 Simulator check with scaled ratings, T21 Test server that drops no requests, T7 Model: projection, swap, trade, usage, T9 Model: simulator and worker | W2 |
+| 4 | T5 Export: teams, ratings, statements, T22 Results interface and test pages | W3 |
+| 5 | T28 Data contract version 2 for the eras, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W4 |
+| 6 | T6 Export: eras and system fit, T8 Model: era translation, 3-point, system fit, T27 Shared frame of the tool pages | W5 |
+| 7 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested, T15 Full export run and output check | W6 |
+| 8 | T26 UI audit before the numbers | W7 |
+| 9 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W8 |
+| 10 | T16 Finish pass, docs, commands | W9 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.

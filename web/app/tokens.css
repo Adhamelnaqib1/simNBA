@@ -23,7 +23,8 @@
   --on-accent: #ffffff;
   --other: #c9480f;
   --band: #d9ebe4;
-  --dot: #a9b2c1;
+  --dot: #7d8699;
+  --overlay: rgb(13 21 38 / 0.45);
 
   /* Magnet board */
   --wood: #e2c08d;
@@ -62,7 +63,8 @@
     --on-accent: #07130f;
     --other: #e8743b;
     --band: #17382f;
-    --dot: #566176;
+    --dot: #6b7589;
+    --overlay: rgb(3 6 12 / 0.6);
 
     --wood: #8a6b41;
     --plank: #7b5e38;
@@ -98,6 +100,8 @@
   --size-small: 13px;
   --size-min: 12px;
   --size-logo: 24px;
+  /* The range mark's track in a wide table: about the mockup's 280px. */
+  --size-track: 280px;
 
   /* Radii */
   --radius-panel: 12px;
