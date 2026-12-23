@@ -16,8 +16,6 @@ export function problemSentence(
   sideName?: (side: Side) => string,
 ): string {
   switch (problem.kind) {
-    case "not_connected":
-      return "The numbers are not connected yet.";
     case "incomplete":
       return "Something is still missing: finish your choices to see the numbers.";
     case "minutes_total":

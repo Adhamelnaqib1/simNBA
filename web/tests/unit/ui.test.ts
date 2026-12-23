@@ -359,12 +359,6 @@ describe("DroppedNote", () => {
 describe("problemSentence", () => {
   const nameOf = (id: number): string => (id === 7 ? "Ana Lopez" : "someone");
 
-  it("says the numbers are not connected", () => {
-    expect(problemSentence({ kind: "not_connected" }, nameOf)).toBe(
-      "The numbers are not connected yet.",
-    );
-  });
-
   it("says how far the minutes are from 240 and how to fix it", () => {
     expect(problemSentence({ kind: "minutes_total", total: 236 }, nameOf)).toBe(
       "The minutes add up to 236 and must add up to 240: change them until they do.",
@@ -489,7 +483,6 @@ describe("problemSentence for every kind", () => {
 
   describe("every sentence, with and without a side", () => {
     const problems: readonly Problem[] = [
-      { kind: "not_connected" },
       { kind: "incomplete" },
       { kind: "minutes_total", total: 236 },
       { kind: "minutes_total", total: 236, side: "home" },

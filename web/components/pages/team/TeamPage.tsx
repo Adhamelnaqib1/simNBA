@@ -302,7 +302,6 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
     `${current.team}|${encodeTeam(teamState)}`,
   );
   const shown = answerValue(answer, current.team);
-  const notConnected = answer.status === "problem" && answer.problem.kind === "not_connected";
   const pickHeading =
     picking !== null && picking.spot !== null ? "Put a player on this place" : "Add a player to the bench";
   const onTeam = new Set(current.slots.map((s) => s.playerId));
@@ -391,7 +390,6 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
         index={index}
         answer={shown}
         working={answer.status === "working"}
-        notConnected={notConnected}
         editing={editing}
         onToggle={() => setEditing((on) => !on)}
         onMinutes={setMinutes}
