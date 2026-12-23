@@ -678,3 +678,12 @@ test("the player list stays full when the fit data fails, and each opening tries
   await expect(page.getByText(FIT_LIST)).toBeVisible();
   expect(requests).toBe(3);
 });
+
+test("the 'Both are estimates' mark stands on the 3-point percentage row only", async ({ page }) => {
+  await page.goto(ERAS);
+  await chooseMarlo(page);
+  const result = page.getByRole("region", { name: "Era result" });
+  const mark = "Both are estimates, evened out for few shots";
+  await expect(result.getByRole("row", { name: /3-point percentage/ }).getByText(mark)).toBeVisible();
+  await expect(result.getByText(mark)).toHaveCount(1);
+});
