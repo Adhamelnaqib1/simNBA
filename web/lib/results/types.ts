@@ -89,7 +89,10 @@ export interface TradeAnswer {
 }
 
 export interface FitAnswer extends Sourced {
-  /** Multiplier on the player's rate; 1 is no change. */
+  /**
+   * Multiplier against a team of average style (all axes 0), not against the player's own team or
+   * his recorded rate; 1 is no change.
+   */
   readonly stats: readonly {
     readonly stat: EraStat;
     readonly side: "o" | "d";
