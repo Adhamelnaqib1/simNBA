@@ -475,12 +475,14 @@ test("the possessions sentence stands directly under the Simulator table", async
   await page.goto(TESTED);
   const section = page.getByRole("region", { name: "Simulator" });
   await expect(section.getByRole("table")).toBeVisible();
-  const last = await section.evaluate((el) => {
-    const child = el.lastElementChild;
+  // The possessions sentence is the first thing under the table; the lineup check follows it.
+  const under = await section.evaluate((el) => {
+    const holder = Array.from(el.children).find((c) => c.querySelector("table") !== null);
+    const child = holder?.nextElementSibling;
     return { tag: child?.tagName ?? "", text: child?.textContent ?? "" };
   });
-  expect(last.tag).toBe("P");
-  expect(last.text).toMatch(/^In the simulator's test games, /);
+  expect(under.tag).toBe("P");
+  expect(under.text).toMatch(/^In the simulator's test games, /);
 });
 
 test("the phone notes name only the marks and lines that are drawn at that width", async ({
