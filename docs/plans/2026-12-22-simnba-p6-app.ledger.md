@@ -297,3 +297,5 @@ Decision: T23's test "change team" stays although no page break fails it — cos
 Merged T25 into feat/simnba-p6 (d0dff18), web gate green: typecheck, lint, 826 unit passed / 5 skipped, builds, 623 browser passed / 45 skipped / 0 failed (Python untouched)
 Decision: T12 to T14 re-cut. The pages already ask one Engine, so connecting is a small library (lib/engine) that calls lib/model, not page work: T12 team/swap/fit/era, T13 trade/simulator, T14 connects it and tests every page on the real export. Scope and acceptance values of the approved plan are unchanged — cost if wrong: none, plan_waves.py green
 Task T12: dispatched (branch feat/simnba-p6-t12), brief-t12
+Task T12: built (f935b5b..ffbb229): 878 unit tests passed; Jordan 1995-96 to 2023-24 equals Python in all 11 stats (4 decimals), Oklahoma City net 7.4018 against 7.4003; Opus review dispatched
+Answer to T12: empty `pages` and the tiers "tracking"/"play types" are right in the export; the loader change is on T5's branch; the real-export tests run on the untouched export after T5's merge
