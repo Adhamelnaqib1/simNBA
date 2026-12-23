@@ -147,11 +147,12 @@ def test_draw_rounding_error_is_below_tolerance() -> None:
 
 
 def test_team_minutes_add_to_240_exactly() -> None:
-    # Shares of one team: each side's shares sum to 5 players on court, each share is at most 1.
-    share_o = np.array([1.0, 1.0, 1.0, 0.9, 0.5, 0.3, 0.3])
-    share_d = np.array([1.0, 0.95, 1.0, 0.85, 0.6, 0.3, 0.3])
-    minutes = ex.team_minutes(share_o, share_d)
+    # Shares of one team: each side sums to 5 players on court. 48 x 0.99 = 47.52 and 48 x 0.21 =
+    # 10.08 minutes leave fractional tenths, so the largest-remainder step must decide the last one.
+    share = np.array([1.0, 1.0, 1.0, 0.99, 0.5, 0.3, 0.21])
+    minutes = ex.team_minutes(share, share)
     assert np.round(minutes * 10).sum() == 2400
+    assert minutes[6] == 10.1  # the largest remainder (0.8 of a tenth) takes the extra tenth
     assert np.allclose(minutes * 10, np.round(minutes * 10))
 
 
@@ -177,6 +178,22 @@ def test_statement_whose_verdict_disagrees_with_its_scores_is_an_error() -> None
     with pytest.raises(ValueError, match="disagree"):
         ex.checked_statement(
             model=2.0, baseline=3.0, z=-2.5, verdict="beats", lower_is_better=True, label="x"
+        )
+
+
+def test_statement_whose_verdict_word_is_wrong_for_its_z_is_an_error() -> None:
+    # The scores and the sign agree (model better, z positive) but z = 1.0 is a tie, not a win.
+    with pytest.raises(ValueError, match="verdict beats disagrees"):
+        ex.checked_statement(
+            model=2.0, baseline=3.0, z=1.0, verdict="beats", lower_is_better=True, label="x"
+        )
+
+
+def test_statement_whose_z_sign_contradicts_its_scores_is_an_error() -> None:
+    # The verdict matches the z (loses), but the scores say the model is better: the sign is wrong.
+    with pytest.raises(ValueError, match="sign disagrees"):
+        ex.checked_statement(
+            model=2.0, baseline=3.0, z=-2.5, verdict="loses", lower_is_better=True, label="x"
         )
 
 
