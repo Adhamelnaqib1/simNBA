@@ -833,6 +833,25 @@ test.describe("before and after marks on a narrow screen", () => {
   }
 });
 
+test.describe("trade lab history and links", () => {
+  test("Back and then Forward bring the trade back as it was", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1`);
+    await page.getByRole("button", { name: new RegExp(`^Quincy Aldous, `) }).click();
+    await page.getByRole("button", { name: "Put Quincy Aldous at the end of the lane to Northfield" }).click();
+    await expect(page).toHaveURL(/ao=133/);
+    await page.goBack();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toHaveCount(0);
+    await page.goForward();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Quincy Aldous")).toBeVisible();
+  });
+
+  test("a link with hand-set minutes opens with them for the player on the team the player joins", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133&m=133:300`);  // tenths of a minute: 300 is 30
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    expect(Number(await page.getByRole("slider", { name: "Minutes for Quincy Aldous" }).inputValue())).toBe(30);
+  });
+});
+
 test.describe("trade lab team picks are no undo step", () => {
   test("picking the team already chosen is not an undo step; one Undo takes back the send", async ({ page }) => {
     await page.goto(`${TRADE}?a=4&b=1`);
