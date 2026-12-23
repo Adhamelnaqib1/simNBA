@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect, test } from "@playwright/test";
 
 import { useFixtureData } from "./data";
 import { expectNoSidewaysScroll } from "./helpers";
@@ -117,6 +117,45 @@ test.describe("team builder, the real route", () => {
 async function waitForChange(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
+
+test.describe("bench tray, keyboard", () => {
+  /** Whether a magnet's box lies inside the tray's box, to half a pixel. Null while either is not drawn. */
+  async function fitsInTray(tray: Locator, magnet: Locator): Promise<boolean | null> {
+    const trayBox = await tray.boundingBox();
+    const box = await magnet.boundingBox();
+    if (trayBox === null || box === null) return null;
+    return box.x >= trayBox.x - 0.5 && box.x + box.width <= trayBox.x + trayBox.width + 0.5;
+  }
+
+  test("every bench magnet is fully inside the tray when it takes focus, at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const tray = page.locator('[data-tray="bench"]');
+    const magnets = tray.locator("[data-player]");
+    const count = await magnets.count();
+    expect(count).toBeGreaterThan(1);
+    await magnets.first().focus();
+    for (let i = 0; i < count; i++) {
+      // The scroll is smooth, so the magnet is checked until it has settled.
+      await expect.poll(() => fitsInTray(tray, magnets.nth(i)), { message: `magnet ${i} fits` }).toBe(true);
+      await page.keyboard.press("Tab");
+    }
+  });
+
+  test("with reduced motion the tray moves at once, so the magnet is in view on the first check", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const tray = page.locator('[data-tray="bench"]');
+    const magnets = tray.locator("[data-player]");
+    await magnets.first().focus();
+    const last = magnets.last();
+    await last.focus();
+    expect(await fitsInTray(tray, last)).toBe(true);
+  });
+});
 
 test.describe("player swap, sample numbers", () => {
   test("opens with nothing chosen and says what to tap first", async ({ page }) => {

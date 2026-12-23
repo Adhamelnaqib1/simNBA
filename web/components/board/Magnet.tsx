@@ -21,6 +21,15 @@ interface Props {
 }
 
 /**
+ * Brings a focused magnet fully into view inside its tray, a row that scrolls sideways. Only what
+ * is needed scrolls: "nearest" keeps the page from jumping, and reduced motion makes it instant.
+ */
+function revealInTray(element: HTMLElement): void {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce ? "instant" : "smooth" });
+}
+
+/**
  * A player on a place. Shows the position on the disc, or a dashed disc when unrated. While this
  * player is being dragged, the disc is drawn in the drag layer and this place shows an empty ring.
  */
@@ -52,6 +61,7 @@ export function Magnet({ player, zone, index, align = "centre" }: Props) {
       onPointerUp={ctx.release}
       onPointerCancel={ctx.cancel}
       onLostPointerCapture={ctx.cancel}
+      onFocus={tray ? (event) => revealInTray(event.currentTarget) : undefined}
     >
       {/* The name a screen reader says. The visible letters and tag are hidden from it: the visible
           text is not a substring of the full name, so an aria-label would not match what is seen. */}
