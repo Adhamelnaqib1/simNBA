@@ -14,6 +14,12 @@ import styles from "./Answer.module.css";
 /** A fast answer never shows the working state: it would only flash. */
 const WAIT_MS = 150;
 
+/** A question that takes longer than this is said to be working out; a shorter one is not. */
+const SLOW_MS = 1000;
+
+/** The updated answers are said once, after no new question has come for this long. */
+const RESTED_MS = 1000;
+
 const FAILED_TEXT = "The numbers could not be worked out.";
 
 export interface AnswerProps<T> {
@@ -44,18 +50,30 @@ function useSettled(on: boolean, ms: number): boolean {
 }
 
 /**
- * True for a ready answer that is new since the first one this panel showed. The first answer is
- * not announced: the reader has not seen anything change yet.
+ * How many ready answers this panel has shown that are new since the first one. The first answer
+ * does not count: the reader has not seen anything change yet.
  */
-function useAnnouncement<T>(state: AnswerState<T>): boolean {
-  const [seen, setSeen] = useState<{ value: T; announce: boolean } | null>(null);
-  if (state.status !== "ready") return false;
+function useNewAnswerCount<T>(state: AnswerState<T>): number {
+  const [seen, setSeen] = useState<{ value: T; count: number } | null>(null);
+  if (state.status !== "ready") return seen?.count ?? 0;
   if (seen === null || seen.value !== state.value) {
     // Our own state, set while drawing: React draws again at once with the new value.
-    setSeen({ value: state.value, announce: seen !== null });
-    return false;
+    const count = seen === null ? 0 : seen.count + 1;
+    setSeen({ value: state.value, count });
+    return seen?.count ?? 0;
   }
-  return seen.announce;
+  return seen.count;
+}
+
+/** The count once it has stayed the same for `ms`, so a burst of new answers is said once. */
+function useRested(count: number, ms: number): number {
+  const [rested, setRested] = useState(0);
+  useEffect(() => {
+    if (count === 0) return undefined;
+    const timer = setTimeout(() => setRested(count), ms);
+    return () => clearTimeout(timer);
+  }, [count, ms]);
+  return rested;
 }
 
 /**
@@ -78,7 +96,8 @@ export function Answer<T>({
       ? state.previous
       : null;
   const waitedLong = useSettled(state.status === "working" && old === null, WAIT_MS);
-  const announce = useAnnouncement(state);
+  const newAnswers = useNewAnswerCount(state);
+  const rested = useRested(newAnswers, RESTED_MS);
 
   let body: ReactNode = null;
   if (state.status === "idle") {
@@ -98,6 +117,7 @@ export function Answer<T>({
     body = children(state.value);
   }
   const kept = state.status === "working" && old !== null;
+  const slowKept = useSettled(kept, SLOW_MS);
 
   // Visible words for a problem or a failure, spoken words for an update; never both for one event.
   let text = "";
@@ -108,9 +128,9 @@ export function Answer<T>({
   } else if (state.status === "failed") {
     text = FAILED_TEXT;
     visible = true;
-  } else if (kept) {
+  } else if (slowKept) {
     text = "Working out the new numbers";
-  } else if (announce) {
+  } else if (newAnswers > 0 && rested === newAnswers) {
     text = "Numbers updated";
   }
 

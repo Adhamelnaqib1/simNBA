@@ -174,8 +174,44 @@ test("the team answer shows loading, then keeps the old answer while the new one
     .click();
   await expect(answer.locator('[aria-busy="true"]')).toBeVisible();
   await expect(answer.getByText("Net rating")).toBeVisible();
-  await expect(answer.getByText("Working out the new numbers")).toBeAttached();
+  // The sample answer takes 600 ms, under the 1,000 ms a question must take to be said.
+  await expect(answer.getByText("Working out the new numbers")).toHaveCount(0);
   await expect(answer.getByText("Numbers updated")).toBeAttached();
+});
+
+test("ten quick answers are announced once, as Numbers updated, after they rest", async ({
+  page,
+}) => {
+  await page.goto(FRAME);
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  await page.evaluate(() => {
+    const window_ = window as Window & { __announced?: number; __working?: number };
+    window_.__announced = 0;
+    window_.__working = 0;
+    const last = new WeakMap<Element, string>();
+    new MutationObserver(() => {
+      for (const node of document.querySelectorAll('[role="status"]')) {
+        const text = node.textContent ?? "";
+        if (last.get(node) === text) continue;
+        last.set(node, text);
+        if (text === "Numbers updated") window_.__announced = (window_.__announced ?? 0) + 1;
+        if (text === "Working out the new numbers") window_.__working = (window_.__working ?? 0) + 1;
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  const change = page.getByRole("button", {
+    name: "Change the first player's minutes by 6",
+    exact: true,
+  });
+  for (let press = 0; press < 10; press += 1) await change.click();
+  await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
+  // Wait past the rest time, then check that no second announcement came.
+  await page.waitForTimeout(2000);
+  const counts = await page.evaluate(() => {
+    const window_ = window as Window & { __announced?: number; __working?: number };
+    return { announced: window_.__announced, working: window_.__working };
+  });
+  expect(counts).toEqual({ announced: 1, working: 0 });
 });
 
 test("the loading text appears only after 150 ms, not at once", async ({ page }) => {
