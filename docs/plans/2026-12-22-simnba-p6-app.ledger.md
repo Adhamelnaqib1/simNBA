@@ -326,3 +326,5 @@ Task T24: fix round 2 part 2 complete (85c012c..e03a293): a traded player counts
 Decision: T13 starts from the T24 branch before T24's review is over, because it only needs lib/state (pairRosters, minutesAfterTrade), whose signatures are settled — cost if wrong: one small rework of games.ts
 Decision: T13's 'trade and trade back' test means the mirrored trade gives both teams the same answer; a literal trade back from the base rosters is unknown_player — a trade question carries base rosters only — cost if wrong: one test
 Task T23: complete (branch feat/simnba-p6-t23, last fix 7891f1e..a2ec480, Opus review approved | 1 minor parked: slider tests press beside the thumb)
+Decision: T26 is done in parts with disjoint files instead of one task: 26a components/ui and pages/frame, 26b components/board (both start before T24 is merged: T24 does not touch these folders), 26c lib/state, fixtures and pages (after T24), then the Opus audit with pictures — one builder cannot hold all 45 points — cost if wrong: a small merge conflict in tests
+Wave 9a: dispatched T26a, T26b (T13 running, T24 in review)
