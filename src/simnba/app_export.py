@@ -1052,7 +1052,7 @@ def shrink_statements(
         pages=[],
         stat=None,
         model="Simulator with the team ratings, pulled toward the average",
-        target="Home win chance, test games, given the real lineups",
+        target="Home win chance, test games, given the real lineups and pace",
         baseline="The same model without the pull toward the average",
         metric="Win chance error (Brier score), lower is better",
         model_score=as_float(both["scaled_brier"]),
@@ -1067,7 +1067,9 @@ def shrink_statements(
 
 
 def simulator_statements(summary: Mapping[str, Any], heldout: str) -> list[dict[str, Any]]:
-    """Win probabilities against the two rating baselines, on the two-team standard error."""
+    """Win probabilities against the two rating baselines, on the two-team standard error. The
+    simulated games used the real five-man units and pace of the test season, and the target says
+    so."""
     specs = (
         ("simulator-rating-only", "r1", SIM_BASELINES["r1"]),
         ("simulator-normal", "r2", SIM_BASELINES["r2"]),
@@ -1081,7 +1083,7 @@ def simulator_statements(summary: Mapping[str, Any], heldout: str) -> list[dict[
                 pages=["simulator"],
                 stat=None,
                 model="Simulator with the team ratings, pulled toward the average",
-                target="Home win chance, test games, given the real lineups",
+                target="Home win chance, test games, given the real lineups and pace",
                 baseline=label,
                 metric="Win chance error (Brier score), lower is better",
                 model_score=as_float(both["scaled_brier"]),
@@ -1236,7 +1238,8 @@ def coverage_block(
     scaled simulator run. ortg and drtg are relative to the season average (as M7 defines them).
 
     Each text says what the test was given: the projections used the test season's own on-court
-    shares, for a change in both seasons, and the simulated games used the real five-man units.
+    shares, for a change in both seasons, and the simulated games used the real five-man units
+    and the teams' real pace in that season (phase4.pace_map of the held-out seasons).
     """
     levels = range_doc["coverage"]["levels"]
     changes = range_doc["coverage"]["changes"]
@@ -1269,7 +1272,7 @@ def coverage_block(
             changes["net"]["after_intercept"],
         ),
         "margin": coverage_entry(
-            "Simulated game margin inside its 95% interval, given the real lineups",
+            "Simulated game margin inside its 95% interval, given the real lineups and pace",
             summary["coverage"]["scaled_actual"]["both"],
         ),
     }

@@ -995,7 +995,7 @@ def test_team_and_simulator_targets_say_the_test_season_used_the_real_minutes_an
     }
     sims = {r["key"]: r for r in ex.simulator_statements(summary, HELD)}
     for row in sims.values():
-        assert row["target"] == "Home win chance, test games, given the real lineups"
+        assert row["target"] == "Home win chance, test games, given the real lineups and pace"
     assert sims["simulator-rating-only"]["baseline"] == (
         "Win chance from both teams' net ratings of the season before"
     )
@@ -1075,12 +1075,12 @@ def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> 
 
 def test_every_coverage_text_says_what_the_test_was_given() -> None:
     """Both held-out projections behind a level or a change use the season's own on-court shares
-    (app_range.fit_origin), and the margin comes from the real five-man units
-    (app_lineups "scaled_actual"), so each text says so, in the words of the test rows."""
+    (app_range.fit_origin). The margin comes from the real five-man units and pace (app_lineups
+    "scaled_actual" and phase4.pace_map). Each text says so, in the words of the test rows."""
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
     endings = {key: cell["what"].rsplit(", ", 1)[1] for key, cell in block.items()}
-    assert endings.pop("margin") == "given the real lineups"
+    assert endings.pop("margin") == "given the real lineups and pace"
     assert set(endings) == {"net", "ortg", "drtg", "netBefore", "change", "changeWithSeason"}
     assert set(endings.values()) == {"given who really played"}
 
@@ -1170,7 +1170,7 @@ def test_forward_shrink_target_counts_projections_and_team_seasons_from_the_save
         "6 team seasons, given who really played"
     )
     sim_shrink = {s["key"]: s for s in ex.shrink_statements(range_doc, summary)}["simulator-shrink"]
-    assert sim_shrink["target"] == "Home win chance, test games, given the real lineups"
+    assert sim_shrink["target"] == "Home win chance, test games, given the real lineups and pace"
     assert train["heldout"] == "Earlier seasons, forward tests 2014-15 to 2016-17"
 
 
