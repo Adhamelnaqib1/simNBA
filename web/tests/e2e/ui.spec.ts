@@ -555,6 +555,19 @@ for (const picker of CURRENT_PICKERS) {
   });
 }
 
+test("a long name in the row header keeps a column of about 7.25em at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(PAGE);
+  const header = page
+    .getByRole("table", { name: "A long name and a double position" })
+    .getByRole("rowheader", { name: "Wolfeschlegelsteinhausenbergerdorff", exact: true });
+  const box = await header.boundingBox();
+  const fontPx = await header.evaluate((cell) => parseFloat(getComputedStyle(cell).fontSize));
+  if (box === null) throw new Error("the long name has no box");
+  // Without the floor, this column is about 91px and the name takes three lines.
+  expect(box.width).toBeGreaterThanOrEqual(7.25 * fontPx - 0.5);
+});
+
 test("a long player name keeps its row tall enough for all its text at 390px", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(PAGE);
