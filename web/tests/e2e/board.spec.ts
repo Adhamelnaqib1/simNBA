@@ -454,7 +454,7 @@ test.describe("touch", () => {
     const team = group(page, TEAM);
     const bench = team.getByRole("list", { name: "Bench" });
     await team.scrollIntoViewIfNeeded();
-    const start = await discOf(team, "Sami Kowal");
+    const start = await shownDisc(team, "Sami Kowal");
     const before = await benchOrder(team);
     expect(before.slice(0, 3)).toEqual(["Montgomery-Okonkwo-Lindqvist III", "Brannock", "Kowalno rating"]);
     const brannock = await discOf(team, "Ilse Brannock");
@@ -624,7 +624,7 @@ test.describe("touch", () => {
     const team = group(page, TEAM);
     const bench = team.getByRole("list", { name: "Bench" });
     await team.scrollIntoViewIfNeeded();
-    const start = centre(await magnet(team, "Sami Kowal").boundingBox());
+    const start = await shownDisc(team, "Sami Kowal");
     await touchPath(page, swipe(start, { x: start.x - 120, y: start.y }));
     await expect.poll(() => bench.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     await expect(magnet(team, "Sami Kowal")).toHaveAccessibleName(/on the bench/);
@@ -659,6 +659,17 @@ async function lifted(page: Page): Promise<{
 /** The point a magnet is held at, measured from its disc: where the pointer went down, offset from the disc centre. */
 async function discOf(scope: Locator, name: string): Promise<{ x: number; y: number }> {
   return centre(await magnet(scope, name).locator("[data-disc]").boundingBox());
+}
+
+/**
+ * The centre of a bench magnet's disc, or the last point the bench still shows of it. The gutter
+ * beside a scrolling bench cuts its right edge, and a finger cannot start on the cut-off part.
+ */
+async function shownDisc(scope: Locator, name: string): Promise<{ x: number; y: number }> {
+  const disc = await discOf(scope, name);
+  const list = await scope.getByRole("list", { name: "Bench" }).boundingBox();
+  if (list === null) throw new Error("no bench");
+  return { x: Math.min(disc.x, list.x + list.width - 6), y: disc.y };
 }
 
 /** The offset from one point to another: how far the disc centre is from where the pointer went down. */
