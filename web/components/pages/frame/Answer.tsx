@@ -130,7 +130,8 @@ export function Answer<T>({
     visible = true;
   } else if (slowKept) {
     text = "Working out the new numbers";
-  } else if (newAnswers > 0 && rested === newAnswers) {
+  } else if (state.status === "ready" && newAnswers > 0 && rested === newAnswers) {
+    // Only a ready answer is said: while a new question works, the last announcement is cleared.
     text = "Numbers updated";
   }
 
