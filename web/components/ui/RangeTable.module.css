@@ -54,7 +54,9 @@
 }
 
 /* A name with a very long part may break inside, so it cannot push the table out of its box. Its
-   column still keeps room for a part of about 13 letters. */
+   column is at least 7.25em (about 109px at 320px). Measured at 320px: a part of 12 letters such
+   as "Antetokounmp" (about 102px) fits, and "Antetokounmpo" (13 letters, about 111px) does not
+   and breaks inside. */
 .table .long {
   min-width: 7.25em;
   overflow-wrap: anywhere;
