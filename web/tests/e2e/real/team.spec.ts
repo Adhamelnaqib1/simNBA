@@ -110,3 +110,36 @@ test("the copied link opened in a new page shows the same number", async ({ page
   await expect(heroFigure(second)).toContainText(shown, { timeout: 5000 });
   await second.close();
 });
+
+/** The change region of the swap page, with every space removed (its labels run into the numbers). */
+async function changeText(page: Page): Promise<string> {
+  const text = await page.getByRole("region", { name: "Change in net rating" }).innerText();
+  return text.replace(/\s+/g, "");
+}
+
+test("a star swapped for a player from outside the roster lowers the net rating, and swapping back restores it", async ({
+  page,
+}) => {
+  const expected = await expectedOpeningNet();
+  const watch = watchPage(page);
+  await page.goto("/swap/");
+  await page.getByRole("button", { name: /^Shai Gilgeous-Alexander, position/ }).click();
+  await page.getByRole("button", { name: "Choose who comes in", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Piatkowski");
+  await page.getByRole("option", { name: /^Eric Piatkowski/ }).click();
+  await expect(page.getByRole("region", { name: "Change in net rating" })).toContainText("−", {
+    timeout: 5000,
+  });
+  const swapped = await changeText(page);
+  expect(swapped).toContain(`BeforeLikelyat${expected}`);
+  expect(swapped).toMatch(/−\d+\.\d/);
+  // The swap is kept, so Eric is on the floor; he goes out again and the star comes back in.
+  await page.getByRole("button", { name: "Keep this swap", exact: true }).click();
+  await page.getByRole("button", { name: /^Eric Piatkowski, position/ }).click();
+  await page.getByRole("button", { name: "Choose who comes in", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Shai Gilgeous");
+  await page.getByRole("option", { name: /^Shai Gilgeous-Alexander/ }).click();
+  await expect.poll(() => changeText(page), { timeout: 5000 }).toContain(`AfterLikelyat${expected}`);
+  await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
