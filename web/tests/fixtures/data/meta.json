@@ -144,6 +144,23 @@
       "verdict": "ties",
       "n": 300,
       "heldout": "1995-96 to 2023-24"
+    },
+    {
+      "key": "system-fit-style",
+      "pages": [
+        "fit"
+      ],
+      "stat": null,
+      "model": "System fit",
+      "target": "Per-100 stats of players in another team's style",
+      "baseline": "Same model without team style",
+      "metric": "Mean deviation",
+      "modelScore": 7.538,
+      "baselineScore": 7.432,
+      "z": -2.7,
+      "verdict": "loses",
+      "n": 2454,
+      "heldout": "2024-25 to 2025-26"
     }
   ],
   "shrink": {
@@ -159,8 +176,8 @@
   },
   "simulatorUsageMissing": 0.03,
   "styleTest": {
-    "difference": 0.107,
-    "z": 2.7,
+    "difference": -0.107,
+    "z": -2.7,
     "used": false
   },
   "provenance": {

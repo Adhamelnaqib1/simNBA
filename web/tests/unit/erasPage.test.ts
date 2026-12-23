@@ -263,35 +263,40 @@ describe("era table", () => {
 });
 
 describe("system fit verdict", () => {
-  it("says the style terms are worse, with the numbers from the file", () => {
-    expect(fitVerdict({ difference: 0.107, z: 2.7 })).toBe(
+  // The rule everywhere (as tests[].z): positive means the model with team style is better.
+  // The real export: difference -0.1066, z -2.712, and style really lost.
+  it("says worse for the real export, where the z is -2.712", () => {
+    expect(fitVerdict({ difference: -0.10660541, z: -2.7124325 })).toBe(
       "Worse by 0.107, 2.7 standard errors.",
     );
   });
 
-  it("says no clear difference below 1.96 standard errors", () => {
-    expect(fitVerdict({ difference: 0.02, z: 1.2 })).toBe(
-      "No clear difference: 0.020, 1.2 standard errors.",
+  it("says better when the z is positive and clears 1.96", () => {
+    expect(fitVerdict({ difference: 0.10660541, z: 2.7124325 })).toBe(
+      "Better by 0.107, 2.7 standard errors.",
     );
   });
 
-  it("says better when the sign says it did not lose", () => {
-    expect(fitVerdict({ difference: -0.05, z: -2.2 })).toBe(
-      "Better by 0.050, 2.2 standard errors.",
+  it("says no clear difference for a z near zero", () => {
+    expect(fitVerdict({ difference: 0.02, z: 1.2 })).toBe(
+      "No clear difference: 0.020, 1.2 standard errors.",
+    );
+    expect(fitVerdict({ difference: -0.02, z: -1.2 })).toBe(
+      "No clear difference: 0.020, 1.2 standard errors.",
     );
   });
 });
 
 describe("system fit lead and readings", () => {
   it("says the tool is not for picking players, and says why, by the sign of the test", () => {
-    expect(fitLead({ difference: 0.107, z: 2.7 })).toBe(
+    expect(fitLead({ difference: -0.10660541, z: -2.7124325 })).toBe(
       "Do not use this to pick players. Adding team style made predictions worse than leaving it out, so no other tool uses it.",
     );
     expect(fitLead({ difference: 0.01, z: 0.5 })).toBe(
       "Do not use this to pick players. Adding team style made no clear difference to predictions, so no other tool uses it.",
     );
-    expect(fitLead({ difference: -0.05, z: -2.2 })).toBe(
-      "Do not use this to pick players. Adding team style made predictions better, but not clearly enough to use, so no other tool uses it.",
+    expect(fitLead({ difference: 0.10660541, z: 2.7124325 })).toBe(
+      "Do not use this to pick players. Adding team style made predictions better, so no other tool uses it.",
     );
   });
 

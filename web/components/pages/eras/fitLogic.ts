@@ -11,10 +11,13 @@ const CLEAR_Z = 1.96;
 
 type StyleTest = Pick<Meta["styleTest"], "difference" | "z">;
 
-/** Which way the style test points: worse, no clear difference, or better. */
+/**
+ * Which way the style test points, by the one rule used everywhere (as tests[].z): positive means
+ * the model with team style is better. The real export has z -2.712, and style really lost.
+ */
 function direction(test: StyleTest): "worse" | "same" | "better" {
-  if (test.z >= CLEAR_Z) return "worse";
-  if (test.z <= -CLEAR_Z) return "better";
+  if (test.z >= CLEAR_Z) return "better";
+  if (test.z <= -CLEAR_Z) return "worse";
   return "same";
 }
 
@@ -41,7 +44,7 @@ export function fitLead(test: StyleTest): string {
     case "same":
       return `${start} Adding team style made no clear difference to predictions, ${end}`;
     case "better":
-      return `${start} Adding team style made predictions better, but not clearly enough to use, ${end}`;
+      return `${start} Adding team style made predictions better, ${end}`;
   }
 }
 
