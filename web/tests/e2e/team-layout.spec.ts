@@ -8,8 +8,9 @@ const TEAM = "/parts/team/";
 const SWAP = "/parts/swap/";
 const WIDTHS = [320, 390, 768, 1024, 1360, 1920];
 
-const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 const buttonNamed = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** The page title: the team's city and season. The fixture teams are made up, so only the shape is checked. */
+const titleHeading = (page: Page) => page.getByRole("heading", { level: 1, name: /, 2025-26$/ });
 
 /** Waits until the team answer is drawn: its hero figure's label is on the page. */
 async function waitForRating(page: Page): Promise<void> {
@@ -19,7 +20,7 @@ async function waitForRating(page: Page): Promise<void> {
 test.describe("team builder, sample numbers", () => {
   test("opens on the best team of the newest season, with its sample banner", async ({ page }) => {
     await page.goto(TEAM);
-    await expect(heading(page, "Oklahoma City, 2025-26")).toBeVisible();
+    await expect(titleHeading(page)).toBeVisible();
     await expect(page.getByText("Sample numbers, made up to test the look.")).toBeVisible();
     await waitForRating(page);
     await expect(buttonNamed(page, "Change team")).toBeVisible();
@@ -41,13 +42,14 @@ test.describe("team builder, sample numbers", () => {
     await buttonNamed(page, "Change minutes").click();
     const list = page.getByRole("list", { name: "Players on the team" });
     const firstSlider = list.getByRole("slider").first();
-    const before = await firstSlider.getAttribute("aria-valuenow");
+    const shown = list.locator("output").first();
+    const before = await shown.textContent();
     await firstSlider.focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByText("Everyone else shares the difference, so the team stays at 240.")).toBeVisible();
     await expect(buttonNamed(page, "Undo")).toBeEnabled();
     await buttonNamed(page, "Undo").click();
-    await expect(list.getByRole("slider").first()).toHaveAttribute("aria-valuenow", before ?? "");
+    await expect(list.locator("output").first()).toHaveText(before ?? "");
   });
 
   test("the picker says a player on the team is already there", async ({ page }) => {
@@ -56,8 +58,9 @@ test.describe("team builder, sample numbers", () => {
     await buttonNamed(page, "Add player").click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("searchbox").fill("Shai");
+    await dialog.getByRole("searchbox").fill("Quincy");
     await expect(dialog.getByText("already on this team").first()).toBeVisible();
+    await expect(dialog.getByRole("option", { name: /Quincy Aldous/ })).toBeDisabled();
   });
 
   test("the players table names the rating's gaps in words", async ({ page }) => {
@@ -106,15 +109,34 @@ test.describe("team builder, the real route", () => {
     await page.goto("/");
     await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
     await expect(page.getByText("Projected net rating, points per 100 possessions")).toHaveCount(0);
-    await expect(heading(page, "Oklahoma City, 2025-26")).toBeVisible();
+    await expect(titleHeading(page)).toBeVisible();
   });
 });
+
+/** Waits until the change in net rating is drawn from a finished question. */
+async function waitForChange(page: Page): Promise<void> {
+  await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
+}
 
 test.describe("player swap, sample numbers", () => {
   test("opens with nothing chosen and says what to tap first", async ({ page }) => {
     await page.goto(SWAP);
-    await expect(heading(page, "Swap a player on Oklahoma City")).toBeVisible();
-    await expect(page.getByText("Tap the player who goes out.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /^Swap a player on / })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Change in net rating" }).getByText("Tap the player who goes out.")).toBeVisible();
     await expect(buttonNamed(page, "Choose who comes in")).toBeVisible();
+  });
+
+  test("a swap: choose who goes out and who comes in, see the change, and keep it", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForChange(page);
+    await page.getByRole("list", { name: "Bench" }).getByRole("button").first().click();
+    await buttonNamed(page, "Pick from all players").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
+    await expect(page.getByText(/takes the .* minutes of /)).toBeVisible();
+    await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
+    await buttonNamed(page, "Keep this swap").click();
+    await expect(page.getByText("is on the team now.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "open the team in Team builder" })).toHaveAttribute("href", /^\/\?/);
   });
 });
