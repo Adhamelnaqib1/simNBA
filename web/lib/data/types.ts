@@ -228,7 +228,11 @@ export interface EraIndex {
   env: number[][];
   /** Largest actual per-36 rate among players above 1,000 minutes, the group of the Phase 5 finding. */
   actualMax: Record<EraStat, (number | null)[]>;
-  /** For 3-point percentage only: era distance[s][t] (symmetric, zero diagonal) and skill drift. */
+  /**
+   * For 3-point percentage only: the Phase 5 season distance[s][t] (simnba.era_translate.era_distance),
+   * symmetric with zero diagonal, and skill drift. It is not the regression's league distance that
+   * EraModel.variance.distance multiplies; the site computes that one from env, means, envSd and meanSd.
+   */
   three: { intercept: (number | null)[]; drift: number; distance: number[][] };
 }
 /** The league-average regression of one stat (simnba.era_regression.EraRegression). */

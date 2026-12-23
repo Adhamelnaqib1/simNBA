@@ -419,13 +419,40 @@ const guardCases: GuardCase[] = [
     message: "eras/index.json: eras.models.pts.meanSd should be above zero.",
   },
   {
-    name: "model quantiles out of order",
+    name: "model quantiles equal (not above each other)",
     file: "eras/index.json",
     override: edited("eras/index.json", (r) => {
-      obj(obj(r.models).pts).qLo = 2.5;
+      obj(obj(r.models).pts).qLo = 1.9;
     }),
     load: (l) => l.loadEraIndex(),
     message: "eras/index.json: eras.models.pts.qHi should be above qLo.",
+  },
+  {
+    name: "a model shift that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      obj(obj(r.models).pts).shift = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.shift should be a finite number.",
+  },
+  {
+    name: "a model environment coefficient that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(obj(r.models).pts).env)[1] = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.env[1] should be a finite number.",
+  },
+  {
+    name: "a model environment-relative coefficient that is missing",
+    file: "eras/index.json",
+    override: edited("eras/index.json", (r) => {
+      arr(obj(obj(r.models).pts).envRel)[2] = null;
+    }),
+    load: (l) => l.loadEraIndex(),
+    message: "eras/index.json: eras.models.pts.envRel[2] should be a finite number.",
   },
   {
     name: "a zero league mean in one season",
