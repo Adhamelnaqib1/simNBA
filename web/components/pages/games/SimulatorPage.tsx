@@ -20,6 +20,7 @@ import { unratedSentence } from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
+import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
 import { TeamPicker } from "@/components/ui/TeamPicker";
@@ -95,9 +96,9 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
   return (
     <div className={stale ? `${styles.result} ${styles.stale}` : styles.result}>
       <h2 className={styles.winner}>{`${homeName} wins`}</h2>
-      <p className={styles.share}>{sharePercent(homeWins.point)}</p>
+      <p className={styles.share}>{homeAwayShares(homeWins.point).home}</p>
       <p>{`Between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
-      <p>{`${awayName} wins ${sharePercent(1 - homeWins.point)}.`}</p>
+      <p>{`${awayName} wins ${homeAwayShares(homeWins.point).away}.`}</p>
       <MarginHistogram
         margins={answer.margins}
         homeName={homeName}
@@ -106,10 +107,10 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
         homeWins={homeWins}
       />
       {answer.lineups.home === "sampled" ? (
-        <p className={styles.quiet}>{`${homeName}'s fives are drawn from its minutes, because this roster never played together.`}</p>
+        <p className={styles.quiet}>{`${homeName}'s fives are drawn from its minutes.`}</p>
       ) : null}
       {answer.lineups.away === "sampled" ? (
-        <p className={styles.quiet}>{`${awayName}'s fives are drawn from its minutes, because this roster never played together.`}</p>
+        <p className={styles.quiet}>{`${awayName}'s fives are drawn from its minutes.`}</p>
       ) : null}
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
       <p className={styles.quiet}>{`Seed ${answer.seed}: the same link gives the same games.`}</p>
@@ -264,7 +265,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         <div ref={resultRef}>
         <Panel label="Simulated games" busy={answer.status === "working"}>
           <p role="status" className={sr.srOnly}>
-            {answer.status === "ready" ? `${shownHome} wins ${sharePercent(answer.value.homeWins.point)}.` : ""}
+            {answer.status === "ready" ? `${shownHome} wins ${homeAwayShares(answer.value.homeWins.point).home}.` : ""}
           </p>
           {stale ? (
             <div className={styles.staleRow}>

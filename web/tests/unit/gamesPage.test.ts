@@ -13,6 +13,7 @@ import {
   simRule,
 } from "@/components/pages/games/simBoard";
 import { changeSentence, unratedSentence } from "@/components/pages/games/words";
+import { homeAwayShares } from "@/components/charts/shares";
 import {
   startSim,
   swapSides,
@@ -492,6 +493,13 @@ describe("change sentences", () => {
       changeSentence({ point: after - before, lo: after - before - 1, hi: after - before + 1 });
     expect(sentenceFor(1, 3).startsWith("Better")).toBe(true);
     expect(sentenceFor(3, 1).startsWith("Worse")).toBe(true);
+  });
+});
+
+describe("win shares on the simulator", () => {
+  it("never adds up to more or less than 100 for a share of 50.5%", () => {
+    const shares = homeAwayShares(0.505);
+    expect(shares).toEqual({ home: "51%", away: "49%" });
   });
 });
 
