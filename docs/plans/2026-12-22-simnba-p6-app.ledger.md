@@ -147,3 +147,12 @@ Task T10: round 1 changes needed, split in parts A and B; part A re-review N1-N5
 Decision (T10): the empty ring at a lifted magnet's place stays; touch lifts after a 200 ms hold; no settle animation; discs 52 to 68 px by court width; two very long neighbours may be cut at 358 px — cost if wrong: small visual changes
 Decision: new task T27 (shared frame: page source, link state, minutes, answer states) before T23 to T25, because the three would each write it. Waves recomputed — cost if wrong: one more small task
 Task T11b: words for the new problem kinds and four small table points; T22 merged into the T11 branch first; implementer running
+Main merged: c2505a7 (era regression) into feat/simnba-p6 (d64ace7); two imports of moved functions fixed (30230c7); ruff, format, mypy clean, pytest 1859 passed, 24 skipped
+Check: old code (88e491c) against merged code, one origin, 5 draws: every rating, level, draw and share identical, so T2, T3 and T17 numbers need no new run
+Task T22: merged (1b060ae)
+Task T11b: implementer reports 393 unit, parts e2e 188 passed (b706e72..ab27d88); review running
+Reviews running: T10 (four small fixes), T11b, T17 round 3
+Decision: the Era machine uses the league-average regression for all eleven stats, not the Phase 5 rank method; 3P% stays Phase 5 — it loses to the pace adjustment on nothing where rank lost on two, and the user asked for that work — cost if wrong: 3-point attempts are better with rank (z -2.5), shown on the row; going back means the old contract
+Decision: seasons on the Era machine start at 1980-81, because 1979-80 has no pace — cost if wrong: one season missing, said on the page
+Decision: new task T28 (data contract version 2 for the eras); normal.ts moves from T8 to T7; waves recomputed — cost if wrong: none, nothing is live
+Dispatched: T7, T9 (maths in TypeScript, own worktrees, disjoint files), T28
