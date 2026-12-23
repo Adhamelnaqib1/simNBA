@@ -13,7 +13,7 @@ import {
   statName,
   swapAllowed,
 } from "@/components/pages/eras/eraLogic";
-import { fitVerdict } from "@/components/pages/eras/fitLogic";
+import { fitDomain, fitLead, fitVerdict, fitValue, rangeReading } from "@/components/pages/eras/fitLogic";
 import { countSentence, tallies } from "@/components/pages/eras/testedLogic";
 import type { EraIndex, EraPlayer, TestResult } from "@/lib/data/types";
 
@@ -184,6 +184,47 @@ describe("system fit verdict", () => {
     expect(fitVerdict({ difference: -0.05, z: -2.2 })).toBe(
       "Better by 0.050, 2.2 standard errors.",
     );
+  });
+});
+
+describe("system fit lead and readings", () => {
+  it("says the tool is not for picking players, and says why, by the sign of the test", () => {
+    expect(fitLead({ difference: 0.107, z: 2.7 })).toBe(
+      "Do not use this to pick players. Adding team style made predictions worse than leaving it out, so no other tool uses it.",
+    );
+    expect(fitLead({ difference: 0.01, z: 0.5 })).toBe(
+      "Do not use this to pick players. Adding team style made no clear difference to predictions, so no other tool uses it.",
+    );
+    expect(fitLead({ difference: -0.05, z: -2.2 })).toBe(
+      "Do not use this to pick players. Adding team style made predictions better, but not clearly enough to use, so no other tool uses it.",
+    );
+  });
+
+  it("writes a factor as a change from no change, and 1 as no change", () => {
+    expect(fitValue(1)).toBe("no change");
+    expect(fitValue(1.04)).toBe("+4%");
+    expect(fitValue(0.97)).toBe("\u22123%");
+  });
+
+  it("says no clear change when a range covers no change", () => {
+    expect(rangeReading({ point: 1.02, lo: 0.99, hi: 1.05 })).toBe("no clear change");
+    expect(rangeReading({ point: 1.06, lo: 1.02, hi: 1.1 })).toBeNull();
+  });
+});
+
+describe("system fit shared scale", () => {
+  it("is symmetric around no change and wide enough for every range", () => {
+    const [low, high] = fitDomain([
+      { factor: { point: 1.02, lo: 0.99, hi: 1.05 } },
+      { factor: { point: 0.98, lo: 0.95, hi: 1.0 } },
+    ]);
+    expect(low + high).toBeCloseTo(2, 10);
+    expect(high).toBeGreaterThan(1.05);
+  });
+
+  it("keeps a visible scale when every factor is exactly no change", () => {
+    const [low, high] = fitDomain([{ factor: { point: 1, lo: 1, hi: 1 } }]);
+    expect(high - low).toBeGreaterThan(0);
   });
 });
 

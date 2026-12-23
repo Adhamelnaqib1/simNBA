@@ -1,0 +1,79 @@
+/* Layout only. Colours, sizes and spacing come from the tokens. */
+
+.verdict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 68ch;
+  margin-bottom: var(--space-5);
+}
+
+/* The verdict is the largest text on the page after the title, so it is said at the lead size. */
+.lead {
+  font-size: var(--size-lead);
+  font-weight: 600;
+}
+
+.line {
+  color: var(--ink-2);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.choices > button {
+  flex: 1 1 0;
+  min-width: 160px;
+  height: auto;
+  min-height: var(--control-h);
+  padding-block: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: start;
+}
+
+.caption {
+  font-size: var(--size-small);
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.value {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.title {
+  font-size: var(--size-section);
+  font-weight: 600;
+}
+
+.note {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+/* A word under a stat that says the range covers no change. Never colour alone. */
+.reading {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}
+
+@media (max-width: 720px) {
+  .choices > button {
+    flex-basis: 100%;
+  }
+}

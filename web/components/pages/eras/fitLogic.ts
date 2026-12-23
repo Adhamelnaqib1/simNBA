@@ -1,17 +1,77 @@
 /**
- * Words for the System fit verdict. The numbers are the file's own (meta.styleTest); this only says
- * which way they point. "Worse" is the word for a positive difference that clears 1.96 standard
- * errors, the usual two-sided 95% line.
+ * Words for the System fit page. The numbers are the file's own (meta.styleTest) and the engine's
+ * factors; this file only says which way they point. "Worse" is the word for a positive difference
+ * that clears 1.96 standard errors, the usual two-sided 95% line.
  */
-import { plain } from "@/components/ui/format";
+import { plain, signed } from "@/components/ui/format";
+import type { Estimate } from "@/lib/results/types";
 import type { Meta } from "@/lib/data/types";
 
 const CLEAR_Z = 1.96;
 
+type StyleTest = Pick<Meta["styleTest"], "difference" | "z">;
+
+/** Which way the style test points: worse, no clear difference, or better. */
+function direction(test: StyleTest): "worse" | "same" | "better" {
+  if (test.z >= CLEAR_Z) return "worse";
+  if (test.z <= -CLEAR_Z) return "better";
+  return "same";
+}
+
 /** One plain sentence for the style test, worded by its sign and size. */
-export function fitVerdict(test: Pick<Meta["styleTest"], "difference" | "z">): string {
+export function fitVerdict(test: StyleTest): string {
   const size = `${plain(Math.abs(test.difference), 3)}, ${plain(Math.abs(test.z), 1)} standard errors`;
-  if (test.z >= CLEAR_Z) return `Worse by ${size}.`;
-  if (test.z <= -CLEAR_Z) return `Better by ${size}.`;
-  return `No clear difference: ${size}.`;
+  switch (direction(test)) {
+    case "worse":
+      return `Worse by ${size}.`;
+    case "better":
+      return `Better by ${size}.`;
+    case "same":
+      return `No clear difference: ${size}.`;
+  }
+}
+
+/** The lead line of the page: the tool is not for picking players, and the sign says why. */
+export function fitLead(test: StyleTest): string {
+  const start = "Do not use this to pick players.";
+  const end = "so no other tool uses it.";
+  switch (direction(test)) {
+    case "worse":
+      return `${start} Adding team style made predictions worse than leaving it out, ${end}`;
+    case "same":
+      return `${start} Adding team style made no clear difference to predictions, ${end}`;
+    case "better":
+      return `${start} Adding team style made predictions better, but not clearly enough to use, ${end}`;
+  }
+}
+
+/** A factor as a change from no change: "no change", "+4%" or "−3%". */
+export function fitValue(factor: number): string {
+  if (factor === 1) return "no change";
+  const percent = signed((factor - 1) * 100, 0);
+  return percent === "0" ? "no change" : `${percent}%`;
+}
+
+/** Words for a range that covers no change, so the reader does not take a small move for a real one. */
+export function rangeReading(range: Estimate): string | null {
+  return range.lo <= 1 && range.hi >= 1 ? "no clear change" : null;
+}
+
+/** A display margin above the widest deviation, so no end sits on the edge of the scale. */
+const SCALE_HEADROOM = 1.15;
+/** The half-width of a scale with no deviation at all: a small, visible one. */
+const MIN_HALF = 0.01;
+
+/**
+ * One scale for every row of both tables, symmetric around no change (1), wide enough for the
+ * widest end. Shared, so the rows compare with one another by eye.
+ */
+export function fitDomain(rows: readonly { readonly factor: Estimate }[]): [number, number] {
+  const widest = rows.reduce(
+    (most, { factor }) =>
+      Math.max(most, Math.abs(factor.lo - 1), Math.abs(factor.hi - 1), Math.abs(factor.point - 1)),
+    0,
+  );
+  const half = widest > 0 ? widest * SCALE_HEADROOM : MIN_HALF;
+  return [1 - half, 1 + half];
 }

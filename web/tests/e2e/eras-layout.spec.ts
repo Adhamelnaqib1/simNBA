@@ -104,6 +104,20 @@ test("the system fit page shows its verdict first", async ({ page }) => {
   await expect(page.getByText("Worse by 0.107, 2.7 standard errors.")).toBeVisible();
 });
 
+test("choosing a player and a team shows the offence and defence tables on one scale", async ({ page }) => {
+  await page.goto(FIT);
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Dario");
+  await page.getByRole("option", { name: "Dario Velasquez" }).click();
+  await page.getByRole("button", { name: /^Team/ }).click();
+  await page.getByRole("option").first().click();
+  const result = page.getByRole("region", { name: "System fit result" });
+  await expect(result.getByText("Compared with a team of average style.")).toBeVisible();
+  await expect(result.getByRole("table", { name: "On offence" })).toBeVisible();
+  await expect(result.getByRole("table", { name: "On defence" })).toBeVisible();
+  await expect(result.getByRole("rowheader", { name: "Points" }).first()).toBeVisible();
+});
+
 test("the testing page counts its results and names the Era machine", async ({ page }) => {
   await page.goto(TESTED);
   await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
