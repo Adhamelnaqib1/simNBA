@@ -501,7 +501,7 @@ describe("the sample engine keeps the promises of the types", () => {
   });
 
   it("lists an unrated player who comes in by a swap", async () => {
-    // 119 plays for team two, so he comes in to team one from outside it.
+    // 119 plays for team two, so the player comes in to team one from outside it.
     const swap = valueOf(await sampleEngine.swap({ ...rosterSwap, in: 119 }, live));
     expect(swap.unrated).toContain(119);
   });
@@ -707,8 +707,8 @@ describe("the sample engine returns the problems the real engine will", () => {
     });
   });
 
-  it("reports a player who is not on the team he leaves", async () => {
-    // 112 plays for team two, so team one cannot send him out.
+  it("reports a player who is not on the team the player leaves", async () => {
+    // 112 plays for team two, so team one cannot send that player out.
     expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [112], bOut: [] }, live))).toEqual({
       kind: "unknown_player",
       playerId: 112,
@@ -758,7 +758,7 @@ describe("the sample engine returns the problems the real engine will", () => {
   });
 
   it("reports a player on both sides of a simulation as a duplicate, after each roster's own checks", async () => {
-    // Team one's first player is on both sides here, so the simulation names him.
+    // Team one's first player is on both sides here, so the simulation names that player.
     const away = { team: TEAM_TWO.id, slots: roster };
     expect(problemOf(await sampleEngine.simulate({ ...sim, away }, live))).toEqual({
       kind: "duplicate_player",

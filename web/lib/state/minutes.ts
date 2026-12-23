@@ -266,7 +266,7 @@ export function addSlot(slots: readonly Slot[], playerId: number, minutes: numbe
   return finish(entries, [playerId]);
 }
 
-/** Removes a player; the others take his minutes in proportion. */
+/** Removes a player; the others take that player's minutes in proportion. */
 export function removeSlot(slots: readonly Slot[], playerId: number): MinutesChange {
   const entries = toEntries(slots);
   findEntry(entries, playerId);

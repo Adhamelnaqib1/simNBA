@@ -114,7 +114,7 @@ describe("the teams a player played for in the latest season", () => {
     }
   });
 
-  it("allows a team without a roster slot: his minutes there round to 0.0", async () => {
+  it("allows a team without a roster slot: the minutes there round to 0.0", async () => {
     const loaders = createDataLoaders(fixtureIo({ "players.json": withTeams(112, [4, 2]) }));
     expect((await loaders.loadTeams()).teams).toHaveLength(4);
   });
@@ -719,7 +719,7 @@ const guardCases: GuardCase[] = [
     name: "a roster player whose team list leaves the team out",
     file: "teams.json",
     override: edited("teams.json", (r) => {
-      // Player 112 plays for team 2 only; the edit puts him in a slot of team 1.
+      // Player 112 plays for team 2 only; the edit puts the player in a slot of team 1.
       obj(arr(obj(arr(r.teams)[0]).roster)[0]).playerId = 112;
     }),
     load: (l) => l.loadTeams(),

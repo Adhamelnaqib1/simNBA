@@ -157,7 +157,7 @@ describe("addSlot", () => {
 });
 
 describe("removeSlot", () => {
-  test("the others take his minutes in proportion, so the team stays at 240", () => {
+  test("the others take the minutes in proportion, so the team stays at 240", () => {
     const start = slots([1, 40], [2, 40], [3, 40], [4, 40], [5, 40], [6, 40]);
     const change = removeSlot(start, 6);
     expect(ids(change.slots)).toEqual([1, 2, 3, 4, 5]);
@@ -173,7 +173,7 @@ describe("removeSlot", () => {
 });
 
 describe("replaceSlots", () => {
-  test("a new player takes the place and minutes of the one he replaces", () => {
+  test("a new player takes the place and minutes of the one replaced", () => {
     const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 48]);
     const change = replaceSlots(start, [2], [9]);
     expect(ids(change.slots)).toEqual([1, 9, 3, 4, 5]);

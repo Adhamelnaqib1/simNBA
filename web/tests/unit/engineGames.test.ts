@@ -134,7 +134,7 @@ describe("the trade answer", () => {
     expectProblem(await trade(tradeState({ b: 1, aOut: [101] })), { kind: "incomplete" });
   });
 
-  it("names a player listed twice before a player who is not on his roster", async () => {
+  it("names a player listed twice before a player who is not on the roster", async () => {
     // 112 plays for team 2, not team 1, but the duplicate 101 is named first.
     const outcome = await trade(tradeState({ aOut: [112, 101, 101] }));
     expectProblem(outcome, { kind: "duplicate_player", playerId: 101 });
@@ -147,21 +147,21 @@ describe("the trade answer", () => {
     });
   });
 
-  it("names a player who is not on the roster of the team he leaves", async () => {
+  it("names a player who is not on the roster of the team the player leaves", async () => {
     expectProblem(await trade(tradeState({ aOut: [112] })), { kind: "unknown_player", playerId: 112 });
     expectProblem(await trade(tradeState({ bOut: [101] })), { kind: "unknown_player", playerId: 101 });
   });
 
-  it("names a player who played for both teams only with the team he played for last", async () => {
-    // Player 107 is on teams 1 and 3; his last team is 3, so team 1 does not have him to trade.
+  it("names a player who played for both teams only with the team the player played for last", async () => {
+    // Player 107 is on teams 1 and 3; the last team is 3, so team 1 does not have that player to trade.
     expectProblem(await trade(tradeState({ a: 1, b: 3, aOut: [107] })), {
       kind: "unknown_player",
       playerId: 107,
     });
   });
 
-  it("names a hand-set minute over 48 for the side he ends on", async () => {
-    // 112 leaves team b and joins team a, so he ends on side a; 50 minutes are outside 0 to 48.
+  it("names a hand-set minute over 48 for the side the player ends on", async () => {
+    // 112 leaves team b and joins team a, so the player ends on side a; 50 minutes are outside 0 to 48.
     const outcome = await trade(
       tradeState({ aOut: [101], bOut: [112], minutes: [{ playerId: 112, minutes: 50 }] }),
     );
@@ -278,7 +278,7 @@ describe("the trade answer", () => {
 
   it("gives the unrated players of each side, incoming last, and no others", async () => {
     // 108 is on team 1 without a rating and 119 is on team 2 without one. Each side gets the
-    // other's unrated player only when he joins: 119 joins team 1 and is unrated, so he comes last.
+    // other's unrated player only when the player joins: 119 joins team 1 and is unrated, so 119 comes last.
     const outcome = valueOf(
       await trade(tradeState({ aOut: [108, 101], bOut: [119, 112] })),
     );
@@ -296,7 +296,7 @@ describe("the trade answer", () => {
   });
 
   it("names a literal trade back from the base rosters as an unknown player", async () => {
-    // Team 1 received 112, so a trade back would send 112 from team 1, which no longer has him.
+    // Team 1 received 112, so a trade back would send 112 from team 1, which no longer has that player.
     expectProblem(await trade(tradeState({ a: 1, b: 2, aOut: [112], bOut: [101] })), {
       kind: "unknown_player",
       playerId: 112,
@@ -463,7 +463,7 @@ describe("the simulator input", () => {
     expect(input.games).toBeUndefined();
     expect(input.ratings.o).toEqual(draws.offence);
     expect(input.ratings.d).toEqual(draws.defence);
-    // Player 101 is column 0; unrated 108 has no column, so the simulator counts him as 0.
+    // Player 101 is column 0; unrated 108 has no column, so the simulator counts that player as 0.
     expect(input.ratings.column.get(101)).toBe(0);
     expect(input.ratings.column.has(108)).toBe(false);
     const player101 = players.players.find((player) => player.id === 101);
@@ -773,7 +773,7 @@ describe("the simulator's run and unrated list", () => {
   });
 
   it("does not name a player with no minutes as unrated", async () => {
-    // Player 108 has no rating; his minutes move to 110 (9.23 to 27.69), so he plays none and is left out.
+    // Player 108 has no rating; the minutes move to 110 (9.23 to 27.69), so 108 plays none and is left out.
     const home = rosterOf(1);
     const unrated = home.find((slot) => slot.playerId === 108);
     const giver = home.find((slot) => slot.playerId === 110);

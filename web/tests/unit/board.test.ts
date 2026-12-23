@@ -82,7 +82,7 @@ describe("applyMove", () => {
     expect(next.bench).toEqual([7, 6]);
   });
 
-  it("returns the same placement when a player is dropped where he already is", () => {
+  it("returns the same placement when a player is dropped where the player already is", () => {
     const start = base();
     const next = expectOk(applyMove(zones, start, mv(2, ["floor", 1], ["floor", 1])));
     expect(next).toEqual(start);
@@ -182,7 +182,7 @@ describe("board history", () => {
     expect(state.past).toEqual([]);
   });
 
-  it("does not add an undo step when the player is dropped where he is", () => {
+  it("does not add an undo step when the player is dropped where the player is", () => {
     const step = stepMove(zones, names, start, mv(2, ["floor", 1], ["floor", 1]));
     expect(step.ok).toBe(true);
     expect(step.state.past).toEqual([]);

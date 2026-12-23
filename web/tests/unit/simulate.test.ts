@@ -153,7 +153,7 @@ function slotsOf(minutes: readonly number[]): { playerId: number; minutes: numbe
 }
 
 describe("sampled fives", () => {
-  it("puts each player in a five with his minutes over 48, within 4 standard errors", () => {
+  it("puts each player in a five with minutes over 48, within 4 standard errors", () => {
     const n = 200_000;
     const rows = sampleLineups(slotsOf(MINUTES_240), 48, n, createRng(42, 3));
     const count = new Map<number, number>();

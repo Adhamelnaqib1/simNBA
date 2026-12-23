@@ -73,7 +73,7 @@ export function playerSpan(player: EraPlayer, index: EraIndex): string {
   return first === last ? first : `${first} to ${last}`;
 }
 
-/** A swap is offered only when the player has a record in the season he would move to. */
+/** A swap is offered only when the player has a record in the season the move goes to. */
 export function swapAllowed(player: EraPlayer, from: number, to: number): boolean {
   return from !== to && player.seasons.includes(to);
 }
@@ -261,7 +261,7 @@ export function rowMarks(
   ];
 }
 
-/** The heading: the player in the season he is moved to, once both are chosen. */
+/** The heading: the player in the season moved to, once both are chosen. */
 export function headTitle(name: string | null, from: string | null, to: string | null): string {
   if (name === null || from === null || to === null) return "Move a player to another season";
   return `${name} in ${to}`;

@@ -112,7 +112,7 @@ describe("era defaults", () => {
     expect(swapAllowed(SHORT, 0, 2)).toBe(false);
   });
 
-  it("describes the player's span with the first and last season he played", () => {
+  it("describes the player's span with the first and last season played", () => {
     expect(playerSpan(PLAYER, INDEX)).toBe("1995-96 to 2023-24");
     expect(playerSpan(SHORT, INDEX)).toBe("1995-96 to 2010-11");
   });

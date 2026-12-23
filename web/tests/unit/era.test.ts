@@ -383,7 +383,7 @@ describe("translateSeason", () => {
     expect(() => translateSeason(row({}), 7, "1900-01", INDEX)).toThrow(RangeError);
   });
 
-  it("player 8's pts row is his own totals, from the source league to the target league", () => {
+  it("player 8's pts row holds its own totals, from the source league to the target league", () => {
     const rows = translateSeason(row({}), 8, target, WIRED);
     const expected = translateRate(
       goldenModel("pts"),
@@ -420,7 +420,7 @@ describe("translateSeason", () => {
     expect(above?.find((r) => r.stat === "pts")?.aboveReal).toBe(false);
   });
 
-  it("player 8's three-point row uses his record, the two intercepts and the drift", () => {
+  it("player 8's three-point row uses player 8's record, the two intercepts and the drift", () => {
     const pairs: [string, string][] = [
       [ERA.seasons[0] ?? "", ERA.seasons[2] ?? ""],
       [ERA.seasons[1] ?? "", ERA.seasons[3] ?? ""],
