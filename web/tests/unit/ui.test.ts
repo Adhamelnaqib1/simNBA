@@ -24,7 +24,7 @@ import { TeamField } from "@/components/charts/TeamField";
 import { homeAwayShares } from "@/components/charts/shares";
 import { linearScale, niceDomain, niceTicks } from "@/components/charts/scale";
 import { insideRange, isInside, PLOT_INSET, stackDots, type StackLayout } from "@/components/charts/stack";
-import type { Estimate } from "@/lib/results/types";
+import type { Estimate, Problem, Side } from "@/lib/results/types";
 import type { FieldPoint, Player } from "@/lib/data/types";
 
 const MINUS = "\u2212";
@@ -311,11 +311,146 @@ describe("problemSentence", () => {
       "A team needs five players, and this one has 3, so add players until it has five.",
     );
   });
+});
 
-  it("says the season has no record and asks for another", () => {
-    expect(problemSentence({ kind: "not_recorded", season: "1995-96" }, nameOf)).toBe(
-      "The 1995-96 season has no record for this, so pick another season.",
+describe("problemSentence for every kind", () => {
+  const nameOf = (id: number): string => (id === 7 ? "Ana Lopez" : "Ben Ortiz");
+  const sideName = (side: Side): string => (side === "home" || side === "a" ? "Boston" : "Miami");
+
+  it("says something is still missing", () => {
+    expect(problemSentence({ kind: "incomplete" }, nameOf)).toBe(
+      "Something is still missing: finish your choices to see the numbers.",
     );
+  });
+
+  it("says a player is on both sides and asks to take them off one", () => {
+    expect(problemSentence({ kind: "duplicate_player", playerId: 7 }, nameOf)).toBe(
+      "Ana Lopez is on both sides, so take Ana Lopez off one of them.",
+    );
+  });
+
+  it("says a player is not in the data and asks for someone else", () => {
+    expect(problemSentence({ kind: "unknown_player", playerId: 7 }, nameOf)).toBe(
+      "Ana Lopez is not in this data, so pick someone else.",
+    );
+  });
+
+  it("says there is not enough data on a player and asks for someone else", () => {
+    expect(problemSentence({ kind: "no_player_data", playerId: 7 }, nameOf)).toBe(
+      "There is not enough data on Ana Lopez for this, so pick someone else.",
+    );
+  });
+
+  it("says a player did not play in the season and asks for another", () => {
+    expect(
+      problemSentence({ kind: "did_not_play", playerId: 7, season: "2024-25" }, nameOf),
+    ).toBe("Ana Lopez did not play in 2024-25, so pick another season.");
+  });
+
+  it("names the team in the minutes sentence when the side and its name are given", () => {
+    expect(
+      problemSentence({ kind: "minutes_total", total: 236, side: "home" }, nameOf, sideName),
+    ).toBe(
+      "The minutes for Boston add up to 236 and must add up to 240: change them until they do.",
+    );
+  });
+
+  it("keeps the minutes sentence without a team when no side name is given", () => {
+    expect(problemSentence({ kind: "minutes_total", total: 236, side: "home" }, nameOf)).toBe(
+      "The minutes add up to 236 and must add up to 240: change them until they do.",
+    );
+  });
+
+  it("names the team in the team size sentence when the side and its name are given", () => {
+    expect(
+      problemSentence({ kind: "too_few_players", count: 4, side: "away" }, nameOf, sideName),
+    ).toBe("A team needs five players, and Miami has 4, so add players until it has five.");
+  });
+
+  it("leaves the side out of a player's minutes sentence", () => {
+    expect(
+      problemSentence(
+        { kind: "minutes_player", playerId: 7, minutes: 52, side: "home" },
+        nameOf,
+        sideName,
+      ),
+    ).toBe("No player can play more than 48 minutes, so lower Ana Lopez from 52 to 48 or less.");
+  });
+
+  it("writes a half minute as it is", () => {
+    expect(problemSentence({ kind: "minutes_player", playerId: 7, minutes: 48.5 }, nameOf)).toBe(
+      "No player can play more than 48 minutes, so lower Ana Lopez from 48.5 to 48 or less.",
+    );
+  });
+
+  it("asks for the minutes of a player to be set again when they are not a number from 0 to 48", () => {
+    for (const minutes of [Number.NaN, -3, Number.POSITIVE_INFINITY]) {
+      expect(problemSentence({ kind: "minutes_player", playerId: 7, minutes }, nameOf)).toBe(
+        "The minutes for Ana Lopez are not a number from 0 to 48, so set them again.",
+      );
+    }
+  });
+
+  it("asks for the minutes to be set again when their total is not a number", () => {
+    for (const total of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(problemSentence({ kind: "minutes_total", total }, nameOf)).toBe(
+        "The minutes do not add up to a number, so set them again.",
+      );
+      expect(problemSentence({ kind: "minutes_total", total, side: "home" }, nameOf, sideName)).toBe(
+        "The minutes do not add up to a number, so set them again.",
+      );
+    }
+  });
+
+  describe("every sentence, with and without a side", () => {
+    const problems: readonly Problem[] = [
+      { kind: "not_connected" },
+      { kind: "incomplete" },
+      { kind: "minutes_total", total: 236 },
+      { kind: "minutes_total", total: 236, side: "home" },
+      { kind: "minutes_total", total: 240.5, side: "away" },
+      { kind: "minutes_total", total: Number.NaN, side: "home" },
+      { kind: "minutes_total", total: Number.POSITIVE_INFINITY },
+      { kind: "minutes_player", playerId: 7, minutes: 52 },
+      { kind: "minutes_player", playerId: 7, minutes: 52, side: "home" },
+      { kind: "minutes_player", playerId: 7, minutes: 48.5 },
+      { kind: "minutes_player", playerId: 7, minutes: Number.NaN },
+      { kind: "minutes_player", playerId: 7, minutes: -1, side: "away" },
+      { kind: "minutes_player", playerId: 7, minutes: Number.POSITIVE_INFINITY },
+      { kind: "too_few_players", count: 3 },
+      { kind: "too_few_players", count: 4, side: "away" },
+      { kind: "duplicate_player", playerId: 7 },
+      { kind: "unknown_player", playerId: 7 },
+      { kind: "no_player_data", playerId: 7 },
+      { kind: "did_not_play", playerId: 7, season: "2024-25" },
+    ];
+    const pronoun = /\b(he|she|his|her|hers|him|himself|herself)\b/i;
+
+    it("never prints NaN, Infinity or undefined", () => {
+      for (const problem of problems) {
+        for (const name of [undefined, sideName]) {
+          const sentence = problemSentence(problem, nameOf, name);
+          expect(sentence).not.toMatch(/NaN|Infinity|undefined/);
+        }
+      }
+    });
+
+    it("never uses a pronoun for a player", () => {
+      for (const problem of problems) {
+        for (const name of [undefined, sideName]) {
+          expect(problemSentence(problem, nameOf, name)).not.toMatch(pronoun);
+        }
+      }
+    });
+
+    it("ends each sentence with one full stop", () => {
+      for (const problem of problems) {
+        for (const name of [undefined, sideName]) {
+          const sentence = problemSentence(problem, nameOf, name);
+          expect(sentence).toMatch(/[^.]\.$/);
+        }
+      }
+    });
   });
 });
 
