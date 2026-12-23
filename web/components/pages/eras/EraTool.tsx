@@ -118,7 +118,12 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     <>
       <div className={styles.stack}>
       <PageHead
-        title={headTitle(player === undefined ? null : name, state.from, state.to)}
+        title={headTitle(
+          player === undefined ? null : name,
+          state.from,
+          state.to,
+          answer.status === "problem",
+        )}
         note={headNote(complete ? state.from : null, complete ? state.to : null)}
       >
         <ShareButton />

@@ -272,8 +272,14 @@ export function rowMarks(
 }
 
 /** The heading: the player in the season moved to, once both are chosen. */
-export function headTitle(name: string | null, from: string | null, to: string | null): string {
-  if (name === null || from === null || to === null) return "Move a player to another season";
+export function headTitle(
+  name: string | null,
+  from: string | null,
+  to: string | null,
+  problem: boolean,
+): string {
+  // A question that ends in a problem names no season: the problem sentence says what is wrong.
+  if (problem || name === null || from === null || to === null) return "Move a player to another season";
   return `${name} in ${to}`;
 }
 

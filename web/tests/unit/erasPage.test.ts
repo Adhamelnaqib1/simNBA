@@ -97,8 +97,11 @@ function test(overrides: Partial<TestResult>): TestResult {
 
 describe("era heading", () => {
   it("names the target season, the one the numbers are moved to", () => {
-    expect(headTitle("Marlo Quill", "2023-24", "1995-96")).toBe("Marlo Quill in 1995-96");
-    expect(headTitle(null, null, null)).toBe("Move a player to another season");
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96", false)).toBe("Marlo Quill in 1995-96");
+    expect(headTitle(null, null, null, false)).toBe("Move a player to another season");
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96", true)).toBe(
+      "Move a player to another season",
+    );
   });
 
   it("says which season moved to which league once everything is chosen", () => {
