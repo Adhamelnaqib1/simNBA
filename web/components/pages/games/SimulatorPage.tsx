@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type BoardPlayer, type Placement, Court, MagnetTable, Tray, useBoard } from "@/components/board";
 import { Answer, Columns, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
@@ -18,7 +18,8 @@ import { unratedSentence } from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
-import { count, plain, sharePercent } from "@/components/ui/format";
+import { count, sharePercent } from "@/components/ui/format";
+import sr from "@/components/ui/srOnly.module.css";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
 import type { FieldFile, PlayersFile, SimFile } from "@/lib/data/types";
@@ -50,12 +51,6 @@ function subjectOf(state: SimState): string {
 
 function boardPlayers(players: PlayersFile): BoardPlayer[] {
   return players.players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, rated: p.draw !== null }));
-}
-
-/** The margin as a team and a number: "Oklahoma City by 4.1", or "level". */
-function marginWords(margin: number, homeName: string, awayName: string): string {
-  if (margin === 0) return "level";
-  return margin > 0 ? `${homeName} by ${plain(margin, 1)}` : `${awayName} by ${plain(-margin, 1)}`;
 }
 
 function samePlacement(a: Placement, b: Placement): boolean {
@@ -91,6 +86,15 @@ interface ResultProps {
   readonly onNewGames: () => void;
 }
 
+/** Reveals the result when a run starts from the page, so a far-down panel does not look unanswered. */
+function revealResult(panel: HTMLElement | null): void {
+  if (panel === null) return;
+  const box = panel.getBoundingClientRect();
+  if (box.top < window.innerHeight && box.bottom > 0) return;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  panel.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+}
+
 /** The right-hand result: who wins, how sure, the margins, and the quiet facts. */
 function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: ResultProps) {
   const { homeWins, margin } = answer;
@@ -108,9 +112,6 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
         margin={margin}
         homeWins={homeWins}
       />
-      <p>
-        {`Average margin: ${marginWords(margin.point, homeName, awayName)}. Most games land between ${marginWords(margin.lo, homeName, awayName)} and ${marginWords(margin.hi, homeName, awayName)}.`}
-      </p>
       {answer.lineups.home === "sampled" ? (
         <p className={styles.quiet}>{`${homeName}'s fives are drawn from its minutes, because this roster never played together.`}</p>
       ) : null}
@@ -120,7 +121,6 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
       <p className={styles.quiet}>{`Seed ${answer.seed}: the same link gives the same games.`}</p>
       <Button onPress={onNewGames}>New games</Button>
-      <TestNote tiers={answer.tiers} />
     </div>
   );
 }
@@ -139,6 +139,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   const [played, setPlayed] = useState<SimState | null>(start.played);
   const [note, setNote] = useState("");
   const [picking, setPicking] = useState<SimSide | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   const teamName = (id: number | null): string =>
     loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
@@ -186,10 +187,15 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
     board.replace(next.placement, "Home and away swapped.");
   }
 
+  function playNow(state: SimState): void {
+    setPlayed(state);
+    revealResult(resultRef.current);
+  }
+
   function newGames(): void {
     const next: SimPage = { ...page, state: { ...page.state, seed: page.state.seed + NEXT_SEED_STEP } };
     setPage(next);
-    setPlayed(next.state);
+    playNow(next.state);
   }
 
   const heading = bothChosen ? `${homeName} against ${awayName}` : "Simulator";
@@ -201,11 +207,13 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   return (
     <>
       <PageHead title={heading} note={bothChosen ? `${homeName} plays at home.` : NO_TEAM_TEXT}>
-        <Button onPress={swap}>Swap home and away</Button>
-        <ShareButton />
-        <Button variant="main" isDisabled={!bothChosen} onPress={() => setPlayed(page.state)}>
-          {`Play ${count(loaded.sim.sims)} games`}
-        </Button>
+        <div className={styles.actions}>
+          <Button onPress={swap}>Swap home and away</Button>
+          <ShareButton />
+          <Button variant="main" isDisabled={!bothChosen} onPress={() => playNow(page.state)}>
+            {`Play ${count(loaded.sim.sims)} games`}
+          </Button>
+        </div>
       </PageHead>
       <DroppedNote
         items={link.dropped.map((d) => ({
@@ -219,11 +227,15 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
             <div className={styles.courts}>
               {sides.map(({ side, name, zones: [floor, bench] }) => (
                 <section key={side} className={styles.side} aria-label={`${name}, ${side}`}>
-                  <h2 className={styles.name}>{name}</h2>
-                  <p className={styles.sideWord}>{side}</p>
-                  <Button onPress={() => setPicking(side)}>Change team</Button>
-                  <Court zone={floor} showLabel />
-                  <Tray zone={bench} emptyText="Nobody on the bench" showLabel />
+                  <div className={styles.head}>
+                    <h2 className={styles.name}>{name}</h2>
+                    <p className={styles.sideWord}>{side}</p>
+                    <div className={styles.change}>
+                      <Button onPress={() => setPicking(side)}>Change team</Button>
+                    </div>
+                  </div>
+                  <Court zone={floor} />
+                  <Tray zone={bench} emptyText="Nobody on the bench" />
                 </section>
               ))}
             </div>
@@ -250,7 +262,11 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
             />
           )}
         </div>
+        <div ref={resultRef}>
         <Panel label="Simulated games" busy={answer.status === "working"}>
+          <p role="status" className={sr.srOnly}>
+            {answer.status === "ready" ? `${homeName} wins ${sharePercent(answer.value.homeWins.point)}.` : ""}
+          </p>
           {stale ? <p className={styles.staleText}>{STALE_TEXT}</p> : null}
           <Answer
             state={answer}
@@ -272,7 +288,9 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
             )}
           </Answer>
         </Panel>
+        </div>
       </Columns>
+      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
     </>
   );
 }
