@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pytest
@@ -415,3 +416,41 @@ def test_real_export_metric_texts_state_direction_and_agree_with_scores(tmp_path
         if test["verdict"] == "loses":
             assert not lower and test["z"] < 0, test["key"]
         assert isinstance(test["heldout"], str) and test["heldout"], test["key"]
+
+
+def test_latest_usage_reads_through_the_latest_season_and_names_its_season(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Usage is recorded fact read up to the latest season (not fitted on), so the frame is asked
+    # for seasons through 2025-26, and each player's usage comes from his latest season.
+    captured: list[list[str]] = []
+
+    def fake_frame(con: object, seasons: list[str], k: float) -> pd.DataFrame:
+        captured.append(list(seasons))
+        return pd.DataFrame(
+            {
+                "season": ["2023-24", "2025-26", "2024-25"],
+                "player_id": [1, 1, 2],
+                "usg": [0.15, 0.25, 0.20],
+                "fga": [400.0, 500.0, 300.0],
+                "fta": [100.0, 120.0, 90.0],
+            }
+        )
+
+    monkeypatch.setattr(ex, "usage_frame", fake_frame)
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguedashplayerstats__base "
+        "(season VARCHAR, player_id BIGINT, tov DOUBLE)"
+    )
+    con.execute(
+        "INSERT INTO raw_leaguedashplayerstats__base VALUES "
+        "('2023-24', 1, 40), ('2025-26', 1, 50), ('2024-25', 2, 30)"
+    )
+    use = ex.latest_usage(con, 0.44)
+    assert captured[0][-1] == LATEST
+    by = use.set_index("player_id")
+    assert by.loc[1, "season"] == "2025-26"
+    assert by.loc[1, "usg"] == pytest.approx(0.25)
+    assert by.loc[2, "season"] == "2024-25"
+    assert list(use.columns) == ["player_id", "season", "usg", "shot"]

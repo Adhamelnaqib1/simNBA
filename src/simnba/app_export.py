@@ -198,7 +198,9 @@ def checked_statement(
 
 FIRST_FIELD_SEASON = "2007-08"  # the first season with stints (the play-by-play tier)
 USAGE_FIRST = "1996-97"  # the box tier's usage (LeagueDashPlayerStats) starts here
-TRAINED_LAST = "2023-24"  # usage is read only from training seasons (usage_frame refuses held-out)
+USAGE_LAST = (
+    LATEST_SEASON  # usage is recorded fact, read through the latest season; nothing is fitted on it
+)
 POSITIONS = ("G", "F", "C", "G-F", "F-G", "F-C", "C-F")  # the contract's Position values
 # The one NBA nickname of two words; every other nickname is the last word of the team name.
 TWO_WORD_NICKNAMES = ("Trail Blazers",)
@@ -325,13 +327,15 @@ def log_names(con: duckdb.DuckDBPyConnection, season: str) -> dict[int, str]:
 
 
 def latest_usage(con: duckdb.DuckDBPyConnection, curve_k: float) -> pd.DataFrame:
-    """Usage and attempt share of each player's latest training season with usage.
+    """Usage and attempt share of each player's latest season with usage, up to 2025-26.
 
-    ``usage_frame`` reads only training seasons; a held-out season is never read here. The
-    attempt share is ``phase4.usage_inputs``' ``a`` (the same formula as usage_adjustment).
-    Columns: player_id, usg, shot. A player without a turnover row has no share (null).
+    Usage is a recorded fact used as input: the curve stays as fitted on the training seasons,
+    and nothing is fitted on these values (the app's ratings already include 2024-25 and 2025-26,
+    approved 2026-12-23). The attempt share is ``phase4.usage_inputs``' ``a`` (the same formula
+    as usage_adjustment). Columns: player_id, season, usg, shot. A player without a turnover row
+    in that season has no share (null), never 0.
     """
-    seasons = season_range(USAGE_FIRST, TRAINED_LAST)
+    seasons = season_range(USAGE_FIRST, USAGE_LAST)
     frame = usage_frame(con, seasons, curve_k)
     marks = ", ".join("?" for _ in seasons)
     tov = con.execute(
@@ -340,7 +344,7 @@ def latest_usage(con: duckdb.DuckDBPyConnection, curve_k: float) -> pd.DataFrame
         seasons,
     ).df()
     use = usage_inputs(frame, tov, curve_k)
-    return use.rename(columns={"a": "shot"})[["player_id", "usg", "shot"]]
+    return use.rename(columns={"a": "shot"})[["player_id", "season", "usg", "shot"]]
 
 
 # ---------------------------------------------------------------- players and teams
