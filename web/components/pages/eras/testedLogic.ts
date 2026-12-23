@@ -237,10 +237,19 @@ export function shrinkSimulatorSentence(test: TestResult | null | undefined): st
  */
 export function lineupSentence(check: SimFile["lineupCheck"]): string {
   const gap = Math.abs(check.difference).toFixed(4);
+  // A gap that rounds to 0.0000 is not "0.0000 higher": it is the same to the digits shown.
   const side =
-    check.difference > 0 ? `${gap} higher` : check.difference < 0 ? `${gap} lower` : "the same";
+    gap === "0.0000"
+      ? "the same to four digits"
+      : check.difference > 0
+        ? `${gap} higher`
+        : `${gap} lower`;
   const ok = check.verdict === "sampled_ok";
   const how = ok ? "did as well as" : "did worse than";
   const chance = ok ? "within chance" : "more than chance";
-  return `This site draws each five from the minutes, because a team you build has no real lineups. On ${count(check.n)} test games that ${how} real lineups: its error was ${side}, which is ${chance}.`;
+  // A worse verdict is for an unchanged team, which uses its real lineups: its first sentence says so.
+  const drawn = ok
+    ? "This site draws each five from the minutes, because a team you build has no real lineups."
+    : "A team you build has no real lineups, so its fives are drawn from the minutes; an unchanged team uses its real ones.";
+  return `${drawn} On ${count(check.n)} test games that ${how} real lineups: its error was ${side}, which is ${chance}.`;
 }
