@@ -145,8 +145,8 @@ export function PlayersSection({
                   </span>
                   <div
                     className={styles.editSlider}
-                    // Capture, so the flag is set before the slider handles the press and ends a step.
-                    onPointerDownCapture={() => (byKey.current = false)}
+                    // Capture, so a run of keys on any slider is closed before this press moves a value.
+                    onPointerDownCapture={endRun}
                     onKeyDownCapture={() => (byKey.current = true)}
                     onBlur={(e) => {
                       // Leaving the slider closes a run of arrow keys, which is one undo step.

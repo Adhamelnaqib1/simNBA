@@ -531,6 +531,78 @@ test.describe("minutes slider without a drag end", () => {
   });
 });
 
+test.describe("minutes sliders, one undo step per change", () => {
+  const sliders = (page: Page) => page.getByRole("list", { name: "Players on the team" }).getByRole("slider");
+  const allMinutes = (page: Page): Promise<number[]> =>
+    sliders(page).evaluateAll((inputs) => inputs.map((input) => Number((input as HTMLInputElement).value)));
+
+  async function openMinutes(page: Page): Promise<number[]> {
+    await page.setViewportSize({ width: 1360, height: 850 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    return allMinutes(page);
+  }
+
+  async function pressKeys(page: Page, key: "ArrowLeft" | "ArrowRight", times: number): Promise<void> {
+    for (let i = 0; i < times; i++) await page.keyboard.press(key);
+  }
+
+  async function dragBy(page: Page, slider: Locator, x: number): Promise<void> {
+    const thumb = await centreOf(slider, "the minutes slider");
+    await mouseDrag(page, thumb, { x: thumb.x + x, y: thumb.y });
+  }
+
+  /** Presses Undo once per list, newest first, and checks the minutes are exactly that list each time. */
+  async function undoThrough(page: Page, states: readonly number[][]): Promise<void> {
+    for (const minutes of states) {
+      await expect(buttonNamed(page, "Undo")).not.toHaveAttribute("aria-disabled", "true");
+      await buttonNamed(page, "Undo").click();
+      await expect.poll(() => allMinutes(page)).toEqual(minutes);
+    }
+    await expect(buttonNamed(page, "Undo")).toHaveAttribute("aria-disabled", "true");
+  }
+
+  test("arrow keys on one slider, then a mouse drag on another, keep both changes as two steps", async ({ page }) => {
+    const start = await openMinutes(page);
+    await sliders(page).nth(0).focus();
+    await pressKeys(page, "ArrowLeft", 40);
+    const keyed = await allMinutes(page);
+    expect(keyed[0]).toBeCloseTo((start[0] ?? 0) - 4, 5);
+    await dragBy(page, sliders(page).nth(1), -160);
+    const dragged = await allMinutes(page);
+    expect(dragged[1]).toBeLessThan((keyed[1] ?? 0) - 1);
+    // Everyone but the dragged player shares the difference, in proportion to the minutes they had.
+    const share = (240 - (dragged[1] ?? 0)) / (240 - (keyed[1] ?? 0));
+    expect(Math.abs((dragged[0] ?? 0) - (keyed[0] ?? 0) * share)).toBeLessThan(0.15);
+    expect(dragged.reduce((sum, m) => sum + m, 0).toFixed(1)).toBe("240.0");
+    await undoThrough(page, [keyed, start]);
+  });
+
+  test("arrow keys, a mouse drag and arrow keys again on one slider are three steps", async ({ page }) => {
+    const start = await openMinutes(page);
+    const slider = sliders(page).nth(0);
+    await slider.focus();
+    await pressKeys(page, "ArrowLeft", 5);
+    const keyed = await allMinutes(page);
+    await dragBy(page, slider, -160);
+    const dragged = await allMinutes(page);
+    expect(dragged).not.toEqual(keyed);
+    await pressKeys(page, "ArrowRight", 5);
+    expect(await allMinutes(page)).not.toEqual(dragged);
+    await undoThrough(page, [dragged, keyed, start]);
+  });
+
+  test("changes with no drag end on two sliders are two steps, and neither is lost", async ({ page }) => {
+    const start = await openMinutes(page);
+    // Assistive technology moves a slider with input events only, so no drag end comes.
+    await sliders(page).nth(0).fill(String((start[0] ?? 0) - 4));
+    const first = await allMinutes(page);
+    await sliders(page).nth(1).fill(String((start[1] ?? 0) - 4));
+    await undoThrough(page, [first, start]);
+  });
+});
+
 test.describe("remove on a phone", () => {
   test("Remove has no border or fill, a small label, a 44 pixel target, and stays off the row's line", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone", "the phone layout is the one that changes");

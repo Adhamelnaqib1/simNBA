@@ -147,6 +147,8 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   const latest = useRef<Log>(log);
   // Where the minutes drag in progress began: a drag is one undo step, however many ticks it has.
   const dragRef = useRef<DragState>({ from: null, last: null });
+  // Whose minutes that drag moves: another player's slider starts a step of its own.
+  const dragPlayer = useRef<number | null>(null);
   // Whether a drag is open, so Undo is on while it is: its ticks are not in the history yet.
   const [dragging, setDragging] = useState(false);
   // Only a change the reader made is written to the address; the first draw is not.
@@ -233,6 +235,8 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   }
 
   function setMinutes(playerId: number, minutes: number): void {
+    if (dragPlayer.current !== playerId) settleDrag();
+    dragPlayer.current = playerId;
     const step = dragTick(dragRef.current, latest.current.current, playerId, minutes, nameOf(index, playerId));
     dragRef.current = step.drag;
     setDragging(true);
