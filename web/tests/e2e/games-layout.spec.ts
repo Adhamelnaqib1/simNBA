@@ -738,6 +738,15 @@ test.describe("trade lab fixes", () => {
   });
 });
 
+test.describe("trade lab reset is spoken", () => {
+  test("Reset minutes says the minutes are back to the start", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
+    await page.getByRole("button", { name: "Reset minutes" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Minutes are back to the start." })).toHaveCount(1);
+  });
+});
+
 test.describe("before and after marks on a narrow screen", () => {
   for (const width of [320, 359]) {
     test(`no mark runs over its numbers with a result at ${width}px`, async ({ page }) => {

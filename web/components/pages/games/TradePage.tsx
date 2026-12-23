@@ -250,7 +250,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
     <section className={styles.minutes} aria-labelledby={`minutes-${side}`}>
       <div className={styles.minutesHead}>
         <h3 id={`minutes-${side}`} className={styles.minutesTitle}>{`Minutes for ${name} after the trade`}</h3>
-        <Button onPress={() => setHistory(resetMinutes(history))}>Reset minutes</Button>
+        <Button onPress={() => apply(resetMinutes(history), "Minutes are back to the start.")}>Reset minutes</Button>
       </div>
       <div className={styles.minutesList}>
         {minutesAfterTrade(loaded.teams, trade, side).map((slot) => (
