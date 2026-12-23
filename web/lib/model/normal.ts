@@ -13,7 +13,9 @@
 
 const INV_SQRT_2PI = 1 / Math.sqrt(2 * Math.PI);
 const SERIES_LIMIT = 3;
-const CONTINUED_FRACTION_TERMS = 400;
+const CONTINUED_FRACTION_MAX_TERMS = 2000;
+const CONTINUED_FRACTION_EPS = 1e-16;
+const TINY = 1e-300;
 const SERIES_MAX_TERMS = 500;
 const HALLEY_STEPS = 2;
 
@@ -52,13 +54,24 @@ function oddSeries(x: number): number {
   return sum;
 }
 
-/** Laplace's continued fraction, 1 - Phi(x) = phi(x) / (x + 1/(x + 2/(x + ...))), for x >= 3. */
+/**
+ * Laplace's continued fraction for the Mills ratio, 1 - Phi(x) = phi(x) / (x + 1/(x + 2/(x + ...)))
+ * for x >= 3, evaluated by the modified Lentz method: it stops when the terms stop changing the
+ * value, so the far tails (which converge in a few terms) cost little during root finding.
+ */
 function upperTail(x: number): number {
-  let inner = x;
-  for (let k = CONTINUED_FRACTION_TERMS; k >= 1; k--) {
-    inner = x + k / inner;
+  let f = TINY;
+  let c = f;
+  let d = 0;
+  for (let j = 1; j <= CONTINUED_FRACTION_MAX_TERMS; j++) {
+    const a = j === 1 ? 1 : j - 1;
+    d = 1 / (x + a * d || TINY);
+    c = x + a / (c || TINY);
+    const delta = c * d;
+    f *= delta;
+    if (Math.abs(delta - 1) < CONTINUED_FRACTION_EPS) break;
   }
-  return density(x) / inner;
+  return density(x) * f;
 }
 
 /** P(Z <= -x) for x >= 0, in the form that keeps relative accuracy on the far side. */

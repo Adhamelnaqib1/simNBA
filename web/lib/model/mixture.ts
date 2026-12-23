@@ -9,6 +9,8 @@ import { normalCdf } from "@/lib/model/normal";
 /** Bounds are this many sds beyond the extreme means: the mixture mass there is below 1e-30. */
 const BRACKET_SDS = 12;
 const MAX_BISECTIONS = 200;
+/** Absolute width at which the bisection stops: far below the 1e-6 the goldens are held to. */
+const BISECTION_TOLERANCE = 1e-11;
 
 /** Mixture cdf at x: the mean of the component cdfs. The means are summed in a fixed order. */
 function mixtureCdf(sorted: Float64Array, sd: number, x: number): number {
@@ -17,13 +19,12 @@ function mixtureCdf(sorted: Float64Array, sd: number, x: number): number {
   return total / sorted.length;
 }
 
-/** The x where the mixture cdf reaches p, by bisection inside [lo, hi]. */
+/** The x where the mixture cdf reaches p, by bisection inside [lo, hi] to BISECTION_TOLERANCE. */
 function quantile(sorted: Float64Array, sd: number, p: number, lo: number, hi: number): number {
   let low = lo;
   let high = hi;
-  for (let step = 0; step < MAX_BISECTIONS; step++) {
+  for (let step = 0; step < MAX_BISECTIONS && high - low > BISECTION_TOLERANCE; step++) {
     const mid = low + (high - low) / 2;
-    if (mid <= low || mid >= high) break;
     if (mixtureCdf(sorted, sd, mid) < p) low = mid;
     else high = mid;
   }
