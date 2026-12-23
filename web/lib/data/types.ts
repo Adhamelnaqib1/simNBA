@@ -89,7 +89,13 @@ export interface Meta {
   };
   /** Share of held-out possessions whose five got no usage adjustment in the simulator's test. */
   simulatorUsageMissing: number;
-  /** Style terms against the same model without them, for the System fit page. */
+  /**
+   * Team-style terms against the same model without them, for the System fit page. `difference` is
+   * the mean deviation without the style terms minus the same with them, and `z` its size in
+   * standard errors. The one rule, as tests[].z: positive means the model with team style is
+   * better; |z| below 1.96 is no clear difference. The real export: difference -0.1066, z -2.712,
+   * so style lost.
+   */
   styleTest: { difference: number; z: number; used: false };
   provenance: { projection: Provenance; simulator: Provenance; era: Provenance; fit: Provenance };
 }

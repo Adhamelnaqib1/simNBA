@@ -1,0 +1,6 @@
+.help {
+  margin-bottom: var(--space-3);
+  max-width: 68ch;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}

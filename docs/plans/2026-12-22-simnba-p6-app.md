@@ -361,37 +361,34 @@ Ended: the formula branch is merged into main (c2505a7) and main is merged here;
 - **Tests:** `npm --prefix web run e2e`
 - **Model:** haiku for fixes, opus for the audit. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, no-ai-slop, apple-design
 
-### T12 — Team builder and Player swap pages
-- **Files:** `web/app/page.tsx`, `web/app/swap`, `web/tests/e2e/team.spec.ts`
+### T12 — Real engine: team, swap, system fit, era
+- **Files:** `web/lib/engine/shared.ts`, `web/lib/engine/team.ts`, `web/lib/engine/eras.ts`, `web/tests/unit/engineTeam.test.ts`, `web/tests/unit/engineEras.test.ts`, `web/tests/golden/engine_real.json`
 - **Shared resources:** none
-- **Depends on:** T7, T10, T11, T23, T26
+- **Depends on:** T7, T8, T10, T11
 - **Acceptance criteria:**
-  - [ ] Both screens match the design table; the numbers update as minutes or players change; other players' minutes rescale to keep 240 and the user sees it
-  - [ ] The five on the floor show their combined usage and what cutting to 100% costs, as information only
-  - [ ] Oklahoma City from the exported file equals the Python projection to 0.1
-- **Tests:** `npm --prefix web run e2e -- team`
-- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+  - [ ] Factories over the data loaders answer the questions `team`, `swap`, `fit`, `era` of `Engine` by calling `lib/model`; no formula of their own; every problem named as the pages expect
+  - [ ] With the real export: Oklahoma City equals the Python projection to 0.1; Michael Jordan 1995-96 to 2023-24 equals `outputs/era_regression/example.parquet` to 0.1
+- **Tests:** `npm --prefix web test`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** superpowers:test-driven-development, typescript-pro
 
-### T13 — Simulator and Trade lab pages
-- **Files:** `web/app/simulator`, `web/app/trade`, `web/tests/e2e/games.spec.ts`
+### T13 — Real engine: trade and simulator
+- **Files:** `web/lib/engine/games.ts`, `web/tests/unit/engineGames.test.ts`
 - **Shared resources:** none
-- **Depends on:** T7, T9, T10, T11, T24, T26
+- **Depends on:** T9, T12, T24
 - **Acceptance criteria:**
-  - [ ] Simulator: two teams, home side choice, win chance, margin histogram, seed shown, share link repeats the result
-  - [ ] Trade: up to all players either way; incoming players take the outgoing minutes in order, editable; both teams show change with range; says salaries are not checked
-- **Tests:** `npm --prefix web run e2e -- games`
-- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+  - [ ] `trade` uses `minutesAfterTrade`, both teams with change and range; `simulate` runs in the worker, real units only for an unedited team, the same seed repeats the result, aborting ends the worker
+- **Tests:** `npm --prefix web test`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** superpowers:test-driven-development, typescript-pro
 
-### T14 — Era machine, System fit, How it was tested
-- **Files:** `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/tests/e2e/eras.spec.ts`
+### T14 — Connect the engine and test every page on the real export
+- **Files:** `web/lib/results/source.ts`, `web/lib/engine/index.ts`, `web/tests/e2e/team.spec.ts`, `web/tests/e2e/games.spec.ts`, `web/tests/e2e/eras.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T8, T11, T25, T26
+- **Depends on:** T12, T13, T15, T23, T24, T25, T26
 - **Acceptance criteria:**
-  - [ ] Era: all 11 stats and 3-point percentage with ranges; the two losing stats marked; warning flag shown
-  - [ ] System fit opens with its verdict; testing page lists each model, its baseline, win, tie or loss, coverage, seasons, tiers, and the exact meaning of "likely"
-  - [ ] Michael Jordan 1995-96 to 2023-24 equals `outputs/era_regression/example.parquet` to 0.1
-- **Tests:** `npm --prefix web run e2e -- eras`
-- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, dataviz
+  - [ ] All six tools answer from the real files in a normal build; no sample number and no "not connected" text left in it
+  - [ ] Numbers move when minutes or players change; a share link repeats a simulator result; System fit opens with its verdict; the testing page lists every model with its baseline, win, tie or loss
+- **Tests:** `npm --prefix web run e2e`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** superpowers:test-driven-development, dataviz
 
 ### T15 — Full export run and output check
 - **Files:** none
@@ -430,10 +427,11 @@ Nothing is on hold any more (2026-12-23). A task starts as soon as what it waits
 | 4 | T5 Export: teams, ratings, statements, T22 Results interface and test pages | W3 |
 | 5 | T28 Data contract version 2 for the eras, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W4 |
 | 6 | T6 Export: eras and system fit, T8 Model: era translation, 3-point, system fit, T27 Shared frame of the tool pages | W5 |
-| 7 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested, T15 Full export run and output check | W6 |
-| 8 | T26 UI audit before the numbers | W7 |
-| 9 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W8 |
-| 10 | T16 Finish pass, docs, commands | W9 |
+| 7 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested, T12 Real engine: team, swap, system fit, era | W6 |
+| 8 | T15 Full export run and output check | W7 |
+| 9 | T26 UI audit before the numbers, T13 Real engine: trade and simulator | W8 |
+| 10 | T14 Connect the engine and test every page on the real export | W9 |
+| 11 | T16 Finish pass, docs, commands | W10 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.
