@@ -37,10 +37,9 @@ import {
 } from "./types";
 
 export const DATA_BASE = "/data/";
-/** The full-game minutes cap used for rosters and minutes entered by a user. */
-export const MAX_MINUTES = 48;
-/** Team minutes must add to this, within `MINUTES_TOLERANCE`. */
-export const TEAM_MINUTES = 240;
+import { MAX_MINUTES, TEAM_MINUTES } from "./limits";
+
+export { MAX_MINUTES, TEAM_MINUTES };
 const MINUTES_TOLERANCE = 0.01;
 const PI_TOLERANCE = 1e-9;
 
