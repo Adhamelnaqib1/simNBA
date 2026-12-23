@@ -297,6 +297,77 @@ def test_personal_take_foul_free_throws_still_end_the_possession() -> None:
     assert _poss(_events(p)) == (1, 0)
 
 
+@pytest.mark.parametrize(
+    ("first_made", "second_made"), [(True, True), (True, False), (False, True), (False, False)]
+)
+def test_flagrant_pair_keeps_the_ball_and_places_its_points_at_the_foul(
+    first_made: bool, second_made: bool
+) -> None:
+    # Old PBP labels the pair "Free Throw Clear Path" then "Free Throw Flagrant 1 of 2", awarded
+    # by a "Flagrant Type 1" foul (game 0029600007, period 3, 7:52). No "2 of 2" follows.
+    p = Pbp().add(600, AWAY, "Foul", "Flagrant Type 1")
+    p.add(598, HOME, "Free Throw", "Free Throw Clear Path", pts=int(first_made))
+    p.add(597, HOME, "Free Throw", "Free Throw Flagrant 1 of 2", pts=int(second_made))
+    if not second_made:
+        p.add(597, AWAY, "Rebound", "Unknown", person=AWAY)  # dead ball: no pending miss
+    p.add(0, 0, "period", "end")
+    ev = _events(p)
+    assert _poss(ev) == (1, 0)  # only the holder's possession at the period end
+    assert int(ev["home_pts"].sum()) == int(first_made) + int(second_made)
+    if first_made or second_made:
+        assert set(ev.loc[ev["home_pts"] > 0, "time"]) == {elapsed_tenths(1, "PT10M00.00S")}
+
+
+CHARLOTTE, ATLANTA, NEW_ORLEANS = 1610612766, 1610612737, 1610612740
+REAL_PBP_COLUMNS = (
+    "action_id",
+    "period",
+    "clock",
+    "team_id",
+    "person_id",
+    "score_home",
+    "score_away",
+    "action_type",
+    "sub_type",
+)
+
+
+def _real_pbp(game_id: str, rows: list[tuple[object, ...]]) -> pd.DataFrame:
+    """PBP frame from rows copied out of a captured V3 response (``REAL_PBP_COLUMNS`` order)."""
+    frame = pd.DataFrame(rows, columns=list(REAL_PBP_COLUMNS))
+    frame.insert(0, "game_id", game_id)
+    frame.insert(2, "action_number", frame["action_id"])
+    return frame
+
+
+def test_old_pbp_charlotte_team_rebound_is_charlottes_not_new_orleans() -> None:
+    # Game 0029601050, Charlotte (home) v Atlanta, 1996-97. Charlotte's team rebound at 3:00 is
+    # filed as team_id 0 with person_id 1610612740 (New Orleans); Charlotte's id is 1610612766.
+    # Its offensive rebound keeps the ball; Charlotte's turnover and made shot are its two
+    # possessions and Atlanta's turnover is its one.
+    rows = [
+        (67, 1, "PT03M01.00S", CHARLOTTE, 912, 0, 0, "Missed Shot", "Jump Shot"),
+        (68, 1, "PT03M00.00S", 0, NEW_ORLEANS, 0, 0, "Rebound", "Unknown"),
+        (69, 1, "PT03M00.00S", CHARLOTTE, 177, 0, 0, "Substitution", ""),
+        (70, 1, "PT02M55.00S", CHARLOTTE, 140, 0, 0, "Turnover", "Bad Pass"),
+        (71, 1, "PT02M41.00S", ATLANTA, 302, 0, 0, "Turnover", "Bad Pass"),
+        (72, 1, "PT02M36.00S", CHARLOTTE, 761, 19, 24, "Made Shot", "Layup Shot"),
+    ]
+    ev = game_events(_real_pbp("0029601050", rows), CHARLOTTE, ATLANTA)
+    assert _poss(ev) == (2, 1)
+
+
+def test_new_orleans_team_row_stays_new_orleans_when_it_plays() -> None:
+    # Both 1610612740 and 1610612766 play: a row filed under 1610612740 must not be remapped.
+    # Charlotte misses, New Orleans rebounds: the defensive rebound gives Charlotte the possession.
+    rows = [
+        (1, 1, "PT10M00.00S", CHARLOTTE, 912, 0, 0, "Missed Shot", "Jump Shot"),
+        (2, 1, "PT09M58.00S", 0, NEW_ORLEANS, 0, 0, "Rebound", "Unknown"),
+    ]
+    ev = game_events(_real_pbp("0029601050", rows), NEW_ORLEANS, CHARLOTTE)
+    assert _poss(ev) == (0, 1)
+
+
 def test_an_event_from_an_unknown_team_is_an_error() -> None:
     with pytest.raises(StintError):
         _events(Pbp().add(600, 999, "Made Shot", pts=2))

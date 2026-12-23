@@ -129,6 +129,11 @@ _FT_SKIPPABLE = frozenset(
 # prefixes in PBP V3; ``Personal Take`` is an ordinary bonus foul and is not in the list).
 _RETAINING_FOULS = ("Flagrant", "Clear Path", "Transition Take", "Away From Play")
 _FT_TRIP_LOOKBACK = 12
+# Old PBP files some Charlotte team rows (team_id 0) with New Orleans' id in person_id, although
+# Charlotte's id in those games is 1610612766. The remap applies only when New Orleans is not one
+# of the game's two teams, so a game with New Orleans playing is never changed.
+CHARLOTTE_ID = 1610612766
+NEW_ORLEANS_ID = 1610612740
 
 
 class StintError(ValueError):
@@ -355,6 +360,20 @@ class _Possessions:
         self.pending, self.holder, self.since = None, None, -1
 
 
+def _row_teams(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> np.ndarray:
+    """Team id of each PBP row: ``team_id``, or ``person_id`` for a team row (``team_id`` 0).
+
+    Applies the Charlotte remap described at :data:`CHARLOTTE_ID`. Any other unknown id is left
+    as it is and rejected by the possession rules.
+    """
+    raw_team = pbp["team_id"].to_numpy("int64")
+    team = np.where(raw_team == 0, pbp["person_id"].to_numpy("int64"), raw_team)
+    game_teams = {home_team_id, away_team_id}
+    if CHARLOTTE_ID in game_teams and NEW_ORLEANS_ID not in game_teams:
+        team = np.where(team == NEW_ORLEANS_ID, CHARLOTTE_ID, team)
+    return team
+
+
 def game_events(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> pd.DataFrame:
     """Return the points and possession credits of one game, placed in elapsed time.
 
@@ -371,8 +390,7 @@ def game_events(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> pd.D
     time = np.array([elapsed_tenths(int(p), c) for p, c in zip(period, clock, strict=True)])
     atype = ev["action_type"].fillna("").astype(str).to_numpy()
     sub = ev["sub_type"].fillna("").astype(str).to_numpy()
-    raw_team = ev["team_id"].to_numpy("int64")
-    team = np.where(raw_team == 0, ev["person_id"].to_numpy("int64"), raw_team)
+    team = _row_teams(ev, home_team_id, away_team_id)
     home_pts, away_pts = _score_changes(ev)
     placed, undetermined, retained = _free_throw_context(time, atype, sub, team)
 
