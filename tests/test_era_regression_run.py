@@ -108,6 +108,10 @@ def _planted(seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
             for stat, rate in RATE_36.items():
                 noise = math.exp(rng.normal(0.0, 0.1))
                 row[stat] = max(0.0, rate * factor * minutes / 36.0 * noise)
+            if pid == 4 and j % 2 == 0:
+                row["fg3m"] = None  # no makes recorded: the 3P% rows drop it
+            if pid == 5 and j == 3:
+                row["fg3a"] = None  # no attempts recorded: the 3P% and 3PA share rows drop it
             players.append(row)
     teams: list[dict[str, Any]] = []
     for season in SEASONS:
@@ -305,7 +309,7 @@ def test_train_writes_the_tables(planted: World) -> None:
 
 def test_report_after_train_says_not_run_yet_and_after_heldout_does_not(planted: World) -> None:
     assert "not run yet" in planted.report_train
-    assert "not run yet" not in planted.report_heldout
+    assert "Held-out: not run yet" not in planted.report_heldout
 
 
 def test_heldout_matches_phase5_baselines_and_logs_one_run(planted: World) -> None:
@@ -706,7 +710,7 @@ def test_suggested_section_prints_each_held_out_list_or_the_agreement(planted: W
     both_suggestions = {"fga": "regression", "pts": "regression"}
     cases = {
         "both empty": ({}, {}, [agree], []),
-        "disagreement alone": ({"fga": "loses to"}, {"fga": "regression"}, [disagree], []),
+        "disagreement alone": ({"fga": "loses to"}, {"fga": "regression"}, [disagree], [agree]),
         "tie alone": ({"pts": "ties"}, {"pts": "regression"}, [tie], [agree]),
         "both": (both_verdicts, both_suggestions, [disagree, tie], [agree]),
     }
@@ -902,7 +906,7 @@ def test_example_is_the_top_eight_team_players_with_rank_refs_from_training_only
 
 
 def test_worked_example_rates_show_one_decimal_and_stl_blk_two(planted: World) -> None:
-    section = planted.report_train.split("## 6. Worked example")[1].split("## 7.")[0]
+    section = planted.report_train.split("## 7. Worked example")[1].split("## 8.")[0]
     assert "(team " not in section
     assert f"{run.EXAMPLE_TEAM_NAME}," in section
     decimals = {}
@@ -941,7 +945,7 @@ def test_widening_percent_prints_zero_and_is_named_when_distance_term_is_almost_
 def test_disclosure_risks_and_limits_are_in_the_report(planted: World) -> None:
     assert "Disclosure: these held-out players were already scored" in planted.report_heldout
     assert "Risks:" in planted.report_heldout
-    assert "## 8. Limits" in planted.report_heldout
+    assert "## 9. Limits" in planted.report_heldout
     assert "Held-out runs recorded in heldout_runs.jsonl: 1." in planted.report_heldout
 
 
@@ -1082,7 +1086,7 @@ def test_same_reason_names_the_inputs_when_the_stat_uses_them() -> None:
 def test_heldout_rmse_table_shows_each_columns_own_value(planted: World) -> None:
     summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
     phase5 = pd.read_parquet(planted.phase5 / "translation_summary.parquet").set_index("stat")
-    section = planted.report_heldout.split("## 3. Held-out")[1].split("## 4.")[0]
+    section = planted.report_heldout.split("## 3. Held-out")[1].split("## 4. Sensitivity")[0]
     row = next(line for line in section.splitlines() if line.startswith("| FGA |"))
     cells = [c.strip() for c in row.split("|")[1:-1]]
     assert cells[3:] == [
@@ -1124,7 +1128,7 @@ def _section(text: str, heading: str, next_heading: str) -> str:
 
 def test_comparison_rows_show_each_baselines_own_gain(planted: World) -> None:
     summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
-    section = _section(planted.report_heldout, "## 3. Held-out", "## 4.")
+    section = _section(planted.report_heldout, "## 3. Held-out", "## 4. Sensitivity")
     rows = {r[0]: r for r in _table(section, "| Stat | vs rank |")}
     for stat in ("fga", "dreb"):
         row = summary.loc[stat]
@@ -1139,7 +1143,7 @@ def test_comparison_rows_show_each_baselines_own_gain(planted: World) -> None:
 
 def test_suggested_rows_show_each_stats_gain_and_its_own_suggestion(planted: World) -> None:
     suggested = pd.read_parquet(planted.out / "suggested.parquet").set_index("stat")
-    section = _section(planted.report_train, "## 5.", "## 6.")
+    section = _section(planted.report_train, "## 6. Training CV", "## 7.")
     rows = {r[0]: r for r in _table(section, "| Stat | Lambda |")}
     assert len(rows) == len(COUNT_STATS)
     for stat in COUNT_STATS:
@@ -1153,7 +1157,7 @@ def test_suggested_rows_show_each_stats_gain_and_its_own_suggestion(planted: Wor
 
 def test_example_rows_show_the_source_rate_regression_interval_and_rank(planted: World) -> None:
     example = pd.read_parquet(planted.out / "example.parquet")
-    section = _section(planted.report_train, "## 6. Worked example", "## 7.")
+    section = _section(planted.report_train, "## 7. Worked example", "## 8.")
     expected = []
     for r in example.to_dict("records"):
         dec = ".2f" if r["stat"] in ("stl", "blk") else ".1f"
@@ -1172,7 +1176,7 @@ def test_example_rows_show_the_source_rate_regression_interval_and_rank(planted:
 
 def test_whatif_rows_show_each_point_with_its_own_interval(planted: World) -> None:
     whatif = pd.read_parquet(planted.out / "whatif.parquet")
-    section = _section(planted.report_train, "## 7. What-if", "## 8.")
+    section = _section(planted.report_train, "## 8. What-if", "## 9.")
     stats = list(COUNT_STATS)
     by_cell = {(r["scenario"], r["stat"]): r for r in whatif.to_dict("records")}
     scenarios = list(dict.fromkeys(whatif["scenario"]))
@@ -1204,7 +1208,7 @@ def test_same_point_cells_keep_their_interval_and_each_scenario_lists_its_stats_
 ) -> None:
     whatif = pd.read_parquet(planted.out / "whatif.parquet")
     by_cell = {(r["scenario"], r["stat"]): r for r in whatif.to_dict("records")}
-    section = _section(planted.report_train, "## 7. What-if", "## 8.")
+    section = _section(planted.report_train, "## 8. What-if", "## 9.")
     checked = 0
     for scenario in dict.fromkeys(whatif.loc[whatif["kind"] == "made-up league", "scenario"]):
         same = [
@@ -1259,10 +1263,12 @@ def test_limits_items_are_stated_by_their_text(planted: World) -> None:
     payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
     env = payload["league_env"]
     with_pace = sum(1 for v in env.values() if v["pace"] is not None)
-    limits = _section(planted.report_heldout, "## 8. Limits", "## 9.")
+    no_pace = [s for s, v in env.items() if v["pace"] is None]
+    limits = _section(planted.report_heldout, "## 9. Limits", "## 10.")
     expected = [
-        f"Only {with_pace} of {len(env)} seasons carry the extra league averages, so their "
-        "effects are weakly pinned down.",
+        f"Only {with_pace} seasons carry the extra league averages, few for {len(er.ENV)} extra "
+        "effects, so those effects are weakly pinned down.",
+        f"Seasons without pace, excluded (no pair uses them): {', '.join(no_pace) or 'none'}.",
         f"Scaling 3PA by the league ratio would overshoot: its fitted stretch is "
         f"{payload['models']['fg3a']['stretch']:.2f}, well below 1. That is why the stretch is "
         "fitted and not set to 1.",
@@ -1358,7 +1364,10 @@ def test_limits_count_only_the_seasons_that_carry_pace(planted: World, tmp_path:
     models = _model_copy(planted, tmp_path, drop_first_pace)
     text = run.render_report(planted.out, models)
     n = len(SEASONS)
-    assert f"Only {n - 1} of {n} seasons carry the extra league averages" in text
+    assert (
+        f"Only {n - 1} seasons carry the extra league averages, few for {len(er.ENV)} extra" in text
+    )
+    assert f"Seasons without pace, excluded (no pair uses them): {SEASONS[0]}." in text
 
 
 def test_disclosure_lists_the_phase5_stats_when_rank_lost_to_pace(
@@ -1370,3 +1379,748 @@ def test_disclosure_lists_the_phase5_stats_when_rank_lost_to_pace(
     models = _model_copy(planted, tmp_path, rank_lost_twice)
     text = run.render_report(planted.out, models)
     assert "rank lost to pace-only on some stats there (FGA and DREB)" in text
+
+
+def test_same_interval_explanation_is_printed_only_when_a_cell_has_it(planted: World) -> None:
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    whatif = pd.read_parquet(planted.out / "whatif.parquet")
+    lead = f"Cells marked (= {TARGET}) have the same point. Their interval differs"
+    explanation = "stat's interval does not depend on the league distance"
+    with_cells = run._whatif_section(payload, whatif)
+    assert f"(= {TARGET}, same interval)" in with_cells
+    assert lead in with_cells and explanation in with_cells
+    # Move every made-up cell's interval off the target's, so no cell says same interval.
+    apart = whatif.copy()
+    made_up = apart["kind"] == "made-up league"
+    apart.loc[made_up, "lo"] = apart.loc[made_up, "lo"] + 1.0
+    without = run._whatif_section(payload, apart)
+    assert "same interval" not in without
+    assert explanation not in without
+    assert lead in without
+
+
+# ------------------------------------------------------------------ sensitivity checks (R6)
+
+
+def _hashes(folder: Path) -> dict[str, str]:
+    """SHA-256 of every file in ``folder``, by name."""
+    return {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(folder.iterdir())
+        if p.is_file()
+    }
+
+
+@pytest.fixture(scope="module")
+def sensitive(planted: World, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The planted run with the sensitivity stage, in a copy of its output folder."""
+    base = tmp_path_factory.mktemp("sensitivity")
+    out = base / "out"
+    shutil.copytree(planted.out, out)
+    report = base / "report.md"
+    assert run.main(_argv(planted, "--stage", "sensitivity", out=out, report=report)) == 0
+    return out
+
+
+def _logs(db: Path) -> pd.DataFrame:
+    """Player-game rows of the planted league, read here for the brute-force checks."""
+    con = duckdb.connect(str(db), read_only=True)
+    try:
+        return con.execute(
+            "SELECT season, player_id, fg3m, fg3a, fga FROM raw_leaguegamelog__p "
+            'WHERE season = any(?) AND "min" > 0',
+            [SEASONS],
+        ).df()
+    finally:
+        con.close()
+
+
+def _mean_without(box: pd.DataFrame, stat: str, season: str, player: int) -> float:
+    """The league average per 36 of ``stat`` in ``season`` with ``player`` taken out."""
+    rows = box[(box["season"] == season) & (box["player_id"] != player)]
+    rows = rows[rows[f"min_{stat}"] > 0]
+    return float(36.0 * rows[stat].sum() / rows[f"min_{stat}"].sum())
+
+
+def _env_without(data: run._Data, logs: pd.DataFrame, season: str, player: int) -> dict[str, float]:
+    """The four environment inputs of ``season`` with ``player``'s player-game rows taken out."""
+    rest = logs[(logs["season"] == season) & (logs["player_id"] != player)]
+    pct = rest.dropna(subset=["fg3m", "fg3a"])
+    share = rest.dropna(subset=["fg3a", "fga"])
+    values = {
+        "pace": float(data.env.loc[season, "pace"]),
+        "ortg": float(data.env.loc[season, "ortg"]),
+        "fg3_pct": float(pct["fg3m"].sum() / pct["fg3a"].sum()),
+        "fg3a_share": float(share["fg3a"].sum() / share["fga"].sum()),
+    }
+    return {k: values[k] for k in er.ENV}
+
+
+def _gain(y: np.ndarray, w: np.ndarray, reg: np.ndarray, base: np.ndarray) -> float:
+    """Mean squared-error advantage of the regression over the baseline, weighted."""
+    return float(np.sum(w * (base - y) ** 2 - w * (reg - y) ** 2) / w.sum())
+
+
+def _cr1(values: np.ndarray, groups: np.ndarray) -> float:
+    """Variance of the mean of ``values`` clustered by ``groups``, with the CR1 factor."""
+    n = len(values)
+    g = len(np.unique(groups))
+    sums = pd.Series(values - values.mean()).groupby(groups).sum().to_numpy()
+    return g / (g - 1) * float(np.sum(sums**2)) / n**2
+
+
+def _sens_gain(table: pd.DataFrame, check: str, stat: str, key: str) -> pd.Series:
+    row = table.loc[
+        (table["check"] == check) & (table["stat"] == stat) & (table["baseline"] == key)
+    ]
+    assert len(row) == 1
+    return row.iloc[0]
+
+
+def test_sensitivity_writes_its_own_files_and_changes_no_existing_one(
+    planted: World, sensitive: Path
+) -> None:
+    before = _hashes(planted.out)
+    after = _hashes(sensitive)
+    assert "sensitivity.parquet" in after and "sensitivity.json" in after
+    for name, digest in before.items():
+        assert after[name] == digest, name
+    assert _hashes(planted.out) == before
+
+
+def test_own_player_out_matches_a_brute_force_recount(planted: World, sensitive: Path) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    models = _models(planted)
+    assert math.isfinite(models["pts"].lam)  # a finite lambda lets the league averages matter
+    logs = _logs(planted.db)
+    units = pd.read_parquet(planted.out / "units.parquet")
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    for stat in ("fga", "dreb", "pts"):
+        u = units.loc[units["stat"] == stat]
+        pred = []
+        for row in u.itertuples():
+            src = er.LeagueState(
+                mean=_mean_without(data.box, stat, row.season_s, row.player_id),
+                env=_env_without(data, logs, row.season_s, row.player_id),
+            )
+            tgt = er.LeagueState(
+                mean=_mean_without(data.box, stat, row.season_t, row.player_id),
+                env=_env_without(data, logs, row.season_t, row.player_id),
+            )
+            point, _, _ = models[stat].predict(float(row.pred_raw), 10.0, src, tgt)
+            pred.append(point)
+        y = u["y"].to_numpy(dtype=np.float64)
+        w = u["weight"].to_numpy(dtype=np.float64)
+        expected = _gain(y, w, np.array(pred), u["pred_rank"].to_numpy(dtype=np.float64))
+        row = _sens_gain(table, "own_player_out", stat, "rank")
+        assert row["gain"] == pytest.approx(expected, rel=1e-9), stat
+
+
+def test_training_averages_match_a_direct_refit(planted: World, sensitive: Path) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    split = run._split(data.box, SEED)
+    eras = {s: ERA_OF[s] + 1 for s in SEASONS}
+    logs = _logs(planted.db)
+    train_logs = logs[logs["player_id"].isin(split.train)]
+    train_box = data.box[data.box["player_id"].isin(split.train)]
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    units = pd.read_parquet(planted.out / "units.parquet")
+    for stat in ("fga", "dreb", "pts"):
+        rows = train_box[train_box[f"min_{stat}"] > 0].groupby("season")
+        means = 36.0 * rows[stat].sum() / rows[f"min_{stat}"].sum()
+        pct = train_logs.dropna(subset=["fg3m", "fg3a"]).groupby("season")
+        share = train_logs.dropna(subset=["fg3a", "fga"]).groupby("season")
+        env = data.env.copy()
+        env["fg3_pct"] = (pct["fg3m"].sum() / pct["fg3a"].sum()).reindex(env.index)
+        env["fg3a_share"] = (share["fg3a"].sum() / share["fga"].sum()).reindex(env.index)
+        model, _, _ = er.fit_regression(
+            data.box, stat, split.train, env, means.reindex(data.means[stat].index), eras, seed=SEED
+        )
+        direct = er.backtest_units(
+            data.box, stat, model, split.train, split.heldout, env,
+            means.reindex(data.means[stat].index), eras,
+        )  # fmt: skip
+        u = (
+            units.loc[units["stat"] == stat]
+            .drop(columns="pred_regression")
+            .merge(
+                direct[["player_id", "season_s", "season_t", "pred_regression"]],
+                on=["player_id", "season_s", "season_t"],
+                how="left",
+                validate="one_to_one",
+            )
+        )
+        assert len(u) == len(units.loc[units["stat"] == stat]), stat
+        expected = _gain(
+            u["y"].to_numpy(dtype=np.float64),
+            u["weight"].to_numpy(dtype=np.float64),
+            u["pred_regression"].to_numpy(dtype=np.float64),
+            u["pred_rank"].to_numpy(dtype=np.float64),
+        )
+        row = _sens_gain(table, "training_averages", stat, "rank")
+        assert row["gain"] == pytest.approx(expected, rel=1e-9), stat
+
+
+def test_two_way_se_matches_the_cr1_formula_on_player_season_and_pair_clusters(
+    planted: World, sensitive: Path
+) -> None:
+    units = pd.read_parquet(planted.out / "units.parquet")
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
+    for stat in ("fga", "dreb", "pts"):
+        u = units.loc[units["stat"] == stat]
+        y = u["y"].to_numpy(dtype=np.float64)
+        w = u["weight"].to_numpy(dtype=np.float64)
+        sq_rank = (u["pred_rank"].to_numpy(dtype=np.float64) - y) ** 2
+        sq_reg = (u["pred_regression"].to_numpy(dtype=np.float64) - y) ** 2
+        values = len(y) * w * (sq_rank - sq_reg) / w.sum()
+        players = u["player_id"].to_numpy()
+        seasons = u["season_t"].to_numpy()
+        pairs = pd.MultiIndex.from_arrays([players, seasons]).factorize()[0]
+        var = _cr1(values, players) + _cr1(values, seasons) - _cr1(values, pairs)
+        row = _sens_gain(table, "two_way_se", stat, "rank")
+        assert row["se"] == pytest.approx(math.sqrt(var), rel=1e-9), stat
+        one_way = _cr1(values, players)
+        assert math.sqrt(one_way) == pytest.approx(summary.loc[stat, "se_rank"], rel=1e-9), stat
+
+
+def test_two_sided_p_and_the_holm_level_are_the_tie_band(planted: World) -> None:
+    assert run._two_sided_p(TIE_Z) == pytest.approx(0.05, abs=1e-4)
+    assert run._two_sided_p(float("nan")) == 1.0
+    assert run.HOLM_ALPHA == pytest.approx(0.05, abs=1e-4)
+
+
+def test_holm_matches_hand_worked_examples() -> None:
+    # Bonferroni would keep only the first of these; Holm also keeps the second and third.
+    assert run.holm_reject([0.001, 0.02, 0.03], 0.05) == [True, True, True]
+    # Step-down stops at the first failure, so 0.04 is not kept although it is below 0.05.
+    assert run.holm_reject([0.03, 0.001, 0.04], 0.05) == [False, True, False]
+
+
+def _verdict_frames(
+    overrides: dict[tuple[str, str], dict[str, Any]],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Summary and check table for all stats: ties at z 0, changed by ``overrides``.
+
+    ``overrides[(stat, baseline)]`` sets ``z`` and ``verdict`` (the main run) and, per check,
+    the verdict of that check.
+    """
+    rows = []
+    for stat in COUNT_STATS:
+        row: dict[str, Any] = {"stat": stat}
+        for key, _ in run.BASELINES:
+            spec = overrides.get((stat, key), {})
+            row[f"z_{key}"] = spec.get("z", 0.0)
+            row[f"verdict_{key}"] = spec.get("verdict", "ties")
+        rows.append(row)
+    summary = pd.DataFrame(rows)
+    checks = []
+    for check in run.CHECKS:
+        for stat in COUNT_STATS:
+            for key, _ in run.BASELINES:
+                main = summary.loc[summary["stat"] == stat, f"verdict_{key}"].iloc[0]
+                spec = overrides.get((stat, key), {}).get("checks", {})
+                found = spec.get(check, main)
+                nan_se = check in overrides.get((stat, key), {}).get("nan_se", ())
+                checks.append(
+                    {
+                        "check": check,
+                        "stat": stat,
+                        "baseline": key,
+                        "verdict": found,
+                        "main_verdict": main,
+                        "changed": found != main,
+                        "se": math.nan if nan_se else 1.0,
+                    }
+                )
+    return summary, pd.DataFrame(checks)
+
+
+def test_firm_needs_holm_and_the_same_verdict_in_all_three_checks() -> None:
+    overrides = {
+        # Strong and agreeing: firm.
+        ("fga", "rank"): {"verdict": "beats", "z": 8.0},
+        ("pts", "rank"): {"verdict": "loses to", "z": -8.0},
+        # Strong, but one check ties: not firm, named as near the line.
+        ("dreb", "rank"): {
+            "verdict": "beats",
+            "z": 8.0,
+            "checks": {"training_averages": "ties"},
+        },
+        # Beats with z 2.2: Holm keeps the three strong results first, so this one is not kept.
+        ("tov", "pace"): {"verdict": "beats", "z": 2.2},
+        # Strong, but only the last check (two-way SE) disagrees: not firm.
+        ("oreb", "raw"): {"verdict": "beats", "z": 8.0, "checks": {"two_way_se": "loses to"}},
+    }
+    summary, table = _verdict_frames(overrides)
+    rows = run._firm_rows(summary, table)
+    firm = rows.loc[rows["firm"], ["baseline", "stat"]].to_dict("records")
+    assert firm == [{"baseline": "rank", "stat": "fga"}, {"baseline": "rank", "stat": "pts"}]
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert paragraphs[0] == (
+        "Firm results (they survive Holm over all 33 comparisons and keep their verdict in all "
+        "three checks): against rank matching: FGA and PTS; against pace-only: none; "
+        "against raw carry-over: none."
+    )
+    assert paragraphs[1] == (
+        "Not firm, near the line: read these as undecided: against rank matching: beats on DREB; "
+        "against pace-only: beats on TOV; against raw carry-over: beats on OREB."
+    )
+    assert _para(paragraphs, "Verdicts that change") == (
+        "Verdicts that change in each check, out of 11 stats: Own player out: rank matching 0, "
+        "pace-only 0, raw carry-over 0; Training averages: rank matching 1, pace-only 0, "
+        "raw carry-over 0; Two-way SE: rank matching 0, pace-only 0, raw carry-over 1."
+    )
+
+
+def test_changed_flag_marks_a_check_verdict_that_differs_from_the_main_run() -> None:
+    overrides = {("dreb", "rank"): {"verdict": "beats", "z": 8.0, "checks": {"two_way_se": "ties"}}}
+    _, table = _verdict_frames(overrides)
+    changed = table.loc[table["changed"], ["check", "stat", "baseline"]].to_dict("records")
+    assert changed == [{"check": "two_way_se", "stat": "dreb", "baseline": "rank"}]
+
+
+def test_changed_column_is_set_exactly_where_a_check_differs_from_the_main_run(
+    sensitive: Path,
+) -> None:
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    assert len(table) == len(run.CHECKS) * len(COUNT_STATS) * len(run.BASELINES)
+    differs = table["verdict"] != table["main_verdict"]
+    assert (table["changed"].astype(bool) == differs).all()
+    assert (~table["changed"].astype(bool)).any()
+
+
+def test_sensitivity_refuses_an_edited_model_and_a_missing_held_out_run(
+    planted: World, tmp_path: Path
+) -> None:
+    models = tmp_path / "models"
+    models.mkdir()
+    payload = json.loads((planted.models / "era_regression.json").read_text(encoding="utf-8"))
+    payload["models"]["fga"]["stretch"] += 0.01
+    (models / "era_regression.json").write_text(json.dumps(payload), encoding="utf-8")
+    out = tmp_path / "out"
+    shutil.copytree(planted.out, out)
+    edited = _argv(planted, "--stage", "sensitivity", out=out, models=models)
+    with pytest.raises(ValueError, match="fit_sha256"):
+        run.main(edited)
+    out2 = tmp_path / "out2"
+    shutil.copytree(planted.out, out2)
+    (out2 / run.HELDOUT_LOG).unlink()
+    with pytest.raises(ValueError, match="no held-out run"):
+        run.main(_argv(planted, "--stage", "sensitivity", out=out2))
+    assert not (out2 / "sensitivity.parquet").exists()
+
+
+def test_report_says_not_run_without_the_files_and_shows_the_section_with_them(
+    planted: World, sensitive: Path
+) -> None:
+    assert "Sensitivity checks: not run yet." in planted.report_heldout
+    assert "Firm results" not in planted.report_heldout
+    text = run.render_report(sensitive, planted.models)
+    assert "Firm results (they survive Holm over all 33 comparisons" in text
+    head = "## 4. Sensitivity checks (after the fact; they change no choice)"
+    assert text.index("## 3. Held-out") < text.index(head) < text.index("## 5. Coefficients")
+    assert "Against rank matching:" in text
+    assert "Held-out players' share of each season's minutes:" in text
+    assert "Rank matching gets no such help" in text
+
+
+def test_report_with_sensitivity_is_byte_identical_on_report_only(
+    planted: World, sensitive: Path, tmp_path: Path
+) -> None:
+    first = tmp_path / "first.md"
+    second = tmp_path / "second.md"
+    assert run.main(_argv(planted, "--report-only", out=sensitive, report=first)) == 0
+    assert run.main(_argv(planted, "--report-only", out=sensitive, report=second)) == 0
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_lowest_rmse_sentence_names_the_stats_where_each_baseline_is_best(planted: World) -> None:
+    summary = pd.read_parquet(planted.out / "summary.parquet")
+    parts = []
+    for key, label in run.BASELINES:
+        won = [
+            run.STAT_LABELS[r["stat"]]
+            for r in summary.to_dict("records")
+            if r[f"rmse_{key}"]
+            == min(r[c] for c in ("rmse_regression", "rmse_rank", "rmse_pace", "rmse_raw"))
+        ]
+        parts.append(f"{label}: {run._join(won) or 'none'}")
+    expected = "Lowest held-out RMSE of the four predictors: " + "; ".join(parts) + "."
+    assert expected in planted.report_heldout
+    note = "Pairs share players, so the Wilson ends are too narrow."
+    summary_text = planted.report_heldout.split("## 2. How it works")[0]
+    assert note in summary_text
+    before_stat_table = planted.report_heldout.split("| Stat | Pairs | Covered |")[0]
+    assert before_stat_table.rstrip().endswith(note)
+
+
+def test_near_the_line_is_grouped_by_baseline_then_verdict() -> None:
+    overrides = {
+        ("fga", "rank"): {"verdict": "beats", "z": 8.0},
+        ("fta", "rank"): {"verdict": "beats", "z": 2.2},
+        ("oreb", "rank"): {"verdict": "beats", "z": 2.2},
+        ("fg3a", "rank"): {"verdict": "loses to", "z": -2.2},
+        ("blk", "pace"): {"verdict": "beats", "z": 2.2},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert paragraphs[0].endswith("against rank matching: FGA; against pace-only: none; "
+                                  "against raw carry-over: none.")  # fmt: skip
+    assert paragraphs[1] == (
+        "Not firm, near the line: read these as undecided: against rank matching: beats on FTA "
+        "and OREB, loses on 3PA; against pace-only: beats on BLK."
+    )
+
+
+def test_near_the_line_says_none_when_nothing_is_near() -> None:
+    overrides = {
+        ("fga", "rank"): {"verdict": "beats", "z": 8.0},
+        ("pts", "rank"): {"verdict": "loses to", "z": -8.0},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert paragraphs[1] == "Not firm, near the line: none."
+
+
+def test_multiplicity_limit_names_the_holm_family_only_with_sensitivity_files(
+    planted: World, sensitive: Path
+) -> None:
+    old = (
+        "33 comparisons (11 stats x 3 baselines) are reported with no correction for multiplicity."
+    )
+    new = (
+        "The single verdicts of the 33 comparisons (11 stats x 3 baselines) carry no correction "
+        "for multiplicity; the firm list in section 1 uses Holm over all 33."
+    )
+    assert old in planted.report_heldout
+    assert new not in planted.report_heldout
+    with_files = run.render_report(sensitive, planted.models)
+    assert new in with_files
+    assert old not in with_files
+
+
+def _para(paragraphs: list[str], start: str) -> str:
+    """The one paragraph of a section that starts with ``start``."""
+    return next(p for p in paragraphs if p.startswith(start))
+
+
+def test_firm_uses_each_baselines_own_p_value() -> None:
+    overrides = {
+        ("dreb", "pace"): {"verdict": "beats", "z": 8.0},
+        ("fta", "rank"): {"verdict": "beats", "z": 8.0},
+    }
+    summary, table = _verdict_frames(overrides)
+    rows = run._firm_rows(summary, table)
+    firm = rows.loc[rows["firm"], ["baseline", "stat"]].to_dict("records")
+    assert {"baseline": "pace", "stat": "dreb"} in firm
+    assert {"baseline": "rank", "stat": "fta"} in firm
+
+
+def test_firm_needs_a_usable_se_in_every_check() -> None:
+    overrides = {
+        ("fga", "rank"): {"verdict": "beats", "z": 8.0, "nan_se": ("two_way_se",)},
+        ("pts", "rank"): {"verdict": "beats", "z": 8.0},
+    }
+    summary, table = _verdict_frames(overrides)
+    rows = run._firm_rows(summary, table)
+    assert rows.loc[rows["firm"], "stat"].tolist() == ["pts"]
+
+
+@pytest.mark.parametrize(
+    ("verdict", "z", "sentence"),
+    [
+        ("beats", 8.0, "On points the regression beats pace-only."),
+        ("loses to", -8.0, "On points the regression loses to pace-only."),
+        ("ties", 0.0, "On points the regression only ties pace-only."),
+    ],
+)
+def test_points_sentence_reads_the_pace_verdict(verdict: str, z: float, sentence: str) -> None:
+    summary, table = _verdict_frames({("pts", "pace"): {"verdict": verdict, "z": z}})
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert _para(paragraphs, "On points") == sentence
+
+
+def test_changed_counts_name_each_check_and_each_baseline() -> None:
+    overrides = {
+        ("dreb", "rank"): {"verdict": "beats", "z": 8.0, "checks": {"own_player_out": "ties"}},
+        ("fga", "pace"): {"checks": {"training_averages": "beats"}},
+        ("oreb", "raw"): {"verdict": "beats", "z": 8.0, "checks": {"training_averages": "ties"}},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert _para(paragraphs, "Verdicts that change") == (
+        "Verdicts that change in each check, out of 11 stats: Own player out: rank matching 1, "
+        "pace-only 0, raw carry-over 0; Training averages: rank matching 0, pace-only 1, "
+        "raw carry-over 1; Two-way SE: rank matching 0, pace-only 0, raw carry-over 0."
+    )
+
+
+def test_holm_only_sentence_names_results_that_hold_in_every_check_against_rank_and_pace() -> None:
+    overrides = {
+        ("fta", "rank"): {"verdict": "beats", "z": 2.2},
+        ("fg3a", "rank"): {"verdict": "loses to", "z": -2.2},
+        ("blk", "pace"): {"verdict": "beats", "z": 2.2},
+        ("oreb", "raw"): {"verdict": "beats", "z": 2.2},
+        # Agrees with the main run in two checks but not the third: not a hold.
+        ("oreb", "rank"): {"verdict": "beats", "z": 2.2, "checks": {"two_way_se": "ties"}},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert _para(paragraphs, "3PA (loses)") == (
+        "3PA (loses) and FTA (beats) against rank matching and BLK (beats) against pace-only "
+        "hold in all three checks and miss only Holm."
+    )
+
+
+def test_loss_in_check_sentence_names_each_check_and_baseline() -> None:
+    overrides = {
+        ("stl", "rank"): {"checks": {"own_player_out": "loses to"}},
+        ("dreb", "pace"): {
+            "verdict": "beats",
+            "z": 2.2,
+            "checks": {"training_averages": "loses to", "two_way_se": "loses to"},
+        },
+        # Already a loss in the main run: not named.
+        ("fga", "raw"): {
+            "verdict": "loses to",
+            "z": -8.0,
+            "checks": {"own_player_out": "loses to"},
+        },
+    }
+    _, table = _verdict_frames(overrides)
+    assert run._loss_in_check_sentence(table) == (
+        "In at least one check it also loses to rank matching on STL (own player out) and to "
+        "pace-only on DREB (training averages, two-way SE)."
+    )
+
+
+def test_loss_in_check_is_printed_only_when_there_is_one() -> None:
+    _, table = _verdict_frames({})
+    assert run._loss_in_check_paragraphs(run._Sens(table=table, share={})) == []
+    assert run._loss_in_check_paragraphs(None) == []
+
+
+def test_section_one_prints_the_loss_in_check_sentence_after_the_loss_line(
+    planted: World, sensitive: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(sensitive, out)
+    table = pd.read_parquet(out / "sensitivity.parquet")
+    mask = (table["check"] == "own_player_out") & (table["baseline"] == "rank")
+    mask &= table["stat"] == "pts"
+    assert table.loc[mask, "main_verdict"].iloc[0] != "loses to"
+    table.loc[mask, "verdict"] = "loses to"
+    table.loc[mask, "changed"] = True
+    table.to_parquet(out / "sensitivity.parquet", index=False)
+    summary_text = run.render_report(out, planted.models).split("## 2. How it works")[0]
+    paragraphs = summary_text.split("\n\n")
+    loss_line = paragraphs.index(
+        next(p for p in paragraphs if p.startswith("The regression loses"))
+    )
+    assert paragraphs[loss_line + 1].startswith("In at least one check it also loses to ")
+    assert "rank matching on PTS (own player out)" in paragraphs[loss_line + 1]
+
+
+def test_sensitivity_table_cells_match_the_parquet_for_every_baseline(
+    planted: World, sensitive: Path
+) -> None:
+    section = _section(
+        run.render_report(sensitive, planted.models), "## 4. Sensitivity", "## 5. Coefficients"
+    )
+    assert "| Stat | Main run | Own player out | Training averages | Two-way SE |" in section
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    summary = pd.read_parquet(planted.out / "summary.parquet").set_index("stat")
+    stat_of = {label: stat for stat, label in run.STAT_LABELS.items()}
+    for key, label in run.BASELINES:
+        block = section.split(f"Against {label}:")[1].split("Against ")[0]
+        rows = _table(block, "| Stat | Main run |")
+        assert len(rows) == len(COUNT_STATS)
+        for cells in rows:
+            stat = stat_of[cells[0]]
+            mine = table.loc[(table["baseline"] == key) & (table["stat"] == stat)]
+            main = str(summary.loc[stat, f"verdict_{key}"])
+            assert cells[1] == main, (label, stat)
+            expected = [
+                f"{row['verdict']} (changed)" if row["changed"] else str(row["verdict"])
+                for check in run.CHECKS
+                for row in [mine.loc[mine["check"] == check].iloc[0]]
+            ]
+            assert cells[2:] == expected, (label, stat)
+
+
+def test_held_out_share_is_the_held_out_players_share_of_each_seasons_minutes(
+    planted: World, sensitive: Path
+) -> None:
+    data = run._read_data(planted.db, planted.phase2, run._seasons())
+    split = run._split(data.box, SEED)
+    box = data.box
+    total = box.groupby("season")["minutes"].sum()
+    held = box.loc[box["player_id"].isin(split.heldout)].groupby("season")["minutes"].sum()
+    share = held.reindex(total.index).fillna(0.0) / total
+    got = json.loads((sensitive / "sensitivity.json").read_text(encoding="utf-8"))
+    assert got["share_min"] == pytest.approx(float(share.min()), rel=1e-12)
+    assert got["share_max"] == pytest.approx(float(share.max()), rel=1e-12)
+    assert got["share_median"] == pytest.approx(float(share.median()), rel=1e-12)
+
+
+def test_two_way_se_is_nan_when_its_variance_is_not_positive() -> None:
+    values = np.array([1.0, -1.0, -1.0, 1.0])
+    players = np.array([1, 1, 2, 2])
+    seasons = np.array([1, 2, 1, 2])
+    assert math.isnan(run._two_way_se(values, players, seasons))
+    positive = run._two_way_se(
+        np.array([1.0, 2.0, 3.0, 4.0]), players * 0 + np.arange(4), np.array([1, 1, 2, 2])
+    )
+    assert math.isfinite(positive) and positive > 0
+
+
+def test_two_way_nonpositive_lists_each_stat_without_a_usable_se() -> None:
+    rows = [
+        {"check": "two_way_se", "stat": "fta", "se": math.nan},
+        {"check": "two_way_se", "stat": "fga", "se": 0.5},
+        {"check": "own_player_out", "stat": "pf", "se": math.nan},
+    ]
+    assert run._two_way_nonpositive(rows) == ["FTA"]
+
+
+def test_nonpositive_two_way_stats_are_named_in_section_4() -> None:
+    _, table = _verdict_frames({})
+    share = {"share_min": 0.1, "share_max": 0.2, "share_median": 0.15}
+    text = run._sensitivity_section(
+        run._Sens(table=table, share={**share, "two_way_nonpositive": ["FTA"]})
+    )
+    assert (
+        "Two-way SE was not positive, so it is shown as n/a and the verdict is by sign alone, "
+        "for: FTA." in text
+    )
+
+
+def test_z_is_the_gain_over_its_se_in_the_real_table(sensitive: Path) -> None:
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    ok = table.loc[np.isfinite(table["se"]) & (table["se"] > 0)]
+    assert len(ok) > 0
+    assert np.allclose(ok["z"], ok["gain"] / ok["se"], rtol=1e-12)
+
+
+def test_sensitivity_refuses_without_the_held_out_units(planted: World, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(planted.out, out)
+    (out / "units.parquet").unlink()
+    with pytest.raises(FileNotFoundError, match="run --stage heldout first"):
+        run.main(_argv(planted, "--stage", "sensitivity", out=out))
+
+
+def test_report_ignores_sensitivity_files_from_an_earlier_model(
+    planted: World, sensitive: Path, tmp_path: Path
+) -> None:
+    models = tmp_path / "models"
+    shutil.copytree(planted.models, models)
+    path = models / "era_regression.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["models"]["pts"]["shift"] += 0.01
+    payload["fit_sha256"] = _sha(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    out = tmp_path / "out"
+    shutil.copytree(sensitive, out)
+    log = out / run.HELDOUT_LOG
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
+    records[-1]["fit_sha256"] = payload["fit_sha256"]
+    log.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    text = run.render_report(out, models)
+    assert "## 4. Sensitivity checks (after the fact; they change no choice)\n\n" in text
+    assert "Sensitivity checks: not run yet." in text
+    assert "Firm results" not in text
+    assert "Verdicts that change" not in text
+
+
+def test_every_baseline_gain_is_scored_against_its_own_prediction(
+    planted: World, sensitive: Path
+) -> None:
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    units = pd.read_parquet(planted.out / "units.parquet")
+    for stat in ("fga", "dreb"):
+        u = units.loc[units["stat"] == stat]
+        y = u["y"].to_numpy(dtype=np.float64)
+        w = u["weight"].to_numpy(dtype=np.float64)
+        reg = u["pred_regression"].to_numpy(dtype=np.float64)
+        for key, col in (("rank", "pred_rank"), ("pace", "pred_pace"), ("raw", "pred_raw")):
+            expected = _gain(y, w, reg, u[col].to_numpy(dtype=np.float64))
+            row = _sens_gain(table, "two_way_se", stat, key)
+            assert row["gain"] == pytest.approx(expected, rel=1e-9), (stat, key)
+
+
+def test_firm_needs_every_check_row_present() -> None:
+    overrides = {("fga", "rank"): {"verdict": "beats", "z": 8.0}}
+    summary, table = _verdict_frames(overrides)
+    missing = (
+        (table["stat"] == "fga") & (table["baseline"] == "rank") & (table["check"] == "two_way_se")
+    )
+    rows = run._firm_rows(summary, table.loc[~missing])
+    assert rows.loc[(rows["stat"] == "fga") & (rows["baseline"] == "rank"), "firm"].item() is False
+
+
+def test_holm_runs_once_over_all_33_comparisons_not_per_baseline() -> None:
+    # Two strong results from other baselines take Holm ranks 0 and 1. Within the rank family
+    # alone, z 2.9 (p 0.0037) would pass alpha / 11; over all 33 it needs alpha / 31 and fails.
+    overrides = {
+        ("fta", "rank"): {"verdict": "beats", "z": 2.9},
+        ("fga", "pace"): {"verdict": "beats", "z": 8.0},
+        ("fga", "raw"): {"verdict": "beats", "z": 8.0},
+    }
+    summary, table = _verdict_frames(overrides)
+    rows = run._firm_rows(summary, table)
+    firm = rows.loc[rows["firm"], ["baseline", "stat"]].to_dict("records")
+    assert {"baseline": "rank", "stat": "fta"} not in firm
+    assert {"baseline": "pace", "stat": "fga"} in firm
+
+
+def test_sensitivity_json_without_a_fit_hash_reads_as_not_run_yet(
+    planted: World, sensitive: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    shutil.copytree(sensitive, out)
+    path = out / "sensitivity.json"
+    share = json.loads(path.read_text(encoding="utf-8"))
+    del share["fit_sha256"]
+    path.write_text(json.dumps(share), encoding="utf-8")
+    text = run.render_report(out, planted.models)
+    assert "## 4. Sensitivity checks (after the fact; they change no choice)\n\n" in text
+    assert "Sensitivity checks: not run yet." in text
+    assert "Firm results" not in text
+
+
+def test_holm_only_sentence_does_not_name_a_result_with_a_missing_se() -> None:
+    overrides = {
+        ("fta", "rank"): {"verdict": "beats", "z": 2.2, "nan_se": ("training_averages",)},
+        ("blk", "pace"): {"verdict": "beats", "z": 2.2},
+    }
+    summary, table = _verdict_frames(overrides)
+    paragraphs = run._firm_paragraphs(summary, run._Sens(table=table, share={}))
+    assert _para(paragraphs, "BLK (beats)") == (
+        "BLK (beats) against pace-only hold in all three checks and miss only Holm."
+    )
+    assert not any("FTA" in p and "miss only Holm" in p for p in paragraphs)
+
+
+def test_baseline_rmse_column_is_each_baselines_own_rmse_from_the_units(
+    planted: World, sensitive: Path
+) -> None:
+    table = pd.read_parquet(sensitive / "sensitivity.parquet")
+    units = pd.read_parquet(planted.out / "units.parquet")
+
+    def rmse(pred: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
+        return math.sqrt(float(np.sum(w * (pred - y) ** 2) / w.sum()))
+
+    for stat in COUNT_STATS:
+        u = units.loc[units["stat"] == stat]
+        y = u["y"].to_numpy(dtype=np.float64)
+        w = u["weight"].to_numpy(dtype=np.float64)
+        for key, col in (("rank", "pred_rank"), ("pace", "pred_pace"), ("raw", "pred_raw")):
+            expected = rmse(u[col].to_numpy(dtype=np.float64), y, w)
+            for check in run.CHECKS:
+                row = _sens_gain(table, check, stat, key)
+                assert row["rmse_baseline"] == pytest.approx(expected, rel=1e-9), (stat, key)
+            reg = rmse(u["pred_regression"].to_numpy(dtype=np.float64), y, w)
+            row = _sens_gain(table, "two_way_se", stat, key)
+            assert row["rmse_regression"] == pytest.approx(reg, rel=1e-9), (stat, key)
