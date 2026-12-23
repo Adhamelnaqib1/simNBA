@@ -7,61 +7,51 @@
   min-width: 0;
 }
 
-.court {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 500 / 380;
-  border-radius: var(--radius-panel);
-  overflow: hidden;
+/* Going out and Coming in: one row, each seat a disc with its words beside it. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
 }
 
-.drawing {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.wood {
-  fill: var(--wood);
-}
-
-.lines {
-  fill: none;
-  stroke: var(--line);
-  stroke-width: 3;
-}
-
-.rim {
-  fill: none;
-  stroke: var(--rim);
-  stroke-width: 3;
-}
-
-.magnet,
-.ring {
-  position: absolute;
-  transform: translate(-50%, -50%);
+.seat {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-  min-width: 44px;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
   min-height: 44px;
-  padding: 0;
-  border: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font: inherit;
+  text-align: start;
+}
+
+button.seat {
   cursor: pointer;
 }
 
-.disc {
+button.seat:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.disc,
+.ring {
+  flex: none;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.disc {
   background: var(--disc);
   border: 2px solid var(--disc-edge);
   color: var(--disc-ink);
@@ -70,95 +60,28 @@
   font-weight: 600;
 }
 
-.tag {
-  padding: 2px var(--space-1);
-  border-radius: var(--radius-control);
-  background: var(--tag);
-  color: var(--tag-ink);
-  font-size: var(--size-small);
-  white-space: nowrap;
-  max-width: 14ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .ring {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
   border: 2px dashed var(--ink-2);
-  justify-content: center;
 }
 
-.ringText {
-  color: var(--ink-2);
-  font-size: var(--size-small);
-}
-
-.magnet:focus-visible,
-.ring:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.magnets {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.magnetBox {
+.seatText {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-control);
 }
 
-.boxLabel {
+.seatLabel,
+.seatEmpty,
+.seatMeta {
   color: var(--ink-2);
   font-size: var(--size-small);
 }
 
-.boxEmpty {
-  color: var(--ink-2);
-  font-size: var(--size-small);
-}
-
-.line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
-  min-width: 0;
-}
-
-.lineName {
+.seatName {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.linePos,
-.lineMinutes {
-  color: var(--ink-2);
-  font-size: var(--size-small);
+.seatMeta {
   font-variant-numeric: tabular-nums;
-}
-
-.bench {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.benchPos {
-  margin-inline-start: var(--space-1);
-  color: var(--ink-2);
-  font-size: var(--size-small);
 }

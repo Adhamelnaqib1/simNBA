@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button as AriaButton } from "react-aria-components";
 
-import type { BoardPlayer } from "@/components/board/types";
+import { ChoiceBoard, Court, Tray } from "@/components/board";
+import type { BoardPlayer, Placement } from "@/components/board/types";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
 import { niceDomain } from "@/components/charts/scale";
 import {
@@ -14,7 +16,7 @@ import {
   ShareButton,
   WithData,
 } from "@/components/pages/frame";
-import { SwapCourt, positionLetters } from "@/components/pages/team/SwapCourt";
+import { BENCH, FLOOR } from "@/components/pages/team/rosterState";
 import { changeWords, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
 import {
   type FileIndex,
@@ -137,6 +139,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
   );
   const value = answer.status === "ready" ? answer.value : answer.status === "working" ? answer.previous?.value ?? null : null;
   const court = courtFive(view.slots, view.out, (id) => positionOf(index, id));
+  const placement: Placement = { floor: court.floor, bench: court.bench };
   const outgoing = view.out === null ? null : playerMap.get(view.out) ?? null;
   const incomingPlayer = view.incoming === null ? null : playerMap.get(view.incoming) ?? null;
 
@@ -151,6 +154,10 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       incoming: null,
       message: `${incomingName} is on the team now.`,
     });
+  }
+
+  function chooseOut(playerId: number): void {
+    update({ ...view, out: playerId, incoming: view.incoming === playerId ? null : view.incoming });
   }
 
   function changeTeam(teamId: number): void {
@@ -172,62 +179,47 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       <PageHead title={title}>
         <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
         <ShareButton />
-        <Button variant="main" onPress={ready ? keep : () => setPicking(true)} isDisabled={ready && answer.status !== "ready"}>
-          {ready ? "Keep this swap" : "Choose who comes in"}
-        </Button>
+        {view.out === null ? null : (
+          <Button variant="main" onPress={ready ? keep : () => setPicking(true)} isDisabled={ready && answer.status !== "ready"}>
+            {ready ? "Keep this swap" : "Choose who comes in"}
+          </Button>
+        )}
       </PageHead>
       <DroppedNote items={dropped} />
       <Columns>
         <div className={styles.side}>
-          <SwapCourt
-            floor={court.floor}
-            ringAt={view.out === null ? null : court.floor.indexOf(null)}
-            players={playerMap}
-            onChoose={(id) => update({ ...view, out: id, incoming: view.incoming === id ? null : view.incoming })}
-            onRing={() => setPicking(true)}
-          />
-          <div className={styles.magnets}>
-            <div className={styles.magnetBox}>
-              <p className={styles.boxLabel}>Going out</p>
-              {outgoing === null ? (
-                <p className={styles.boxEmpty}>Nobody yet.</p>
-              ) : (
-                <PlayerLine player={outgoing} minutes={view.slots.find((s) => s.playerId === outgoing.id)?.minutes ?? 0} />
-              )}
+          <ChoiceBoard
+            zones={[FLOOR, BENCH]}
+            placement={placement}
+            players={players}
+            label="Team on the board"
+            hint="Tap to take out."
+            onChoose={chooseOut}
+            onEmptyPress={() => setPicking(true)}
+          >
+            <Court zone={FLOOR} />
+            <Tray zone={BENCH} emptyText="Nobody on the bench" />
+          </ChoiceBoard>
+          <div className={styles.pair}>
+            <div className={styles.seat}>
+              <Seat label="Going out" player={outgoing} minutes={minutesOf(view.slots, view.out)} />
             </div>
-            <div className={styles.magnetBox}>
-              <p className={styles.boxLabel}>Coming in</p>
-              {incomingPlayer === null ? (
-                <>
-                  <p className={styles.boxEmpty}>Nobody yet.</p>
-                  <Button onPress={() => setPicking(true)}>Pick from all players</Button>
-                </>
-              ) : (
-                <>
-                  <PlayerLine player={incomingPlayer} minutes={minutesOf(view.slots, view.out)} />
-                  <Button onPress={() => setPicking(true)}>Choose someone else</Button>
-                </>
-              )}
-            </div>
+            <AriaButton className={styles.seat} onPress={() => setPicking(true)}>
+              <Seat label="Coming in" player={incomingPlayer} minutes={minutesOf(view.slots, view.out)} />
+            </AriaButton>
           </div>
           {outgoing !== null && incomingPlayer !== null ? (
             <p className={teamStyles.note}>
               {minutesSentence(incomingPlayer.name, outgoing.name, (minutesOf(view.slots, view.out) ?? 0))}
             </p>
           ) : null}
-          <BenchList
-            bench={court.bench}
-            index={index}
-            players={playerMap}
-            onChoose={(id) => update({ ...view, out: id, incoming: view.incoming === id ? null : view.incoming })}
-          />
         </div>
         <Panel label="Change in net rating" busy={answer.status === "working"}>
           <Answer
             state={answer}
             nameOf={(id) => nameOf(index, id)}
             idle={<p>{view.out === null ? "Tap the player who goes out." : "Choose who comes in."}</p>}
-            minHeight={420}
+            minHeight={0}
             canKeep={(key) => key.startsWith(`${view.team}|`)}
           >
             {(change) => (
@@ -275,45 +267,42 @@ function minutesOf(slots: readonly Slot[], playerId: number | null): number | nu
   return slots.find((s) => s.playerId === playerId)?.minutes ?? null;
 }
 
-/** A player's name, position and minutes on one line, with the position in words when it is not known. */
-function PlayerLine({ player, minutes }: { readonly player: BoardPlayer; readonly minutes: number | null }) {
-  return (
-    <p className={styles.line}>
-      <span className={styles.lineName}>{player.name}</span>
-      <span className={styles.linePos}>{positionLetters(player.pos)}</span>
-      {minutes === null ? null : <span className={styles.lineMinutes}>{plain(minutes, 1)} minutes</span>}
-    </p>
-  );
+/** The position as the disc shows it, or "none" in words when it is not known. */
+function positionLetters(pos: BoardPlayer["pos"]): string {
+  return pos ?? "none";
 }
 
-/** The bench in roster order. Choosing a player puts him as the one going out. */
-function BenchList({
-  bench,
-  index,
-  players,
-  onChoose,
+/** One seat of the swap: a disc with the position, the name and minutes, or a dashed ring when nobody is in it. */
+function Seat({
+  label,
+  player,
+  minutes,
 }: {
-  readonly bench: readonly number[];
-  readonly index: FileIndex;
-  readonly players: ReadonlyMap<number, BoardPlayer>;
-  readonly onChoose: (playerId: number) => void;
+  readonly label: string;
+  readonly player: BoardPlayer | null;
+  readonly minutes: number | null;
 }) {
-  if (bench.length === 0) return null;
   return (
-    <ul className={styles.bench} aria-label="Bench">
-      {bench.map((id) => {
-        const player = players.get(id);
-        if (player === undefined) return null;
-        return (
-          <li key={id}>
-            <Button onPress={() => onChoose(id)}>
-              {nameOf(index, id)}
-              <span className={styles.benchPos}>{positionLetters(positionOf(index, id))}</span>
-            </Button>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {player === null ? (
+        <span className={styles.ring} aria-hidden="true" />
+      ) : (
+        <span className={styles.disc} aria-hidden="true">
+          {positionLetters(player.pos)}
+        </span>
+      )}
+      <span className={styles.seatText}>
+        <span className={styles.seatLabel}>{label}</span>
+        {player === null ? (
+          <span className={styles.seatEmpty}>Nobody yet.</span>
+        ) : (
+          <>
+            <span className={styles.seatName}>{player.name}</span>
+            {minutes === null ? null : <span className={styles.seatMeta}>{plain(minutes, 1)} minutes</span>}
+          </>
+        )}
+      </span>
+    </>
   );
 }
 

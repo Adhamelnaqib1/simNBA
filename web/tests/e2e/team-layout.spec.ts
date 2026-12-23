@@ -123,14 +123,26 @@ test.describe("player swap, sample numbers", () => {
     await page.goto(SWAP);
     await expect(page.getByRole("heading", { level: 1, name: /^Swap a player on / })).toBeVisible();
     await expect(page.getByRole("region", { name: "Change in net rating" }).getByText("Tap the player who goes out.")).toBeVisible();
+    // The main button waits for someone to go out; the coming-in box opens the picker from the start.
+    await expect(buttonNamed(page, "Choose who comes in")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Coming in/ })).toBeVisible();
+  });
+
+  test("the court and bench are the team board: a tap takes a player out and shows him in Going out", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForChange(page);
+    const board = page.getByRole("group", { name: "Team on the board" });
+    await expect(board.getByRole("button", { name: /Tap to take out\.$/ }).first()).toBeVisible();
+    await board.getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await expect(page.getByText("Going out")).toBeVisible();
     await expect(buttonNamed(page, "Choose who comes in")).toBeVisible();
   });
 
   test("a swap: choose who goes out and who comes in, see the change, and keep it", async ({ page }) => {
     await page.goto(SWAP);
     await waitForChange(page);
-    await page.getByRole("list", { name: "Bench" }).getByRole("button").first().click();
-    await buttonNamed(page, "Pick from all players").click();
+    await page.getByRole("group", { name: "Team on the board" }).getByRole("button", { name: /Tap to take out\.$/ }).first().click();
+    await page.getByRole("button", { name: /^Coming in/ }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("option").filter({ hasNotText: "already on this team" }).first().click();
     await expect(page.getByText(/takes the .* minutes of /)).toBeVisible();
