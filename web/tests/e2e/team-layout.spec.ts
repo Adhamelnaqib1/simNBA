@@ -845,7 +845,11 @@ test.describe("player swap, actions", () => {
     await expect(page.getByText(RESULT).first()).toBeVisible();
     await buttonNamed(page, "Keep this swap").click();
     await expect(page.getByText("is on the team now.")).toBeVisible();
+    await expect.poll(() => new URL(page.url()).searchParams.has("t")).toBe(true);
+    const team = new URL(page.url()).searchParams.get("t");
     await page.getByRole("link", { name: "open the team in Team builder" }).click();
-    await expect(page).toHaveURL(/\/\?t=\d+/);
+    // The team builder's address is "/" with the same team in t=. The sample page's own address also has t=, so the path is checked.
+    await expect.poll(() => new URL(page.url()).pathname).toBe("/");
+    expect(new URL(page.url()).searchParams.get("t")).toBe(team);
   });
 });
