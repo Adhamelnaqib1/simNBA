@@ -727,9 +727,16 @@ test.describe("team builder, actions", () => {
     const hero = page.getByRole("region", { name: "Projected rating" });
     const oldTitle = await title.textContent();
     const oldHero = await hero.textContent();
+    const impacts = () => page.getByRole("table", { name: "Players, most minutes first" }).locator("tbody td:last-child").allTextContents();
+    const oldImpacts = await impacts();
     await buttonNamed(page, "Change team").click();
     await page.getByRole("dialog").getByRole("option").nth(1).click();
     await expect(title).not.toHaveText(oldTitle ?? "");
+    // The old rating's label and its impacts are gone at once, while the new team's answer is worked out.
+    const label = page.getByText("Projected net rating, points per 100 possessions");
+    await expect(label).toHaveCount(0, { timeout: 400 });
+    expect(await impacts()).not.toEqual(oldImpacts);
+    await expect(label).toBeVisible();
     // The answer for the new team takes 600 ms in this case, so the old figures must be gone by now.
     // Only the figures are compared: the hero also names the team, so its text always changes.
     expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
