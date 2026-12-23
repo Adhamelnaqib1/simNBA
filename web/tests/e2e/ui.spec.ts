@@ -312,6 +312,14 @@ for (const scheme of ["light", "dark"] as const) {
   }
 }
 
+test("the player picker dialog has no axe violations at 390px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations.map((v) => v.id)).toEqual([]);
+});
+
 /** The two lists that open with a current item: the season picker and the team picker. */
 const CURRENT_PICKERS = [
   {
