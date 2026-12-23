@@ -191,6 +191,16 @@ describe("adding, removing and setting minutes", () => {
     expect(step.state.note.message).toBe("Player 9 joins with 0 minutes. Set the minutes below.");
   });
 
+  it("says the minutes the new player really has, when the team has room and the player rises to fill it", () => {
+    const empty: Slot[] = [1, 2, 3, 4].map((playerId) => ({ playerId, minutes: 0 }));
+    const step = addStep(start(empty), 9, 0, null, "Player 9");
+    expect(step.ok).toBe(true);
+    if (!step.ok) return;
+    expect(minutesOf(step.state, 9)).toBe(48);
+    expect(step.state.note.message).toBe("Player 9 joins the bench with 48.0 minutes.");
+    expect(total(step.state.slots)).toBeCloseTo(240, 1);
+  });
+
   it("refuses a player who is already on the team", () => {
     expect(addStep(start(), 1, 10, null, "Alex Caruso").ok).toBe(false);
   });

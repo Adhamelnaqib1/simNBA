@@ -199,10 +199,12 @@ export function addStep(
   if (spot !== null) floor[spot] = playerId;
   else bench.push(playerId);
   const where = spot === null ? "the bench" : "the floor";
+  // The minutes the player really has: addSlot can raise a new player to fill a team that has room.
+  const real = minutesOf(change.slots, playerId);
   const message =
-    minutes === 0
+    real === 0
       ? `${name} joins with 0 minutes. Set the minutes below.`
-      : `${name} joins ${where} with ${plain(minutes, 1)} minutes.`;
+      : `${name} joins ${where} with ${plain(real, 1)} minutes.`;
   return {
     ok: true,
     state: {
