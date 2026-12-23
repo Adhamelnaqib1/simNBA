@@ -796,6 +796,7 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
     pooled = factors[(factors["stat"] == "pooled") & (factors["target_season"] == "both")]
     by = pooled.set_index("predictor")
     specs = (
+        ("system-fit-style", "ablation", "The same model without team style"),
         ("system-fit-last-season", "B1", "Last season's rates carried over"),
         ("system-fit-pace", "B2", "Last season's rates with a pace adjustment"),
     )
@@ -809,7 +810,7 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
                 key=key,
                 pages=["fit"],
                 stat=None,
-                model="Team style terms",
+                model="With team style",
                 target="Pooled per-possession stat rates, test seasons",
                 baseline=baseline,
                 metric="Pooled mean squared deviation of stat rates, lower is better",
@@ -822,6 +823,48 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
             )
         )
     return out
+
+
+def shrink_statements(
+    range_doc: Mapping[str, Any], summary: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The learned pull toward the average, against the same ratings without it. Both are shown
+    only on the testing page (pages []). Positive z = the pulled ratings are better."""
+    crit = range_doc["criterion"]
+    z = as_float(crit["z"])
+    train = statement(
+        key="shrink-train",
+        pages=[],
+        stat=None,
+        model="Team ratings after the pull toward the average",
+        target="Net rating of teams, earlier seasons 2014-15 to 2023-24",
+        baseline="The same ratings before the pull toward the average",
+        metric="Typical miss in net rating, points per 100 possessions (RMSE), lower is better",
+        model_score=as_float(crit["net_rmse_scaled"]),
+        baseline_score=as_float(crit["net_rmse_unscaled"]),
+        z=z,
+        verdict=verdict_for(z),
+        n=as_int(crit["n"]),
+        heldout="Earlier seasons, forward tests 2014-15 to 2023-24",
+    )
+    both = summary["baselines"]["unscaled"]["both"]
+    sim = statement(
+        key="simulator-shrink",
+        pages=[],
+        stat=None,
+        model="Simulator with the team ratings, pulled toward the average",
+        target="Home win chance, test games",
+        baseline="The same model without the pull toward the average",
+        metric="Win chance error (Brier score), lower is better",
+        model_score=as_float(both["scaled_brier"]),
+        baseline_score=as_float(both["reference_brier"]),
+        z=as_float(both["z_two_team"]),
+        verdict=verdict_word(both["verdict_two_team"]),
+        n=as_int(both["n"]),
+        heldout=HELDOUT,
+        z_sign=-1.0,
+    )
+    return [train, sim]
 
 
 def simulator_statements(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -1070,6 +1113,7 @@ def build_tests(
         *three_statements(three),
         usage_statement(usage),
         *fit_statements(factors),
+        *shrink_statements(range_doc, summary),
         *simulator_statements(summary),
     ]
 

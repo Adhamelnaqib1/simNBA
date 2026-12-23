@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any, cast
 
 import duckdb
 import numpy as np
@@ -556,3 +557,114 @@ def test_statement_refuses_jargon_in_any_visitor_field() -> None:
     for field in ("model", "target", "baseline", "metric", "heldout"):
         with pytest.raises(ValueError, match="plain words"):
             ex.statement(**{**base, field: "held-out seasons, RMSE, lower is better"})
+
+
+def _fit_frame() -> pd.DataFrame:
+    """Pooled rows as in phase3 factor_validation: the ablation has the lower deviation here."""
+    rows = [
+        ("model", 7.538492, 0.0, float("nan"), 1000),
+        ("B1", 8.426990, 0.888497, 0.408341, 1000),
+        ("B2", 8.484138, 0.945646, 0.396762, 1000),
+        ("ablation", 7.431887, -0.106605, 0.039303, 1000),
+    ]
+    return pd.DataFrame(
+        [
+            {
+                "stat": "pooled",
+                "target_season": "both",
+                "predictor": p,
+                "mean_dev": m,
+                "dev_diff_vs_model": d,
+                "se_dev_diff": se,
+                "n": n,
+            }
+            for p, m, d, se, n in rows
+        ]
+    )
+
+
+def test_fit_rows_put_the_loss_of_team_style_first_with_its_saved_scores() -> None:
+    fit = ex.fit_statements(_fit_frame())
+    first = fit[0]
+    assert first["key"] == "system-fit-style"
+    assert first["pages"] == ["fit"]
+    assert first["model"] == "With team style"
+    assert first["baseline"] == "The same model without team style"
+    assert first["modelScore"] == pytest.approx(7.538492)
+    assert first["baselineScore"] == pytest.approx(7.431887)
+    assert first["z"] == pytest.approx(-0.106605 / 0.039303, abs=1e-9)
+    assert first["verdict"] == "loses"
+    assert [s["key"] for s in fit] == [
+        "system-fit-style",
+        "system-fit-last-season",
+        "system-fit-pace",
+    ]
+
+
+def test_shrink_statements_show_no_page_and_keep_the_sign_of_the_saved_scores() -> None:
+    range_doc = {
+        "criterion": {
+            "net_rmse_scaled": 3.2564,
+            "net_rmse_unscaled": 3.5047,
+            "z": 3.5794,
+            "n": 570,
+            "met": True,
+        }
+    }
+    summary = {
+        "baselines": {
+            "unscaled": {
+                "both": {
+                    "scaled_brier": 0.22644,
+                    "reference_brier": 0.22394,
+                    "z_two_team": 1.7039,
+                    "verdict_two_team": "tie",
+                    "n": 2454,
+                }
+            }
+        }
+    }
+    by_key = {s["key"]: s for s in ex.shrink_statements(range_doc, summary)}
+    train = by_key["shrink-train"]
+    assert train["pages"] == []
+    assert train["z"] == pytest.approx(3.5794)
+    assert train["verdict"] == "beats"
+    sim = by_key["simulator-shrink"]
+    assert sim["pages"] == []
+    assert sim["baseline"] == "The same model without the pull toward the average"
+    assert sim["z"] == pytest.approx(-1.7039)  # the scaled model has the higher Brier score
+    assert sim["verdict"] == "ties"
+
+
+def _real_meta(tmp_path: Path) -> dict[str, Any]:
+    assert REAL_MAIN is not None and REAL_APP is not None
+    rc = ex.main(
+        [
+            "--db",
+            f"{REAL_MAIN}/data/simnba.duckdb",
+            "--main",
+            REAL_MAIN,
+            "--app",
+            REAL_APP,
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    return cast(dict[str, Any], json.loads((tmp_path / "meta.json").read_text()))
+
+
+@real
+def test_every_sign_agrees_with_its_scores_in_the_real_export(tmp_path: Path) -> None:
+    # Positive z (and a positive difference) always means the model with the extra part is better.
+    meta = _real_meta(tmp_path)
+    for test in meta["tests"]:
+        if test["z"] > 0:
+            assert test["modelScore"] < test["baselineScore"], test["key"]
+        elif test["z"] < 0:
+            assert test["modelScore"] > test["baselineScore"], test["key"]
+    style = meta["styleTest"]
+    by = {t["key"]: t for t in meta["tests"]}
+    style_row = by["system-fit-style"]
+    assert (style["difference"] > 0) == (style_row["baselineScore"] > style_row["modelScore"])
+    assert (style["z"] > 0) == (style["difference"] > 0)
