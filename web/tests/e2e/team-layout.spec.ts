@@ -422,6 +422,20 @@ test.describe("team builder, focus after Remove", () => {
     await expect(removes(page).nth(1)).toBeFocused();
   });
 
+  test("Remove of the last player on the team leaves focus on Add player", async ({ page }) => {
+    await openMinutes(page);
+    let left = await removes(page).count();
+    while (left > 1) {
+      await removes(page).nth(left - 1).focus();
+      await page.keyboard.press("Enter");
+      left -= 1;
+      await expect(removes(page)).toHaveCount(left);
+    }
+    await removes(page).first().focus();
+    await page.keyboard.press("Enter");
+    await expect(buttonNamed(page, "Add player")).toBeFocused();
+  });
+
   test("Remove on the last row keeps focus on the new last row's Remove", async ({ page }) => {
     await openMinutes(page);
     const before = await removes(page).count();
