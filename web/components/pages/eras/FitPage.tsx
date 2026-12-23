@@ -14,6 +14,7 @@ import {
   latestValue,
   rangeReading,
 } from "@/components/pages/eras/fitLogic";
+import { fitExample, opensWithExample } from "@/components/pages/eras/example";
 import { statName } from "@/components/pages/eras/eraLogic";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
@@ -21,7 +22,7 @@ import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { TeamPicker, type TeamPickerTeam } from "@/components/ui/TeamPicker";
-import type { FitFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, FitFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { FitAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -38,15 +39,20 @@ interface FitFiles {
   readonly meta: Meta;
   readonly players: PlayersFile;
   readonly teams: TeamsFile;
+  readonly field: FieldFile;
+  readonly fit: FitFile;
 }
 
+/** The fit file is read with the others: the example the page opens with needs its players. */
 async function loadFitFiles(source: PageSource): Promise<FitFiles> {
-  const [meta, players, teams] = await Promise.all([
+  const [meta, players, teams, field, fit] = await Promise.all([
     source.data.loadMeta(),
     source.data.loadPlayers(),
     source.data.loadTeams(),
+    source.data.loadField(),
+    source.data.loadFit(),
   ]);
-  return { meta, players, teams };
+  return { meta, players, teams, field, fit };
 }
 
 function knownFor(files: FitFiles): KnownIds {
@@ -242,7 +248,12 @@ function FitTool({
 
 function FitRoute({ source, files }: { readonly source: PageSource; readonly files: FitFiles }) {
   const known = useMemo(() => knownFor(files), [files]);
-  const link = useLinkState(decodeFit, encodeFit, known);
+  const example = useMemo(
+    () => fitExample(files.field, files.teams, new Set(files.fit.players.map((p) => p.playerId))),
+    [files],
+  );
+  const decode = (text: string, keys: KnownIds) => opensWithExample(decodeFit(text, keys), text, example);
+  const link = useLinkState(decode, encodeFit, known);
   return (
     <FitTool
       key={link.epoch}
