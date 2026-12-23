@@ -14,6 +14,12 @@ import styles from "./Answer.module.css";
 /** A fast answer never shows the working state: it would only flash. */
 const WAIT_MS = 150;
 
+/** A question that takes longer than this is said to be working out; a shorter one is not. */
+const SLOW_MS = 1000;
+
+/** The updated answers are said once, after no new question has come for this long. */
+const RESTED_MS = 1000;
+
 const FAILED_TEXT = "The numbers could not be worked out.";
 
 export interface AnswerProps<T> {
@@ -43,19 +49,43 @@ function useSettled(on: boolean, ms: number): boolean {
   return on && elapsed;
 }
 
+/** What the panel has seen: the last ready value, the new answers counted so far, and a gap. */
+interface Seen<T> {
+  readonly value: T | undefined;
+  readonly count: number;
+  /** A problem or a failure came since the last ready value: the next good answer is news. */
+  readonly gap: boolean;
+}
+
 /**
- * True for a ready answer that is new since the first one this panel showed. The first answer is
- * not announced: the reader has not seen anything change yet.
+ * How many new ready answers this panel has shown. The first answer on a page does not count: the
+ * reader has not seen anything change yet. After a problem or a failure the next good answer does
+ * count, even when it equals the answer before, because the reader has just heard that it failed.
  */
-function useAnnouncement<T>(state: AnswerState<T>): boolean {
-  const [seen, setSeen] = useState<{ value: T; announce: boolean } | null>(null);
-  if (state.status !== "ready") return false;
-  if (seen === null || seen.value !== state.value) {
-    // Our own state, set while drawing: React draws again at once with the new value.
-    setSeen({ value: state.value, announce: seen !== null });
-    return false;
+function useNewAnswerCount<T>(state: AnswerState<T>): number {
+  const [seen, setSeen] = useState<Seen<T> | null>(null);
+  if (state.status === "problem" || state.status === "failed") {
+    if (seen === null) setSeen({ value: undefined, count: 0, gap: true });
+    else if (!seen.gap) setSeen({ ...seen, gap: true });
+    return seen?.count ?? 0;
   }
-  return seen.announce;
+  if (state.status !== "ready") return seen?.count ?? 0;
+  if (seen !== null && !seen.gap && seen.value === state.value) return seen.count;
+  // Our own state, set while drawing: React draws again at once with the new value.
+  const count = seen === null ? 0 : seen.count + 1;
+  setSeen({ value: state.value, count, gap: false });
+  return seen?.count ?? 0;
+}
+
+/** The count once it has stayed the same for `ms`, so a burst of new answers is said once. */
+function useRested(count: number, ms: number): number {
+  const [rested, setRested] = useState(0);
+  useEffect(() => {
+    if (count === 0) return undefined;
+    const timer = setTimeout(() => setRested(count), ms);
+    return () => clearTimeout(timer);
+  }, [count, ms]);
+  return rested;
 }
 
 /**
@@ -78,7 +108,8 @@ export function Answer<T>({
       ? state.previous
       : null;
   const waitedLong = useSettled(state.status === "working" && old === null, WAIT_MS);
-  const announce = useAnnouncement(state);
+  const newAnswers = useNewAnswerCount(state);
+  const rested = useRested(newAnswers, RESTED_MS);
 
   let body: ReactNode = null;
   if (state.status === "idle") {
@@ -98,6 +129,7 @@ export function Answer<T>({
     body = children(state.value);
   }
   const kept = state.status === "working" && old !== null;
+  const slowKept = useSettled(kept, SLOW_MS);
 
   // Visible words for a problem or a failure, spoken words for an update; never both for one event.
   let text = "";
@@ -108,9 +140,10 @@ export function Answer<T>({
   } else if (state.status === "failed") {
     text = FAILED_TEXT;
     visible = true;
-  } else if (kept) {
+  } else if (slowKept) {
     text = "Working out the new numbers";
-  } else if (announce) {
+  } else if (state.status === "ready" && newAnswers > 0 && rested === newAnswers) {
+    // Only a ready answer is said: while a new question works, the last announcement is cleared.
     text = "Numbers updated";
   }
 

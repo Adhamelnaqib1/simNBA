@@ -1,9 +1,13 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import * as ui from "@/components/ui";
 import { BigFigure } from "@/components/ui/BigFigure";
+import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { Button } from "@/components/ui/Button";
 import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
@@ -11,7 +15,7 @@ import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { mayBreakInside, staysWhole } from "@/components/ui/cellWords";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
-import { playerDetail } from "@/components/ui/playerDetail";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { problemSentence } from "@/components/ui/problemText";
 import { searchNames } from "@/components/ui/search";
 import { TestNote } from "@/components/ui/TestNote";
@@ -250,7 +254,10 @@ describe("searchNames", () => {
     expect(searchNames(players, "zzz")).toEqual([]);
   });
 
-  it("stays under 50 ms a key press with 3,000 players", () => {
+  it("costs less than one pass that normalises every name, with 3,000 players", () => {
+    // A clock limit fails on a busy computer, so the search is timed against a pass over the same
+    // names that every search must make, measured in the same run. Measured here the search runs
+    // at 0.1 to 0.5 of that pass; a search ten times slower would run at 1 to 5 times it.
     const random = seeded(42);
     const syllables = ["ka", "to", "mi", "re", "sen", "ba", "lo", "dra", "ín", "ñu"];
     const pick = (): string => syllables[Math.floor(random() * syllables.length)] ?? "ka";
@@ -258,11 +265,26 @@ describe("searchNames", () => {
       id,
       name: `${pick()}${pick()} ${pick()}${pick()}-${pick()}`,
     }));
+    const pass = (): unknown =>
+      many.map((player) =>
+        player.name.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().split(/[\s-]+/),
+      );
+    // The fastest of many runs is the cost of the work; other load only adds time to a run.
+    const fastest = (work: () => unknown): number => {
+      work();
+      return Math.min(
+        ...Array.from({ length: 15 }, () => {
+          const started = performance.now();
+          work();
+          return performance.now() - started;
+        }),
+      );
+    };
     const keys = ["k", "ka", "kat", "katom", "katom ba", "ka ba", "ñu", "ñu ka"];
+    const baseline = fastest(pass);
     for (const key of keys) {
-      const started = performance.now();
-      searchNames(many, key);
-      expect(performance.now() - started, key).toBeLessThan(50);
+      const ratio = fastest(() => searchNames(many, key)) / baseline;
+      expect(ratio, key).toBeLessThan(1);
     }
   });
 });
@@ -286,6 +308,51 @@ describe("words", () => {
     expect(tierWords(["box", "shot zones", "tracking", "play types"])).toBe(
       "box scores, shot zones, player tracking and play types",
     );
+  });
+});
+
+describe("player words in the shared parts", () => {
+  // Text a reader sees and comments a developer reads: a player is "they", never he or she.
+  const folders = ["components/ui", "components/pages/frame", "app/parts/ui", "app/parts/frame"];
+  const pronoun = /\b(he|him|his|she|her|hers|himself|herself)\b/i;
+
+  it("never uses a pronoun for a player in the source of these folders", () => {
+    const webDir = fileURLToPath(new URL("../..", import.meta.url));
+    const offenders: string[] = [];
+    for (const folder of folders) {
+      for (const name of readdirSync(join(webDir, folder), { recursive: true }) as string[]) {
+        if (!/\.tsx?$/.test(name) || /\.test\./.test(name)) continue;
+        const lines = readFileSync(join(webDir, folder, name), "utf8").split("\n");
+        lines.forEach((line, index) => {
+          if (pronoun.test(line)) offenders.push(`${folder}/${name}:${index + 1}`);
+        });
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("DroppedNote", () => {
+  const render = (items: Parameters<typeof DroppedNote>[0]["items"]): string =>
+    renderToStaticMarkup(createElement(DroppedNote, { items }));
+
+  it("does not print the player's name again when the text already has it", () => {
+    const markup = render([
+      { text: "Keanu Abara is not on Kestrels", playerName: "Keanu Abara" },
+    ]);
+    expect(markup).toContain("<li>Keanu Abara is not on Kestrels</li>");
+    expect(markup).not.toContain("Keanu Abara: Keanu Abara");
+  });
+
+  it("prints the player's name before a text that does not have it", () => {
+    expect(render([{ text: "is not on Kestrels", playerName: "Keanu Abara" }])).toContain(
+      "<li>Keanu Abara: is not on Kestrels</li>",
+    );
+  });
+
+  it("writes no white space between the lead line and the first item", () => {
+    const markup = render([{ text: "A pick is not in the data" }]);
+    expect(markup).toContain("<p>The shared link left out:</p><ul");
   });
 });
 
@@ -313,9 +380,18 @@ describe("problemSentence", () => {
     ).toBe("No player can play more than 48 minutes, so lower Ana Lopez from 52 to 48 or less.");
   });
 
-  it("says a team needs five players and how many it has", () => {
-    expect(problemSentence({ kind: "too_few_players", count: 3 }, nameOf)).toBe(
-      "A team needs five players, and this one has 3, so add players until it has five.",
+  it("says a team needs five players with minutes and how many it has", () => {
+    expect(problemSentence({ kind: "too_few_players", count: 4 }, nameOf)).toBe(
+      "A team needs five players with minutes. This one has 4, so give another player minutes or add one.",
+    );
+  });
+
+  it("reads right with no player with minutes and with exactly one", () => {
+    expect(problemSentence({ kind: "too_few_players", count: 0 }, nameOf)).toBe(
+      "A team needs five players with minutes. This one has 0, so give another player minutes or add one.",
+    );
+    expect(problemSentence({ kind: "too_few_players", count: 1 }, nameOf)).toBe(
+      "A team needs five players with minutes. This one has 1, so give another player minutes or add one.",
     );
   });
 });
@@ -371,7 +447,9 @@ describe("problemSentence for every kind", () => {
   it("names the team in the team size sentence when the side and its name are given", () => {
     expect(
       problemSentence({ kind: "too_few_players", count: 4, side: "away" }, nameOf, sideName),
-    ).toBe("A team needs five players, and Miami has 4, so add players until it has five.");
+    ).toBe(
+      "A team needs five players with minutes. Miami has 4, so give another player minutes or add one.",
+    );
   });
 
   it("leaves the side out of a player's minutes sentence", () => {
@@ -1035,6 +1113,19 @@ describe("playerDetail", () => {
     expect(playerDetail({ ...base, draw: null })).toBe("G, no rating");
     expect(playerDetail({ ...base, pos: null, draw: null })).toBe("no position, no rating");
   });
+
+  it("says no position listed when the name is shared, so two of one name read differently", () => {
+    const tony = { ...base, name: "Tony Mitchell", draw: null };
+    expect(playerDetail({ ...tony, pos: "F" }, true)).toBe("F, no rating");
+    expect(playerDetail({ ...tony, pos: null }, true)).toBe("no position listed, no rating");
+    expect(playerDetail({ ...tony, pos: null }, false)).toBe("no position, no rating");
+  });
+
+  it("finds the names that more than one player has", () => {
+    const tony = { ...base, name: "Tony Mitchell" };
+    const shared = sharedNames([tony, { ...tony, id: 2, pos: null }, base]);
+    expect([...shared]).toEqual(["Tony Mitchell"]);
+  });
 });
 
 describe("MinutesSlider markup", () => {
@@ -1111,7 +1202,8 @@ describe("Answer status line", () => {
 
   it("writes a problem sentence once, in the only live region", () => {
     const markup = draw({ status: "problem", problem });
-    const sentence = "A team needs five players, and this one has 3, so add players until it has five.";
+    const sentence =
+      "A team needs five players with minutes. This one has 3, so give another player minutes or add one.";
     expect(markup.split(sentence)).toHaveLength(2);
     expect(markup.split('role="status"')).toHaveLength(2);
   });

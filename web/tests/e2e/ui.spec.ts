@@ -54,6 +54,152 @@ test("focus goes into the dialog, Escape closes it, and focus returns to the but
   await expect(button).toBeFocused();
 });
 
+const SIDE_PAGES = [PAGE, "/parts/team/"];
+// 508, 640 and 1188 are where a label starts to wrap on one figure of a row and not on its neighbour.
+const SIDE_WIDTHS = [320, 390, 508, 640, 768, 1024, 1188, 1360];
+
+/** The top of each side figure's number, grouped by the row of figures it sits in. */
+async function sideNumberTopsByRow(page: Page): Promise<number[][]> {
+  return page.evaluate(() => {
+    const rows: { top: number; numbers: number[] }[] = [];
+    for (const figure of document.querySelectorAll('[data-size="side"]')) {
+      const number = figure.querySelector(":scope > p:last-of-type > span:first-child");
+      if (number === null) continue;
+      const top = figure.getBoundingClientRect().top;
+      const numberTop = number.getBoundingClientRect().top;
+      const row = rows.find((r) => Math.abs(r.top - top) < 1);
+      if (row === undefined) rows.push({ top, numbers: [numberTop] });
+      else row.numbers.push(numberTop);
+    }
+    return rows.map((row) => row.numbers);
+  });
+}
+
+for (const path of SIDE_PAGES) {
+  for (const width of SIDE_WIDTHS) {
+    test(`side figures in one row keep their numbers level at ${width}px on ${path}, even when one label wraps`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      await expect
+        .poll(() => page.locator('[data-size="side"]').count(), { timeout: 15_000 })
+        .toBeGreaterThanOrEqual(2);
+      for (const numbers of await sideNumberTopsByRow(page)) {
+        const spread = Math.max(...numbers) - Math.min(...numbers);
+        expect(spread, `numbers in one row at ${numbers.join(", ")}`).toBeLessThanOrEqual(1);
+      }
+    });
+  }
+}
+
+test("the player picker shows its note in one quiet line under the match count", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const note = page.getByText("Sample players, not real ones.");
+  await expect(note).toBeVisible();
+  const countLine = page.getByText(/^\d+ players match\.$/);
+  await expect(countLine).toBeVisible();
+  const countBox = await countLine.boundingBox();
+  const noteBox = await note.boundingBox();
+  if (countBox === null || noteBox === null) throw new Error("the count or the note has no box");
+  expect(noteBox.y).toBeGreaterThanOrEqual(countBox.y + countBox.height);
+});
+
+test("ArrowDown in the search box moves focus to the first option", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeFocused();
+});
+
+test("ArrowUp from the first option goes back to the search box", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { name: /Mateo Ñúñez-Ruiz/ })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
+test("Enter in the search box picks the one player left", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("nunez");
+  await expect(page.getByText("1 player matches.")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText("Picked: player 103")).toBeVisible();
+});
+
+test("Enter in the search box picks nothing while more than one player is left", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("a");
+  await expect(page.getByText(/^\d+ players match\.$/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText(/^Picked: player/)).toHaveCount(0);
+});
+
+test("ArrowUp from the first option that can be picked goes back to the search box, past disabled rows", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  // The unfiltered list starts with a row that cannot be picked; the first pickable row is below it.
+  await expect(page.getByRole("option").first()).toContainText("already on this team");
+  await page.keyboard.press("ArrowDown");
+  const firstPickable = page.locator('[role="option"]:not([aria-disabled="true"])').first();
+  await expect(firstPickable).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
+test("ArrowDown from the search box goes to the first option that can be picked, after Shift+Tab too", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const firstPickable = page.locator('[role="option"]:not([aria-disabled="true"])').first();
+  await expect(page.getByRole("option").first()).toContainText("already on this team");
+  await page.keyboard.press("ArrowDown");
+  await expect(firstPickable).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator('[role="option"]:not([aria-disabled="true"])').nth(1)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(firstPickable).toBeFocused();
+});
+
+test("ArrowDown from the search box does nothing when every match is disabled", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("velasquez");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("option")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+});
+
+test("typing a letter in the list moves focus to the next enabled option that starts with it", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  await page.getByRole("searchbox").fill("");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("o");
+  await expect(page.getByRole("option", { name: /^Owen Pike/ })).toBeFocused();
+});
+
 test("a click outside the dialog and the Close button both close it", async ({ page }) => {
   await page.goto(PAGE);
   await openPicker(page, "Add a player");
@@ -224,6 +370,14 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("the player picker dialog has no axe violations at 390px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations.map((v) => v.id)).toEqual([]);
+});
 
 /** The two lists that open with a current item: the season picker and the team picker. */
 const CURRENT_PICKERS = [
@@ -480,7 +634,7 @@ test("each kind of problem shows its sentence in a status note", async ({ page }
     "The minutes for Kestrels add up to 236 and must add up to 240: change them until they do.",
     "The minutes do not add up to a number, so set them again.",
     "The minutes for Mateo Ñúñez-Ruiz are not a number from 0 to 48, so set them again.",
-    "A team needs five players, and Lanterns has 4, so add players until it has five.",
+    "A team needs five players with minutes. Lanterns has 4, so give another player minutes or add one.",
     "Mateo Ñúñez-Ruiz is on both sides, so take Mateo Ñúñez-Ruiz off one of them.",
     "Unknown player is not in this data, so pick someone else.",
     "There is not enough data on Mateo Ñúñez-Ruiz for this, so pick someone else.",
