@@ -7,6 +7,7 @@ source files directly rather than through the exporter's own helpers.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -270,3 +271,39 @@ def test_traded_player_is_on_each_team_with_that_teams_minutes() -> None:
     assert minutes_a[5] == 48.0
     assert minutes_b[5] == 24.0
     assert sum(minutes_a.values()) == 240.0 and sum(minutes_b.values()) == 240.0
+
+
+def test_missing_saved_json_names_the_file(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="range.json"):
+        ex.load_json(tmp_path / "models" / "app" / "range.json")
+
+
+@real
+def test_real_export_applies_the_shrink_once_and_keeps_its_statements(tmp_path: Path) -> None:
+    assert REAL_MAIN is not None and REAL_APP is not None
+    app = Path(REAL_APP)
+    rc = ex.main(
+        [
+            "--db",
+            f"{REAL_MAIN}/data/simnba.duckdb",
+            "--main",
+            REAL_MAIN,
+            "--app",
+            REAL_APP,
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    players = json.loads((tmp_path / "players.json").read_text())["players"]
+    teams = json.loads((tmp_path / "teams.json").read_text())["teams"]
+    factor = ex.shrink_factor(json.loads((app / "models/app/range.json").read_text()))
+    ratings = pd.read_parquet(app / "outputs/app/ratings.parquet")
+    first = players[0]
+    raw = float(ratings.loc[ratings["player_id"] == first["id"], "o_rapm"].iloc[0])
+    assert first["o"] == pytest.approx(factor * raw, rel=0, abs=1e-12)
+    for team in teams:
+        assert sum(round(s["minutes"] * 10) for s in team["roster"]) == 2400
+    for test in meta["tests"]:
+        assert test["verdict"] == ex.verdict_for(test["z"]), test["key"]
