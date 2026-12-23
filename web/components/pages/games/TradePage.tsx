@@ -39,7 +39,8 @@ import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { plain, signed } from "@/components/ui/format";
-import type { PlayersFile, TeamsFile } from "@/lib/data/types";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
+import type { Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -70,6 +71,7 @@ interface TeamSlot {
 interface Loaded extends TradeLoaded {
   readonly teams: TeamsFile;
   readonly players: PlayersFile;
+  readonly meta: Meta;
 }
 
 function boardPlayers(players: PlayersFile): BoardPlayer[] {
@@ -253,9 +255,17 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
     const bench = side === "a" ? aBench : bBench;
     const atHome = [...(layout[home.id] ?? []), ...(layout[bench.id] ?? [])];
     const roster = side === "a" ? rosters.a : rosters.b;
+    const shared = sharedNames(loaded.players.players);
     return (roster ?? [])
       .filter((s) => atHome.includes(s.playerId))
-      .map((s) => ({ id: s.playerId, name: nameOf(s.playerId), detail: loaded.players.players.find((p) => p.id === s.playerId)?.pos ?? "no position" }));
+      .map((s) => {
+        const player = loaded.players.players.find((p) => p.id === s.playerId);
+        return {
+          id: s.playerId,
+          name: nameOf(s.playerId),
+          detail: player === undefined ? "no position" : playerDetail(player, shared.has(player.name)),
+        };
+      });
   };
 
   /** The sliders for one team after the trade: the reset sits first, quiet, and the list follows. */
@@ -418,7 +428,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <p className={styles.quiet}>
         {SYSTEM_FIT_TEXT} <Link className={styles.link} href="/fit/">See System fit</Link>
       </p>
-      {result === null ? null : <TestNote tiers={result.a.tiers} />}
+      {result === null ? null : <TestNote tiers={result.a.tiers} ratingFrom={loaded.meta.ratings.trainSeasons[0]} />}
     </div>
   );
 }
@@ -477,8 +487,12 @@ export function TradePage({ source }: TradePageProps) {
   const load = useMemo(
     () =>
       async (): Promise<Loaded> => {
-        const [teams, players] = await Promise.all([source.data.loadTeams(), source.data.loadPlayers()]);
-        return { teams, players };
+        const [teams, players, meta] = await Promise.all([
+          source.data.loadTeams(),
+          source.data.loadPlayers(),
+          source.data.loadMeta(),
+        ]);
+        return { teams, players, meta };
       },
     [source],
   );

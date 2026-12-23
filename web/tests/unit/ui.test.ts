@@ -242,7 +242,7 @@ describe("searchNames", () => {
   });
 
   it("puts the best matches first, whatever the list's own order", () => {
-    // Dennis is listed first but only contains "nik" inside a word after his first name.
+    // Dennis is listed first but only contains "nik" inside a word after the first name.
     const reversed = [players[3], players[1]].filter(
       (p): p is { id: number; name: string } => p !== undefined,
     );

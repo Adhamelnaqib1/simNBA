@@ -51,9 +51,10 @@ function toTenths(minutes: number): number {
  * A whole team's minutes as whole tenths. Each figure is floored; the tenths still missing go to
  * the largest remainders (earlier slot first on a tie), so a team that adds to 240 comes to exactly
  * 2400. Rounding each figure alone would move the others, so the team is rounded as one.
- * Copies the rule in web/lib/state/url.ts, which is not exported.
+ * The URL writes minutes with this same rule (`limit` false), so a shared link keeps the team's
+ * figures exactly as the page shows them.
  */
-function teamTenths(minutes: readonly number[], limit: boolean): number[] {
+export function teamTenths(minutes: readonly number[], limit: boolean): number[] {
   const exact = minutes.map((m) => {
     assertFinite(m);
     const clamped = limit ? Math.min(48, Math.max(0, m)) : m;
@@ -265,7 +266,7 @@ export function addSlot(slots: readonly Slot[], playerId: number, minutes: numbe
   return finish(entries, [playerId]);
 }
 
-/** Removes a player; the others take his minutes in proportion. */
+/** Removes a player; the others take that player's minutes in proportion. */
 export function removeSlot(slots: readonly Slot[], playerId: number): MinutesChange {
   const entries = toEntries(slots);
   findEntry(entries, playerId);

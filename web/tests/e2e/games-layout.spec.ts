@@ -485,6 +485,11 @@ test.describe("trade lab", () => {
     expect(color).not.toBe("rgb(0, 0, 255)");
   });
 
+  test("the system fit link is the site's link in light and dark, and 24 px or more high", async ({ page }) => {
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await expectSiteLink(page, page.getByRole("link", { name: "See System fit" }));
+  });
+
   test("with nobody chosen the first thing to do sits at the top, over two empty courts, and the lane says one thing", async ({ page }) => {
     await page.goto(TRADE);
     const idle = await page.getByText("Choose two teams, then tap a player.").first().boundingBox();
@@ -1383,3 +1388,20 @@ test.describe("simulator focus after a Play again with no result", () => {
     });
   }
 });
+
+/** The site's link: ink and underlined in both schemes, with a hit area at least 24 px high. */
+async function expectSiteLink(page: Page, link: Locator): Promise<void> {
+  for (const [scheme, ink] of [
+    ["light", "rgb(13, 21, 38)"],
+    ["dark", "rgb(233, 237, 244)"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const style = await link.evaluate((el) => {
+      const computed = getComputedStyle(el);
+      return { color: computed.color, decoration: computed.textDecorationLine };
+    });
+    expect(style.color, `link colour in ${scheme}`).toBe(ink);
+    expect(style.decoration, `link underline in ${scheme}`).toContain("underline");
+    expect((await link.boundingBox())?.height ?? 0, `link height in ${scheme}`).toBeGreaterThanOrEqual(24);
+  }
+}

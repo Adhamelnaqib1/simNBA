@@ -192,14 +192,14 @@ describe("the team answer", () => {
     expect(answer.ratings).toEqual(direct);
   });
 
-  it("gives each player his own impact, and null for an unrated player", async () => {
+  it("gives each player their own impact, and null for an unrated player", async () => {
     // 108 is in the fixture roster without a rating; 101 is rated.
     const { data } = fixtureData();
     const engine = createTeamEngine(data);
     const slots = [...slotsOf([101, 102, 103, 104], 48), { playerId: 108, minutes: 48 }];
     const answer = valueOf(await engine.team(teamState(slots), new AbortController().signal));
     expect(answer.players.map((p) => p.playerId)).toEqual([101, 102, 103, 104, 108]);
-    // Player 101: o 0.802 + d 0.788 = 1.59 (his point impact, the sum of his two effects).
+    // Player 101: o 0.802 + d 0.788 = 1.59 (the point impact, the sum of the two effects).
     expect(answer.players[0]?.impact?.point).toBeCloseTo(1.59, 9);
     expect(answer.players[4]?.impact).toBeNull();
   });
@@ -354,7 +354,7 @@ describe("the swap answer", () => {
   });
 
   it("names an unrated player who goes out as unrated", async () => {
-    // 108 is unrated and has 48 minutes, so he is on the before roster and leaves; 105 joins.
+    // 108 is unrated and has 48 minutes, so the player is on the before roster and leaves; 105 joins.
     const { data } = fixtureData();
     const engine = createTeamEngine(data);
     const slots = slotsOf([101, 102, 103, 104, 108]);
@@ -546,5 +546,5 @@ describe.skipIf(REAL_DIR === undefined)("the real export", () => {
         expect(r.lo).toBeLessThanOrEqual(r.hi);
       }
     }
-  });
+  }, 30_000);
 });

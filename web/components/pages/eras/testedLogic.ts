@@ -3,7 +3,7 @@
  * and writes the sentence that says them.
  */
 import { count, percent, plain } from "@/components/ui/format";
-import type { TestResult, ToolPage, Verdict } from "@/lib/data/types";
+import type { SimFile, TestResult, ToolPage, Verdict } from "@/lib/data/types";
 import { STAT_ROWS } from "@/components/pages/eras/eraLogic";
 
 export type Tallies = Record<Verdict, number>;
@@ -229,4 +229,18 @@ export function shrinkSimulatorSentence(test: TestResult | null | undefined): st
   }
   const lead = test.verdict === "beats" ? "It made the simulator better" : "It made the simulator worse";
   return `${lead} on the test games: ${scores} ${RULE_SET_FIRST}`;
+}
+
+/**
+ * The held-out check that the simulator draws each five from the minutes. The words follow the
+ * file's verdict; the gap and its direction come from the file's difference, never typed in.
+ */
+export function lineupSentence(check: SimFile["lineupCheck"]): string {
+  const gap = Math.abs(check.difference).toFixed(4);
+  const side =
+    check.difference > 0 ? `${gap} higher` : check.difference < 0 ? `${gap} lower` : "the same";
+  const ok = check.verdict === "sampled_ok";
+  const how = ok ? "did as well as" : "did worse than";
+  const chance = ok ? "within chance" : "more than chance";
+  return `This site draws each five from the minutes, because a team you build has no real lineups. On ${count(check.n)} test games that ${how} real lineups: its error was ${side}, which is ${chance}.`;
 }

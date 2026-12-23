@@ -153,7 +153,7 @@ describe("real ids round-trip on every page", () => {
   });
 
   it("drops a team id with one digit too many", () => {
-    const { state, dropped } = decodeFit(`p=${p1}&t=${REAL_TEAM_ID}0`, REAL_KNOWN);
+    const { state, dropped } = decodeFit(`p=${REAL_PLAYER_ID}&t=${REAL_TEAM_ID}0`, REAL_KNOWN);
     expect(state.team).toBeNull();
     // The text tells this apart from an id of the right length that the data does not have.
     expect(dropped.map((d) => d.text)).toEqual([
@@ -198,6 +198,26 @@ describe("minutes are whole tenths and keep the team total", () => {
 });
 
 describe("bad parts are dropped and reported", () => {
+  it("never uses a pronoun in a sentence about a dropped part", () => {
+    const pronoun = /\b(he|she|his|her|hers|him|himself|herself)\b/i;
+    const broken = [
+      `p=${REAL_PLAYER_ID}&t=${REAL_TEAM_ID}0`,
+      `p=999999&t=999999&o=999999&i=${REAL_PLAYER_ID}`,
+      `t=${REAL_TEAM_ID}&s=${REAL_PLAYER_ID}:60,${REAL_PLAYER_ID}:-1`,
+      `t=${REAL_TEAM_ID}&s=${REAL_PLAYER_ID}:100&f=${REAL_PLAYER_ID},${REAL_PLAYER_ID}`,
+      `h=${REAL_TEAM_ID}&a=${REAL_TEAM_ID}&hs=${REAL_PLAYER_ID}:50&as=999999:10`,
+    ];
+    for (const text of broken) {
+      const sentences = [
+        ...decodeTeam(text, REAL_KNOWN).dropped,
+        ...decodeSwap(text, REAL_KNOWN).dropped,
+        ...decodeSim(text, REAL_KNOWN).dropped,
+      ].map((d) => d.text);
+      expect(sentences.length).toBeGreaterThan(0);
+      for (const sentence of sentences) expect(sentence).not.toMatch(pronoun);
+    }
+  });
+
   it("drops an unknown player id and keeps the valid slots", () => {
     const { state, dropped } = decodeTeam("t=2&s=999:100,101:125", KNOWN);
     expect(state.slots).toEqual([slot(101, 12.5)]);
