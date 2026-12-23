@@ -1068,9 +1068,21 @@ def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> 
     block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
     assert block["netBefore"]["what"] == (
         "Team net rating without the error allowance and without the pull toward the average, "
-        "as first published"
+        "as first published, given who really played"
     )
     assert block["netBefore"]["held"] == 37
+
+
+def test_every_coverage_text_says_what_the_test_was_given() -> None:
+    """Both held-out projections behind a level or a change use the season's own on-court shares
+    (app_range.fit_origin), and the margin comes from the real five-man units
+    (app_lineups "scaled_actual"), so each text says so, in the words of the test rows."""
+    summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
+    block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
+    endings = {key: cell["what"].rsplit(", ", 1)[1] for key, cell in block.items()}
+    assert endings.pop("margin") == "given the real lineups"
+    assert set(endings) == {"net", "ortg", "drtg", "netBefore", "change", "changeWithSeason"}
+    assert set(endings.values()) == {"given who really played"}
 
 
 def test_sign_is_checked_for_every_nonzero_z_even_inside_the_tie_band() -> None:

@@ -1233,36 +1233,43 @@ def coverage_block(
     range_doc: Mapping[str, Any], summary: Mapping[str, Any]
 ) -> dict[str, dict[str, Any]]:
     """meta.coverage: the held-out coverage of each shown range, from the saved range and the
-    scaled simulator run. ortg and drtg are relative to the season average (as M7 defines them)."""
+    scaled simulator run. ortg and drtg are relative to the season average (as M7 defines them).
+
+    Each text says what the test was given: the projections used the test season's own on-court
+    shares, for a change in both seasons, and the simulated games used the real five-man units.
+    """
     levels = range_doc["coverage"]["levels"]
     changes = range_doc["coverage"]["changes"]
     relative = "compared with the season's average"
+    given = "given who really played"
     return {
         "net": coverage_entry(
-            "Team net rating, both test seasons", levels["net"]["after"]["by_season"]["both"]
+            f"Team net rating, both test seasons, {given}",
+            levels["net"]["after"]["by_season"]["both"],
         ),
         "ortg": coverage_entry(
-            f"Team offence rating, {relative}, both test seasons",
+            f"Team offence rating, {relative}, both test seasons, {given}",
             levels["ortg"]["after"]["by_season"]["both"],
         ),
         "drtg": coverage_entry(
-            f"Team defence rating, {relative}, both test seasons",
+            f"Team defence rating, {relative}, both test seasons, {given}",
             levels["drtg"]["after"]["by_season"]["both"],
         ),
         "netBefore": coverage_entry(
             "Team net rating without the error allowance and without the pull toward the average, "
-            "as first published",
+            f"as first published, {given}",
             levels["net"]["before_phase4_as_published"]["by_season"]["both"],
         ),
         "change": coverage_entry(
-            "Season-to-season net change against the range shown", changes["net"]["after_slope"]
+            f"Season-to-season net change against the range shown, {given}",
+            changes["net"]["after_slope"],
         ),
         "changeWithSeason": coverage_entry(
-            "Season-to-season net change with a year of drift added",
+            f"Season-to-season net change with a year of drift added, {given}",
             changes["net"]["after_intercept"],
         ),
         "margin": coverage_entry(
-            "Simulated game margin inside its 95% interval",
+            "Simulated game margin inside its 95% interval, given the real lineups",
             summary["coverage"]["scaled_actual"]["both"],
         ),
     }
