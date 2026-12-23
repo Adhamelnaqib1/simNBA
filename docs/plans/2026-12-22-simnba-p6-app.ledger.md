@@ -189,3 +189,5 @@ Task T27: review round 1 changes needed (last change lost on leaving a page; Ski
 Decision: a new player's minutes give way only when the team cannot reach 240 otherwise; minutes the user sets by hand never move, the page then says what is missing — cost if wrong: one more click
 Decision: LoadState gets a plain look for use inside panels (no box in a box)
 Task T6: implementer done (d219be5); 44 seasons, 582 fit players, largest season file 25 KB gzip; full pytest in its worktree 1948 passed; review running. One rm -rf of a scratch folder was denied to the builder and not retried
+Task T8: review round 1 changes needed (maths equal to Python on 13,000 cases; translateSeason wiring untested, non-finite in fit); fix running
+Decision: System fit keeps M6 (the factor against a team of average style) and the page says exactly that — against his own team the direction differs in 24.5% of cases — cost if wrong: a less natural question is answered, but truthfully
