@@ -792,6 +792,38 @@ test.describe("menu and Back, both pages", () => {
     await expect(page.getByText(/^(Better|Worse) by |^No change, likely/).first()).toBeVisible();
     await expect.poll(() => panel.textContent()).toBe(before);
   });
+
+  test("team builder: Back, then Forward, goes to the player swap", async ({ page }) => {
+    // The menu goes to the real routes, so the fixture files serve them.
+    await useFixtureData(page);
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change minutes").click();
+    const list = page.getByRole("list", { name: "Players on the team" });
+    await list.getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(buttonNamed(page, "Undo")).toBeEnabled();
+    await page.getByRole("navigation", { name: "Tools" }).getByRole("link", { name: "Player swap" }).click();
+    await expect(page).toHaveURL(/\/swap\/$/);
+    await page.goBack();
+    await waitForRating(page);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/swap\/$/);
+    await expect(page.getByRole("region", { name: "Change in net rating" })).toContainText("Tap the player who goes out.");
+  });
+
+  test("player swap: Back, then Forward, goes to the team builder", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await page.getByRole("navigation", { name: "Tools" }).getByRole("link", { name: "Team builder" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.goBack();
+    await expect(page.getByText(RESULT).first()).toBeVisible();
+    await page.goForward();
+    await expect(page).toHaveURL(/\/$/);
+  });
 });
 
 /** A magnet's button, found by the name it starts with (the board's magnets say where they are after the comma). */
