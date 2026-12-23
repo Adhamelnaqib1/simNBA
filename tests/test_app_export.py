@@ -1473,6 +1473,35 @@ def _expected_tests(main: Path, app: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
+BASELINE_TEXT = {
+    "team-net-last-season": "Last season's rating carried over",
+    "team-net-base-season": "The 2023-24 rating carried over",
+    "team-ortg-last-season": "Last season's rating carried over",
+    "team-drtg-last-season": "Last season's rating carried over",
+    "team-ortg-last-season-centred": "Last season's rating carried over",
+    "team-drtg-last-season-centred": "Last season's rating carried over",
+    "shrink-train": "The same ratings before the pull toward the average",
+    "shrink-heldout": "The same ratings before the pull toward the average",
+    "simulator-shrink": "The same model without the pull toward the average",
+    "simulator-rating-only": "Win chance from both teams' net ratings of the season before",
+    "simulator-normal": "Points spread from the ratings with ordinary game luck",
+    "usage-curve": "Last season's efficiency carried over",
+    "three-carry-over": "The player's own percentage from an earlier era, unchanged",
+    "three-no-prior": "Same model without free throws",
+    "system-fit-style": "The same model without team style",
+    "system-fit-last-season": "Last season's rates carried over",
+    "system-fit-pace": "Last season's rates with a pace adjustment",
+}
+ERA_BASELINE_TEXT = {"rank": "Rank matching", "pace": "Pace adjustment", "raw": "No change"}
+
+
+def _baseline_text(key: str) -> str:
+    """The plain-words baseline each test row names; era rows name their own comparison."""
+    if key.startswith("era-"):
+        return ERA_BASELINE_TEXT[key.rsplit("-", 1)[1]]
+    return BASELINE_TEXT[key]
+
+
 @real
 def test_real_meta_tests_are_the_saved_rows_with_their_own_verdicts(real_export: Path) -> None:
     main, app = _real_inputs()
@@ -1488,6 +1517,7 @@ def test_real_meta_tests_are_the_saved_rows_with_their_own_verdicts(real_export:
         ), key
         assert got["z"] == pytest.approx(float(want["z"]), rel=1e-9, abs=1e-12), key
         assert got["n"] == int(want["n"]), key
+        assert got["baseline"] == _baseline_text(key), key
         band = _band(float(want["z"]))
         assert got["verdict"] == band, key
         if "word" in want:
@@ -1596,3 +1626,39 @@ def test_real_oklahoma_city_rebuilt_from_the_exported_files_matches_project_team
     assert abs(rebuilt_o - float(projected.loc[team_id, "ortg_hat"])) < 0.05
     assert abs(rebuilt_d - float(projected.loc[team_id, "drtg_hat"])) < 0.05
     assert rating_doc["level"]["2025-26"] > 0
+
+
+EXPORTED_FILES = (
+    "meta.json",
+    "players.json",
+    "teams.json",
+    "field.json",
+    "league.json",
+    "sim.json",
+    "units.json",
+    "draws.bin",
+)
+
+
+@real
+def test_real_export_twice_writes_the_same_bytes(tmp_path: Path) -> None:
+    assert REAL_MAIN is not None and REAL_APP is not None
+    runs = []
+    for name in ("first", "second"):
+        out = tmp_path / name
+        rc = ex.main(
+            [
+                "--db",
+                f"{REAL_MAIN}/data/simnba.duckdb",
+                "--main",
+                REAL_MAIN,
+                "--app",
+                REAL_APP,
+                "--out",
+                str(out),
+            ]
+        )
+        assert rc == 0
+        runs.append(out)
+    for file in EXPORTED_FILES:
+        assert (runs[0] / file).read_bytes() == (runs[1] / file).read_bytes(), file
