@@ -227,3 +227,5 @@ Wave: dispatched T23, T24, T25, T5
 Note: the four builders were cut off by the usage limit before writing anything; resumed at 13:55 with the same briefs
 Decision: T24 is built in three steps by the same implementer (logic + Simulator, Trade lab, full checks and look), one review at the end — cost if wrong: none, same files and acceptance criteria
 Decision (T24): a starter may be moved to the bench and leave an empty place, as in the Team builder; it changes no minutes — cost if wrong: small wording change
+Task T24 step (a): Simulator page built (1db643c..eaa7c72); nine look and test points sent back with step (b)
+Note: another chat of the user has an approved plan to use play-by-play from 1996-97 (docs/plans/2026-12-23-simnba-pbp-1996.md, main checkout). It says the site needs its own change and a new export afterwards. Phase 6 goes on with the saved 2007-08 models; T5 and T15 are commands that can be run again. To be named in the phase report
