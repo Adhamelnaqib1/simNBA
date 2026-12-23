@@ -198,3 +198,5 @@ Decision: bootstrap draws in fit.json rounded to 8 decimals — 175 KB to about 
 Note: 26 names are shared by different player ids, so pages must use ids
 Task T9: fresh implementer closed the three points (047bfcc, a0ce95f); it removed an empty commit of its own with git reset --soft, nothing lost; last scoped review running
 Parked for T12: usageOfFive returns null for a NaN usage paired with a null shot share (the loader refuses NaN first)
+Task T8: complete (feat/simnba-p6-t8, 40f46d8); scoped review approved, 49 of 50 breaks caught (the last is harmless); merged
+Parked for T12-T14: era.ts:218 an infinite envSd passes; fit.ts:74 a -Infinity coefficient gives 0 (the loader refuses both first)
