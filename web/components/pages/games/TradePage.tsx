@@ -80,7 +80,6 @@ function locate(placement: Placement, playerId: number): string | null {
 function laneSummary(trade: TradeState, aName: string, bName: string): string {
   const toB = trade.aOut.length;
   const toA = trade.bOut.length;
-  if (toB === 0 && toA === 0) return "Nobody in the lane yet";
   const parts: string[] = [];
   if (toB > 0) parts.push(`${toB} to ${bName}`);
   if (toA > 0) parts.push(`${toA} to ${aName}`);
@@ -250,9 +249,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const teamA: TeamSlot = { side: "a", name: aName, floor: aZone, bench: aBench };
   const teamB: TeamSlot = { side: "b", name: bName, floor: bZone, bench: bBench };
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
-  // The first thing to do sits above the boards, where the eye starts, until a player is in the lane.
-  const idleText = bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT;
-  const summary = laneSummary(trade, aName, bName);
+  // The first thing to do, until a player is in the lane; then the lane's summary. Both share one line.
+  const statusText = inLane ? laneSummary(trade, aName, bName) : bothChosen ? LANE_EMPTY_TEXT : IDLE_TEXT;
   /** One team's court, bench and buttons. The lane sits between the two teams in the DOM too. */
   const teamSection = ({ side, name, floor, bench }: TeamSlot) => (
     <section key={side} className={`${styles.team} ${side === "b" ? styles.second : styles.first}`} aria-label={`${name} players`}>
@@ -295,15 +293,11 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
       <DroppedNote
         items={[...link.dropped, ...start.dropped].map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
       />
-      {/* Kept in place when the first player moves: hidden, not removed, so the boards do not jump. */}
-      <p className={inLane ? `${styles.idle} ${styles.kept}` : styles.idle} aria-hidden={inLane ? "true" : undefined}>
-        {idleText}
-      </p>
       <MagnetTable zones={zones} players={players} board={board} label="Trade lab boards" canMove={tradeRule}>
         <div className={styles.boards}>
-          {/* First in the page, so a phone keeps it in view above both teams. */}
-          <p className={styles.summary} data-chosen={bothChosen ? "yes" : "no"} aria-hidden={bothChosen ? "true" : undefined} hidden={!bothChosen}>
-            {summary}
+          {/* First in the boards, so a phone keeps it in view above both teams. */}
+          <p className={styles.status} data-lane={inLane ? "yes" : "no"}>
+            {statusText}
           </p>
           {teamSection(teamA)}
           <div className={styles.lane}>

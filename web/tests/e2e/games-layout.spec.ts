@@ -578,18 +578,47 @@ test.describe("trade lab fixes", () => {
 
   test("the summary line stays in view on a phone, and only it is sticky", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${TRADE}?a=4&b=1`);
-    const summary = page.getByText("Nobody in the lane yet");
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    const summary = page.getByText("1 to Northfield");
     await expect(summary).toBeVisible();
     expect(await summary.evaluate((el) => getComputedStyle(el).position)).toBe("sticky");
     const tray = page.getByRole("list", { name: "To Northfield" });
     expect(await tray.evaluate((el) => getComputedStyle(el).position)).not.toBe("sticky");
   });
 
-  test("from 1100px the summary line is hidden once both teams are chosen", async ({ page }) => {
+  test("from 1100px the summary line is hidden once a player is in the lane, and its line stays", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
-    await page.goto(`${TRADE}?a=4&b=1`);
-    await expect(page.getByText("Nobody in the lane yet")).toBeHidden();
+    await page.goto(`${TRADE}?a=4&b=1&ao=133`);
+    await expect(page.getByText("1 to Northfield")).toBeHidden();
+    const line = await page.getByText("1 to Northfield").boundingBox();
+    expect(line?.height ?? 0).toBeGreaterThan(0);
+  });
+
+  test("the hint and the summary share one line, so the boards do not move when the first player is sent", async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${TRADE}?a=4&b=1`);
+      const before = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
+      await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Send a player" }).click();
+      await page.getByRole("dialog", { name: "Send a player from Halvard" }).getByText("Quincy Aldous").click();
+      const after = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
+      expect(after?.y).toBe(before?.y);
+    }
+  });
+
+  test("the gap from the page head to the boards is under 72px and the status line sits 32px or less below the head", async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${TRADE}?a=4&b=1`);
+      // The head is the page's header element, which includes its own bottom padding.
+      const head = await page.locator("header", { has: page.getByRole("heading", { level: 1 }) }).boundingBox();
+      const team = await page.getByRole("region", { name: "Halvard players" }).boundingBox();
+      const status = await page.getByText("Tap or drag a player into the middle.").boundingBox();
+      if (head === null || team === null || status === null) throw new Error("layout not found");
+      const headBottom = head.y + head.height;
+      expect(status.y - headBottom).toBeLessThanOrEqual(32);
+      expect(team.y - headBottom).toBeLessThan(72);
+    }
   });
 
   test("a change to the same two teams keeps the old result on the page", async ({ page }) => {
