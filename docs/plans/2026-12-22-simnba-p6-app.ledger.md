@@ -346,3 +346,6 @@ Decision: T14 starts on a branch that holds T24 and T13 before T24's re-review i
 Usage limit 21:30 to 23:50: four agents stopped and were resumed; no commit lost
 Task T26a: Sonnet review 1 changes required (1 critical: "Numbers updated" spoken without an update; 3 important: ArrowUp above a disabled row, figures out of line at some widths, untested "Working out"); fix round 1 to a fresh implementer
 Decision: questions replaced every 400 ms for more than 1 s keep saying "Working out the new numbers" once — the visitor has had no new number for a second, so the sentence is true — cost if wrong: one spoken line too many
+Task T24: complete (branch feat/simnba-p6-t24, commits eadaaa5..1a6b8e2, Opus re-review approved | 1 minor goes to T26c: withTeam with an edited link)
+T24 and T13 merged into feat/simnba-p6 (d3592ba, 660ae82); integration gate running
+Decision: T26c split in two: first the state and test points (4, 5, 6, 8, 11, 12, 13), then the visible page points (1, 2, 3, 7, 9, 10) once T26a is merged — Haiku runs out of context on 13 points, and point 3 needs T26a — cost if wrong: one more small review
