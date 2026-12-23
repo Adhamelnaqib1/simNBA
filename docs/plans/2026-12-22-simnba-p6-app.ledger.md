@@ -382,3 +382,4 @@ Decision: the tool pages say in one sentence what the range is made of, the Simu
 Decision: the two Los Angeles teams are called "LA Lakers" and "LA Clippers" everywhere
 Tasks T30a (page wording) and T30b (real-data specs) added: the one fix pass
 Task T26c: Sonnet review changes required (4 important: equal rows in the Era picker, one test name, the other verdict's sentence, wiring without tests); they go to T30c and T30a
+Task T26b: re-review approved (d47f31e; 0 critical, 0 important; minor parked: bench state can be stale by a few px when the web font loads late; the bench button also counts the empty landing place)
