@@ -12,6 +12,7 @@ import { expectNoSidewaysScroll } from "./helpers";
 const ERAS = "/parts/eras/";
 const FIT = "/parts/fit/";
 const TESTED = "/parts/tested/";
+const TESTED_REAL = "/tested/";
 const DATA_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
 const WIDTHS = [320, 390, 768, 1024, 1360, 1920] as const;
 
@@ -76,7 +77,7 @@ test("the season strip moves the target with the arrow keys, as one tab stop", a
     "aria-selected",
     "true",
   );
-  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 1995-96" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Marlo Quill in 2010-11" })).toBeVisible();
 });
 
 test("a broken link opens with what is valid and says what was dropped", async ({ page }) => {
@@ -175,4 +176,89 @@ test("the testing page counts its results and names the Era machine", async ({ p
   await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
   await expect(page.getByText("1 win, 2 ties, 1 loss.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Era machine" })).toBeVisible();
+});
+
+test("the system fit page asks for a player and a team before it shows numbers", async ({ page }) => {
+  await page.goto(FIT);
+  await expect(page.getByText("Choose a player and a team to see the numbers.")).toBeVisible();
+  await expect(page.getByRole("table")).toHaveCount(0);
+});
+
+test("the system fit page shows the working state while the numbers come", async ({ page }) => {
+  await page.goto(`${FIT}?case=slow`);
+  await chooseDarioAndTeam(page);
+  await expect(page.getByText("The new numbers are on their way.")).toBeVisible();
+});
+
+test("the system fit page says when the numbers fail, and Retry asks again", async ({ page }) => {
+  await page.goto(`${FIT}?case=broken`);
+  await chooseDarioAndTeam(page);
+  await expect(page.getByText("The numbers could not be worked out.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("the system fit page's failed data file shows Retry, and Retry loads the page", async ({ page }) => {
+  await page.goto(`${FIT}?case=firstFails`);
+  await expect(page.getByText("The data did not load")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "System fit" })).toBeVisible();
+});
+
+test("the system fit page names a player with no fit data, and gives no numbers", async ({ page }) => {
+  await page.goto(FIT);
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Marek");
+  await page.getByRole("option", { name: "Marek Solheim" }).click();
+  await page.getByRole("button", { name: /^Team/ }).click();
+  await page.getByRole("option").first().click();
+  await expect(
+    page.getByText("There is not enough data on Marek Solheim for this, so pick someone else."),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "System fit result" }).getByRole("table")).toHaveCount(0);
+});
+
+test("the system fit page lists what a broken link dropped", async ({ page }) => {
+  await page.goto(`${FIT}?p=1001`);
+  await expect(page.getByRole("region", { name: "Left out of the shared link" })).toBeVisible();
+});
+
+test("the real system fit page shows the not connected message and no figure", async ({ page }) => {
+  await serveFixtures(page);
+  await page.goto("/fit/");
+  await chooseDarioAndTeam(page);
+  await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "System fit result" }).getByRole("table")).toHaveCount(0);
+});
+
+test("the real testing page shows its loading state, then its numbers from the served file", async ({ page }) => {
+  await serveFixtures(page);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/data/meta.json", async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  await page.goto(TESTED_REAL);
+  await expect(page.getByText("Loading the data")).toBeVisible();
+  release();
+  await expect(page.getByText("1 win, 2 ties, 1 loss.")).toBeVisible();
+});
+
+test("the real testing page says when its data fails, and Retry loads it", async ({ page }) => {
+  await serveFixtures(page);
+  let failed = false;
+  await page.route("**/data/meta.json", async (route) => {
+    if (failed) {
+      await route.fallback();
+      return;
+    }
+    failed = true;
+    await route.fulfill({ status: 500, body: "" });
+  });
+  await page.goto(TESTED_REAL);
+  await expect(page.getByText("The data did not load")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText("1 win, 2 ties, 1 loss.")).toBeVisible();
 });
