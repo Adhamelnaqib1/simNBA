@@ -117,7 +117,7 @@ export function Answer<T>({
   return (
     <div className={styles.frame} style={{ minHeight: `${minHeight}px` }}>
       <div
-        className={kept ? styles.dim : undefined}
+        className={kept ? `${styles.body} ${styles.dim}` : styles.body}
         aria-busy={kept ? "true" : undefined}
         data-answer-body="true"
       >
@@ -127,9 +127,11 @@ export function Answer<T>({
         {text}
       </p>
       {state.status === "failed" ? (
-        <Button variant="main" onPress={state.retry}>
-          Retry
-        </Button>
+        <div className={styles.retry}>
+          <Button variant="main" onPress={state.retry}>
+            Retry
+          </Button>
+        </div>
       ) : null}
     </div>
   );

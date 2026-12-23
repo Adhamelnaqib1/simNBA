@@ -54,21 +54,22 @@ export class LinkChannel {
   private readonly delayMs: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending: string | null = null;
-  private pendingPath = "";
+  /** The page this channel was made on: a state is only ever written to this path. */
+  private readonly pagePath: string;
   private lastPath: string;
   private lastQuery: string;
 
   constructor(env: LinkEnv, delayMs = WRITE_DELAY_MS) {
     this.env = env;
     this.delayMs = delayMs;
-    this.lastPath = env.pathname();
+    this.pagePath = env.pathname();
+    this.lastPath = this.pagePath;
     this.lastQuery = env.query();
   }
 
   /** Holds `text` and restarts the wait: only the last text in a burst is written. */
   schedule(text: string): void {
     this.pending = text;
-    this.pendingPath = this.env.pathname();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), this.delayMs);
     waiting.add(this);
@@ -83,8 +84,8 @@ export class LinkChannel {
     if (text === null) return;
     this.pending = null;
     // Another page's address must never get this page's state.
-    if (this.env.pathname() !== this.pendingPath) return;
-    this.env.replace(linkAddress({ pathname: this.pendingPath, hash: this.env.hash() }, text));
+    if (this.env.pathname() !== this.pagePath) return;
+    this.env.replace(linkAddress({ pathname: this.pagePath, hash: this.env.hash() }, text));
     this.remember();
   }
 
@@ -134,7 +135,9 @@ function wrapPushState(): () => void {
   const push = window.history.pushState;
   window.history.pushState = function pushWithReport(this: History, ...args) {
     const result = push.apply(this, args);
-    reportSearchChange();
+    // Reported after the push returns: the router calls pushState during React's insertion phase,
+    // where a state update is not allowed. Listeners that left by then are not told.
+    queueMicrotask(reportSearchChange);
     return result;
   };
   return () => {

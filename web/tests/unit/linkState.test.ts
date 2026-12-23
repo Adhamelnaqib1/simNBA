@@ -90,6 +90,13 @@ describe("LinkChannel", () => {
     expect(page.replaced).toEqual(["/parts/frame/?t=3"]);
   });
 
+  test("a waiting state goes to the page the channel was made on, even if the page has moved since", () => {
+    page.go("/parts/answers/");
+    channel.schedule("t=1");
+    vi.advanceTimersByTime(150);
+    expect(page.replaced).toEqual([]);
+  });
+
   test("a waiting state is never written onto another page's address", () => {
     channel.schedule("t=4");
     page.go("/parts/answers/");
@@ -238,5 +245,57 @@ describe("attachLinkEvents", () => {
     vi.advanceTimersByTime(150);
     reportSearchChange();
     expect(outside).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("subscribeSearchChanges", () => {
+  let push: ReturnType<typeof vi.fn<History["pushState"]>>;
+  /** Every subscription a test made, so a failing test never leaves a listener behind. */
+  let stops: (() => void)[];
+
+  const listen = (listener: () => void): (() => void) => {
+    const stop = subscribeSearchChanges(listener);
+    stops.push(stop);
+    return stop;
+  };
+
+  beforeEach(() => {
+    push = vi.fn<History["pushState"]>();
+    stops = [];
+    vi.stubGlobal("window", { history: { pushState: push, replaceState: vi.fn(), state: null } });
+  });
+
+  afterEach(() => {
+    for (const stop of stops) stop();
+    vi.unstubAllGlobals();
+  });
+
+  test("a push is reported after pushState has returned, not during it", async () => {
+    const seen: boolean[] = [];
+    let returned = false;
+    listen(() => seen.push(returned));
+    window.history.pushState(null, "", "/parts/answers/");
+    returned = true;
+    await Promise.resolve();
+    expect(seen).toEqual([true]);
+  });
+
+  test("a push is not reported to a listener that left before the report ran", async () => {
+    const listener = vi.fn<() => void>();
+    const stop = listen(listener);
+    window.history.pushState(null, "", "/parts/answers/");
+    stop();
+    await Promise.resolve();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test("the push wrap is kept while one listener is left, and removed after the last one leaves", () => {
+    const first = listen(() => undefined);
+    const second = listen(() => undefined);
+    expect(window.history.pushState).not.toBe(push);
+    first();
+    expect(window.history.pushState).not.toBe(push);
+    second();
+    expect(window.history.pushState).toBe(push);
   });
 });

@@ -16,7 +16,8 @@ export interface WithDataProps<T> {
   readonly minHeight?: number;
 }
 
-const NETWORK_TEXT = "The data did not load. Check your connection and try again.";
+// The title already says the data did not load; the line only says what to do.
+const NETWORK_TEXT = "Check your connection and try again.";
 const OTHER_TEXT = "The data on this site could not be read. Try again, or come back later.";
 
 /** The sentence for a failed load: a dead connection is named, anything else is about the data. */

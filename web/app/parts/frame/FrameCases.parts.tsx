@@ -268,9 +268,8 @@ export function FrameCases() {
       >
         <ShareButton />
       </PageHead>
-      <p style={{ marginBlock: "16px" }}>
+      <p style={{ display: "flex", flexWrap: "wrap", columnGap: "var(--space-3)", marginBlock: "16px" }}>
         <Link href="/parts/answers/">Answer hook test page</Link>
-        {" · "}
         <Link href="/parts/frame/">Start the frame again</Link>
       </p>
       <WithData load={loadKnown} loadKey="known" minHeight={240}>

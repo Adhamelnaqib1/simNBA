@@ -4,6 +4,16 @@
   gap: var(--space-3);
 }
 
+/* An empty body takes no gap: it stays mounted, only its box is gone from the column. */
+.body:empty {
+  display: none;
+}
+
+/* Retry keeps to its words; in a column it would stretch across the whole panel. */
+.retry {
+  align-self: flex-start;
+}
+
 /* The old answer stays readable while the new one is worked out. Only opacity changes. */
 .dim {
   opacity: 0.55;

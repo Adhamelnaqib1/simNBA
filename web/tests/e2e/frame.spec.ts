@@ -89,8 +89,15 @@ test("a change followed at once by a link to another page leaves that address cl
 }) => {
   await page.goto(FRAME);
   await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
-  await page.getByRole("button", { name: CHANGE_FIRST, exact: true }).click();
-  await page.getByRole("link", { name: "Answer hook test page", exact: true }).click();
+  // One run: the change, then the link's click 20 ms later, before the quiet time has ended.
+  await page.evaluate((label) => {
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+    const link = [...document.querySelectorAll("a")].find(
+      (a) => a.textContent === "Answer hook test page",
+    );
+    button?.click();
+    setTimeout(() => link?.click(), 20);
+  }, CHANGE_FIRST);
   await expect(page).toHaveURL(/\/parts\/answers\/$/);
   expect(new URL(page.url()).search).toBe("");
 
@@ -233,7 +240,8 @@ test("an answer before it is asked says what to do first", async ({ page }) => {
 test("data that fails at first shows Retry, and Retry loads it", async ({ page }) => {
   await page.goto(FRAME);
   const data = region(page, "Data that fails at first");
-  await expect(data.getByText("The data did not load. Check your connection and try again.")).toBeVisible();
+  await expect(data.getByText("The data did not load", { exact: true })).toBeVisible();
+  await expect(data.getByText("Check your connection and try again.", { exact: true })).toBeVisible();
   await data.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(data.getByText(/^\d+ players in the sample\.$/)).toBeVisible();
 });
@@ -325,6 +333,43 @@ test("the link to the answer page sits 16 px above the first panel", async ({ pa
   const gap = (panel?.y ?? 0) - ((paragraph?.y ?? 0) + (paragraph?.height ?? 0));
   expect(gap).toBeGreaterThanOrEqual(15);
   expect(gap).toBeLessThanOrEqual(17);
+});
+
+test("Retry keeps to the width of its words in a wide panel, not the whole panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(FRAME);
+  const panel = region(page, "Answer that fails");
+  const panelBox = await panel.boundingBox();
+  const retryBox = await panel.getByRole("button", { name: "Retry", exact: true }).boundingBox();
+  expect(retryBox?.width ?? 0).toBeLessThan((panelBox?.width ?? 0) / 2);
+});
+
+test("a problem's first line starts at the panel's padding, with no gap above it", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(FRAME);
+  const panel = region(page, "Answer with a problem");
+  const sentence = "Something is still missing: finish your choices to see the numbers.";
+  await expect(panel.getByText(sentence)).toBeVisible();
+  const panelBox = await panel.boundingBox();
+  const textBox = await panel.getByText(sentence).boundingBox();
+  // The panel's own border and padding are the only space above its first line.
+  const inset = await panel.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop);
+  });
+  expect((textBox?.y ?? 0) - (panelBox?.y ?? 0)).toBeCloseTo(inset, 0);
+});
+
+test("the two links of the test page sit in one row with a gap, not joined by a dot", async ({
+  page,
+}) => {
+  await page.goto(FRAME);
+  const link = page.getByRole("link", { name: "Answer hook test page", exact: true });
+  const row = link.locator("xpath=..");
+  await expect(row).toHaveCSS("display", "flex");
+  const columnGap = await row.evaluate((el) => parseFloat(getComputedStyle(el).columnGap));
+  expect(columnGap).toBeGreaterThanOrEqual(12);
+  expect(await row.textContent()).not.toContain("·");
 });
 
 test("the frame test page is kept out of search engines and is titled", async ({ page }) => {
