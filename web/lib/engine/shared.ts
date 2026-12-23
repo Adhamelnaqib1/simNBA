@@ -3,7 +3,7 @@
  * the model functions read.
  */
 import type { Draws } from "@/lib/data/load";
-import type { Player } from "@/lib/data/types";
+import type { Player, Slot } from "@/lib/data/types";
 import { abortError } from "@/lib/results/abort";
 import type { Outcome } from "@/lib/results/types";
 import type { RatingTable } from "@/lib/model/project";
@@ -42,4 +42,16 @@ export function incomplete<T>(): Outcome<T> {
 /** The rating table the model reads: every known player, and the draws of the rated ones. */
 export function ratingTableOf(players: readonly Player[], draws: Draws): RatingTable {
   return { players: new Map(players.map((player) => [player.id, player])), draws };
+}
+
+/**
+ * Players with minutes in either roster, once each: the before roster's players in its order, then
+ * the players who join, so the incoming player comes last.
+ */
+export function unratedCandidates(before: readonly Slot[], after: readonly Slot[]): number[] {
+  const minutesBefore = new Map(before.map((slot) => [slot.playerId, slot.minutes]));
+  const minutesAfter = new Map(after.map((slot) => [slot.playerId, slot.minutes]));
+  const joining = after.map((slot) => slot.playerId).filter((id) => !minutesBefore.has(id));
+  const ids = [...before.map((slot) => slot.playerId), ...joining];
+  return ids.filter((id) => (minutesBefore.get(id) ?? 0) > 0 || (minutesAfter.get(id) ?? 0) > 0);
 }
