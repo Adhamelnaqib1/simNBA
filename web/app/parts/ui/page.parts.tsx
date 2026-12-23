@@ -4,7 +4,7 @@ import { BigFigure } from "@/components/ui/BigFigure";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import type { PickerPlayer } from "@/components/ui/PlayerPicker";
-import { playerDetail } from "@/components/ui/playerDetail";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { ProblemNote } from "@/components/ui/ProblemNote";
 import { RangeMark } from "@/components/ui/RangeMark";
 import { RangeTable } from "@/components/ui/RangeTable";
@@ -85,10 +85,11 @@ export default async function UiPartsPage() {
       signal,
     ),
   );
+  const shared = sharedNames(players);
   const pickerPlayers: PickerPlayer[] = players.map((player) => ({
     id: player.id,
     name: player.name,
-    detail: playerDetail(player),
+    detail: playerDetail(player, shared.has(player.name)),
     ...(player.id === 101 ? { disabledReason: "already on this team" } : {}),
   }));
   const teamsOptions = teams.map((team) => ({
@@ -220,6 +221,24 @@ export default async function UiPartsPage() {
             <TeamField seasons={fullField} estimate={teamAnswer.ratings.net} />
           </>
         )}
+      </section>
+
+      <section className={styles.section}>
+        <h2>Two figures side by side</h2>
+        <div className={styles.pair}>
+          <BigFigure
+            label="Offence, points scored"
+            estimate={{ point: 112.4, lo: 109.1, hi: 115.7 }}
+            format={plain}
+            size="side"
+          />
+          <BigFigure
+            label="Defence, points allowed (fewer is better)"
+            estimate={{ point: 108.2, lo: 104.9, hi: 111.5 }}
+            format={plain}
+            size="side"
+          />
+        </div>
       </section>
 
       <section className={styles.section}>

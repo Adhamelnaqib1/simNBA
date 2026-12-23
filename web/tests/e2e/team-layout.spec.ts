@@ -743,7 +743,8 @@ test.describe("waitForChange waits for a new answer", () => {
 
 test.describe("test page cases, both pages", () => {
   const LONG_NAME = "Giannis Antetokounmpo";
-  const PROBLEM = "A team needs five players, and this one has 3, so add players until it has five.";
+  const PROBLEM =
+    "A team needs five players with minutes. This one has 3, so give another player minutes or add one.";
 
   for (const size of [20, 33]) {
     test(`team builder ?case=roster${size} lists ${size} players, one of them long-named`, async ({ page }) => {

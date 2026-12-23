@@ -24,7 +24,12 @@
   outline-offset: 2px;
 }
 
-.count {
+.pick {
+  display: contents;
+}
+
+.count,
+.note {
   color: var(--ink-2);
   font-size: var(--size-small);
 }

@@ -24,6 +24,12 @@
   border-top: 1px solid var(--rule);
 }
 
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
 .section h2 {
   font: 600 var(--size-section) / 24px var(--body);
 }
