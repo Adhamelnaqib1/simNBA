@@ -114,19 +114,44 @@ export class LinkChannel {
   }
 }
 
-/** Listeners the router's search reports reach (see `SearchWatch`). */
+/** Listeners told when the page moves to another address by a push (a link to this page). */
 const searchListeners = new Set<() => void>();
+/** Undoes the push wrap while at least one listener is left to need it. */
+let unwrapPush: (() => void) | null = null;
 
 /** Tells every listening page to check its address, after the router has moved to a new one. */
 export function reportSearchChange(): void {
   for (const listener of [...searchListeners]) listener();
 }
 
+/**
+ * Wraps `history.pushState`, the call the router makes to move to another address, so a listener
+ * hears of the move after the address has changed. Returns the function that puts it back.
+ * Next's router does not change `useSearchParams` for a link to the page it is already on, so the
+ * hook cannot see that move any other way.
+ */
+function wrapPushState(): () => void {
+  const push = window.history.pushState;
+  window.history.pushState = function pushWithReport(this: History, ...args) {
+    const result = push.apply(this, args);
+    reportSearchChange();
+    return result;
+  };
+  return () => {
+    window.history.pushState = push;
+  };
+}
+
 /** Listens for `reportSearchChange`. Returns the function that stops listening. */
 export function subscribeSearchChanges(listener: () => void): () => void {
+  if (searchListeners.size === 0 && typeof window !== "undefined") unwrapPush = wrapPushState();
   searchListeners.add(listener);
   return () => {
     searchListeners.delete(listener);
+    if (searchListeners.size === 0) {
+      unwrapPush?.();
+      unwrapPush = null;
+    }
   };
 }
 
