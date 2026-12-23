@@ -2122,3 +2122,14 @@ def test_wall_seconds_cover_the_fit_and_the_bootstrap(
         con.close()
     for stem in ("rapm_2022-23", "rapm_2023-24", "rapm_pooled"):
         assert json.loads((models / f"{stem}.json").read_text())["wall_seconds"] == 3.0, stem
+
+
+def test_pbp_era_starts_are_1996_97() -> None:
+    # The PBP backfill starts in 1996-97 (its first season). Each constant is asserted on its own.
+    assert phase3.K_FIRST == "1996-97"
+    assert phase3.RAPM_FIRST == "1996-97"
+
+
+def test_usage_sensitivity_window_stays_2007_08() -> None:
+    # A comparison window, not the PBP start: it must not follow the backfill constant.
+    assert phase3.USAGE_SENS_FIRST == "2007-08"

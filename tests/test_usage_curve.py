@@ -18,6 +18,7 @@ from scipy.sparse.linalg import lsqr
 from simnba.config import DUCKDB_PATH
 from simnba.usage_curve import (
     BASES,
+    FIRST_PBP_YEAR,
     UsageCurve,
     _arrays,
     _basis_columns,
@@ -686,3 +687,30 @@ def test_guards_follow_config_heldout_seasons_in_a_fresh_interpreter() -> None:
         [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_pbp_era_for_k_starts_in_1996() -> None:
+    assert FIRST_PBP_YEAR == 1996
+
+
+def test_real_flagrant_pair_counts_one_trip_and_two_shots() -> None:
+    # Game 0029600007, 1996-97, period 3 at 7:52 (action_ids 269-273): a foul, the bare "Clear
+    # Path" free throw, a team rebound, a substitution and "Flagrant 1 of 2".
+    rows = [
+        ("Foul", "Flagrant Type 1"),
+        ("Free Throw", "Free Throw Clear Path"),
+        ("Rebound", "Unknown"),
+        ("Substitution", ""),
+        ("Free Throw", "Free Throw Flagrant 1 of 2"),
+    ]
+    pbp = pd.DataFrame(
+        {
+            "season": "1996-97",
+            "person_id": 213,
+            "action_type": [action for action, _ in rows],
+            "sub_type": [sub for _, sub in rows],
+        }
+    )
+    counts = count_ft_trips(pbp)
+    assert int(counts["fta"].sum()) == 2
+    assert int(counts["trips"].sum()) == 1
