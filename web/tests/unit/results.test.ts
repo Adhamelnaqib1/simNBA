@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import teamsFile from "../fixtures/data/teams.json";
 import { sampleEngine, sampleEngineWith } from "../fixtures/sampleEngine";
 import type { EraState, FitState, SimState, SwapState, TeamState, TradeState } from "@/lib/state/url";
-import { abortError, isAbortError } from "@/lib/results/abort";
+import { abortError } from "@/lib/results/abort";
 import { notConnected } from "@/lib/results/notConnected";
 import {
   answerFor,
@@ -25,6 +25,16 @@ function abortedSignal(): AbortSignal {
   const controller = new AbortController();
   controller.abort();
   return controller.signal;
+}
+
+/**
+ * True for an AbortError. Checked by name, because an abort error from another realm (or a
+ * polyfill) may not be an `instanceof` the local DOMException.
+ */
+function isAbortError(cause: unknown): boolean {
+  return (
+    typeof cause === "object" && cause !== null && "name" in cause && cause.name === "AbortError"
+  );
 }
 
 /** The six questions, each asked with the same state, so every method is covered. */
@@ -313,7 +323,7 @@ const era: EraState = { player: 1001, from: "2010-11", to: "2023-24" };
 const fit: FitState = { player: 101, team: TEAM_ONE.id };
 const sim: SimState = {
   home: { team: TEAM_ONE.id, slots: roster },
-  away: { team: TEAM_ONE.id, slots: roster },
+  away: { team: TEAM_TWO.id, slots: TEAM_TWO.roster },
   seed: 42,
 };
 const live = new AbortController().signal;
@@ -435,9 +445,12 @@ describe("the sample engine keeps the promises of the types", () => {
     expect(homeWins.hi).toBeGreaterThan(homeWins.lo);
   });
 
-  it("gives back the seed it was asked with", async () => {
-    const { seed } = valueOf(await sampleEngine.simulate({ ...sim, seed: 7 }, live));
-    expect(seed).toBe(7);
+  it("gives back the seed it was asked with, not a fixed one", async () => {
+    // Several seeds, none of them the only one a fixed value could match.
+    for (const seed of [42, 3, 7]) {
+      const answer = valueOf(await sampleEngine.simulate({ ...sim, seed }, live));
+      expect(answer.seed).toBe(seed);
+    }
   });
 
   it("uses both real and sampled lineups across states", async () => {
@@ -480,10 +493,31 @@ describe("the sample engine keeps the promises of the types", () => {
     expect(stl).toMatchObject({ then: null, translated: null, aboveReal: false });
   });
 
+  it("each trade side lists only its own roster after the trade, not the other team's", async () => {
+    // Team one keeps 108 (unrated) and takes in 112 (rated). Team two keeps 119 (unrated).
+    const { a, b } = valueOf(await sampleEngine.trade(trade, live));
+    expect(a.unrated).toEqual([108]);
+    expect(b.unrated).toEqual([119]);
+  });
+
+  it("lists an unrated player who comes in by a swap", async () => {
+    // 119 plays for team two, so he comes in to team one from outside it.
+    const swap = valueOf(await sampleEngine.swap({ ...rosterSwap, in: 119 }, live));
+    expect(swap.unrated).toContain(119);
+  });
+
   it("names the unrated players in a swap and in a simulation", async () => {
     const swap = valueOf(await sampleEngine.swap({ ...rosterSwap, out: 108 }, live));
     expect(swap.unrated).toContain(108);
     expect(valueOf(await sampleEngine.simulate(sim, live)).unrated).toContain(108);
+  });
+
+  it("lists every unrated player in the answer's rosters, not only the ones who move", async () => {
+    // 108 stays on team one and 119 stays on team two; neither is in the move.
+    expect(valueOf(await sampleEngine.swap(rosterSwap, live)).unrated).toContain(108);
+    const { a, b } = valueOf(await sampleEngine.trade(trade, live));
+    expect(a.unrated).toEqual(expect.arrayContaining([108]));
+    expect(b.unrated).toEqual(expect.arrayContaining([119]));
   });
 
   it("puts a player with no rating at a null impact, and a rated one a number", async () => {
@@ -555,6 +589,27 @@ describe("the sample engine returns the problems the real engine will", () => {
     });
   });
 
+  it("reports a swap's outgoing player who is not on the roster as unknown", async () => {
+    expect(problemOf(await sampleEngine.swap({ ...rosterSwap, out: 112 }, live))).toEqual({
+      kind: "unknown_player",
+      playerId: 112,
+    });
+  });
+
+  it("reports a swap's incoming player who is already on the roster as a duplicate", async () => {
+    expect(problemOf(await sampleEngine.swap({ ...rosterSwap, in: 102 }, live))).toEqual({
+      kind: "duplicate_player",
+      playerId: 102,
+    });
+  });
+
+  it("reports a swap's incoming player the data does not know as unknown", async () => {
+    expect(problemOf(await sampleEngine.swap({ ...rosterSwap, in: 999 }, live))).toEqual({
+      kind: "unknown_player",
+      playerId: 999,
+    });
+  });
+
   it("reports a player listed twice as a duplicate", async () => {
     const slots = five([48, 48, 48, 48, 48], [101, 101, 102, 103, 104]);
     expect(problemOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live))).toEqual({
@@ -572,7 +627,7 @@ describe("the sample engine returns the problems the real engine will", () => {
   });
 
   it("says incomplete when something is not chosen", async () => {
-    expect(problemOf(await sampleEngine.team({ team: null, slots: roster, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: null, slots: [], floor: [] }, live))).toEqual({
       kind: "incomplete",
     });
     expect(problemOf(await sampleEngine.swap({ ...rosterSwap, out: null }, live))).toEqual({
@@ -589,6 +644,21 @@ describe("the sample engine returns the problems the real engine will", () => {
     });
   });
 
+  it("answers a team with no base team when its roster is a full 240 minutes", async () => {
+    valueOf(await sampleEngine.team({ team: null, slots: roster, floor: [] }, live));
+    valueOf(await sampleEngine.swap({ ...rosterSwap, team: null }, live));
+    valueOf(
+      await sampleEngine.simulate(
+        {
+          home: { team: null, slots: roster },
+          away: { team: null, slots: TEAM_TWO.roster },
+          seed: 42,
+        },
+        live,
+      ),
+    );
+  });
+
   it("reports no player data for the one fixed player in the system fit", async () => {
     expect(problemOf(await sampleEngine.fit({ player: 108, team: 1 }, live))).toEqual({
       kind: "no_player_data",
@@ -596,10 +666,68 @@ describe("the sample engine returns the problems the real engine will", () => {
     });
   });
 
-  it("reports a season the player did not play, as the start or the target", async () => {
+  it("needs both a player and a team for the system fit", async () => {
+    expect(problemOf(await sampleEngine.fit({ player: 101, team: null }, live))).toEqual({
+      kind: "incomplete",
+    });
+    expect(problemOf(await sampleEngine.fit({ player: null, team: 1 }, live))).toEqual({
+      kind: "incomplete",
+    });
+  });
+
+  it("reports a player the data does not know in the system fit", async () => {
+    expect(problemOf(await sampleEngine.fit({ player: 999, team: 1 }, live))).toEqual({
+      kind: "unknown_player",
+      playerId: 999,
+    });
+  });
+
+  it("reports a start season the player did not play", async () => {
     const didNotPlay = { kind: "did_not_play", playerId: 1001, season: "1995-96" };
     expect(problemOf(await sampleEngine.era({ ...era, from: "1995-96" }, live))).toEqual(didNotPlay);
-    expect(problemOf(await sampleEngine.era({ ...era, to: "1995-96" }, live))).toEqual(didNotPlay);
+  });
+
+  it("answers a move into a season the player did not play, since any season can be the target", async () => {
+    valueOf(await sampleEngine.era({ player: 1001, from: "2023-24", to: "1995-96" }, live));
+  });
+
+  it("says incomplete for a trade with nobody moving, or with the same team on both sides", async () => {
+    expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [], bOut: [] }, live))).toEqual({
+      kind: "incomplete",
+    });
+    expect(problemOf(await sampleEngine.trade({ ...trade, b: TEAM_ONE.id }, live))).toEqual({
+      kind: "incomplete",
+    });
+  });
+
+  it("reports a player the data does not know in a trade", async () => {
+    expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [999] }, live))).toEqual({
+      kind: "unknown_player",
+      playerId: 999,
+    });
+  });
+
+  it("reports a player who is not on the team he leaves", async () => {
+    // 112 plays for team two, so team one cannot send him out.
+    expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [112], bOut: [] }, live))).toEqual({
+      kind: "unknown_player",
+      playerId: 112,
+    });
+    expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [], bOut: [101] }, live))).toEqual({
+      kind: "unknown_player",
+      playerId: 101,
+    });
+  });
+
+  it("reports a player listed twice in a trade as a duplicate", async () => {
+    expect(problemOf(await sampleEngine.trade({ ...trade, bOut: [101] }, live))).toEqual({
+      kind: "duplicate_player",
+      playerId: 101,
+    });
+    expect(problemOf(await sampleEngine.trade({ ...trade, aOut: [101, 101] }, live))).toEqual({
+      kind: "duplicate_player",
+      playerId: 101,
+    });
   });
 
   it("checks the minutes of every player in a trade and names the side they join", async () => {
@@ -627,6 +755,20 @@ describe("the sample engine returns the problems the real engine will", () => {
       kind: "too_few_players",
       count: 2,
     });
+  });
+
+  it("reports a player on both sides of a simulation as a duplicate, after each roster's own checks", async () => {
+    // Team one's first player is on both sides here, so the simulation names him.
+    const away = { team: TEAM_TWO.id, slots: roster };
+    expect(problemOf(await sampleEngine.simulate({ ...sim, away }, live))).toEqual({
+      kind: "duplicate_player",
+      playerId: 101,
+    });
+    // A roster with its own fault is reported as that fault, not as a shared player.
+    const broken = { team: TEAM_TWO.id, slots: five([49, 48, 48, 48, 47], [101, 102, 103, 104, 105]) };
+    expect(problemOf(await sampleEngine.simulate({ ...sim, away: broken }, live)).kind).toBe(
+      "minutes_player",
+    );
   });
 
   it("checks the away roster of a simulation and names the side", async () => {

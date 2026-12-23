@@ -65,6 +65,13 @@ export default function AnswerHookTestPage() {
     next.resolve({ ok: true, value: next.version });
   }
 
+  function problemOldest(): void {
+    const next = pending.current.shift();
+    if (next === undefined) return;
+    note(`problem for ${next.key} v${next.version}`);
+    next.resolve({ ok: false, problem: { kind: "incomplete" } });
+  }
+
   function failOldest(): void {
     const next = pending.current.shift();
     if (next === undefined) return;
@@ -93,6 +100,9 @@ export default function AnswerHookTestPage() {
         </button>
         <button type="button" onClick={answerOldest}>
           Answer
+        </button>
+        <button type="button" onClick={problemOldest}>
+          Problem
         </button>
         <button type="button" onClick={failOldest}>
           Fail

@@ -7,7 +7,8 @@ export type Question<T> = (signal: AbortSignal) => Promise<Outcome<T>>;
 
 /**
  * The last good answer and the key it answered. A page may show it only marked as old, and only
- * when the key is the one it is showing now (the same subject).
+ * when its key is about the same team or player as the key the page shows now. The page builds
+ * the keys, so it can check that; a different subject is never shown as the previous answer.
  */
 export interface Previous<T> {
   key: string;

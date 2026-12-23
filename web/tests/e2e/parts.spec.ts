@@ -28,6 +28,38 @@ test("the test pages list opens, is marked as not for search, and links to every
 });
 
 /**
+ * The last good answer survives a problem and a failure: a key that came back after either still
+ * shows the answer it had, marked as old, and a key that never answered shows none.
+ */
+test("the answer hook keeps the last good answer through a problem and a failure", async ({
+  page,
+}) => {
+  await page.goto("/parts/answers/");
+  const answer = page.getByTestId("answer");
+  const previous = page.getByTestId("previous");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+  await button("Answer").click();
+  await expect(answer).toHaveAttribute("data-status", "ready");
+
+  await button("Show key B").click();
+  await button("Problem").click();
+  await expect(answer).toHaveAttribute("data-status", "problem");
+
+  await button("Show key A").click();
+  await expect(answer).toHaveAttribute("data-status", "working");
+  await expect(previous).toHaveText("Previous for key A: 1");
+
+  await button("Show key B").click();
+  await button("Fail").click();
+  await expect(answer).toHaveAttribute("data-status", "failed");
+
+  await button("Show key A").click();
+  await expect(answer).toHaveAttribute("data-status", "working");
+  await expect(previous).toHaveText("Previous for key A: 1");
+});
+
+/**
  * Drives useAnswer through its wiring on /parts/answers/. The page's engine answers only when a
  * button does, so each step is exact. Each step checks one part of the hook's wiring: cleanup
  * (the dropped question is aborted), key, latest ask, attempt (retry), enabled, previous.

@@ -166,9 +166,31 @@ function problemOr<T>(problem: Problem | null, value: () => T): Outcome<T> {
   return problem === null ? { ok: true, value: value() } : { ok: false, problem };
 }
 
+/** The outcome for a question that still needs a choice. */
+function incomplete<T>(): Outcome<T> {
+  return { ok: false, problem: { kind: "incomplete" } };
+}
+
 /** The answer, or `incomplete` while a choice the question needs is still missing. */
 function incompleteIf<T>(missing: boolean, value: () => Outcome<T>): Outcome<T> {
-  return missing ? { ok: false, problem: { kind: "incomplete" } } : value();
+  return missing ? incomplete() : value();
+}
+
+/**
+ * A side with no base team and no players is not chosen yet. A roster alone is enough: a team
+ * built from scratch has no base team but still has a full roster to answer for.
+ */
+function unchosen(side: { readonly team: number | null; readonly slots: readonly Slot[] }): boolean {
+  return side.team === null && side.slots.length === 0;
+}
+
+/** The system fit for one player: a player the data does not know, or one with no fit data, is a problem. */
+function fitOutcome(playerId: number, question: string): Outcome<FitAnswer> {
+  if (!PLAYERS.has(playerId)) return { ok: false, problem: { kind: "unknown_player", playerId } };
+  if (playerId === NO_FIT_DATA_PLAYER) {
+    return { ok: false, problem: { kind: "no_player_data", playerId } };
+  }
+  return { ok: true, value: fitAnswer(question) };
 }
 
 function teamAnswer(state: TeamState, question: string): TeamAnswer {
@@ -205,9 +227,23 @@ function rosterAfter(teamId: number, out: readonly number[], incoming: readonly 
   return [...kept, ...incoming.map((playerId) => ({ playerId, minutes: 0 }))];
 }
 
-function tradeProblem(state: TradeState): Problem | null {
-  const repeated = state.aOut.find((id) => state.bOut.includes(id));
+/** Whether a player is on a team's roster in the data. */
+function onRoster(teamId: number, playerId: number): boolean {
+  return (TEAMS.get(teamId)?.roster ?? []).some((slot) => slot.playerId === playerId);
+}
+
+/**
+ * The first problem with a trade: a player listed twice, or a player who is not on the team he
+ * leaves (a player the data does not know is on no roster, so he is caught here too). Then the
+ * minutes and the rosters the trade leaves.
+ */
+function tradeProblem(state: TradeState, a: number, b: number): Problem | null {
+  const moving = [...state.aOut, ...state.bOut];
+  const repeated = moving.find((id, i) => moving.indexOf(id) !== i);
   if (repeated !== undefined) return { kind: "duplicate_player", playerId: repeated };
+  const stranger =
+    state.aOut.find((id) => !onRoster(a, id)) ?? state.bOut.find((id) => !onRoster(b, id));
+  if (stranger !== undefined) return { kind: "unknown_player", playerId: stranger };
   for (const slot of state.minutes) {
     if (!minutesOutOfRange(slot.minutes)) continue;
     // A player sent out by b joins a, and the other way round.
@@ -223,19 +259,59 @@ function tradeProblem(state: TradeState): Problem | null {
       ...sideOf(side),
     };
   }
-  const a = rosterAfter(state.a ?? 0, state.aOut, state.bOut);
-  if (a.length < MIN_PLAYERS) return { kind: "too_few_players", count: a.length, side: "a" };
-  const b = rosterAfter(state.b ?? 0, state.bOut, state.aOut);
-  if (b.length < MIN_PLAYERS) return { kind: "too_few_players", count: b.length, side: "b" };
+  const afterA = rosterAfter(a, state.aOut, state.bOut);
+  if (afterA.length < MIN_PLAYERS) {
+    return { kind: "too_few_players", count: afterA.length, side: "a" };
+  }
+  const afterB = rosterAfter(b, state.bOut, state.aOut);
+  if (afterB.length < MIN_PLAYERS) {
+    return { kind: "too_few_players", count: afterB.length, side: "b" };
+  }
   return null;
 }
 
-function tradeAnswer(state: TradeState, question: string): TradeAnswer {
-  const unrated = unratedOf([...state.aOut, ...state.bOut]);
+/** Each side's unrated players are those on its own roster after the trade, not the other team's. */
+function tradeAnswer(state: TradeState, a: number, b: number, question: string): TradeAnswer {
+  const unratedA = unratedOf(rosterAfter(a, state.aOut, state.bOut).map((slot) => slot.playerId));
+  const unratedB = unratedOf(rosterAfter(b, state.bOut, state.aOut).map((slot) => slot.playerId));
   return {
-    a: changeAnswer(`${question}|a`, unrated),
-    b: changeAnswer(`${question}|b`, unrated),
+    a: changeAnswer(`${question}|a`, unratedA),
+    b: changeAnswer(`${question}|b`, unratedB),
   };
+}
+
+function tradeOutcome(state: TradeState, question: string): Outcome<TradeAnswer> {
+  const { a, b } = state;
+  const nobodyMoves = state.aOut.length === 0 && state.bOut.length === 0;
+  if (a === null || b === null || a === b || nobodyMoves) return incomplete();
+  return problemOr(tradeProblem(state, a, b), () => tradeAnswer(state, a, b, question));
+}
+
+/**
+ * The first problem with a swap: the roster, then `out` on it, then `incoming` known and new to
+ * it. A swap's unrated players are those on the roster and the incoming one.
+ */
+function swapProblem(slots: readonly Slot[], out: number, incoming: number): Problem | null {
+  const roster = rosterProblem(slots);
+  if (roster !== null) return roster;
+  if (!slots.some((slot) => slot.playerId === out)) return { kind: "unknown_player", playerId: out };
+  if (!PLAYERS.has(incoming)) return { kind: "unknown_player", playerId: incoming };
+  if (slots.some((slot) => slot.playerId === incoming)) {
+    return { kind: "duplicate_player", playerId: incoming };
+  }
+  return null;
+}
+
+function swapOutcome(state: SwapState, question: string): Outcome<ChangeAnswer> {
+  if (unchosen(state) || state.out === null || state.in === null) return incomplete();
+  const out = state.out;
+  const incoming = state.in;
+  return problemOr(swapProblem(state.slots, out, incoming), () =>
+    changeAnswer(
+      question,
+      unratedOf([...state.slots.map((slot) => slot.playerId), incoming]),
+    ),
+  );
 }
 
 function fitAnswer(question: string): FitAnswer {
@@ -249,15 +325,13 @@ function fitAnswer(question: string): FitAnswer {
   return { tiers: TIERS.fit, stats };
 }
 
-/** The season the fixed player did not play, as the start or the target of the move. */
+/**
+ * The fixed player has no record in the start season. Only the start is checked: he can be
+ * translated into any season, including one he did not play.
+ */
 function eraProblem(state: EraState): Problem | null {
-  if (state.player !== DID_NOT_PLAY_PLAYER) return null;
-  for (const season of [state.from, state.to]) {
-    if (season === DID_NOT_PLAY_SEASON) {
-      return { kind: "did_not_play", playerId: DID_NOT_PLAY_PLAYER, season };
-    }
-  }
-  return null;
+  if (state.player !== DID_NOT_PLAY_PLAYER || state.from !== DID_NOT_PLAY_SEASON) return null;
+  return { kind: "did_not_play", playerId: DID_NOT_PLAY_PLAYER, season: state.from };
 }
 
 function eraAnswer(state: EraState, question: string): EraAnswer {
@@ -310,6 +384,18 @@ function quantile(margins: readonly { margin: number; games: number }[], share: 
     if (seen >= share * GAMES) return margin;
   }
   return margins[margins.length - 1]?.margin ?? 0;
+}
+
+/**
+ * Each side's own roster checks come first. Then a player on both sides is named once, by id:
+ * a side adds nothing, since he is on both teams.
+ */
+function simulationProblem(state: SimState): Problem | null {
+  const own = rosterProblem(state.home.slots, "home") ?? rosterProblem(state.away.slots, "away");
+  if (own !== null) return own;
+  const homeIds = new Set(state.home.slots.map((slot) => slot.playerId));
+  const shared = state.away.slots.find((slot) => homeIds.has(slot.playerId));
+  return shared === undefined ? null : { kind: "duplicate_player", playerId: shared.playerId };
 }
 
 function simAnswer(state: SimState, question: string): SimAnswer {
@@ -381,26 +467,14 @@ function question<S, T>(
 export function sampleEngineWith(options: SampleOptions): Engine {
   return {
     team: question<TeamState, TeamAnswer>(options, "team", (s, key) =>
-      incompleteIf(s.team === null, () => problemOr(rosterProblem(s.slots), () => teamAnswer(s, key))),
+      incompleteIf(unchosen(s), () => problemOr(rosterProblem(s.slots), () => teamAnswer(s, key))),
     ),
-    swap: question<SwapState, ChangeAnswer>(options, "swap", (s, key) =>
-      incompleteIf(s.team === null || s.out === null || s.in === null, () =>
-        problemOr(rosterProblem(s.slots), () =>
-          changeAnswer(key, unratedOf([s.out ?? 0, s.in ?? 0])),
-        ),
-      ),
-    ),
-    trade: question<TradeState, TradeAnswer>(options, "trade", (s, key) =>
-      incompleteIf(s.a === null || s.b === null, () =>
-        problemOr(tradeProblem(s), () => tradeAnswer(s, key)),
-      ),
-    ),
+    swap: question<SwapState, ChangeAnswer>(options, "swap", swapOutcome),
+    trade: question<TradeState, TradeAnswer>(options, "trade", tradeOutcome),
     fit: question<FitState, FitAnswer>(options, "fit", (s, key) =>
-      incompleteIf(s.player === null, () =>
-        s.player === NO_FIT_DATA_PLAYER
-          ? { ok: false, problem: { kind: "no_player_data", playerId: NO_FIT_DATA_PLAYER } }
-          : { ok: true, value: fitAnswer(key) },
-      ),
+      s.player === null || s.team === null
+        ? incomplete()
+        : fitOutcome(s.player, key),
     ),
     era: question<EraState, EraAnswer>(options, "era", (s, key) =>
       incompleteIf(s.player === null || s.from === null || s.to === null, () =>
@@ -408,11 +482,8 @@ export function sampleEngineWith(options: SampleOptions): Engine {
       ),
     ),
     simulate: question<SimState, SimAnswer>(options, "simulate", (s, key) =>
-      incompleteIf(s.home.team === null || s.away.team === null, () =>
-        problemOr(
-          rosterProblem(s.home.slots, "home") ?? rosterProblem(s.away.slots, "away"),
-          () => simAnswer(s, key),
-        ),
+      incompleteIf(unchosen(s.home) || unchosen(s.away), () =>
+        problemOr(simulationProblem(s), () => simAnswer(s, key)),
       ),
     ),
   };
