@@ -7,6 +7,7 @@ source files directly rather than through the exporter's own helpers.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -263,6 +264,7 @@ def test_roster_player_without_rating_is_listed_unrated_and_rated_player_takes_l
     assert players[0]["usg"] == 0.2 and players[0]["shot"] is None  # missing stays null
     assert players[1]["draw"] is None and players[1]["o"] is None and players[1]["poss"] is None
     assert players[1]["name"] == "Unrated Player"
+    assert [p["pos"] for p in players] == ["G", "F"]
 
 
 def test_traded_player_is_on_each_team_with_that_teams_minutes() -> None:
@@ -1657,6 +1659,108 @@ def test_real_coverage_cells_are_the_saved_cells(real_export: Path) -> None:
     assert int(inside.sum()) == int(cells["netBefore"]["hits"]) == 37
 
 
+@real
+def test_real_meta_provenance_is_each_models_own_saved_file(real_export: Path) -> None:
+    """The tiers, first and last training season, seed and commit behind each tool, from the file
+    of the model that made its numbers. The projection and the simulator were saved by one commit
+    over the same seasons, so only their tiers tell them apart: the simulator also uses box."""
+    main, app = _real_inputs()
+
+    def expected(doc: dict[str, Any], seasons: list[str], tiers: list[str]) -> dict[str, Any]:
+        return {
+            "tiers": tiers,
+            "trainSeasons": [seasons[0], seasons[-1]],
+            "seed": doc["seed"],
+            "gitCommit": doc["git_commit"],
+        }
+
+    projection = _json(main / "models/phase4/projection.json")
+    simulator = _json(main / "models/phase4/sim.json")
+    era = _json(main / "models/era_regression/era_regression.json")
+    factors = _json(main / "outputs/phase3/phase3_summary.json")["parts"]["factors"]
+    # The regression uses a season only when its whole league environment is known.
+    era_seasons = [
+        s for s in era["train_seasons"] if all(v is not None for v in era["league_env"][s].values())
+    ]
+    meta = _json(real_export / "meta.json")
+    assert meta["provenance"] == {
+        "projection": expected(projection, projection["train_seasons"], ["pbp", "rotation"]),
+        "simulator": expected(simulator, simulator["train_seasons"], ["pbp", "rotation", "box"]),
+        "era": expected(era, era_seasons, ["box"]),
+        # Typed out: the saved names (box, phase2_roles, box_style_axes) are not the site's.
+        "fit": expected(
+            factors, factors["train_seasons"], ["box", "shot zones", "tracking", "play types"]
+        ),
+    }
+    assert projection["tiers"] == ["pbp", "rotation"]
+    assert simulator["tiers"] == ["pbp", "rotation", "box"]
+    assert era["tiers"] == ["box"]
+
+    ratings = _json(app / "models/app/ratings.json")
+    assert meta["ratings"] == {
+        **expected(ratings, ratings["train_seasons"], ratings["tiers"]),
+        "lambda": ratings["lam"],
+        "draws": ratings["B"],
+        "includesHeldout": ratings["heldout_included"],
+        # The accuracy tests used the Phase 4 ratings, whose own file says where they stop.
+        "testedThrough": projection["train_seasons"][-1],
+    }
+    assert set(HELD_SEASONS) <= set(ratings["train_seasons"])
+    assert not set(HELD_SEASONS) & set(projection["train_seasons"])
+
+
+@real
+def test_real_shrink_errors_and_noise_sds_are_the_saved_ones(real_export: Path) -> None:
+    """The errors without and with the pull are worked out again from the 60 test team seasons."""
+    main, app = _real_inputs()
+    unscaled = pd.read_parquet(main / "outputs/phase4/projection.parquet")
+    rows = pd.read_parquet(app / "outputs/app_range/rows.parquet")
+    scaled = rows[rows["stage"] == "heldout"]
+    before = float(np.sqrt(((unscaled["net_actual"] - unscaled["net_hat"]) ** 2).mean()))
+    after = float(np.sqrt(((scaled["actual_net"] - scaled["proj_net"]) ** 2).mean()))
+    saved = _json(app / "models/app/range.json")["shrink"]
+    shrink = _json(real_export / "meta.json")["shrink"]
+    assert [shrink[k] for k in ("factor", "lo", "hi")] == [saved[k] for k in ("factor", "lo", "hi")]
+    assert shrink["heldout"]["n"] == len(unscaled) == len(scaled) == 60
+    assert shrink["heldout"]["before"] == pytest.approx(before, abs=1e-9)
+    assert shrink["heldout"]["after"] == pytest.approx(after, abs=1e-9)
+    noise = _json(main / "models/phase4/projection.json")["noise_sd"]
+    assert _json(real_export / "league.json")["noiseSd"] == noise
+
+
+@real
+def test_real_field_names_and_player_positions_are_the_source_ones(real_export: Path) -> None:
+    """Every past team season carries the name and abbreviation of its own season's game logs, and
+    every player the position of his latest roster season, null when that roster gives none."""
+    main, _ = _real_inputs()
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        logs = con.execute(
+            "SELECT DISTINCT season, team_id, team_abbreviation, team_name "
+            "FROM raw_leaguegamelog__t WHERE season BETWEEN '2007-08' AND '2025-26'"
+        ).fetchall()
+        rosters = con.execute(
+            "SELECT player_id, season, position FROM raw_commonteamroster__commonteamroster "
+            "WHERE season <= '2025-26' ORDER BY season"
+        ).fetchall()
+    finally:
+        con.close()
+    names = {(str(s), int(t)): (str(abbr), str(name)) for s, t, abbr, name in logs}
+    field = _json(real_export / "field.json")["seasons"]
+    assert {(r["season"], r["teamId"]): (r["abbr"], r["name"]) for r in field} == names
+    latest: dict[int, tuple[str, set[str]]] = {}
+    for pid, season, position in rosters:
+        if int(pid) not in latest or latest[int(pid)][0] != season:
+            latest[int(pid)] = (str(season), set())
+        if position:
+            latest[int(pid)][1].add(str(position))
+    players = _json(real_export / "players.json")["players"]
+    for player in players:
+        codes = latest[player["id"]][1] if player["id"] in latest else set()
+        assert codes == ({player["pos"]} if player["pos"] else set()), player["name"]
+    assert {p["pos"] is None for p in players} == {True, False}  # both kinds were compared
+
+
 def _expected_tests(main: Path, app: Path) -> dict[str, dict[str, Any]]:
     """Every meta.tests row as its own saved source gives it: model and baseline scores, z (positive
     = model better), verdict from z, and n. Nothing is read from app_export."""
@@ -2605,6 +2709,89 @@ def test_meta_provenance_and_test_seasons_come_from_their_own_saved_files(
     assert out["provenance"]["fit"]["gitCommit"] == "fit-commit"
     assert out["provenance"]["fit"]["tiers"] == ["box", "shot zones"]
     assert out["provenance"]["era"]["trainSeasons"] == ["1980-81", "1981-82"]
+
+
+def test_meta_reads_each_model_from_its_own_file_and_names_the_saved_last_training_season(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wiring from the saved files to meta.json, on small files that all differ: each tool's
+    provenance is its own model's, the fit's tiers are translated, and the test statements get
+    the last training season of the fit, not a held-out one."""
+    given: dict[str, Any] = {}
+    signature = inspect.signature(ex.build_tests)
+
+    def record_inputs(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        given.update(signature.bind(*args, **kwargs).arguments)
+        return []
+
+    monkeypatch.setattr(ex, "build_tests", record_inputs)
+    monkeypatch.setattr(ex, "coverage_block", lambda range_doc, summary: {})
+
+    def model(name: str, tiers: list[str], first: str) -> dict[str, Any]:
+        seasons = [first, "2023-24"]
+        return {"train_seasons": seasons, "tiers": tiers, "seed": 42, "git_commit": name}
+
+    main, app = tmp_path / "main", tmp_path / "app"
+    env = {s: dict.fromkeys(ex.ERA_ENV, 1.0) for s in ("1980-81", "2023-24")}
+    factors_doc = model("fit", ["box", "phase2_roles", "box_style_axes"], "1985-86")
+    documents = {
+        app / ex.RANGE_FILE: _shrink_range_doc(3.5, 3.2, 30),
+        app / ex.RATINGS_FILE: model("ratings", ["pbp", "rotation"], "2007-08")
+        | {"train_seasons": ["2007-08", LATEST], "lam": 2.5, "B": 4, "heldout_included": True},
+        app / ex.SCALED_SUMMARY: {"missing_usage_possession_share": {"sampled": 0.03}},
+        main / ex.PHASE4_MODEL: model("projection", ["pbp"], "2008-09"),
+        main / ex.SIM_MODEL: model("simulator", ["pbp", "box"], "2009-10"),
+        main / ex.ERA_MODEL: model("era", ["box"], "1980-81") | {"league_env": env},
+        main / ex.PHASE3_SUMMARY: {
+            "heldout_seasons": HELD_SEASONS,
+            "parts": {
+                "factors": factors_doc,
+                "usage": {"validation_pair": ["2022-23", "2023-24"]},
+            },
+        },
+        main / ex.PHASE4_SUMMARY: {"gate": {"style_used": False}},
+    }
+    for path, document in documents.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document))
+    row = {"season": "2024-25", "team_id": 1}
+    frames = {
+        main / "outputs/era_regression/summary.parquet": pd.DataFrame({"stat": ["pts"]}),
+        main / "outputs/phase5/three_summary.parquet": pd.DataFrame({"mse_model": [0.5]}),
+        main / "outputs/phase3/usage_validation.parquet": pd.DataFrame({"model": ["carry_over"]}),
+        main / "outputs/phase3/factor_validation.parquet": _fit_pooled(),
+        main / ex.PHASE4_PROJECTION: pd.DataFrame([row | {"net_hat": 1.0, "net_actual": 2.0}]),
+        app / ex.RANGE_ROWS: pd.DataFrame(
+            [row | {"stage": "heldout", "proj_net": 0.5, "actual_net": 2.0}]
+        ),
+    }
+    for path, frame in frames.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_parquet(path)
+
+    meta = ex.meta_from_saved(main, app, {"file": "draws.bin"})
+    provenance = meta["provenance"]
+    assert {tool: p["gitCommit"] for tool, p in provenance.items()} == {
+        "projection": "projection",
+        "simulator": "simulator",
+        "era": "era",
+        "fit": "fit",
+    }
+    assert {tool: p["trainSeasons"][0] for tool, p in provenance.items()} == {
+        "projection": "2008-09",
+        "simulator": "2009-10",
+        "era": "1980-81",
+        "fit": "1985-86",
+    }
+    assert provenance["fit"]["tiers"] == ["box", "shot zones", "tracking", "play types"]
+    assert meta["ratings"]["gitCommit"] == "ratings"
+    assert meta["ratings"]["trainSeasons"] == ["2007-08", LATEST]
+    assert meta["ratings"]["testedThrough"] == "2023-24"  # not the last season of the ratings
+    assert meta["drawsFile"] == {"file": "draws.bin"}
+    assert given["train_last"] == "2023-24"
+    assert given["pair"] == ["2022-23", "2023-24"]
+    assert given["scaled_rows"]["proj_net"].tolist() == [0.5]
+    assert given["unscaled_rows"]["net_hat"].tolist() == [1.0]
 
 
 @real

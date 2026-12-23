@@ -216,6 +216,7 @@ TWO_WORD_NICKNAMES = ("Trail Blazers",)
 ROUNDING_LIMIT = 0.005  # the largest draw rounding error the brief allows (points)
 PHASE4_MODEL = "models/phase4/projection.json"
 SIM_MODEL = "models/phase4/sim.json"
+ERA_MODEL = "models/era_regression/era_regression.json"
 PHASE3_SUMMARY = "outputs/phase3/phase3_summary.json"
 RANGE_FILE = "models/app/range.json"
 PHASE4_SUMMARY = "outputs/phase4/phase4_summary.json"  # holds the saved style gate decision
@@ -1603,6 +1604,45 @@ def write_draws(out: Path, data: bytes, players: int, draws: int) -> FileRow:
     return FileRow("draws.bin", players, len(data), gzip_size)
 
 
+def meta_from_saved(main: Path, app: Path, draws_info: dict[str, Any]) -> dict[str, Any]:
+    """meta.json from the saved files alone: which file feeds which tool is decided here, so it
+    can be tested without the game data. ``draws_info`` describes the draws.bin of this run."""
+    range_doc = load_json(app / RANGE_FILE)
+    summary = load_json(app / SCALED_SUMMARY)
+    phase3 = load_json(main / PHASE3_SUMMARY)
+    factors_doc = phase3["parts"]["factors"]
+    if list(phase3["heldout_seasons"]) != list(range_doc["seasons"]["heldout"]):
+        raise ValueError("phase3 and range.json name different held-out seasons")
+    outputs = main / "outputs"
+    factors = pd.read_parquet(require_input(outputs / "phase3" / "factor_validation.parquet"))
+    tests = build_tests(
+        range_doc,
+        summary,
+        era=pd.read_parquet(require_input(outputs / "era_regression" / "summary.parquet")),
+        three=pd.read_parquet(require_input(outputs / "phase5" / "three_summary.parquet")).iloc[0],
+        usage=pd.read_parquet(require_input(outputs / "phase3" / "usage_validation.parquet")),
+        factors=factors,
+        scaled_rows=held_out_rows(pd.read_parquet(require_input(app / RANGE_ROWS))),
+        unscaled_rows=pd.read_parquet(require_input(main / PHASE4_PROJECTION)).loc[
+            :, ["season", "team_id", "net_hat", "net_actual"]
+        ],
+        pair=phase3["parts"]["usage"]["validation_pair"],
+        train_last=last_train_season(factors_doc),
+    )
+    return meta_payload(
+        range_doc=range_doc,
+        ratings_doc=load_json(app / RATINGS_FILE),
+        summary=summary,
+        projection_doc=load_json(main / PHASE4_MODEL),
+        sim_doc=load_json(main / SIM_MODEL),
+        era_doc=load_json(main / ERA_MODEL),
+        factors_doc={**factors_doc, "tiers": fit_tiers(factors_doc["tiers"])},
+        tests=tests,
+        style=style_test(factors, load_json(main / PHASE4_SUMMARY)["gate"]),
+        draws_info=draws_info,
+    )
+
+
 def run(args: argparse.Namespace) -> list[FileRow]:
     """Build every file from the saved inputs and write it under ``args.out``."""
     main: Path = args.main
@@ -1635,20 +1675,8 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     )
     projection_doc = load_json(main / PHASE4_MODEL)
     sim_doc = load_json(main / SIM_MODEL)
-    era_doc = load_json(main / "models" / "era_regression" / "era_regression.json")
-    phase3 = load_json(main / PHASE3_SUMMARY)
     curve_doc = load_json(main / "models" / "phase3" / "usage_curve.json")
     processed = main / "data" / "processed"
-    era = pd.read_parquet(require_input(main / "outputs" / "era_regression" / "summary.parquet"))
-    three = pd.read_parquet(
-        require_input(main / "outputs" / "phase5" / "three_summary.parquet")
-    ).iloc[0]
-    usage_val = pd.read_parquet(
-        require_input(main / "outputs" / "phase3" / "usage_validation.parquet")
-    )
-    factors = pd.read_parquet(
-        require_input(main / "outputs" / "phase3" / "factor_validation.parquet")
-    )
     stints = read_stints(processed, LATEST_SEASON)
     shares = oncourt_shares(stints)
     scaled = scale_team_ratings(ratings, shares, factor)
@@ -1684,37 +1712,9 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     league_pace = as_float(np.mean(list(pace_by_team.values())))
     league = league_payload(scaled, ratings_doc, range_doc, projection_doc, curve_doc, league_pace)
     sim = sim_payload(sim_doc, summary)
-    scaled_rows = held_out_rows(pd.read_parquet(require_input(app / RANGE_ROWS)))
-    unscaled_rows = pd.read_parquet(require_input(main / PHASE4_PROJECTION)).loc[
-        :, ["season", "team_id", "net_hat", "net_actual"]
-    ]
-    if list(phase3["heldout_seasons"]) != list(range_doc["seasons"]["heldout"]):
-        raise ValueError("phase3 and range.json name different held-out seasons")
-    tests = build_tests(
-        range_doc,
-        summary,
-        era,
-        three,
-        usage_val,
-        factors,
-        scaled_rows,
-        unscaled_rows,
-        phase3["parts"]["usage"]["validation_pair"],
-        last_train_season(phase3["parts"]["factors"]),
-    )
-    meta = meta_payload(
-        range_doc=range_doc,
-        ratings_doc=ratings_doc,
-        summary=summary,
-        projection_doc=projection_doc,
-        sim_doc=sim_doc,
-        era_doc=era_doc,
-        factors_doc={
-            **phase3["parts"]["factors"],
-            "tiers": fit_tiers(phase3["parts"]["factors"]["tiers"]),
-        },
-        tests=tests,
-        style=style_test(factors, load_json(main / PHASE4_SUMMARY)["gate"]),
+    meta = meta_from_saved(
+        main,
+        app,
         draws_info={
             "file": "draws.bin",
             "players": as_int(drawn.sum()),
@@ -1733,7 +1733,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
             Output("league.json", league, 1),
             Output("sim.json", sim, 1),
             Output("units.json", units, len(units["teams"])),
-            Output("meta.json", meta, len(tests)),
+            Output("meta.json", meta, len(meta["tests"])),
         ],
     )
     rows.append(write_draws(out, draw_data, int(drawn.sum()), as_int(ratings.draws_o.shape[0])))
