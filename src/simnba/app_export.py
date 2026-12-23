@@ -42,6 +42,7 @@ from simnba.era_regression import ENV as ERA_ENV
 from simnba.phase4 import NOMINAL_COVERAGE, pace_map, usage_inputs
 from simnba.projection import oncourt_shares, team_ratings
 from simnba.simulator import MAX_OVERTIMES, OVERTIME_MINUTES, REGULATION_MINUTES, lineup_table
+from simnba.stats_util import clustered_se
 from simnba.usage_curve import usage_frame
 
 FloatArray = npt.NDArray[np.float64]
@@ -219,6 +220,8 @@ PHASE4_MODEL = "models/phase4/projection.json"
 SIM_MODEL = "models/phase4/sim.json"
 PHASE3_SUMMARY = "outputs/phase3/phase3_summary.json"
 RANGE_FILE = "models/app/range.json"
+RANGE_ROWS = "outputs/app_range/rows.parquet"  # the scaled held-out team rows (stage heldout)
+PHASE4_PROJECTION = "outputs/phase4/projection.parquet"  # the unscaled held-out team rows
 RATINGS_FILE = "models/app/ratings.json"
 SCALED_SUMMARY = "outputs/app_lineups/scaled/summary.json"
 SCALED_SCORES = "outputs/app_lineups/scaled/scores.parquet"
@@ -825,6 +828,54 @@ def fit_statements(factors: pd.DataFrame) -> list[dict[str, Any]]:
     return out
 
 
+def held_out_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    """The scaled held-out team rows (stage heldout), with the projected and actual net."""
+    held = rows.loc[rows["stage"] == "heldout", ["season", "team_id", "proj_net", "actual_net"]]
+    if held.empty:
+        raise ValueError("the range rows hold no held-out team rows")
+    return held.reset_index(drop=True)
+
+
+def shrink_heldout_statement(
+    scaled: pd.DataFrame, unscaled: pd.DataFrame, range_doc: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Held-out team net error with the pull toward the average against the same ratings without
+    it. Paired by team and season; the z is the mean paired difference (unscaled squared error
+    minus scaled) over its team-clustered SE, so positive = the pulled ratings are better. The
+    two RMSEs must equal the saved range.json rows (checked)."""
+    merged = scaled.merge(
+        unscaled, on=["season", "team_id"], how="outer", validate="one_to_one", indicator=True
+    )
+    if not (merged["_merge"] == "both").all():
+        raise ValueError("the scaled and unscaled held-out rows do not pair one to one")
+    s_err = (merged["actual_net"] - merged["proj_net"]).to_numpy(dtype="float64")
+    u_err = (merged["net_actual"] - merged["net_hat"]).to_numpy(dtype="float64")
+    model = float(np.sqrt(np.mean(np.square(s_err))))
+    baseline = float(np.sqrt(np.mean(np.square(u_err))))
+    rows = range_doc["heldout_validation"]
+    for name, got, block in (("scaled", model, "after"), ("unscaled", baseline, "before")):
+        saved = as_float(_range_row(rows[block], "model", "net")["rmse"])
+        if abs(got - saved) > 1e-6:
+            raise ValueError(f"{name} held-out net RMSE {got} does not match range.json {saved}")
+    diff = np.square(u_err) - np.square(s_err)
+    z = float(diff.mean() / clustered_se(diff, merged["team_id"].to_numpy()))
+    return statement(
+        key="shrink-heldout",
+        pages=[],
+        stat=None,
+        model="Team ratings after the pull toward the average",
+        target="Net rating of teams, both test seasons",
+        baseline="The same ratings before the pull toward the average",
+        metric="Typical miss in net rating, points per 100 possessions (RMSE), lower is better",
+        model_score=model,
+        baseline_score=baseline,
+        z=z,
+        verdict=verdict_for(z),
+        n=len(merged),
+        heldout=HELDOUT,
+    )
+
+
 def shrink_statements(
     range_doc: Mapping[str, Any], summary: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
@@ -1101,6 +1152,8 @@ def build_tests(
     three: pd.Series,
     usage: pd.DataFrame,
     factors: pd.DataFrame,
+    scaled_rows: pd.DataFrame,
+    unscaled_rows: pd.DataFrame,
 ) -> list[dict[str, Any]]:
     """Every test statement the site shows, each checked. Keys are fixed; pages say where it shows.
 
@@ -1114,6 +1167,7 @@ def build_tests(
         usage_statement(usage),
         *fit_statements(factors),
         *shrink_statements(range_doc, summary),
+        shrink_heldout_statement(scaled_rows, unscaled_rows, range_doc),
         *simulator_statements(summary),
     ]
 
@@ -1274,7 +1328,13 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     league_pace = as_float(np.mean(list(pace_by_team.values())))
     league = league_payload(scaled, ratings_doc, range_doc, projection_doc, curve_doc, league_pace)
     sim = sim_payload(sim_doc, summary)
-    tests = build_tests(range_doc, summary, era, three, usage_val, factors)
+    scaled_rows = held_out_rows(pd.read_parquet(require_input(app / RANGE_ROWS)))
+    unscaled_rows = pd.read_parquet(require_input(main / PHASE4_PROJECTION)).loc[
+        :, ["season", "team_id", "net_hat", "net_actual"]
+    ]
+    tests = build_tests(
+        range_doc, summary, era, three, usage_val, factors, scaled_rows, unscaled_rows
+    )
     meta = meta_payload(
         range_doc=range_doc,
         ratings_doc=ratings_doc,

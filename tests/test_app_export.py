@@ -746,3 +746,50 @@ def test_six_team_rows_match_their_own_rating_in_range_json(tmp_path: Path) -> N
         assert by[key]["modelScore"] == pytest.approx(model["rmse"], abs=1e-12), key
         assert by[key]["baselineScore"] == pytest.approx(base["rmse"], abs=1e-12), key
         assert by[key]["z"] == pytest.approx(base["z"], abs=1e-12), key
+
+
+def test_shrink_heldout_is_a_paired_team_clustered_comparison_with_no_page() -> None:
+    teams = [1, 2, 3, 4]
+    seasons = ["2024-25", "2025-26"]
+    scaled_err = [1.0, -1.0, 2.0, -2.0, 1.0, -1.0, 2.0, -2.0]  # actual minus projected, scaled
+    unscaled_err = [0.5, -0.5, 1.0, -1.0, 0.5, -0.5, 1.0, -1.0]  # the same, unscaled
+    rows = pd.DataFrame(
+        {
+            "season": [s for s in seasons for _ in teams],
+            "team_id": teams * 2,
+            "proj_net": [0.0] * 8,
+            "actual_net": scaled_err,
+        }
+    )
+    proj = pd.DataFrame(
+        {
+            "season": [s for s in seasons for _ in teams],
+            "team_id": teams * 2,
+            "net_hat": [0.0] * 8,
+            "net_actual": unscaled_err,
+        }
+    )
+    range_doc = {
+        "heldout_validation": {
+            "before": [_net_row("model", float(np.sqrt(np.mean(np.square(unscaled_err)))), 8)],
+            "after": [_net_row("model", float(np.sqrt(np.mean(np.square(scaled_err)))), 8)],
+        }
+    }
+    stmt = ex.shrink_heldout_statement(rows, proj, range_doc)
+    assert stmt["key"] == "shrink-heldout"
+    assert stmt["pages"] == []
+    assert stmt["modelScore"] == pytest.approx(np.sqrt(np.mean(np.square(scaled_err))))
+    assert stmt["baselineScore"] == pytest.approx(np.sqrt(np.mean(np.square(unscaled_err))))
+    assert stmt["z"] < 0  # the scaled ratings have the larger error here
+    assert stmt["n"] == 8
+
+
+def test_shrink_heldout_refuses_rows_that_do_not_pair() -> None:
+    rows = pd.DataFrame(
+        {"season": ["2024-25"], "team_id": [1], "proj_net": [0.0], "actual_net": [1.0]}
+    )
+    proj = pd.DataFrame(
+        {"season": ["2025-26"], "team_id": [1], "net_hat": [0.0], "net_actual": [1.0]}
+    )
+    with pytest.raises(ValueError, match="do not pair"):
+        ex.shrink_heldout_statement(rows, proj, {"heldout_validation": {"before": [], "after": []}})
