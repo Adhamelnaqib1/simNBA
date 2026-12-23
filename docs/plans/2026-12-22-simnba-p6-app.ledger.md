@@ -200,3 +200,5 @@ Task T9: fresh implementer closed the three points (047bfcc, a0ce95f); it remove
 Parked for T12: usageOfFive returns null for a NaN usage paired with a null shot share (the loader refuses NaN first)
 Task T8: complete (feat/simnba-p6-t8, 40f46d8); scoped review approved, 49 of 50 breaks caught (the last is harmless); merged
 Parked for T12-T14: era.ts:218 an infinite envSd passes; fit.ts:74 a -Infinity coefficient gives 0 (the loader refuses both first)
+Task T9: complete (feat/simnba-p6-t9, a0ce95f); last scoped review approved; merged
+Integration gate after T7+T8+T9: typecheck, lint, build clean; 694 unit tests passed, 5 skipped; 84 normal-build checks passed. Browser tests follow with T27 (no page uses the maths yet)
