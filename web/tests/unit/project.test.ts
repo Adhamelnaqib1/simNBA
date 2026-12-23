@@ -393,3 +393,183 @@ describe("boundary checks on the table and the league", () => {
     expect(() => unratedOf([4242], table)).toThrow(RangeError);
   });
 });
+
+/** Five draw columns of zeros: a flat table of five rated players. */
+const ZERO_COLUMNS: number[][] = [0, 1, 2, 3, 4].map(() => [0, 0, 0, 0, 0]);
+
+/** Five rated players, each on 48 minutes, with the given draws. Point effects are zero. */
+function miniTable(offence: number[][], defence: number[][], draws: number): RatingTable {
+  const players = new Map<number, Player>(
+    offence.map((_, k) => [
+      301 + k,
+      { id: 301 + k, name: "", pos: null, lastSeason: "", draw: k, o: 0, d: 0, poss: null, usg: null, shot: null },
+    ]),
+  );
+  return {
+    players,
+    draws: {
+      draws,
+      offence: offence.map((c) => Float64Array.from(c)),
+      defence: defence.map((c) => Float64Array.from(c)),
+    },
+  };
+}
+
+const FIVE_SLOTS: Slot[] = [301, 302, 303, 304, 305].map((playerId) => ({ playerId, minutes: 48 }));
+
+/** A league with level 100, no home term, zero means and zero spreads: the draws are the answer. */
+function flatLeague(over: Partial<League> = {}): League {
+  const zeros = { ortg: 0, drtg: 0, net: 0 };
+  return {
+    ...league,
+    level: 100,
+    home: 0,
+    oBar: 0,
+    dBar: 0,
+    oBarDraws: [0, 0, 0, 0, 0],
+    dBarDraws: [0, 0, 0, 0, 0],
+    noiseSd: zeros,
+    missSd: zeros,
+    changeMissSd: zeros,
+    ...over,
+  };
+}
+
+describe("non-finite inputs are refused", () => {
+  it("a rated player with a non-finite point effect is refused by the projection and the impact", () => {
+    const bad = new Map(table.players);
+    bad.set(201, { ...(players.get(201) as Player), o: Number.NaN });
+    const broken: RatingTable = { players: bad, draws };
+    expect(() => projectTeam(teamSlots(1), broken, league)).toThrow(RangeError);
+    expect(() => playerImpact(201, broken, league)).toThrow(RangeError);
+  });
+
+  it("a NaN draw is refused when the range is a plain percentile (sd 0), not read as a range", () => {
+    const offence = [[0, Number.NaN, 2, 3, 4], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    const zeros = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    expect(() => projectTeam(FIVE_SLOTS, miniTable(offence, zeros, 5), flatLeague())).toThrow(RangeError);
+  });
+
+  it("a non-finite usage curve coefficient or knot is refused, not turned into NaN", () => {
+    const nanCoef: UsageCurve = { basis: "linear", center: 0.2, scale: 0.05, knots: [], coef: [Number.NaN] };
+    expect(() => usageGain(nanCoef, 0.2)).toThrow(RangeError);
+    const five = [0.2, 0.2, 0.2, 0.2, 0.2].map((usg) => ({ usg, shot: 0.2 }));
+    expect(() => usageOfFive(nanCoef, five)).toThrow(RangeError);
+    const infKnot: UsageCurve = {
+      basis: "spline",
+      center: 0.2,
+      scale: 0.05,
+      knots: [-1, Number.POSITIVE_INFINITY, 1, 2, 3],
+      coef: [0, 0, 0, 0],
+    };
+    expect(() => usageGain(infKnot, 0.2)).toThrow(RangeError);
+  });
+});
+
+describe("a team range with no spread is the plain percentile of its draws", () => {
+  it("zero noise and miss give the 2.5 and 97.5 percentiles of the draws, linearly interpolated", () => {
+    // Player 301 alone moves the offence: ortg draws are 100, 101, ..., 104 and drtg stays 100.
+    const offence = [[0, 1, 2, 3, 4], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    const zeros = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    const ratings = projectTeam(FIVE_SLOTS, miniTable(offence, zeros, 5), flatLeague());
+    // n = 5: position 0.1 and 3.9 of the sorted draws, so 100.1 and 103.9 for ortg.
+    expect(ratings.ortg.point).toBeCloseTo(100, 12);
+    expect(ratings.ortg.lo).toBeCloseTo(100.1, 9);
+    expect(ratings.ortg.hi).toBeCloseTo(103.9, 9);
+    expect(ratings.net.lo).toBeCloseTo(0.1, 9);
+    expect(ratings.net.hi).toBeCloseTo(3.9, 9);
+    expect(ratings.drtg).toEqual({ point: 100, lo: 100, hi: 100 });
+  });
+});
+
+describe("each guard refuses its own break", () => {
+  it("a negative sd is refused", () => {
+    const bad = flatLeague({ missSd: { ortg: -1, drtg: 0, net: 0 } });
+    expect(() => projectTeam(FIVE_SLOTS, miniTable(ZERO_COLUMNS, ZERO_COLUMNS, 5), bad)).toThrow(/must not be negative/);
+  });
+
+  it("a draw column of the wrong length is refused", () => {
+    const offence = [[0, 0, 0, 0], ...ZERO_COLUMNS.slice(1)];
+    expect(() => projectTeam(FIVE_SLOTS, miniTable(offence, ZERO_COLUMNS, 5), flatLeague())).toThrow(/wrong length/);
+  });
+
+  it("a non-finite league value is refused", () => {
+    expect(() => projectTeam(FIVE_SLOTS, miniTable(ZERO_COLUMNS, ZERO_COLUMNS, 5), flatLeague({ oBar: Number.NaN }))).toThrow(/not a finite number/);
+  });
+
+  it("zero total usage is refused", () => {
+    const curve: UsageCurve = { basis: "linear", center: 0.2, scale: 0.05, knots: [], coef: [0.5] };
+    const none = [0, 0, 0, 0, 0].map((usg) => ({ usg, shot: 0.2 }));
+    expect(() => usageOfFive(curve, none)).toThrow(/no usage/);
+  });
+
+  it("a negative usage is refused", () => {
+    const curve: UsageCurve = { basis: "linear", center: 0.2, scale: 0.05, knots: [], coef: [0.5] };
+    const five = [-0.1, 0.2, 0.2, 0.2, 0.2].map((usg) => ({ usg, shot: 0.2 }));
+    expect(() => usageOfFive(curve, five)).toThrow(/not negative/);
+  });
+
+  it("a duplicate is reported before a minutes problem on another player", () => {
+    const slots: Slot[] = [
+      { playerId: 201, minutes: -1 },
+      { playerId: 202, minutes: 48 },
+      { playerId: 202, minutes: 48 },
+      { playerId: 205, minutes: 48 },
+      { playerId: 207, minutes: 48 },
+    ];
+    expect(slotsProblem(slots, table)).toEqual({ kind: "duplicate_player", playerId: 202 });
+  });
+});
+
+describe("the sum order is fixed by player id", () => {
+  it("a shuffled roster gives bit-identical ratings where the order of adding changes the sum", () => {
+    // Players 301 and 303 cancel at 1e16 and player 302 adds 1: the sum is 0 when 301 and 303 meet
+    // first, and 1 when 302 is added before them. Sorted by id, 301 + 302 + 303 gives 0 every time.
+    const offence = [[1e16], [1], [-1e16], [0], [0]].map((c) => [c[0] ?? 0, c[0] ?? 0, c[0] ?? 0, c[0] ?? 0, c[0] ?? 0]);
+    const zeros = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+    const t = miniTable(offence, zeros, 5);
+    const sorted = projectTeam(FIVE_SLOTS, t, flatLeague({ noiseSd: { ortg: 1, drtg: 1, net: 1 } }));
+    const shuffled = [FIVE_SLOTS[2], FIVE_SLOTS[0], FIVE_SLOTS[4], FIVE_SLOTS[1], FIVE_SLOTS[3]].filter(
+      (s): s is Slot => s !== undefined,
+    );
+    expect(projectTeam(shuffled, t, flatLeague({ noiseSd: { ortg: 1, drtg: 1, net: 1 } }))).toEqual(sorted);
+  });
+});
+
+describe("the minutes total tolerance is 0.05", () => {
+  const withSixth = (extra: number): Slot[] => [
+    ...[201, 202, 205, 207, 209].map((playerId) => ({ playerId, minutes: 48 })),
+    { playerId: 211, minutes: extra },
+  ];
+  const withFirstAt = (minutes: number): Slot[] =>
+    [201, 202, 205, 207, 209].map((playerId, i) => ({ playerId, minutes: i === 0 ? minutes : 48 }));
+
+  it.each([
+    ["0.04 under", withFirstAt(47.96)],
+    ["0.049 under", withFirstAt(47.951)],
+    ["0.04 over", withSixth(0.04)],
+    ["0.049 over", withSixth(0.049)],
+  ])("accepts a total off by %s", (_, slots) => {
+    expect(slotsProblem(slots, table)).toBeNull();
+  });
+
+  it.each([
+    ["0.051 over", withSixth(0.051)],
+    ["0.09 under", withFirstAt(47.91)],
+    ["0.1 under", withFirstAt(47.9)],
+    ["0.09 over", withSixth(0.09)],
+  ])("refuses a total off by %s", (_, slots) => {
+    expect(slotsProblem(slots, table)?.kind).toBe("minutes_total");
+  });
+});
+
+describe("an unrated player adds nothing to the point either", () => {
+  it("an unrated player with point values in the table still contributes zero", () => {
+    const withValues = new Map(table.players);
+    withValues.set(215, { ...(players.get(215) as Player), o: 5, d: 5 });
+    const roster = teamSlots(1);
+    expect(projectTeam(roster, { players: withValues, draws }, league)).toEqual(
+      projectTeam(roster, table, league),
+    );
+  });
+});

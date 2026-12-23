@@ -47,6 +47,9 @@ function checkCurve(curve: UsageCurve): void {
   if (!(Number.isFinite(curve.center) && Number.isFinite(curve.scale) && curve.scale > 0)) {
     throw new RangeError("usage curve: centre must be finite and scale positive");
   }
+  if (!curve.coef.every(Number.isFinite) || !curve.knots.every(Number.isFinite)) {
+    throw new RangeError("usage curve: coefficients and knots must be finite");
+  }
 }
 
 /** g(u): the fitted efficiency change at usage u (a fraction), anchored at g(centre) = 0. */

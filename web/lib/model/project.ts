@@ -14,7 +14,7 @@
  * noise and learned miss as one sd. A change uses the same draw before and after, and its miss
  * scales with the square root of C, the squared movement of on-court share.
  */
-import type { Draws } from "@/lib/data/load";
+import { MAX_MINUTES, TEAM_MINUTES, type Draws } from "@/lib/data/load";
 import type { League, Player, Slot } from "@/lib/data/types";
 import { mixtureEnds } from "@/lib/model/mixture";
 import type { Estimate, Problem, Ratings } from "@/lib/results/types";
@@ -50,9 +50,7 @@ interface TeamDraws {
 }
 
 const RATINGS: readonly RatingName[] = ["ortg", "drtg", "net"];
-const FULL_GAME = 48;
-const SEASON_MINUTES = 240;
-const MINUTES_TOLERANCE = 0.05;
+const MINUTES_TOLERANCE = 0.05; // the page rounds to tenths; load.ts keeps its own, unexported, tolerance
 const MIN_PLAYERS = 5;
 const LOW_PERCENT = 2.5;
 const HIGH_PERCENT = 97.5;
@@ -62,6 +60,10 @@ function valueAt<T>(values: ArrayLike<T>, index: number): T {
   const value = values[index];
   if (value === undefined) throw new RangeError(`index ${index} is outside its array`);
   return value;
+}
+
+function isFiniteNumber(value: number | null): value is number {
+  return value !== null && Number.isFinite(value);
 }
 
 function finite(value: number, name: string): void {
@@ -104,8 +106,8 @@ function checkInputs(table: RatingTable, league: League): void {
     if (!Number.isInteger(player.draw) || player.draw < 0 || player.draw >= draws.offence.length) {
       throw new RangeError(`player ${player.id} has a draw column outside the draws`);
     }
-    if (player.o === null || player.d === null) {
-      throw new RangeError(`rated player ${player.id} has no point effects`);
+    if (!isFiniteNumber(player.o) || !isFiniteNumber(player.d)) {
+      throw new RangeError(`rated player ${player.id} has no finite point effects`);
     }
   }
 }
@@ -121,7 +123,7 @@ function problemText(problem: SlotsProblem): string {
     case "too_few_players":
       return `${problem.count} players have minutes; at least ${MIN_PLAYERS} are needed`;
     case "minutes_total":
-      return `the minutes total ${problem.total}, not ${SEASON_MINUTES}`;
+      return `the minutes total ${problem.total}, not ${TEAM_MINUTES}`;
   }
 }
 
@@ -143,14 +145,14 @@ export function slotsProblem(slots: readonly Slot[], table: RatingTable): SlotsP
   }
   for (const slot of slots) {
     const { minutes } = slot;
-    if (!Number.isFinite(minutes) || minutes < 0 || minutes > FULL_GAME) {
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > MAX_MINUTES) {
       return { kind: "minutes_player", playerId: slot.playerId, minutes };
     }
   }
   const count = slots.filter((slot) => slot.minutes > 0).length;
   if (count < MIN_PLAYERS) return { kind: "too_few_players", count };
   const total = slots.reduce((sum, slot) => sum + slot.minutes, 0);
-  if (Math.abs(total - SEASON_MINUTES) > MINUTES_TOLERANCE) return { kind: "minutes_total", total };
+  if (Math.abs(total - TEAM_MINUTES) > MINUTES_TOLERANCE) return { kind: "minutes_total", total };
   return null;
 }
 
@@ -167,10 +169,11 @@ function membersOf(slots: readonly Slot[], table: RatingTable, league: League): 
       const player = playerOf(table, slot.playerId);
       return {
         id: slot.playerId,
-        share: slot.minutes / FULL_GAME,
+        share: slot.minutes / MAX_MINUTES,
         column: player.draw,
-        o: player.o ?? 0,
-        d: player.d ?? 0,
+        // An unrated player adds nothing, whatever point values the table holds for him.
+        o: player.draw === null ? 0 : (player.o ?? 0),
+        d: player.draw === null ? 0 : (player.d ?? 0),
       };
     })
     .sort((a, b) => a.id - b.id);
@@ -228,6 +231,7 @@ function linearPercentile(sorted: Float64Array, percent: number): number {
 
 /** The plain 2.5 and 97.5 percentiles of the values: the limit of a mixture with no spread. */
 function percentileEnds(values: Float64Array): { lo: number; hi: number } {
+  if (!values.every(Number.isFinite)) throw new RangeError("a draw of the rating is not finite");
   const sorted = values.slice().sort();
   return {
     lo: linearPercentile(sorted, LOW_PERCENT),
