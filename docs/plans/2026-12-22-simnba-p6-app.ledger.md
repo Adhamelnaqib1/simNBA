@@ -375,3 +375,9 @@ Docs of T16 written by the orchestrator (web/README.md, CLAUDE.md sections 5, 13
 Design check (orchestrator, real data, 42 views: 7 pages, 390/768/1360, light and dark): axe 0, no sideways scroll, no console error; pictures viewed. High: Trade lab, Era machine and System fit open empty. Small: signs, bench chevron, link line height
 Task T29 added: first visits with a real example and the small design points, on feat/simnba-p6-int (all parts joined)
 Decision: Era machine opens with Michael Jordan 1995-96 moved to the last season — an example, no number depends on it — cost if wrong: one constant
+Task T14: Sonnet review changes required (tests only: the suite does not load without data, sweeps run before the answer, one typed number, fixed waits, one blind test); tour of 188 real pages: 0 wrong numbers, 0 failed loads; 31 blocked files all recover with Retry; Simulator Play 0.28 to 0.91 s; first visit after Play 1.45 MB gzip
+Decision: web/tests/e2e/real/realData.ts is part of T14 (shared helper of the new specs) — cost if wrong: none
+Final whole-branch review (Opus, b3cebd9): 0 critical, 3 important (all wording), 8 minor; six cases recomputed in Python equal the site (largest difference 4e-12)
+Decision: the tool pages say in one sentence what the range is made of, the Simulator says how it did against simpler methods; that the tests used ratings to 2023-24 and the margin coverage stay on the testing page only — the user wants short pages that say "estimate" — cost if wrong: one more click
+Decision: the two Los Angeles teams are called "LA Lakers" and "LA Clippers" everywhere
+Tasks T30a (page wording) and T30b (real-data specs) added: the one fix pass
