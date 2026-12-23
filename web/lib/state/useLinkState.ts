@@ -9,21 +9,30 @@ import type { Decoded, Dropped, KnownIds } from "@/lib/state/url";
 const WRITE_DELAY_MS = 150;
 
 export interface LinkState<S> {
-  /** The state in the address when the page opened or the reader went back or forward. */
+  /** The state in the address when the page opened or the address changed from outside. */
   readonly initial: S;
   readonly dropped: readonly Dropped[];
-  /** Changes when the address was changed by the browser, never by `write`. Use it as a React key. */
+  /** Changes when the address was changed from outside (Back, Forward, a link to this page), never by `write`. Use it as a React key. */
   readonly epoch: number;
   /** Writes the state into the address without a new history entry. */
   write(state: S): void;
 }
 
-/** Writers that hold a state not yet written, so `flushLink` can reach each of them. */
-const waiting = new Set<LinkWriter>();
+/** The address as a channel sees it: a path, a query without its `?`, and a hash. */
+export interface LinkEnv {
+  pathname(): string;
+  query(): string;
+  hash(): string;
+  /** Replaces the address without a new history entry, keeping Next's own history state. */
+  replace(address: string): void;
+}
 
-/** Writes any state still waiting for its 150 ms. The share button calls it before it copies the address. */
+/** Channels that hold a state not yet written, so `flushLink` can reach each of them. */
+const waiting = new Set<LinkChannel>();
+
+/** Writes any state still waiting for its quiet time. The share button calls it before it copies the address. */
 export function flushLink(): void {
-  for (const writer of [...waiting]) writer.flush();
+  for (const channel of [...waiting]) channel.flush();
 }
 
 /** The address for a query text, keeping the page's path and hash. Empty text leaves no `?`. */
@@ -36,29 +45,36 @@ export function linkAddress(
 }
 
 /**
- * Holds the newest state for one page and writes it once the changes stop. Pure timing, with the
- * write passed in, so the debounce is tested without a browser.
+ * One page's link to its address. It holds the newest state until the changes stop, writes it only
+ * to the page it was made on, and remembers the address it last read or wrote, so that only a real
+ * change from outside (not a hash move, not its own write) counts as one.
  */
-export class LinkWriter {
-  private readonly apply: (text: string) => void;
+export class LinkChannel {
+  private readonly env: LinkEnv;
   private readonly delayMs: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending: string | null = null;
+  private pendingPath = "";
+  private lastPath: string;
+  private lastQuery: string;
 
-  constructor(apply: (text: string) => void, delayMs = WRITE_DELAY_MS) {
-    this.apply = apply;
+  constructor(env: LinkEnv, delayMs = WRITE_DELAY_MS) {
+    this.env = env;
     this.delayMs = delayMs;
+    this.lastPath = env.pathname();
+    this.lastQuery = env.query();
   }
 
   /** Holds `text` and restarts the wait: only the last text in a burst is written. */
   schedule(text: string): void {
     this.pending = text;
+    this.pendingPath = this.env.pathname();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), this.delayMs);
     waiting.add(this);
   }
 
-  /** Writes the waiting text now, if there is one. */
+  /** Writes the waiting text now, if there is one and the reader is still on the page it was made on. */
   flush(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -66,7 +82,10 @@ export class LinkWriter {
     const text = this.pending;
     if (text === null) return;
     this.pending = null;
-    this.apply(text);
+    // Another page's address must never get this page's state.
+    if (this.env.pathname() !== this.pendingPath) return;
+    this.env.replace(linkAddress({ pathname: this.pendingPath, hash: this.env.hash() }, text));
+    this.remember();
   }
 
   /** Drops the waiting text; nothing is written. */
@@ -76,12 +95,92 @@ export class LinkWriter {
     this.pending = null;
     waiting.delete(this);
   }
+
+  /**
+   * Whether the address changed from outside since the last read or write: a new path or a new
+   * query. A move of the hash alone does not count, and keeps the waiting state. A real change
+   * drops it, because it belongs to the address the reader has just left.
+   */
+  changedFromOutside(): boolean {
+    if (this.env.pathname() === this.lastPath && this.env.query() === this.lastQuery) return false;
+    this.cancel();
+    this.remember();
+    return true;
+  }
+
+  private remember(): void {
+    this.lastPath = this.env.pathname();
+    this.lastQuery = this.env.query();
+  }
 }
 
-/** Writes the query text into the address. Next's own history state object is kept as it is. */
-function applyToAddress(text: string): void {
-  window.history.replaceState(window.history.state, "", linkAddress(window.location, text));
+/** Listeners the router's search reports reach (see `SearchWatch`). */
+const searchListeners = new Set<() => void>();
+
+/** Tells every listening page to check its address, after the router has moved to a new one. */
+export function reportSearchChange(): void {
+  for (const listener of [...searchListeners]) listener();
 }
+
+/** Listens for `reportSearchChange`. Returns the function that stops listening. */
+export function subscribeSearchChanges(listener: () => void): () => void {
+  searchListeners.add(listener);
+  return () => {
+    searchListeners.delete(listener);
+  };
+}
+
+/** Whether a click landed on a link: a link navigates, so the waiting state must be written first. */
+function isLinkClick(event: Event): boolean {
+  const target = event.target as { closest?: (selector: string) => unknown } | null;
+  return typeof target?.closest === "function" && target.closest("a[href]") !== null;
+}
+
+export interface LinkSources {
+  /** Carries `popstate` (Back, Forward, a hash move) and `pagehide`. */
+  readonly window: EventTarget;
+  /** Clicks on links are caught here, in the capture phase, before the router moves the page. */
+  readonly document: EventTarget;
+  readonly searchChanges: (listener: () => void) => () => void;
+}
+
+/**
+ * Wires a channel to the page's events. Returns the function that detaches them; detaching also
+ * writes the waiting state, so leaving the page does not lose the last change. `onOutside` runs
+ * when the address changed from outside.
+ */
+export function attachLinkEvents(
+  channel: LinkChannel,
+  sources: LinkSources,
+  onOutside: () => void,
+): () => void {
+  const check = (): void => {
+    if (channel.changedFromOutside()) onOutside();
+  };
+  const onClick = (event: Event): void => {
+    if (isLinkClick(event)) channel.flush();
+  };
+  const onPageHide = (): void => channel.flush();
+  sources.window.addEventListener("popstate", check);
+  sources.window.addEventListener("pagehide", onPageHide);
+  sources.document.addEventListener("click", onClick, true);
+  const unsubscribe = sources.searchChanges(check);
+  return () => {
+    sources.window.removeEventListener("popstate", check);
+    sources.window.removeEventListener("pagehide", onPageHide);
+    sources.document.removeEventListener("click", onClick, true);
+    unsubscribe();
+    channel.flush();
+  };
+}
+
+/** The address of the page in the browser. On the server there is none, so the empty state is read. */
+const browserEnv: LinkEnv = {
+  pathname: () => (typeof window === "undefined" ? "" : window.location.pathname),
+  query: () => (typeof window === "undefined" ? "" : window.location.search.replace(/^\?/, "")),
+  hash: () => (typeof window === "undefined" ? "" : window.location.hash),
+  replace: (address) => window.history.replaceState(window.history.state, "", address),
+};
 
 /** Decodes the query of the address now. On the server there is no address, so the empty state is read. */
 function readAddress<S>(
@@ -93,16 +192,16 @@ function readAddress<S>(
 }
 
 /**
- * The state a tool keeps in its address. Read once when the page opens and again on Back or
- * Forward; written without a new history entry. Use it below a component that already has its
- * data, so the first read happens on the client.
+ * The state a tool keeps in its address. Read once when the page opens and again when the address
+ * changes from outside (Back, Forward, a link to this page); written without a new history entry.
+ * Use it below a component that already has its data, so the first read happens on the client.
  */
 export function useLinkState<S>(
   decode: (text: string, known: KnownIds) => Decoded<S>,
   encode: (state: S) => string,
   known: KnownIds,
 ): LinkState<S> {
-  const [writer] = useState(() => new LinkWriter(applyToAddress));
+  const [channel] = useState(() => new LinkChannel(browserEnv));
   const [opened, setOpened] = useState<Decoded<S>>(() => readAddress(decode, known));
   const [epoch, setEpoch] = useState(0);
   const encodeRef = useRef(encode);
@@ -115,26 +214,22 @@ export function useLinkState<S>(
     knownRef.current = known;
   });
 
-  useEffect(() => {
-    const onPopState = (): void => {
-      // A write still waiting belongs to the address the reader just left.
-      writer.cancel();
-      setOpened(readAddress(decodeRef.current, knownRef.current));
-      setEpoch((n) => n + 1);
-    };
-    const onPageHide = (): void => writer.flush();
-    window.addEventListener("popstate", onPopState);
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      window.removeEventListener("popstate", onPopState);
-      window.removeEventListener("pagehide", onPageHide);
-      writer.flush();
-    };
-  }, [writer]);
+  useEffect(
+    () =>
+      attachLinkEvents(
+        channel,
+        { window, document, searchChanges: subscribeSearchChanges },
+        () => {
+          setOpened(readAddress(decodeRef.current, knownRef.current));
+          setEpoch((n) => n + 1);
+        },
+      ),
+    [channel],
+  );
 
   const write = useCallback(
-    (state: S): void => writer.schedule(encodeRef.current(state)),
-    [writer],
+    (state: S): void => channel.schedule(encodeRef.current(state)),
+    [channel],
   );
 
   return { initial: opened.state, dropped: opened.dropped, epoch, write };
