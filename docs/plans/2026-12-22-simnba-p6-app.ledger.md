@@ -381,3 +381,4 @@ Final whole-branch review (Opus, b3cebd9): 0 critical, 3 important (all wording)
 Decision: the tool pages say in one sentence what the range is made of, the Simulator says how it did against simpler methods; that the tests used ratings to 2023-24 and the margin coverage stay on the testing page only — the user wants short pages that say "estimate" — cost if wrong: one more click
 Decision: the two Los Angeles teams are called "LA Lakers" and "LA Clippers" everywhere
 Tasks T30a (page wording) and T30b (real-data specs) added: the one fix pass
+Task T26c: Sonnet review changes required (4 important: equal rows in the Era picker, one test name, the other verdict's sentence, wiring without tests); they go to T30c and T30a
