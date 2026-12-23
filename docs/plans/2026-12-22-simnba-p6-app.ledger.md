@@ -202,3 +202,7 @@ Task T8: complete (feat/simnba-p6-t8, 40f46d8); scoped review approved, 49 of 50
 Parked for T12-T14: era.ts:218 an infinite envSd passes; fit.ts:74 a -Infinity coefficient gives 0 (the loader refuses both first)
 Task T9: complete (feat/simnba-p6-t9, a0ce95f); last scoped review approved; merged
 Integration gate after T7+T8+T9: typecheck, lint, build clean; 694 unit tests passed, 5 skipped; 84 normal-build checks passed. Browser tests follow with T27 (no page uses the maths yet)
+Task T6: complete (feat/simnba-p6-t6, 0654e01); scoped review approved, all 17 surviving breaks caught without real data; merged
+Task T18: implementer done (f3139c4, c84d055), full pytest 1937 passed in its worktree; review running
+Finding T18: with the learned shrink the simulator is worse on the 2,454 held-out games than without it (Brier 0.226435 against 0.223935, z 2.55); still better than the rating-only baseline (0.233954, z -2.24), a tie with the normal model (0.224714, z 0.91); margin coverage 96.7%; sampled fives a tie (z 0.91)
+Decision: the simulator keeps the shrunk ratings, as M8 fixed before the score was known, and the testing page says that the shrink made the simulator worse on held-out games — taking the other ratings now would be a choice made on held-out data, and the simulator would disagree with the other tools — cost if wrong: Brier 0.0025 worse. To be named to the user in the phase report; the user may overrule it
