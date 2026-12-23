@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import players from "../fixtures/data/players.json";
 import teams from "../fixtures/data/teams.json";
 import type { PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { TradeTeam } from "@/lib/state/tradeMinutes";
+import { pageRosters } from "@/lib/state/pairRosters";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import { type KnownIds, type TradeState, decodeTrade } from "@/lib/state/url";
 
@@ -20,6 +22,12 @@ function rosterOf(teamId: number): number[] {
   return teamsFile.teams.find((t) => t.id === teamId)?.roster.map((s) => s.playerId) ?? [];
 }
 
+/** The minutes after a trade, with the rosters the page shows for its two teams. */
+function afterTrade(t: TradeState, side: TradeTeam) {
+  const page = pageRosters(teamsFile, (players as PlayersFile).players, t.a, t.b);
+  return minutesAfterTrade({ a: page.first, b: page.second }, t, side);
+}
+
 function trade(overrides: Partial<TradeState>): TradeState {
   return { a: HALVARD, b: NORTHFIELD, aOut: [], bOut: [], minutes: [], ...overrides };
 }
@@ -34,24 +42,24 @@ describe("minutesAfterTrade totals", () => {
 
   it("keeps 240 minutes for a one-for-one trade on both teams", () => {
     const t = trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1] });
-    expect(totalOf(minutesAfterTrade(teamsFile, t, "a"))).toBe(240);
-    expect(totalOf(minutesAfterTrade(teamsFile, t, "b"))).toBe(240);
+    expect(totalOf(afterTrade(t, "a"))).toBe(240);
+    expect(totalOf(afterTrade(t, "b"))).toBe(240);
   });
 
   it("keeps 240 minutes when two players go for one", () => {
     const t = trade({ aOut: [a0 ?? -1, a1 ?? -1], bOut: [b0 ?? -1] });
-    expect(totalOf(minutesAfterTrade(teamsFile, t, "a"))).toBe(240);
-    expect(totalOf(minutesAfterTrade(teamsFile, t, "b"))).toBe(240);
+    expect(totalOf(afterTrade(t, "a"))).toBe(240);
+    expect(totalOf(afterTrade(t, "b"))).toBe(240);
   });
 
   it("keeps 240 minutes when three players go for none", () => {
     const t = trade({ aOut: [a0 ?? -1, a1 ?? -1, a2 ?? -1] });
-    expect(totalOf(minutesAfterTrade(teamsFile, t, "a"))).toBe(240);
+    expect(totalOf(afterTrade(t, "a"))).toBe(240);
   });
 
   it("puts an incoming player in the outgoing player's place on the team the player joins", () => {
     const t = trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1] });
-    const after = minutesAfterTrade(teamsFile, t, "a").map((s) => s.playerId);
+    const after = afterTrade(t, "a").map((s) => s.playerId);
     expect(after).toContain(b0);
     expect(after).not.toContain(a0);
   });
@@ -67,7 +75,7 @@ describe("minutesAfterTrade, which incoming player gets which minutes", () => {
   }
 
   it("gives the first incoming player, in the order they were sent, the minutes the outgoing player left", () => {
-    const after = minutesAfterTrade(teamsFile, trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1, b1 ?? -1] }), "a");
+    const after = afterTrade(trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1, b1 ?? -1] }), "a");
     expect(outgoing).toBeGreaterThan(0);
     expect(minutesOf(after, b0)).toBe(Math.round((outgoing ?? NaN) * 10) / 10);
     expect(minutesOf(after, b1)).toBe(0);
@@ -90,7 +98,7 @@ describe("minutesAfterTrade with hand-set minutes", () => {
         { playerId: a1 ?? -1, minutes: 10 },
       ],
     });
-    const slots = minutesAfterTrade(teamsFile, t, "a");
+    const slots = afterTrade(t, "a");
     expect(slots.find((s) => s.playerId === a1)?.minutes).toBe(10);
     expect(totalOf(slots)).toBe(240);
   });
@@ -102,7 +110,7 @@ describe("minutesAfterTrade with hand-set minutes", () => {
         { playerId: a0 ?? -1, minutes: 12 },
       ],
     });
-    const slots = minutesAfterTrade(teamsFile, t, "a");
+    const slots = afterTrade(t, "a");
     expect(slots.find((s) => s.playerId === a0)?.minutes).toBe(12);
     expect(totalOf(slots)).toBe(240);
   });
@@ -110,7 +118,7 @@ describe("minutesAfterTrade with hand-set minutes", () => {
   it("keeps a setting for a player who changed side, on the side the player joined", () => {
     const [b0] = rosterOf(NORTHFIELD);
     const t = trade({ aOut: [a0 ?? -1], bOut: [b0 ?? -1], minutes: [{ playerId: a0 ?? -1, minutes: 25 }] });
-    const onB = minutesAfterTrade(teamsFile, t, "b").find((s) => s.playerId === a0);
+    const onB = afterTrade(t, "b").find((s) => s.playerId === a0);
     expect(onB?.minutes).toBe(25);
   });
 });

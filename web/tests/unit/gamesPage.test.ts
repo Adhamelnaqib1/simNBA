@@ -33,7 +33,10 @@ import {
   startTrade,
   undoTrade,
   type TradeLoaded,
+  layoutFor,
+  rostersOf,
 } from "@/components/pages/games/tradeState";
+import { sharedSentence } from "@/components/pages/games/words";
 
 const fieldFile = field as FieldFile;
 const teamsFile = teams as TeamsFile;
@@ -417,7 +420,7 @@ describe("one undo step per slider drag", () => {
     const start = chooseTeam(h1, "b", 1, tradeLoaded);
     const starter = start.now.layout["a-floor"]?.[0];
     if (starter === null || starter === undefined) throw new Error("no starter");
-    const startedAt = minutesAfterTrade(tradeLoaded.teams, start.now.trade, "a").find((s) => s.playerId === starter);
+    const startedAt = minutesAfterTrade(rostersOf(tradeLoaded, start.now.trade), start.now.trade, "a").find((s) => s.playerId === starter);
     if (startedAt === undefined) throw new Error("starter has no minutes");
     const done = commitMinute(start, starter, startedAt.minutes, tradeLoaded);
     expect(done).toBe(start);
@@ -512,7 +515,7 @@ describe("a hand-set minute is removed when its player changes side", () => {
     const h2 = chooseTeam(chooseTeam(startTrade(blankTrade, tradeLoaded).history, "a", 4, tradeLoaded), "b", 1, tradeLoaded);
     const first = h2.now.layout["a-floor"]?.[0];
     if (first === null || first === undefined) throw new Error("no starter");
-    const untouched = minutesAfterTrade(tradeLoaded.teams, h2.now.trade, "a").find((s) => s.playerId === first);
+    const untouched = minutesAfterTrade(rostersOf(tradeLoaded, h2.now.trade), h2.now.trade, "a").find((s) => s.playerId === first);
     if (untouched === undefined) throw new Error("starter not on the roster");
     return { h2, first, rosterMinutes: untouched.minutes };
   }
@@ -548,7 +551,7 @@ describe("a hand-set minute is removed when its player changes side", () => {
     expect(away.now.trade.minutes.some((s) => s.playerId === first && s.minutes === 5)).toBe(true);
     const home = bringBack(away, first);
     expect(home.now.trade.minutes.some((s) => s.playerId === first)).toBe(false);
-    expect(minutesAfterTrade(tradeLoaded.teams, home.now.trade, "a").find((s) => s.playerId === first)?.minutes).toBe(
+    expect(minutesAfterTrade(rostersOf(tradeLoaded, home.now.trade), home.now.trade, "a").find((s) => s.playerId === first)?.minutes).toBe(
       rosterMinutes,
     );
   });
@@ -601,3 +604,78 @@ describe("win shares on the simulator", () => {
   });
 });
 
+
+describe("a player on both teams of a trade", () => {
+  // Halvard (4) lists his first player, who also played for Northfield (1) last: he counts for Northfield.
+  const halvardTeam = teamsFile.teams.find((t) => t.id === 4);
+  const shared = halvardTeam?.roster[0]?.playerId ?? -1;
+  const sharedTeams: TeamsFile = {
+    ...teamsFile,
+    teams: teamsFile.teams.map((t) =>
+      t.id === 1 ? { ...t, roster: [...t.roster, { playerId: shared, minutes: 10 }] } : t,
+    ),
+  };
+  const sharedPlayers: PlayersFile = {
+    ...(players as PlayersFile),
+    players: (players as PlayersFile).players.map((p) => (p.id === shared ? { ...p, teams: [4, 1] } : p)),
+  };
+  const sharedLoaded: TradeLoaded = { teams: sharedTeams, players: sharedPlayers };
+  const name = sharedPlayers.players.find((p) => p.id === shared)?.name ?? "";
+
+  it("stands the player with the team he played for last only, and says so when a link sends him", () => {
+    const start = startTrade({ ...blankTrade, a: 4, b: 1, aOut: [shared] }, sharedLoaded);
+    expect(start.history.now.trade.aOut).not.toContain(shared);
+    expect(start.dropped.map((d) => d.text)).toContain(
+      `${name} now counts for Northfield, so that part of the link was left out.`,
+    );
+  });
+
+  it("never puts the player in two lanes of the boards", () => {
+    const layout = layoutFor({ ...blankTrade, a: 4, b: 1 }, sharedLoaded);
+    const zonesWithPlayer = Object.entries(layout)
+      .filter(([, list]) => list.includes(shared))
+      .map(([zone]) => zone);
+    expect(zonesWithPlayer).toHaveLength(1);
+    expect(zonesWithPlayer[0]?.startsWith("b-")).toBe(true);
+  });
+
+  it("keeps 240.0 on the team the player leaves", () => {
+    const view = chooseTeam(chooseTeam(startTrade(blankTrade, sharedLoaded).history, "a", 4, sharedLoaded), "b", 1, sharedLoaded);
+    const after = minutesAfterTrade(rostersOf(sharedLoaded, view.now.trade), view.now.trade, "a");
+    expect(after.map((s) => s.playerId)).not.toContain(shared);
+    expect(Math.round(after.reduce((sum, s) => sum + s.minutes, 0) * 10) / 10).toBe(240);
+  });
+});
+
+describe("the shared-player line", () => {
+  const names = new Map([
+    [1, "Trae Young"],
+    [2, "A"],
+    [3, "B"],
+    [4, "C"],
+  ]);
+  const nameOf = (id: number): string => names.get(id) ?? `Player ${id}`;
+  const labelOf = (id: number): string => (id === 1 ? "Washington" : "Utah");
+
+  it("names the one player and the team he counts for", () => {
+    expect(sharedSentence([{ playerId: 1, keptBy: 1 }], "2025-26", nameOf, labelOf)).toBe(
+      "Trae Young played for both teams in 2025-26 and counts for Washington here, the later one.",
+    );
+  });
+
+  it("counts several players and groups them by the team that keeps them", () => {
+    const shared = [
+      { playerId: 2, keptBy: 2 },
+      { playerId: 3, keptBy: 2 },
+      { playerId: 1, keptBy: 1 },
+      { playerId: 4, keptBy: 2 },
+    ];
+    expect(sharedSentence(shared, "2025-26", nameOf, labelOf)).toBe(
+      "4 players played for both teams in 2025-26. Each counts only for the later one: Utah has A, B and C; Washington has Trae Young.",
+    );
+  });
+
+  it("says nothing when no player is shared", () => {
+    expect(sharedSentence([], "2025-26", nameOf, labelOf)).toBeNull();
+  });
+});

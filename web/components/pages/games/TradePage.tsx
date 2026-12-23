@@ -16,6 +16,7 @@ import {
   zeroMinutesSentence,
 } from "@/components/pages/games/words";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
+import { sharedSentence } from "@/components/pages/games/words";
 import {
   type TradeHistory,
   type TradeLoaded,
@@ -25,6 +26,7 @@ import {
   resetMinutes,
   commitMinute,
   previewMinute,
+  rostersOf,
   startTrade,
   undoTrade,
 } from "@/components/pages/games/tradeState";
@@ -41,7 +43,7 @@ import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
 import { decodeTrade, encodeTrade, type KnownIds, type TradeState } from "@/lib/state/url";
-import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
+import { type TradeRosters, minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import { type LinkState, useLinkState } from "@/lib/state/useLinkState";
 
 import { measureDomains, type MeasureDomains } from "./measureScale";
@@ -113,9 +115,9 @@ interface TeamResultProps {
 }
 
 /** The incoming players of one team who play 0 minutes after the trade, named in the order of the team. */
-function incomingAtZero(teams: TeamsFile, trade: TradeState, side: TradeSide, nameOf: (id: number) => string): string[] {
+function incomingAtZero(rosters: TradeRosters, trade: TradeState, side: TradeSide, nameOf: (id: number) => string): string[] {
   const incoming = new Set(side === "a" ? trade.bOut : trade.aOut);
-  return minutesAfterTrade(teams, trade, side)
+  return minutesAfterTrade(rosters, trade, side)
     .filter((slot) => incoming.has(slot.playerId) && slot.minutes === 0)
     .map((slot) => nameOf(slot.playerId));
 }
@@ -159,6 +161,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   const [start] = useState(() => startTrade(link.initial, loaded));
   const [history, setHistory] = useState<TradeHistory>(start.history);
   const { trade, layout } = history.now;
+  const rosters = rostersOf(loaded, trade);
   const [picking, setPicking] = useState<TradeSide | null>(null);
   const [sending, setSending] = useState<TradeSide | null>(null);
   const [minutesOpen, setMinutesOpen] = useState<TradeSide | null>(null);
@@ -243,12 +246,11 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
   }
 
   const teamPlayers = (side: TradeSide): PickerPlayer[] => {
-    const teamId = side === "a" ? trade.a : trade.b;
     const home = side === "a" ? aZone : bZone;
     const bench = side === "a" ? aBench : bBench;
     const atHome = [...(layout[home.id] ?? []), ...(layout[bench.id] ?? [])];
-    const team = loaded.teams.teams.find((t) => t.id === teamId);
-    return (team?.roster ?? [])
+    const roster = side === "a" ? rosters.a : rosters.b;
+    return (roster ?? [])
       .filter((s) => atHome.includes(s.playerId))
       .map((s) => ({ id: s.playerId, name: nameOf(s.playerId), detail: loaded.players.players.find((p) => p.id === s.playerId)?.pos ?? "no position" }));
   };
@@ -261,7 +263,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         <Button onPress={() => apply(resetMinutes(history), "Minutes are back to the start.")}>Reset minutes</Button>
       </div>
       <div className={styles.minutesList}>
-        {minutesAfterTrade(loaded.teams, trade, side).map((slot) => (
+        {minutesAfterTrade(rosters, trade, side).map((slot) => (
           <MinutesSlider
             key={slot.playerId}
             playerName={nameOf(slot.playerId)}
@@ -282,6 +284,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
     </section>
   );
 
+  const sharedLine = sharedSentence(rosters.shared, loaded.teams.season, nameOf, (id) => (id === trade.a ? aName : bName));
   const teamA: TeamSlot = { side: "a", name: aName, floor: aZone, bench: aBench };
   const teamB: TeamSlot = { side: "b", name: bName, floor: bZone, bench: bBench };
   const heading = bothChosen ? `${aName} and ${bName} trade` : "Trade lab";
@@ -326,6 +329,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
           <Button onPress={() => apply(clearTrade(history, loaded), "The trade is cleared.")}>Clear trade</Button>
         </div>
       </PageHead>
+      {sharedLine === null ? null : <p className={styles.quiet}>{sharedLine}</p>}
       <DroppedNote
         items={[...link.dropped, ...start.dropped].map((d) => ({ text: d.text, playerName: d.playerId === null ? undefined : nameOf(d.playerId) }))}
       />
@@ -392,7 +396,7 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
             aName={aName}
             bName={bName}
             nameOf={nameOf}
-            atZero={answer.status === "ready" ? { a: incomingAtZero(loaded.teams, trade, "a", nameOf), b: incomingAtZero(loaded.teams, trade, "b", nameOf) } : EMPTY_ZERO}
+            atZero={answer.status === "ready" ? { a: incomingAtZero(rosters, trade, "a", nameOf), b: incomingAtZero(rosters, trade, "b", nameOf) } : EMPTY_ZERO}
           />
         )}
       </Answer>

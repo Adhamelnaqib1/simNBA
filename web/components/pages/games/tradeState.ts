@@ -1,10 +1,12 @@
 import type { Placement } from "@/components/board";
 import { samePlacement } from "@/components/pages/games/placement";
 import { orderByPosition } from "@/components/pages/games/lineup";
+import { pageNames, sharedLinkSentence } from "@/components/pages/games/words";
 import type { TradeSide } from "@/components/pages/games/tradeBoard";
-import type { PlayersFile, Position, Team, TeamsFile } from "@/lib/data/types";
+import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { type SharedPlayer, pageRosters } from "@/lib/state/pairRosters";
 import type { Dropped, TradeState } from "@/lib/state/url";
-import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
+import { type TradeRosters, minutesAfterTrade } from "@/lib/state/tradeMinutes";
 
 /** The files the trade lab needs besides its own state. */
 export interface TradeLoaded {
@@ -24,6 +26,11 @@ export interface TradeHistory {
   readonly now: TradeView;
 }
 
+/** The rosters a trade shows, and the players on both teams of the pair (each counts for one only). */
+export interface TradeRostersView extends TradeRosters {
+  readonly shared: readonly SharedPlayer[];
+}
+
 const EMPTY_FLOOR: (number | null)[] = [null, null, null, null, null];
 
 function teamOf(loaded: TradeLoaded, id: number | null): Team | undefined {
@@ -34,14 +41,20 @@ function positionsOf(loaded: TradeLoaded): Map<number, Position | null> {
   return new Map(loaded.players.players.map((p) => [p.id, p.pos] as const));
 }
 
+/** The rosters a trade shows. Two chosen teams are paired, so a player on both stands with the later one. */
+export function rostersOf(loaded: TradeLoaded, trade: TradeState): TradeRostersView {
+  const page = pageRosters(loaded.teams, loaded.players.players, trade.a, trade.b);
+  return { a: page.first, b: page.second, shared: page.shared };
+}
+
 /** One team's board: its players who are at home, the five with the most minutes on the floor. */
 function boardOf(
-  team: Team | undefined,
+  roster: readonly Slot[] | null,
   out: readonly number[],
   positions: ReadonlyMap<number, Position | null>,
 ): { floor: (number | null)[]; bench: number[] } {
-  if (team === undefined) return { floor: [...EMPTY_FLOOR], bench: [] };
-  const home = team.roster
+  if (roster === null) return { floor: [...EMPTY_FLOOR], bench: [] };
+  const home = roster
     .filter((s) => !out.includes(s.playerId))
     .sort((a, b) => b.minutes - a.minutes);
   const floor = orderByPosition(
@@ -53,8 +66,9 @@ function boardOf(
 /** The placement a trade starts from: each team's players at home, and the lane holding the outgoing players. */
 export function layoutFor(trade: TradeState, loaded: TradeLoaded): Placement {
   const positions = positionsOf(loaded);
-  const a = boardOf(teamOf(loaded, trade.a), trade.aOut, positions);
-  const b = boardOf(teamOf(loaded, trade.b), trade.bOut, positions);
+  const rosters = rostersOf(loaded, trade);
+  const a = boardOf(rosters.a, trade.aOut, positions);
+  const b = boardOf(rosters.b, trade.bOut, positions);
   return {
     "a-floor": a.floor,
     "a-bench": a.bench,
@@ -67,8 +81,9 @@ export function layoutFor(trade: TradeState, loaded: TradeLoaded): Placement {
 
 /** The players on each team after the trade: its own, less those who left, plus those who came. */
 function rostersAfter(loaded: TradeLoaded, trade: TradeState): Set<number> {
-  const a = teamOf(loaded, trade.a)?.roster.map((s) => s.playerId) ?? [];
-  const b = teamOf(loaded, trade.b)?.roster.map((s) => s.playerId) ?? [];
+  const rosters = rostersOf(loaded, trade);
+  const a = rosters.a?.map((s) => s.playerId) ?? [];
+  const b = rosters.b?.map((s) => s.playerId) ?? [];
   const onA = [...a.filter((id) => !trade.aOut.includes(id)), ...trade.bOut];
   const onB = [...b.filter((id) => !trade.bOut.includes(id)), ...trade.aOut];
   return new Set([...onA, ...onB]);
@@ -106,25 +121,35 @@ function playerNameOf(loaded: TradeLoaded, id: number): string {
 
 /**
  * The players a link sends from one team. Only players on that team's roster may go, and only when
- * both teams are chosen; the rest are listed as left out, each with a sentence of its own.
+ * both teams are chosen; the rest are listed as left out, each with a sentence of its own. A player
+ * who counts for the other team of the pair is named with the team he counts for.
  */
 function sentFrom(
   loaded: TradeLoaded,
-  team: Team | undefined,
+  teamId: number | null,
+  roster: readonly Slot[] | null,
   sent: readonly number[],
+  shared: readonly SharedPlayer[],
+  labelOf: (id: number) => string,
   bothChosen: boolean,
   dropped: Dropped[],
 ): number[] {
-  if (team === undefined || !bothChosen) return [];
-  const onTeam = new Set(team.roster.map((s) => s.playerId));
+  const team = teamOf(loaded, teamId);
+  if (team === undefined || roster === null || !bothChosen) return [];
+  const onTeam = new Set(roster.map((s) => s.playerId));
   const kept: number[] = [];
   for (const id of sent) {
     if (onTeam.has(id)) {
       kept.push(id);
-    } else {
-      const name = playerNameOf(loaded, id);
-      dropped.push({ text: `${name} is not on ${team.city}, so that part of the link was left out.`, playerId: null });
+      continue;
     }
+    const name = playerNameOf(loaded, id);
+    const moved = shared.find((s) => s.playerId === id);
+    const text =
+      moved === undefined
+        ? `${name} is not on ${team.city}, so that part of the link was left out.`
+        : sharedLinkSentence(name, labelOf(moved.keptBy));
+    dropped.push({ text, playerId: null });
   }
   return kept;
 }
@@ -139,8 +164,11 @@ export function startTrade(decoded: TradeState, loaded: TradeLoaded): TradeStart
   if (!bothChosen && decoded.aOut.length + decoded.bOut.length > 0) {
     dropped.push({ text: NEEDS_BOTH_TEAMS_TEXT, playerId: null });
   }
-  const aOut = sentFrom(loaded, teamA, decoded.aOut, bothChosen, dropped);
-  const bOut = sentFrom(loaded, teamB, decoded.bOut, bothChosen, dropped);
+  const rosters = rostersOf(loaded, decoded);
+  const [aLabel, bLabel] = pageNames(teamA ?? null, teamB ?? null);
+  const labelOf = (id: number): string => (id === decoded.a ? aLabel : bLabel);
+  const aOut = sentFrom(loaded, decoded.a, rosters.a, decoded.aOut, rosters.shared, labelOf, bothChosen, dropped);
+  const bOut = sentFrom(loaded, decoded.b, rosters.b, decoded.bOut, rosters.shared, labelOf, bothChosen, dropped);
   const trade = pruned(loaded, { ...decoded, aOut, bOut });
   return { history: { past: [], now: { trade, layout: layoutFor(trade, loaded) } }, dropped };
 }
@@ -239,7 +267,7 @@ export function commitMinute(
   const startedAt =
     side === undefined
       ? undefined
-      : minutesAfterTrade(loaded.teams, start.now.trade, side).find((s) => s.playerId === playerId)?.minutes;
+      : minutesAfterTrade(rostersOf(loaded, start.now.trade), start.now.trade, side).find((s) => s.playerId === playerId)?.minutes;
   if (startedAt !== undefined && Math.round(minutes * 10) === Math.round(startedAt * 10)) return start;
   return pushed(start, viewWithMinute(start.now, playerId, minutes));
 }

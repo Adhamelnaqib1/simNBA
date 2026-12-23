@@ -1,5 +1,6 @@
 import { plain } from "@/components/ui/format";
 import { joinWords } from "@/components/ui/words";
+import type { SharedPlayer } from "@/lib/state/pairRosters";
 import type { Estimate } from "@/lib/results/types";
 
 /** How many unrated players are named by name before the rest are counted. */
@@ -80,4 +81,33 @@ export function pageNames(a: TeamPlace | null, b: TeamPlace | null): readonly [s
     return same ? `${team.city} ${team.name}` : team.city;
   };
   return [label(a), label(b)];
+}
+
+/**
+ * The line under a page's heads when players are shared: each one counts for the later team only.
+ * Names keep the roster order of the first team; one player gets a sentence of his own.
+ */
+export function sharedSentence(
+  shared: readonly SharedPlayer[],
+  season: string,
+  nameOf: (id: number) => string,
+  labelOf: (teamId: number) => string,
+): string | null {
+  if (shared.length === 0) return null;
+  if (shared.length === 1) {
+    const [only] = shared;
+    if (only === undefined) return null;
+    return `${nameOf(only.playerId)} played for both teams in ${season} and counts for ${labelOf(only.keptBy)} here, the later one.`;
+  }
+  const groups = new Map<number, string[]>();
+  for (const s of shared) {
+    groups.set(s.keptBy, [...(groups.get(s.keptBy) ?? []), nameOf(s.playerId)]);
+  }
+  const lists = [...groups].map(([teamId, names]) => `${labelOf(teamId)} has ${joinWords(names)}`);
+  return `${shared.length} players played for both teams in ${season}. Each counts only for the later one: ${lists.join("; ")}.`;
+}
+
+/** A link sends a player who counts for the other team of the pair; the sentence says where he counts. */
+export function sharedLinkSentence(name: string, keptLabel: string): string {
+  return `${name} now counts for ${keptLabel}, so that part of the link was left out.`;
 }
