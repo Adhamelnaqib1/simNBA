@@ -348,7 +348,8 @@ function TradeBoard({ loaded, source, link }: BoardProps) {
         state={answer}
         nameOf={nameOf}
         idle={null}
-        minHeight={asking ? 240 : 0}
+        // Room for the answer while it is worked out, so the page does not jump; not kept after a failure.
+        minHeight={asking && answer.status === "working" ? 240 : 0}
         sideName={(side) => (side === "a" ? aName : bName)}
         canKeep={(k) => k.startsWith(`${subject}|`)}
       >

@@ -630,6 +630,15 @@ test.describe("trade lab fixes", () => {
     await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
   });
 
+  test("a failed trade on a phone leaves only the normal section gap under Retry", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${TRADE}?case=failed&a=4&b=1&ao=133`);
+    const retry = await page.getByRole("button", { name: "Retry" }).boundingBox();
+    const note = await page.getByText("System fit is not counted").boundingBox();
+    if (retry === null || note === null) throw new Error("failed state not shown");
+    expect(note.y - (retry.y + retry.height)).toBeLessThanOrEqual(32);
+  });
+
   test("the two result panels are the same width on a wide screen", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${TRADE}?a=4&b=1&ao=133`);
