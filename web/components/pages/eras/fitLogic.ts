@@ -4,6 +4,7 @@
  * that clears 1.96 standard errors, the usual two-sided 95% line.
  */
 import { plain, signed } from "@/components/ui/format";
+import type { AnswerState } from "@/lib/results/useAnswer";
 import type { Estimate } from "@/lib/results/types";
 import type { Meta } from "@/lib/data/types";
 
@@ -69,6 +70,15 @@ export function rangeReading(range: Estimate): string | null {
   const showsNoChange = ends.includes("no change");
   const signsDiffer = shownSign(ends[0] ?? "") !== shownSign(ends[1] ?? "");
   return showsNoChange || signsDiffer ? "no clear change" : null;
+}
+
+/** The value on screen: the ready one, or the old one kept while a new one loads for the same subject. */
+export function valueOnScreen<T>(state: AnswerState<T>, keeps: (key: string) => boolean): T | null {
+  if (state.status === "ready") return state.value;
+  if (state.status === "working" && state.previous !== null && keeps(state.previous.key)) {
+    return state.previous.value;
+  }
+  return null;
 }
 
 /**

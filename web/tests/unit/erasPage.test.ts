@@ -30,6 +30,7 @@ import {
   fitVerdict,
   keepsFitAnswer,
   rangeReading,
+  valueOnScreen,
 } from "@/components/pages/eras/fitLogic";
 import {
   coverageWords,
@@ -116,6 +117,22 @@ describe("era defaults", () => {
 
   it("gives one season, not a range from a season to itself, for a player with one season", () => {
     expect(playerSpan({ ...SHORT, seasons: [1] }, INDEX)).toBe("2010-11");
+  });
+});
+
+describe("the answer on screen decides what the test note is about", () => {
+  const same = (key: string) => key === "p=1&t=2";
+  it("is the ready value, or the old value kept for the same player and team", () => {
+    expect(valueOnScreen({ status: "ready", value: "new" }, same)).toBe("new");
+    const kept = { status: "working", previous: { key: "p=1&t=2", value: "old" } } as const;
+    expect(valueOnScreen(kept, same)).toBe("old");
+  });
+
+  it("is nothing for a kept value of another team, an idle page or a failed load", () => {
+    const other = { status: "working", previous: { key: "p=1&t=9", value: "old" } } as const;
+    expect(valueOnScreen(other, same)).toBeNull();
+    expect(valueOnScreen({ status: "idle" }, same)).toBeNull();
+    expect(valueOnScreen({ status: "working", previous: null }, same)).toBeNull();
   });
 });
 

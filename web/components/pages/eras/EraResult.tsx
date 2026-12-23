@@ -73,7 +73,7 @@ export function EraResult({ answer, tests, caption }: EraResultProps) {
       />
       <div className={styles.notes}>
         <p>
-          The dot is the same season in another league. The range is for a real later season, so
+          Moved is the same season in another league. The range is for a real later season, so
           it also holds age and a bad or good year. That is why it often reaches further down for a
           star.
         </p>

@@ -10,6 +10,7 @@ import {
   fitValue,
   fitVerdict,
   keepsFitAnswer,
+  valueOnScreen,
   rangeReading,
 } from "@/components/pages/eras/fitLogic";
 import { statName } from "@/components/pages/eras/eraLogic";
@@ -89,7 +90,8 @@ function FitResult({ answer, title }: { readonly answer: FitAnswer; readonly tit
     <div className={styles.result}>
       <h2 className={styles.title}>{title}</h2>
       <p className={styles.note}>
-        Compared with a team of average style. The line marks no change.
+        Compared with a team of average style.{" "}
+        <span className={styles.lineNote}>The line marks no change.</span>
       </p>
       <RangeTable caption="On offence" columns={columns} rows={rowsFor("o")} range={scale} />
       <RangeTable caption="On defence" columns={columns} rows={rowsFor("d")} range={scale} />
@@ -127,6 +129,8 @@ function FitTool({
     complete ? (signal) => source.engine.fit(state, signal) : null,
     encodeFit(state),
   );
+
+  const shown = valueOnScreen(answer, (key) => keepsFitAnswer(key, state));
 
   function update(next: FitState): void {
     setState(next);
@@ -201,7 +205,7 @@ function FitTool({
         onOpenChange={(isOpen) => setOpen(isOpen ? "team" : null)}
         onPick={(id) => update({ ...state, team: id })}
       />
-      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} /> : null}
+      {shown === null ? null : <TestNote tiers={shown.tiers} />}
     </div>
   );
 }

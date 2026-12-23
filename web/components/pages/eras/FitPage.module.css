@@ -90,6 +90,17 @@
   width: 20%;
 }
 
+/* The reference line is drawn only where the tracks are, so the note names it only there. */
+.lineNote {
+  display: none;
+}
+
+@media (min-width: 721px) {
+  .lineNote {
+    display: inline;
+  }
+}
+
 /* A word under a stat that says the range covers no change. Never colour alone. */
 .reading {
   display: block;
