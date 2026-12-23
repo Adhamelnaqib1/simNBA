@@ -28,6 +28,12 @@ from simnba import phase3, report_util
 from simnba import system_factors as sf
 from simnba.stints import write_stints
 
+# A module-scoped fixture below patches these names for the rest of this file, so they are read
+# here, at import, before any test runs.
+START_AT_IMPORT = {
+    name: getattr(phase3, name) for name in ("K_FIRST", "RAPM_FIRST", "USAGE_SENS_FIRST")
+}
+
 HELD = ("2024-25", "2025-26")
 F_TRAIN = ["2020-21", "2021-22", "2022-23", "2023-24"]
 F_SEASONS = [*F_TRAIN, *HELD]
@@ -2126,10 +2132,10 @@ def test_wall_seconds_cover_the_fit_and_the_bootstrap(
 
 def test_pbp_era_starts_are_1996_97() -> None:
     # The PBP backfill starts in 1996-97 (its first season). Each constant is asserted on its own.
-    assert phase3.K_FIRST == "1996-97"
-    assert phase3.RAPM_FIRST == "1996-97"
+    assert START_AT_IMPORT["K_FIRST"] == "1996-97"
+    assert START_AT_IMPORT["RAPM_FIRST"] == "1996-97"
 
 
 def test_usage_sensitivity_window_stays_2007_08() -> None:
     # A comparison window, not the PBP start: it must not follow the backfill constant.
-    assert phase3.USAGE_SENS_FIRST == "2007-08"
+    assert START_AT_IMPORT["USAGE_SENS_FIRST"] == "2007-08"
