@@ -1157,6 +1157,17 @@ test.describe("a player on both teams", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Ines Varga")).toHaveCount(0);
   });
+
+  test("a shared player can be sent from the team that keeps the player, and both teams get a result", async ({ page }) => {
+    await page.goto(`${TRADE}?${SHARED_CASE}&a=${HALVARD_ID}&b=${NORTHFIELD_ID}`);
+    await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Send a player" }).click();
+    const choice = page.getByRole("dialog", { name: "Send a player from Northfield" }).getByText(QUINCY);
+    await stillBox(choice);
+    await choice.click();
+    await expect(page.getByRole("list", { name: "To Halvard" }).getByText(QUINCY)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Halvard after the trade", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Northfield after the trade", exact: true })).toBeVisible();
+  });
 });
 
 test.describe("trade lab minutes and Undo", () => {

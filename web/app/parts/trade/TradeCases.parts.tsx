@@ -9,7 +9,7 @@ import type { Outcome, TradeAnswer } from "@/lib/results/types";
 import { sampleSource } from "@/tests/fixtures/sampleSource";
 
 import { longRosterSource } from "../simulator/longRoster.parts";
-import { sharedRosterSource } from "../simulator/sharedRoster.parts";
+import { sharedTradeSource } from "./sharedTrade.parts";
 
 // The trade lab's test page. Every number is a sample. The case is read from ?case= once the page is
 // on the client: quick (default), slow (answers wait), failed (the first answer fails, so Retry can
@@ -43,7 +43,7 @@ const SOURCES: Record<Case, PageSource> = {
   failed: failingOnce(),
   firstFails: sampleSource({ dataFails: true }),
   roster21: longRosterSource(4, 21),
-  shared: sharedRosterSource(),
+  shared: sharedTradeSource(),
   roster33: longRosterSource(4, 33),
   problem: {
     data: quick.data,
