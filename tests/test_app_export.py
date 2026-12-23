@@ -1147,3 +1147,25 @@ def test_draws_skip_unrated_players_and_keep_the_others_in_order() -> None:
     decoded = np.frombuffer(data, dtype="<i2").reshape(2, 8)
     assert decoded[0, 0] == round(0.5 / ex.DRAW_SCALE)  # first drawn player: offence draws
     assert decoded[1, 4] == round(0.1 / ex.DRAW_SCALE)  # second drawn player: defence draws
+
+
+def test_roster_player_with_no_minutes_is_left_out_and_named_in_the_summary(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Thomas Sorber (1642850) has no minutes in any season, so he is left out, and the run says
+    who was left out by name and id."""
+    rated = pd.DataFrame(
+        {"player_id": [1], "o": [0.5], "d": [-0.25], "poss": [900.0], "drawn": [True]}
+    )
+    roster = pd.DataFrame(
+        {
+            "player_id": [1, 1642850],
+            "name": ["Played Player", "Thomas Sorber"],
+            "pos": ["G", "F"],
+            "season": ["2024-25", LATEST],
+        }
+    )
+    usage = pd.DataFrame({"player_id": [], "usg": [], "shot": []})
+    players = ex.player_records(rated, roster, {1: "Played Player"}, {1: LATEST}, usage)
+    assert [p["id"] for p in players] == [1]
+    assert "Thomas Sorber (1642850)" in capsys.readouterr().out

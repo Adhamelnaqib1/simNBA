@@ -376,7 +376,9 @@ def player_records(
     2025-26 roster players without a rating, by id. ``drawn`` marks the players with possessions
     on both sides; the others are unrated. Names and positions come from the roster; a rated
     player with no roster row takes his name from the game logs. Usage is null where the player
-    has none (never 0)."""
+    has none (never 0). A roster player with no minutes in any season is left out and named in
+    the printed summary: Thomas Sorber (1642850) in 2025-26.
+    """
     roster_by = {as_int(r.player_id): r for r in roster.itertuples(index=False)}
     usage_by = {as_int(r.player_id): r for r in usage.itertuples(index=False)}
     rows: list[dict[str, Any]] = []
@@ -431,7 +433,8 @@ def player_records(
                 continue
             rows.append(record(pid, None, None, None, None))
     if unplayed:
-        print(f"roster players with no minutes left out of players.json: {unplayed}")
+        listed = ", ".join(f"{roster_by[pid].name} ({pid})" for pid in unplayed)
+        print(f"roster players with no minutes left out of players.json: {listed}")
     return rows
 
 
