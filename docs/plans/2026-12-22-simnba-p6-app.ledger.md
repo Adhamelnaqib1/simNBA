@@ -188,3 +188,4 @@ Task T9: fix round 1 done (55de33d..b41f2c0); scoped review running
 Task T27: review round 1 changes needed (last change lost on leaving a page; Skip to content resets the tool; answer remounts; 7 Important); fix running with the feature branch merged in
 Decision: a new player's minutes give way only when the team cannot reach 240 otherwise; minutes the user sets by hand never move, the page then says what is missing — cost if wrong: one more click
 Decision: LoadState gets a plain look for use inside panels (no box in a box)
+Task T6: implementer done (d219be5); 44 seasons, 582 fit players, largest season file 25 KB gzip; full pytest in its worktree 1948 passed; review running. One rm -rf of a scratch folder was denied to the builder and not retried
