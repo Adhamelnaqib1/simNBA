@@ -165,3 +165,10 @@ Task T7: implementer done (79f706f..17babd6), golden differences below 5e-12; re
 Dispatched: T27 (shared frame)
 Task T28: implementer done (be8d25e, 28f1306); real era file fills the contract for 44 seasons; review running
 Task T9: implementer done (a329824..cf933a4), 37 tests, golden max z 2.51; reported blocked on one proof (his rm -rf of a scratch folder was denied; nothing was retried). Orchestrator proved it in a new scratch copy without deleting: the worker is in the static build, starts in the browser, errors come back. The build also ships the raw .ts file as an unused asset (minor). Review running
+Task T17: complete (feat/simnba-p6-t17, 46bbb23); round 3 approved, 59 of 64 breaks caught, saved numbers recomputed; merged. Outputs copied to p6 (identical)
+Held-out runs of T17: 2026-12-22 14:36 and 17:30 (before the run log existed); the second replaced the first after code fixes, nothing was tuned on either
+Note: d3fc54e does not run on its own (missing import), fixed in 46bbb23
+Task T7: review round 1 changes needed (guards and tests; maths right on 320 independent cases); fix running
+Task T28: review round 1 changes needed (tests, one comment; numbers right); fix running
+Decision: T18 also gets the three missing runner tests of app_range.py and one docstring — nobody else touches that file — cost if wrong: none
+Dispatched: T18
