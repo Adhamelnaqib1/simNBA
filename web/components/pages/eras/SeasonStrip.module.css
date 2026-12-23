@@ -2,26 +2,45 @@
 
 .strip {
   position: relative;
-  padding-block: 40px;
+  padding-block: 28px 40px;
 }
 
-/* The labels above and below the track. Each layer is two rows of 18px. */
+/* The league eras sit in one 20px band above the track; the chosen seasons' labels hang below it. */
 .layer {
   position: absolute;
   inset-inline: 0;
-  height: 40px;
 }
 
 .above {
   top: 0;
+  height: 20px;
 }
 
 .below {
   bottom: 0;
+  height: 40px;
+}
+
+/* An era is a quiet segment. The card-coloured edges make the thin gap between two eras. */
+.era {
+  position: absolute;
+  top: 0;
+  height: 20px;
+  border-inline: 1px solid var(--card);
+  box-sizing: border-box;
+}
+
+.eraA {
+  background: var(--well);
+}
+
+.eraB {
+  background: var(--rule);
 }
 
 .label {
   position: absolute;
+  top: 0;
   white-space: nowrap;
   font-size: var(--size-min);
   line-height: 18px;

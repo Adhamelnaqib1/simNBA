@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  type EraBand,
+  type PlacedLabel,
   STAT_ROWS,
   headNote,
   headTitle,
+  placeEraLabels,
   defaultsFor,
   eraBands,
   marksFor,
@@ -146,6 +149,74 @@ describe("season strip", () => {
     expect(seasonHelp(SEASONS)).toBe("");
     expect(seasonHelp(["1980-81", "1981-82"])).toContain("1979-80");
     expect(seasonHelp(["1980-81", "1981-82"])).toContain("pace");
+  });
+});
+
+describe("season strip at the real size", () => {
+  // The real index: 44 seasons, 1980-81 to 2023-24, in the five eras of data/processed.
+  const SEASON_COUNT = 44;
+  const seasonText = (year: number): string => `${year}-${String((year + 1) % 100).padStart(2, "0")}`;
+  const seasons = Array.from({ length: SEASON_COUNT }, (_, i) => seasonText(1980 + i));
+  const bandsFrom = (sizes: number[]): EraBand[] =>
+    sizes.reduce<EraBand[]>((list, size) => {
+      const first = list.length === 0 ? 0 : (list[list.length - 1]?.last ?? -1) + 1;
+      const last = first + size - 1;
+      const text = size === 1 ? (seasons[first] ?? "") : `${seasons[first]} to ${seasons[last]}`;
+      return [...list, { first, last, text }];
+    }, []);
+  const REAL_ERAS = bandsFrom([9, 5, 12, 10, 8]);
+  const TEN_ERAS = bandsFrom([5, 5, 4, 4, 4, 4, 4, 4, 5, 5]);
+  const width = (text: string): number => text.length * 7 + 8;
+
+  /** Labels on the same row must not overlap, and every label must sit inside the strip. */
+  function assertClear(placed: PlacedLabel[], strip: number): void {
+    for (const label of placed) {
+      expect(label.left).toBeGreaterThanOrEqual(0);
+      expect(label.left + width(label.text)).toBeLessThanOrEqual(strip);
+    }
+    for (const a of placed) {
+      for (const b of placed) {
+        if (a === b || a.row !== b.row) continue;
+        const clear = a.left + width(a.text) <= b.left || b.left + width(b.text) <= a.left;
+        expect(clear).toBe(true);
+      }
+    }
+  }
+
+  it("keeps the real era labels clear at every width, and shows more of them as the strip widens", () => {
+    const shown = [288, 360, 768, 1000, 1200].map((strip) => {
+      const placed = placeEraLabels(REAL_ERAS, SEASON_COUNT, strip, width);
+      assertClear(placed, strip);
+      return placed.length;
+    });
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(shown[shown.length - 1]).toBe(REAL_ERAS.length);
+  });
+
+  it("drops a label that is wider than its own era, even when nothing else clashes", () => {
+    // 1989-90 to 1993-94 is five seasons: at 288 px that is about 33 px, too narrow for its text.
+    const placed = placeEraLabels(REAL_ERAS, SEASON_COUNT, 288, width);
+    expect(placed.some((label) => label.text === REAL_ERAS[1]?.text)).toBe(false);
+  });
+
+  it("still keeps every label clear when there are ten eras", () => {
+    for (const strip of [360, 768, 1000]) {
+      assertClear(placeEraLabels(TEN_ERAS, SEASON_COUNT, strip, width), strip);
+    }
+  });
+
+  it("keeps the chosen seasons clear of each other on two rows, with 44 seasons", () => {
+    const strip = 288;
+    const labels = [
+      { index: 40, text: seasons[40] ?? "", priority: 1 },
+      { index: 41, text: seasons[41] ?? "", priority: 1 },
+      { index: 0, text: seasons[0] ?? "", priority: 2 },
+      { index: 43, text: seasons[43] ?? "", priority: 2 },
+    ];
+    const placed = placeLabels(labels, (index) => ((index + 0.5) / SEASON_COUNT) * strip, strip, width);
+    assertClear(placed, strip);
+    expect(placed.some((label) => label.text === seasons[40])).toBe(true);
+    expect(placed.some((label) => label.text === seasons[41])).toBe(true);
   });
 });
 

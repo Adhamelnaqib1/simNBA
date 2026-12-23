@@ -162,6 +162,30 @@ export function placeLabels(
 }
 
 /**
+ * The labels of the league eras, placed in one row above the seasons. An era's years are dropped
+ * when they are wider than the era's own segment, or when they would touch another label. Only
+ * the first row is used, so the band stays one line tall.
+ */
+export function placeEraLabels(
+  bands: readonly EraBand[],
+  count: number,
+  width: number,
+  labelWidth: (text: string) => number,
+): PlacedLabel[] {
+  const fits = bands.filter(
+    (band) => labelWidth(band.text) <= (width * (band.last - band.first + 1)) / count,
+  );
+  const inputs: LabelInput[] = fits.map((band) => ({
+    index: (band.first + band.last) / 2,
+    text: band.text,
+    priority: 1,
+  }));
+  return placeLabels(inputs, (index) => ((index + 0.5) / count) * width, width, labelWidth).filter(
+    (label) => label.row === 0,
+  );
+}
+
+/**
  * Says why 1979-80 is not in the list, when the list starts at 1980-81: that season has no pace
  * data, so the per-36 rates cannot be made for it. Empty for any other start.
  */
