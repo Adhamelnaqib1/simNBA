@@ -138,7 +138,7 @@ function TeamBody({ files, source, opening, dropped, write }: BodyProps) {
   // The newest log, updated at once by every change, so two changes in one event both count.
   const latest = useRef<Log>(log);
   // Where the minutes drag in progress began: a drag is one undo step, however many ticks it has.
-  const dragRef = useRef<DragState>({ from: null });
+  const dragRef = useRef<DragState>({ from: null, last: null });
   // Only a change the reader made is written to the address; the first draw is not.
   const edited = useRef(false);
   const [picking, setPicking] = useState<{ readonly spot: number | null } | null>(null);

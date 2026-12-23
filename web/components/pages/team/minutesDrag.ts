@@ -5,9 +5,13 @@
  */
 import { type RosterState, setMinutesStep } from "@/components/pages/team/rosterState";
 
-/** Where the current drag began, or null when no drag is going on. */
+/**
+ * Where the current drag began, and the roster its last tick made. When the roster is not the one
+ * the last tick made, something else changed it, so the drag starts again from the roster as it is.
+ */
 export interface DragState {
   readonly from: RosterState | null;
+  readonly last: RosterState | null;
 }
 
 /** The first tick remembers the start; later ticks are worked out from it. */
@@ -18,8 +22,10 @@ export function dragTick(
   minutes: number,
   name: string,
 ): { readonly drag: DragState; readonly next: RosterState } {
-  const from = drag.from ?? now;
-  return { drag: { from }, next: setMinutesStep(from, playerId, minutes, name) };
+  const fresh = drag.from === null || drag.last !== now;
+  const from = fresh ? now : drag.from;
+  const next = setMinutesStep(from, playerId, minutes, name);
+  return { drag: { from, last: next }, next };
 }
 
 /**
@@ -28,7 +34,7 @@ export function dragTick(
  */
 export function dragEnd(drag: DragState, now: RosterState): { readonly drag: DragState; readonly undoTo: RosterState | null } {
   const from = drag.from;
-  const ended: DragState = { from: null };
+  const ended: DragState = { from: null, last: null };
   if (from === null || sameMinutes(from, now)) return { drag: ended, undoTo: null };
   return { drag: ended, undoTo: from };
 }
