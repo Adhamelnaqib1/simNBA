@@ -20,7 +20,7 @@ import {
   withTeam,
   type SimLoaded,
 } from "@/components/pages/games/simState";
-import type { SimState, TradeState } from "@/lib/state/url";
+import { type KnownIds, type SimState, type TradeState, decodeSim } from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
 import {
   chooseTeam,
@@ -229,6 +229,52 @@ describe("startSim", () => {
     const start = startSim(linked, loaded, null);
     expect(start.played?.seed).toBe(7);
     expect(start.played?.home.team).toBe(halvard);
+  });
+
+  describe("links that would put a team on both sides", () => {
+    const first = { homeId: halvard, awayId: northfield };
+    const knownIds: KnownIds = {
+      players: new Set((players as PlayersFile).players.map((p) => p.id)),
+      eraPlayers: new Set<number>(),
+      teams: new Set(teamsFile.teams.map((t) => t.id)),
+      seasons: new Set<string>(),
+    };
+    const open = (text: string) => {
+      const decoded = decodeSim(text, knownIds);
+      return { decoded, start: startSim(decoded.state, loaded, first) };
+    };
+
+    it("a=4 takes the other default at home, so Halvard is only away and nothing plays", () => {
+      const { start } = open("a=4");
+      expect(start.page.state.home.team).toBe(northfield);
+      expect(start.page.state.away.team).toBe(halvard);
+      expect(start.played).toBeNull();
+      expect(start.dropped).toEqual([]);
+    });
+
+    it("h=1 takes the other default away, so the two sides differ and nothing plays", () => {
+      const { start } = open("h=1");
+      expect(start.page.state.home.team).toBe(northfield);
+      expect(start.page.state.away.team).toBe(halvard);
+      expect(start.played).toBeNull();
+    });
+
+    it("h=1&a=999 keeps the valid home team, and the unknown away team is left out", () => {
+      const { decoded, start } = open("h=1&a=999");
+      expect(decoded.dropped.length).toBeGreaterThan(0);
+      expect(start.page.state.home.team).toBe(northfield);
+      expect(start.page.state.away.team).toBe(halvard);
+      expect(start.played).toBeNull();
+    });
+
+    it("h=4&a=4 keeps home, drops away with a note, and does not play", () => {
+      const { start } = open("h=4&a=4");
+      expect(start.page.state.home.team).toBe(halvard);
+      expect(start.page.state.away.team).toBe(northfield);
+      expect(start.played).toBeNull();
+      expect(start.dropped).toHaveLength(1);
+      expect(start.dropped[0]?.text).toContain("both sides");
+    });
   });
 });
 

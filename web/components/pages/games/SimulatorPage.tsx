@@ -138,6 +138,10 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
 
   const teamName = (id: number | null): string =>
     loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  // The result names the teams that played it, so a change of teams never renames an old result.
+  const shown = played ?? page.state;
+  const shownHome = teamName(shown.home.team) || "Home";
+  const shownAway = teamName(shown.away.team) || "Away";
   const homeName = teamName(page.state.home.team) || "Home";
   const awayName = teamName(page.state.away.team) || "Away";
   const nameMap = useMemo(() => new Map(loaded.players.players.map((p) => [p.id, p.name] as const)), [loaded]);
@@ -161,11 +165,11 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
     setPage(next);
   }
 
-  const subject = subjectOf(page.state);
   const key = played === null ? "" : `${subjectOf(played)}|${encodeSim(played)}`;
   const stale = played !== null && encodeSim(played) !== encodeSim(page.state);
   const ask = played === null ? null : (signal: AbortSignal) => source.engine.simulate(played, signal);
   const answer = useAnswer(ask, key);
+  const subject = played === null ? subjectOf(page.state) : subjectOf(played);
   const bothChosen = page.state.home.team !== null && page.state.away.team !== null;
 
   function changeTeam(side: SimSide, teamId: number): void {
@@ -211,7 +215,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         </div>
       </PageHead>
       <DroppedNote
-        items={link.dropped.map((d) => ({
+        items={[...link.dropped, ...start.dropped].map((d) => ({
           text: d.text,
           playerName: d.playerId === null ? undefined : nameOf(d.playerId),
         }))}
@@ -260,13 +264,18 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
         <div ref={resultRef}>
         <Panel label="Simulated games" busy={answer.status === "working"}>
           <p role="status" className={sr.srOnly}>
-            {answer.status === "ready" ? `${homeName} wins ${sharePercent(answer.value.homeWins.point)}.` : ""}
+            {answer.status === "ready" ? `${shownHome} wins ${sharePercent(answer.value.homeWins.point)}.` : ""}
           </p>
-          {stale ? <p className={styles.staleText}>{STALE_TEXT}</p> : null}
+          {stale ? (
+            <div className={styles.staleRow}>
+              <p className={styles.staleText}>{STALE_TEXT}</p>
+              <Button onPress={() => playNow(page.state)}>Play again</Button>
+            </div>
+          ) : null}
           <Answer
             state={answer}
             nameOf={nameOf}
-            sideName={(side) => (side === "home" ? homeName : awayName)}
+            sideName={(side) => (side === "home" ? shownHome : shownAway)}
             idle={IDLE_TEXT}
             minHeight={ANSWER_MIN_HEIGHT}
             canKeep={(k) => k.startsWith(`${subject}|`)}
@@ -274,8 +283,8 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
             {(value) => (
               <Result
                 answer={value}
-                homeName={homeName}
-                awayName={awayName}
+                homeName={shownHome}
+                awayName={shownAway}
                 nameOf={nameOf}
                 stale={stale}
                 onNewGames={newGames}

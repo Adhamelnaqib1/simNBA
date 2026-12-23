@@ -96,6 +96,18 @@
   font-size: var(--size-small);
 }
 
+.staleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.staleRow .staleText {
+  margin: 0;
+}
+
 .stale {
   opacity: 0.5;
   transition: opacity var(--fast) var(--ease);

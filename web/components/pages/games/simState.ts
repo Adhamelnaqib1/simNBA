@@ -2,7 +2,7 @@ import type { Placement } from "@/components/board";
 import type { FirstVisit } from "@/components/pages/games/firstVisit";
 import { type SideLayout, type SimSide, minutesAfterMove, simLayout } from "@/components/pages/games/simBoard";
 import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
-import type { SimState, SideState } from "@/lib/state/url";
+import type { Dropped, SideState, SimState } from "@/lib/state/url";
 
 /** The files the simulator needs besides its own state. */
 export interface SimLoaded {
@@ -16,10 +16,14 @@ export interface SimPage {
   readonly placement: Placement;
 }
 
-/** Where the page starts: its state, and the games it plays at once (only for a link with both teams). */
+/**
+ * Where the page starts: its state, the games it plays at once (only for a link with both teams),
+ * and what the link asked for that could not be used.
+ */
 export interface SimStart {
   readonly page: SimPage;
   readonly played: SimState | null;
+  readonly dropped: Dropped[];
 }
 
 export function positionsOf(players: PlayersFile): Map<number, Position | null> {
@@ -58,23 +62,59 @@ function sideFor(teamId: number | null, linked: SideState, teams: TeamsFile): Si
   return { team: team.id, slots };
 }
 
+const SAME_TEAM_NOTE = "The link named one team on both sides, so the away side was left out.";
+
+/** The teams a start uses, and whether the link named both of them. */
+interface PickedTeams {
+  readonly home: number | null;
+  readonly away: number | null;
+  readonly linkedBoth: boolean;
+  readonly dropped: Dropped[];
+}
+
 /**
- * Where the page starts. A team the link does not name is the first-visit team. A link naming both
+ * Picks the two teams. A side the link leaves out takes its first-visit team; when that team is the
+ * other side's team, it takes the other first-visit team instead. One team on both sides is never
+ * played: the link keeps home and drops away.
+ */
+function pickTeams(decoded: SimState, defaults: FirstVisit | null): PickedTeams {
+  const dropped: Dropped[] = [];
+  const linkedHome = decoded.home.team;
+  let linkedAway = decoded.away.team;
+  if (linkedHome !== null && linkedHome === linkedAway) {
+    linkedAway = null;
+    dropped.push({ text: SAME_TEAM_NOTE, playerId: null });
+  }
+  let home = linkedHome ?? defaults?.homeId ?? null;
+  let away = linkedAway ?? defaults?.awayId ?? null;
+  if (home !== null && home === away) {
+    if (linkedHome === null) home = defaults?.awayId ?? null;
+    else away = defaults?.homeId ?? null;
+  }
+  return { home, away, linkedBoth: linkedHome !== null && linkedAway !== null, dropped };
+}
+
+/** A side's minutes from the link, only when the link's team is the team the side ends with. */
+function linkedSideFor(teamId: number | null, linked: SideState): SideState {
+  return linked.team === teamId ? linked : { team: null, slots: [] };
+}
+
+/**
+ * Where the page starts. A team the link does not name is a first-visit team. A link naming both
  * teams plays at once; any other start waits for the Play button.
  */
 export function startSim(decoded: SimState, loaded: SimLoaded, defaults: FirstVisit | null): SimStart {
   const positions = positionsOf(loaded.players);
-  const homeId = decoded.home.team ?? defaults?.homeId ?? null;
-  const awayId = decoded.away.team ?? defaults?.awayId ?? null;
+  const picked = pickTeams(decoded, defaults);
   const state: SimState = {
-    home: sideFor(homeId, decoded.home, loaded.teams),
-    away: sideFor(awayId, decoded.away, loaded.teams),
+    home: sideFor(picked.home, linkedSideFor(picked.home, decoded.home), loaded.teams),
+    away: sideFor(picked.away, linkedSideFor(picked.away, decoded.away), loaded.teams),
     seed: decoded.seed,
   };
-  const linkedBoth = decoded.home.team !== null && decoded.away.team !== null;
   return {
     page: { state, placement: placementOf(state, positions) },
-    played: linkedBoth ? state : null,
+    played: picked.linkedBoth ? state : null,
+    dropped: picked.dropped,
   };
 }
 

@@ -94,6 +94,31 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByText("You changed something. Play again to see the new result.")).toHaveCount(0);
   });
 
+  test("after a swap the old result keeps its own team names, dimmed, and offers Play again", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await expect(resultHeading(page, "Northfield wins")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
+    const opacity = await resultHeading(page, "Halvard wins").evaluate(
+      (el) => getComputedStyle(el.parentElement as HTMLElement).opacity,
+    );
+    expect(Number(opacity)).toBeLessThan(1);
+  });
+
+  test("after Change team the old result keeps the teams it was played with", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await page.getByRole("region", { name: "Northfield, away" }).getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose the away team" }).getByText("Cold River Foxes").click();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Cold River" })).toBeVisible();
+    await expect(resultHeading(page, "Halvard wins")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
+  });
+
   test("a bench and a floor player who change places swap their minutes, and say so", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
