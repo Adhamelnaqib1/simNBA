@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import simGolden from "../golden/simulate.json";
+import usageGolden from "../golden/usage_adjust.json";
 import tiltGolden from "../golden/tilt.json";
 import { createRng } from "@/lib/model/rng";
 import type { SimFile, UnitTable, UsageCurve } from "@/lib/data/types";
+import { runSimulation, usageAdjustmentFor } from "@/lib/model/simulateRun";
 import {
   runInWorker,
   type WorkerPort,
@@ -739,5 +741,73 @@ describe("worker client", () => {
     runInWorker(make, input, new AbortController().signal).catch(() => undefined);
     expect(ports).toHaveLength(2);
     expect(ports[0]).not.toBe(ports[1]);
+  });
+});
+
+// ---------------------------------------------------------------- usage adjustment and the worker's run
+
+describe("usage adjustment of a five", () => {
+  const curve: UsageCurve = {
+    basis: "spline",
+    center: usageGolden.curve.center,
+    scale: usageGolden.curve.scale,
+    knots: usageGolden.curve.knots,
+    coef: usageGolden.curve.coef,
+  };
+  const usage = new Map<number, { usg: number; shot: number }>();
+  for (const five of usageGolden.fives) {
+    for (const p of five.players) {
+      if (p.usg !== null && p.shot !== null) usage.set(p.id, { usg: p.usg, shot: p.shot });
+    }
+  }
+
+  it("matches the golden U of each five from the spline curve to 1e-9", () => {
+    const adjust = usageAdjustmentFor(usage, curve);
+    for (const five of usageGolden.fives) {
+      const ids = five.players.map((p) => p.id);
+      if (five.players.every((p) => p.usg !== null && p.shot !== null)) {
+        expect(Math.abs(adjust(ids) - five.u)).toBeLessThan(1e-9);
+      }
+    }
+  });
+
+  it("gives U = 0 for a five with a player missing from the usage table, as simulator.py does", () => {
+    const missing = usageGolden.fives.find((f) => f.players.some((p) => p.usg === null));
+    expect(missing).toBeDefined();
+    const adjust = usageAdjustmentFor(usage, curve);
+    expect(adjust((missing?.players ?? []).map((p) => p.id))).toBe(0);
+  });
+
+  it("gives U = 0 for a five whose shot share is missing (NaN), without imputing it", () => {
+    const withholding = new Map(usage);
+    const [a, b, c, d, e] = usageGolden.fives[0]?.players.map((p) => p.id) ?? [];
+    if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined) {
+      throw new Error("golden five 0 must have five players");
+    }
+    withholding.set(a, { usg: usage.get(a)?.usg ?? 0.2, shot: Number.NaN });
+    expect(usageAdjustmentFor(withholding, curve)([a, b, c, d, e])).toBe(0);
+  });
+});
+
+describe("the worker's run, without a Worker", () => {
+  const curve: UsageCurve = {
+    basis: "spline",
+    center: usageGolden.curve.center,
+    scale: usageGolden.curve.scale,
+    knots: usageGolden.curve.knots,
+    coef: usageGolden.curve.coef,
+  };
+
+  it("answers a request with the real curve", () => {
+    const input = { ...twoTeams(5, 0, 200), curve };
+    const reply = runSimulation({ input });
+    expect("answer" in reply).toBe(true);
+  });
+
+  it("reports an invalid request as an error reply, not as a throw", () => {
+    const input = twoTeams(5, 0, 10);
+    const o = input.ratings.o.map((row, i) => (i === 0 ? new Float64Array([NaN, 0, 0, 0]) : row));
+    const reply = runSimulation({ input: { ...input, ratings: { ...input.ratings, o } } });
+    expect("error" in reply && reply.error.length > 0).toBe(true);
   });
 });
