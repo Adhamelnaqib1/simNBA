@@ -118,6 +118,24 @@ async function waitForChange(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Change in net rating" })).toBeVisible();
 }
 
+test.describe("page head on a phone", () => {
+  test("at 320px the main action has a row of its own and the quiet ones share the row above, one line each", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const change = await buttonNamed(page, "Change team").boundingBox();
+    const copy = await buttonNamed(page, "Copy link").boundingBox();
+    const main = await buttonNamed(page, "Add player").boundingBox();
+    expect(change && copy && main).toBeTruthy();
+    if (change === null || copy === null || main === null) return;
+    expect(change.y, "the quiet buttons share a row").toBeCloseTo(copy.y, 0);
+    expect(main.y, "the main button starts below the quiet row").toBeGreaterThanOrEqual(change.y + change.height - 0.5);
+    expect(main.width, "the main button takes the full width").toBeGreaterThan(280);
+    expect(change.height, "one line each").toBeLessThanOrEqual(48);
+    await expectNoSidewaysScroll(page);
+  });
+});
+
 test.describe("bench tray, keyboard", () => {
   /** Whether a magnet's box lies inside the tray's box, to half a pixel. Null while either is not drawn. */
   async function fitsInTray(tray: Locator, magnet: Locator): Promise<boolean | null> {
