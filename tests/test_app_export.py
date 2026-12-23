@@ -1135,20 +1135,43 @@ def test_player_with_no_offensive_possessions_is_listed_unrated_and_not_drawn() 
     assert [rows[1]["draw"], rows[3]["draw"]] == [0, 1]
 
 
+def _scaled_for_draws(
+    o: list[float], d: list[float], draws_o: np.ndarray, draws_d: np.ndarray
+) -> ex.ScaledRatings:
+    """A ScaledRatings with every field present; only the table and draws matter to draws_bytes."""
+    return ex.ScaledRatings(
+        factor=0.5,
+        table=pd.DataFrame({"o_rapm": o, "d_rapm": d}),
+        level=100.0,
+        home=2.0,
+        draws_o=draws_o,
+        draws_d=draws_d,
+        obar=0.0,
+        dbar=0.0,
+        draws_obar=np.zeros(draws_o.shape[0]),
+        draws_dbar=np.zeros(draws_o.shape[0]),
+    )
+
+
 def test_draws_skip_unrated_players_and_keep_the_others_in_order() -> None:
-    scaled = SimpleNamespace(
-        table=pd.DataFrame({"o_rapm": [0.5, 0.0, 0.2], "d_rapm": [0.1, 0.05, 0.3]}),
+    scaled = _scaled_for_draws(
+        o=[0.5, 0.0, 0.2],
+        d=[0.1, 0.05, 0.3],
         draws_o=np.full((4, 3), 0.5),
         draws_d=np.full((4, 3), 0.1),
     )
     drawn = np.array([True, False, True])
-    data, error = ex.draws_bytes(cast(Any, scaled), drawn)
+    data, error = ex.draws_bytes(scaled, drawn)
     # two drawn players, 4 offence and 4 defence draws each, Int16 (2 bytes) per value
     assert len(data) == 2 * 8 * 2
     assert error < ex.ROUNDING_LIMIT
     decoded = np.frombuffer(data, dtype="<i2").reshape(2, 8)
-    assert decoded[0, 0] == round(0.5 / ex.DRAW_SCALE)  # first drawn player: offence draws
-    assert decoded[1, 4] == round(0.1 / ex.DRAW_SCALE)  # second drawn player: defence draws
+    # every draw is the saved value in its own column: offence 0.5 then defence 0.1, for both
+    # drawn players, and the unrated middle player has no column at all
+    offence = [round(0.5 / ex.DRAW_SCALE)] * 4
+    defence = [round(0.1 / ex.DRAW_SCALE)] * 4
+    assert decoded[0].tolist() == offence + defence
+    assert decoded[1].tolist() == offence + defence
 
 
 def test_roster_player_with_no_minutes_is_left_out_and_named_in_the_summary(
@@ -1838,3 +1861,223 @@ def test_real_defence_raised_by_one_is_refused() -> None:
         ex.check_saved_files_fit(
             range_doc, ratings_doc, table, arrays["players"], arrays["draws_o"], arrays["draws_d"]
         )
+
+
+# ---------------------------------------------------------------- rules checked without real data
+# Each test below works its expected value out by hand; together they catch the planted errors
+# in the scratch harness without any saved file (see the report for the list).
+
+FOUR_SHARES = [(1, 1.25, 1.25), (2, 1.25, 1.25), (3, 1.25, 1.25), (4, 1.25, 1.25)]
+
+
+def test_draws_are_shrunk_exactly_once_on_their_way_to_draws_bin() -> None:
+    # Factor 0.5 on draws of +2 and -2 offence and +4 and -4 defence: the saved draws are 1, -1
+    # and 2, -2, once. A second shrink would give 0.5 and 1, no shrink would give 2 and 4.
+    ratings = _ratings(o=[2.0, 2.0, -2.0, -2.0], d=[4.0, 4.0, -4.0, -4.0])
+    scaled = ex.scale_team_ratings(ratings, _shares(FOUR_SHARES), 0.5)
+    data, _ = ex.draws_bytes(scaled, np.ones(4, dtype=bool))
+    decoded = np.frombuffer(data, dtype="<i2").reshape(4, 6).astype("float64") * ex.DRAW_SCALE
+    assert decoded[:, 0].tolist() == pytest.approx([1.0, 1.0, -1.0, -1.0])  # offence draws
+    assert decoded[:, 3].tolist() == pytest.approx([2.0, 2.0, -2.0, -2.0])  # defence draws
+
+
+def test_rated_frame_carries_each_scaled_point_once() -> None:
+    # Points of +2 and +4 with factor 0.5 are 1 and 2 in the scaled table; the frame must not
+    # shrink them again, and its possessions are offence plus defence as recorded.
+    ratings = _ratings(o=[2.0, 2.0, -2.0, -2.0], d=[4.0, 4.0, -4.0, -4.0])
+    scaled = ex.scale_team_ratings(ratings, _shares(FOUR_SHARES), 0.5)
+    drawn = np.array([True, True, True, False])
+    rated = ex.rated_frame(ratings.table, scaled, drawn)
+    assert rated["o"].tolist() == pytest.approx([1.0, 1.0, -1.0, -1.0])
+    assert rated["d"].tolist() == pytest.approx([2.0, 2.0, -2.0, -2.0])
+    assert rated["poss"].tolist() == [200.0] * 4
+    assert rated["drawn"].tolist() == [True, True, True, False]
+
+
+def _league_range_doc() -> dict[str, Any]:
+    return {
+        "miss_sd": {"ortg": 1.5, "drtg": 2.5, "net": 3.5},
+        "change": {r: {"sd": 9.0} for r in ("ortg", "drtg", "net")},
+    }
+
+
+def test_league_level_and_bars_are_the_scaled_ones_and_miss_sd_is_the_saved_one() -> None:
+    scaled = ex.ScaledRatings(
+        factor=0.5,
+        table=pd.DataFrame(),
+        level=80.0,
+        home=2.0,
+        draws_o=np.zeros((2, 1)),
+        draws_d=np.zeros((2, 1)),
+        obar=0.3,
+        dbar=-0.1,
+        draws_obar=np.array([0.25, 0.35]),
+        draws_dbar=np.array([-0.15, -0.05]),
+    )
+    ratings_doc = {"level": {LATEST: 100.0}}
+    projection_doc = {"noise_sd": {"ortg": 0.1, "drtg": 0.1, "net": 0.1}}
+    curve_doc = {"basis": "b", "center": 0.2, "scale": 0.1, "knots": [0.1], "coef": [1.0]}
+    league = ex.league_payload(
+        scaled, ratings_doc, _league_range_doc(), projection_doc, curve_doc, pace=99.0
+    )
+    assert league["level"] == pytest.approx(80.0)  # the scaled level, not the saved 100
+    assert league["oBar"] == pytest.approx(0.3)
+    assert league["dBar"] == pytest.approx(-0.1)
+    assert league["oBarDraws"] == pytest.approx([0.25, 0.35])
+    assert league["dBarDraws"] == pytest.approx([-0.15, -0.05])
+    assert league["missSd"] == {"ortg": 1.5, "drtg": 2.5, "net": 3.5}  # not the change sd of 9
+    assert league["changeMissSd"] == {"ortg": 9.0, "drtg": 9.0, "net": 9.0}
+
+
+def test_net_row_and_net_before_row_read_their_own_saved_cells() -> None:
+    coverage = _coverage_range_doc()
+    coverage["levels"]["net"]["after"] = {"by_season": {"both": _cell(51, 60)}}
+    summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
+    block = ex.coverage_block({"coverage": coverage}, summary)
+    assert block["net"]["held"] == 51  # the after cell; before_no_miss holds 40
+    assert block["netBefore"]["held"] == 37  # as first published; before_no_miss holds 40
+
+
+def test_field_row_takes_offence_and_defence_from_their_own_columns() -> None:
+    rating = SimpleNamespace(net=10.0, ortg=115.0, drtg=105.0)
+    row = ex.field_row("2025-26", 1, "BOS", "Boston Celtics", rating)
+    assert row == {
+        "season": "2025-26",
+        "teamId": 1,
+        "abbr": "BOS",
+        "name": "Boston Celtics",
+        "net": 10.0,
+        "ortg": 115.0,
+        "drtg": 105.0,
+    }
+
+
+def test_team_units_put_offence_and_defence_under_their_own_keys() -> None:
+    grp = pd.DataFrame(
+        {
+            "team_id": [1, 1],
+            "side": ["o", "d"],
+            "p1": [1, 2],
+            "p2": [2, 3],
+            "p3": [3, 4],
+            "p4": [4, 5],
+            "p5": [5, 6],
+            "weight": [10.0, 7.0],
+        }
+    )
+    unit = ex.team_units(1, grp, known={1, 2, 3, 4, 5, 6})
+    assert unit["players"] == [1, 2, 3, 4, 5, 6]
+    assert unit["o"] == {"fives": [[0, 1, 2, 3, 4]], "weights": [10.0]}
+    assert unit["d"] == {"fives": [[1, 2, 3, 4, 5]], "weights": [7.0]}
+
+
+def test_each_team_carries_its_own_pace() -> None:
+    shares = pd.concat([_shares(FOUR_SHARES), _shares(FOUR_SHARES).assign(team_id=2)])
+    team_info = pd.DataFrame({"team_id": [1, 2], "abbr": ["AAA", "BBB"], "name": ["A B", "C D"]})
+    out = ex.team_records(team_info, shares, {1: 98.5, 2: 101.25}, known={1, 2, 3, 4})
+    assert {t["abbr"]: t["pace"] for t in out} == {"AAA": 98.5, "BBB": 101.25}
+
+
+def test_simulator_usage_missing_is_the_sampled_share_not_the_actual_one() -> None:
+    summary = {"missing_usage_possession_share": {"sampled": 0.07, "actual": 0.02}}
+    assert ex.simulator_usage_missing(summary) == pytest.approx(0.07)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "expected"), [("tie", "sampled_ok"), ("worse", "sampled_worse")]
+)
+def test_lineup_check_verdict_follows_the_saved_word(verdict: str, expected: str) -> None:
+    sim_doc = {"pi": [0.1, 0.2], "n_sims": 1000, "seed": 42}
+    summary = {
+        "sampled_check": {"verdict_two_team": verdict, "difference": -0.5, "z_two_team": -2.5},
+        "baselines": {"r1": {"both": {"n": 60}}},
+    }
+    lineup = ex.sim_payload(sim_doc, summary)["lineupCheck"]
+    assert lineup["verdict"] == expected
+    assert lineup["z"] == pytest.approx(-2.5)
+    assert lineup["n"] == 60
+
+
+def _era_stat_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "stat": "pts",
+                "n_players": 10,
+                "n": 50,
+                "rmse_regression": 1.0,
+                "rmse_rank": 1.5,
+                "rmse_pace": 1.2,
+                "rmse_raw": 2.0,
+                "z_rank": 2.5,
+                "z_pace": 0.5,
+                "z_raw": 3.0,
+                "verdict_rank": "beats",
+                "verdict_pace": "ties",
+                "verdict_raw": "beats",
+            }
+        ]
+    )
+
+
+def test_era_rows_name_each_baseline_with_its_own_score_and_text() -> None:
+    rows = {s["key"]: s for s in ex.era_statements(_era_stat_frame())}
+    expected = {"rank": ("Rank matching", 1.5), "pace": ("Pace adjustment", 1.2)}
+    expected["raw"] = ("No change", 2.0)
+    for tag, (text, score) in expected.items():
+        row = rows[f"era-pts-{tag}"]
+        assert row["baseline"] == text
+        assert row["baselineScore"] == pytest.approx(score)
+        assert row["modelScore"] == pytest.approx(1.0)
+
+
+def test_three_rows_name_carry_over_and_no_prior_with_their_own_scores() -> None:
+    three = pd.Series(
+        {
+            "mse_model": 0.010,
+            "mse_b1": 0.012,
+            "mse_ablation": 0.015,
+            "z_b1": 2.5,
+            "z_ablation": 0.4,
+            "n_players": 30,
+            "n_pairs": 40,
+        }
+    )
+    rows = {s["key"]: s for s in ex.three_statements(three)}
+    assert rows["three-carry-over"]["baselineScore"] == pytest.approx(0.012)
+    assert rows["three-carry-over"]["z"] == pytest.approx(2.5)
+    assert rows["three-no-prior"]["baselineScore"] == pytest.approx(0.015)
+    assert rows["three-no-prior"]["z"] == pytest.approx(0.4)
+    assert rows["three-no-prior"]["baseline"] == "Same model without free throws"
+
+
+def _fit_pooled() -> pd.DataFrame:
+    base = {
+        "stat": "pooled",
+        "target_season": "both",
+        "n_players": 50,
+        "n": 900,
+        "se_dev_diff": 0.1,
+    }
+    return pd.DataFrame(
+        [
+            {**base, "predictor": "model", "mean_dev": 1.0, "dev_diff_vs_model": np.nan},
+            {**base, "predictor": "ablation", "mean_dev": 1.5, "dev_diff_vs_model": 0.5},
+            {**base, "predictor": "B1", "mean_dev": 1.2, "dev_diff_vs_model": 0.2},
+            {**base, "predictor": "B2", "mean_dev": 1.1, "dev_diff_vs_model": 0.1},
+        ]
+    )
+
+
+def test_fit_rows_each_read_their_own_predictor_score_and_text() -> None:
+    rows = {s["key"]: s for s in ex.fit_statements(_fit_pooled(), ["2024-25", "2025-26"])}
+    style = rows["system-fit-style"]
+    assert style["baseline"] == "The same model without team style"
+    assert style["baselineScore"] == pytest.approx(1.5)
+    last = rows["system-fit-last-season"]
+    assert last["baselineScore"] == pytest.approx(1.2)
+    assert last["z"] == pytest.approx(2.0)
+    pace = rows["system-fit-pace"]
+    assert pace["baseline"] == "Last season's rates with a pace adjustment"
+    assert pace["baselineScore"] == pytest.approx(1.1)
+    assert pace["z"] == pytest.approx(1.0)

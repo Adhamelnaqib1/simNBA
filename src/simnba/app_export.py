@@ -1036,17 +1036,28 @@ def field_seasons(
             if tid not in names.index:
                 raise ValueError(f"{season}: team {tid} has ratings but no game-log name")
             rows.append(
-                {
-                    "season": season,
-                    "teamId": tid,
-                    "abbr": str(names.loc[tid, "abbr"]),
-                    "name": str(names.loc[tid, "name"]),
-                    "net": as_float(r.net),
-                    "ortg": as_float(r.ortg),
-                    "drtg": as_float(r.drtg),
-                }
+                field_row(
+                    season,
+                    tid,
+                    str(names.loc[tid, "abbr"]),
+                    str(names.loc[tid, "name"]),
+                    r,
+                )
             )
     return rows
+
+
+def field_row(season: str, team_id: int, abbr: str, name: str, r: Any) -> dict[str, Any]:
+    """One field.json row from a team season's actual ratings ``r`` (ortg, drtg, net)."""
+    return {
+        "season": season,
+        "teamId": team_id,
+        "abbr": abbr,
+        "name": name,
+        "net": as_float(r.net),
+        "ortg": as_float(r.ortg),
+        "drtg": as_float(r.drtg),
+    }
 
 
 def league_payload(
@@ -1094,26 +1105,30 @@ def units_payload(
         tid = as_int(team_id)
         if tid not in team_ids:
             raise ValueError(f"units for team {tid}, which is not in teams.json")
-        ids = sorted({as_int(p) for col in FIVE_COLS for p in grp[col]})
-        missing = [p for p in ids if p not in known]
-        if missing:
-            raise ValueError(f"team {tid} units use players not in players.json: {missing[:5]}")
-        index = {p: i for i, p in enumerate(ids)}
-        sides = {}
-        for side in ("o", "d"):
-            part = grp[grp["side"] == side]
-            if part.empty:
-                raise ValueError(f"team {tid} has no {side} units")
-            sides[side] = {
-                "fives": [
-                    [index[as_int(p)] for p in row] for row in part[list(FIVE_COLS)].to_numpy()
-                ],
-                "weights": [as_float(w) for w in part["weight"]],
-            }
-        teams.append({"teamId": tid, "players": ids, "o": sides["o"], "d": sides["d"]})
+        teams.append(team_units(tid, grp, known))
     if len(teams) != len(team_ids):
         raise ValueError(f"units for {len(teams)} teams, expected {len(team_ids)}")
     return {"season": season, "teams": sorted(teams, key=lambda t: as_int(t["teamId"]))}
+
+
+def team_units(tid: int, grp: pd.DataFrame, known: set[int]) -> dict[str, Any]:
+    """One team's units on both sides: its players by id, and each side's fives (indexes into
+    that list) with their possession weights. A side with no units is an error, never empty."""
+    ids = sorted({as_int(p) for col in FIVE_COLS for p in grp[col]})
+    missing = [p for p in ids if p not in known]
+    if missing:
+        raise ValueError(f"team {tid} units use players not in players.json: {missing[:5]}")
+    index = {p: i for i, p in enumerate(ids)}
+    sides = {}
+    for side in ("o", "d"):
+        part = grp[grp["side"] == side]
+        if part.empty:
+            raise ValueError(f"team {tid} has no {side} units")
+        sides[side] = {
+            "fives": [[index[as_int(p)] for p in row] for row in part[list(FIVE_COLS)].to_numpy()],
+            "weights": [as_float(w) for w in part["weight"]],
+        }
+    return {"teamId": tid, "players": ids, "o": sides["o"], "d": sides["d"]}
 
 
 COVERAGE_TOLERANCE = 1e-9  # floating-point noise only: the saved rate is hits / n exactly
@@ -1279,6 +1294,12 @@ def style_test(factors: pd.DataFrame, gate: Mapping[str, Any]) -> dict[str, Any]
 # ---------------------------------------------------------------- assembly
 
 
+def simulator_usage_missing(summary: Mapping[str, Any]) -> float:
+    """The share of possessions with no usage in the sampled fives (not the actual fives): the
+    simulator's own sample is what the site must disclose."""
+    return as_float(summary["missing_usage_possession_share"]["sampled"])
+
+
 def meta_payload(
     *,
     range_doc: Mapping[str, Any],
@@ -1313,7 +1334,7 @@ def meta_payload(
         "coverage": coverage_block(range_doc, summary),
         "tests": tests,
         "shrink": shrink_block(range_doc),
-        "simulatorUsageMissing": as_float(summary["missing_usage_possession_share"]["sampled"]),
+        "simulatorUsageMissing": simulator_usage_missing(summary),
         "styleTest": style,
         "provenance": {
             "projection": provenance_entry(projection_doc),
@@ -1417,6 +1438,22 @@ def check_saved_files_fit(
             )
 
 
+def rated_frame(
+    table: pd.DataFrame, scaled: ScaledRatings, drawn: npt.NDArray[np.bool_]
+) -> pd.DataFrame:
+    """The per-player frame player_records reads: the scaled points (already shrunk once in
+    ``scaled``), the possessions as recorded, and the draw flag."""
+    return pd.DataFrame(
+        {
+            "player_id": table["player_id"].to_numpy(),
+            "o": scaled.table["o_rapm"].to_numpy(),
+            "d": scaled.table["d_rapm"].to_numpy(),
+            "poss": (table["poss_o"] + table["poss_d"]).to_numpy(),
+            "drawn": drawn,
+        }
+    )
+
+
 def write_draws(out: Path, data: bytes, players: int, draws: int) -> FileRow:
     """Write draws.bin through a temporary name, then move it into place."""
     target = out / "draws.bin"
@@ -1491,15 +1528,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         usage = latest_usage(con, as_float(curve_doc["k"]))
         # JamesOn Curry (201191) and any player with no possessions on a side: no draw column.
         drawn = ((table["poss_o"] > 0) & (table["poss_d"] > 0)).to_numpy()
-        rated = pd.DataFrame(
-            {
-                "player_id": table["player_id"].to_numpy(),
-                "o": scaled.table["o_rapm"].to_numpy(),
-                "d": scaled.table["d_rapm"].to_numpy(),
-                "poss": (table["poss_o"] + table["poss_d"]).to_numpy(),
-                "drawn": drawn,
-            }
-        )
+        rated = rated_frame(table, scaled, drawn)
         players = player_records(rated, roster, names, last, usage)
         known = {as_int(p["id"]) for p in players}
         teams = team_records(team_info, shares, pace_by_team, known)
