@@ -6,8 +6,11 @@ export type SimSide = "home" | "away";
 
 export const SIM_REFUSED_ACROSS = "Trades are made in the Trade lab.";
 
+/** The four zones of the simulator's boards: home floor, home bench, away floor, away bench. */
+export type SimZones = readonly [Zone, Zone, Zone, Zone];
+
 /** The zones of the simulator's two boards: each side has a court of five and a bench tray. */
-export function simZones(homeName: string, awayName: string): Zone[] {
+export function simZones(homeName: string, awayName: string): SimZones {
   return [
     { id: "home-floor", kind: "spots", label: homeName, phrase: homeName, places: 5 },
     { id: "home-bench", kind: "tray", label: `${homeName} bench`, phrase: `the bench of ${homeName}` },
