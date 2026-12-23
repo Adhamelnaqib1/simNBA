@@ -22,7 +22,7 @@
   font-size: var(--size-small);
 }
 
-/* On a phone the four columns share 288px: a fixed layout keeps the stat names and the range apart. */
+/* On a phone the four columns share about 256px: a fixed layout keeps the stat names and the range apart. */
 @media (max-width: 720px) {
   .result table {
     table-layout: fixed;
@@ -33,16 +33,20 @@
     padding-inline: var(--space-1);
   }
 
+  /* "not recorded" needs the widest value column; the moved column is short enough for "no value". */
   .result th:nth-child(1) {
-    width: 40%;
+    width: 34%;
   }
 
-  .result th:nth-child(2),
+  .result th:nth-child(2) {
+    width: 26%;
+  }
+
   .result th:nth-child(3) {
-    width: 18%;
+    width: 20%;
   }
 
   .result th:nth-child(4) {
-    width: 24%;
+    width: 20%;
   }
 }
