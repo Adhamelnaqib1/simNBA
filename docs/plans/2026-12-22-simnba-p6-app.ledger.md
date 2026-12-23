@@ -217,3 +217,6 @@ Finding: under two-team standard errors no pooled simulator comparison is signif
 Task T27: data.spec.ts fixed (dfc361c)
 Task T27: review round 2 changes needed (state set inside React's insertion effect; two test gaps; small layout points); C1, C2, I1 to I7 closed. Second failed review: a fresh implementer takes over
 Task T18: review round 2 changes needed (one weak runner test, two small points); all 21 two-team SEs confirmed. Second failed review: a fresh implementer takes over
+Note: on 2026-12-23 the main checkout moved from /Users/a/simNBA to /Users/a/Desktop/projects/simNBA (not by this phase). Repaired: git worktree links (`git worktree repair`), the main .venv (`uv sync --locked --reinstall`), and the 65 DuckDB views, which held absolute paths (recreated with store.connect; same names, all 65 readable, 14,574,497 rows). Worktrees stay in /Users/a/simNBA-worktrees
+Decision: work goes on in the new session; the old one's two builders were stopped by the restart and their finished, uncommitted edits were committed as they stood (T27 06a239b, T18 b866620) and sent to review — cost if wrong: none, both are reviewed like any other
+Finding: tests/test_benchmarks.py:216 holds the old folder path; T5 fixes it in its own commit
