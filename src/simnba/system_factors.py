@@ -18,7 +18,7 @@ score measures the within-player system terms. Linear age is not in the model: i
 with the player and season effects (age-period-cohort identity). A unit missing a role, an
 axis score, an age or a stat, or with poss <= 0, is excluded and counted, never imputed.
 
-Training seasons only: `build_design` raises for any held-out season (`phase2.HELDOUT_SEASONS`).
+Training seasons only: `build_design` raises for any held-out season (`config.HELDOUT_SEASONS`).
 """
 
 from __future__ import annotations
@@ -34,9 +34,8 @@ import pandas as pd
 from scipy import sparse
 
 from simnba import glm
-from simnba.config import season_start_year
+from simnba.config import HELDOUT_SEASONS, season_start_year
 from simnba.exposure import COUNT_STATS
-from simnba.phase2 import HELDOUT_SEASONS
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -106,24 +105,16 @@ class Design:
 
 
 @dataclass(frozen=True)
-class FactorFit:
-    """A fitted system-factor model with its CV, overdispersion and bootstrap draws.
+class FactorFitBase:
+    """The design and GLM fit shared by the system-factor fit and its ablation.
 
-    `boot` holds B x n_terms bootstrap draws of beta (NaN rows for replicates that did not
-    converge, counted in `n_boot_failed`). `pearson_phi` is Pearson chi2 / (n - p).
+    Both classes read one coefficient layout: player effects, then season effects (the first
+    season is the reference), then the squared age term, then any role-by-axis terms. The
+    readers of that shared layout live here once, so the two models cannot drift apart.
     """
 
     design: Design
     fit: glm.PoissonFit
-    lam: float
-    cv_table: pd.DataFrame
-    lam_at_edge: bool
-    boot: FloatArray
-    n_boot_failed: int
-    cv_nonconverged_at_best: int
-    pearson_phi: float
-    seed: int
-    B: int
 
     def alpha(self) -> dict[int, float]:
         """Player effects by player_id."""
@@ -141,6 +132,25 @@ class FactorFit:
     def age2(self) -> float:
         """Coefficient on the squared standardised age."""
         return float(self.fit.coef[self.design.term_start - 1])
+
+
+@dataclass(frozen=True)
+class FactorFit(FactorFitBase):
+    """A fitted system-factor model with its CV, overdispersion and bootstrap draws.
+
+    `boot` holds B x n_terms bootstrap draws of beta (NaN rows for replicates that did not
+    converge, counted in `n_boot_failed`). `pearson_phi` is Pearson chi2 / (n - p).
+    """
+
+    lam: float
+    cv_table: pd.DataFrame
+    lam_at_edge: bool
+    boot: FloatArray
+    n_boot_failed: int
+    cv_nonconverged_at_best: int
+    pearson_phi: float
+    seed: int
+    B: int
 
     def beta(self) -> dict[tuple[int, int], float]:
         """Role-by-axis coefficients on the log scale, keyed (r, j)."""

@@ -387,6 +387,11 @@ def _season_arg(value: str) -> str:
     return value
 
 
+def _one_line(text: str) -> str:
+    """Collapse whitespace so a multi-line error message still prints on one line."""
+    return " ".join(text.split())
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -414,10 +419,14 @@ def main(
     for season in seasons:
         try:
             page = client.get(season)
+            coaches = parse_coaches(page, season)
         except BrefRateLimited as exc:
             print(f"{season}: stopped, Basketball-Reference is rate limiting us: {exc}", file=out)
             return 1
-        coaches = parse_coaches(page, season)
+        except (BrefError, ValueError) as exc:
+            # parse_coaches raises ValueError, not BrefError, for a cached page without the table.
+            print(_one_line(f"{season}: failed: {exc}"), file=out)
+            return 1
         per_team = coaches.groupby("bref_team", sort=False)["coach"].count()
         multi = sorted(per_team[per_team > 1].index)
         print(

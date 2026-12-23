@@ -26,12 +26,19 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from simnba.config import DUCKDB_PATH, PROCESSED_DIR, ROOT, season_start_year, season_str
-from simnba.phase2 import git_commit
-from simnba.phase3 import TARGETS, TRAIN_LAST
+from simnba.config import (
+    DUCKDB_PATH,
+    PROCESSED_DIR,
+    ROOT,
+    TRAIN_LAST,
+    season_start_year,
+    season_str,
+)
+from simnba.phase3 import TARGETS
 from simnba.phase4 import fill_draws, games_from_stints, pace_map, usage_inputs
 from simnba.projection import oncourt_shares, team_ratings
 from simnba.rapm import RapmFit, bootstrap_rapm_draws, fit_rapm
+from simnba.report_util import git_commit
 from simnba.simulator import (
     lineup_table,
     points_distribution,

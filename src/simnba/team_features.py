@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from simnba.config import FIRST_SEASON, PBP_BACKFILL_FIRST_SEASON, season_start_year
-from simnba.games import PLAYED_PREDICATE
+from simnba.games import PLAYED_PREDICATE, query, ratio
 from simnba.pbp_features import pbp_zone_counts
 
 SystemTier = Literal["box", "pbp", "full"]
@@ -117,11 +117,6 @@ _PLAYTYPE_SOURCES: dict[str, tuple[str, ...]] = {
 _SYNERGY_GROUPING: dict[Side, str] = {"O": "Offensive", "D": "Defensive"}
 
 
-def _ratio(num: pd.Series, den: pd.Series) -> pd.Series:
-    """Return num / den as float, with NaN wherever the denominator is zero or missing."""
-    return num.astype("float64") / den.astype("float64").where(den != 0)
-
-
 def _validate(seasons: Sequence[str], tier: SystemTier) -> None:
     if not seasons:
         raise ValueError("seasons must not be empty")
@@ -132,12 +127,6 @@ def _validate(seasons: Sequence[str], tier: SystemTier) -> None:
                 f"season {season} is before the first {tier!r}-tier season "
                 f"{SYSTEM_TIER_FIRST_SEASON[tier]}"
             )
-
-
-def _query(con: duckdb.DuckDBPyConnection, sql: str, seasons: Sequence[str]) -> pd.DataFrame:
-    """Run ``sql`` (which contains one ``{marks}`` slot) with seasons as bound parameters."""
-    marks = ", ".join("?" for _ in seasons)
-    return con.execute(sql.format(marks=marks), list(seasons)).df()
 
 
 def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> float:
@@ -154,7 +143,7 @@ def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) 
     for season in seasons:
         season_start_year(season)
     for view in (_BASE, _ADVANCED):
-        dupes = _query(
+        dupes = query(
             con,
             f"SELECT season, team_id FROM {view} WHERE season IN ({{marks}}) "
             "GROUP BY season, team_id HAVING count(*) > 1",
@@ -167,7 +156,7 @@ def fit_possession_coef(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) 
         FROM {_BASE} b JOIN {_ADVANCED} a ON a.season = b.season AND a.team_id = b.team_id
         WHERE b.season IN ({{marks}})
     """
-    df = _query(con, sql, seasons)
+    df = query(con, sql, seasons)
     if df.empty:
         raise ValueError(f"no rows to fit the possession coefficient for seasons {list(seasons)}")
     fta = df["fta"].to_numpy(dtype="float64")
@@ -187,7 +176,7 @@ def _game_rows(con: duckdb.DuckDBPyConnection, seasons: Sequence[str], coef: flo
         SELECT season, team_id, team_abbreviation, game_id, game_date, {cols}
         FROM {_GAMELOG} WHERE season IN ({{marks}}) AND {PLAYED_PREDICATE}
     """
-    df = _query(con, sql, seasons)
+    df = query(con, sql, seasons)
     absent = [s for s in seasons if s not in set(df["season"])]
     if absent:
         raise ValueError(f"no rows in {_GAMELOG} for seasons {absent}")
@@ -283,20 +272,20 @@ def _unit_sums(games: pd.DataFrame, with_zones: bool) -> pd.DataFrame:
 def _box_features(g: pd.DataFrame, side: Side) -> pd.DataFrame:
     out = pd.DataFrame(index=g.index)
     if side == "O":
-        out["pace"] = 48 * _ratio((g["poss"] + g["opp_poss"]) / 2, g["min5"])
-        out["fg3a_share"] = _ratio(g["fg3a"], g["fga"])
-        out["fta_per_fga"] = _ratio(g["fta"], g["fga"])
-        out["ast_per_fgm"] = _ratio(g["ast"], g["fgm"])
-        out["oreb_rate"] = _ratio(g["oreb"], g["oreb"] + g["opp_dreb"])
-        out["tov_per_poss"] = _ratio(g["tov"], g["poss"])
+        out["pace"] = 48 * ratio((g["poss"] + g["opp_poss"]) / 2, g["min5"])
+        out["fg3a_share"] = ratio(g["fg3a"], g["fga"])
+        out["fta_per_fga"] = ratio(g["fta"], g["fga"])
+        out["ast_per_fgm"] = ratio(g["ast"], g["fgm"])
+        out["oreb_rate"] = ratio(g["oreb"], g["oreb"] + g["opp_dreb"])
+        out["tov_per_poss"] = ratio(g["tov"], g["poss"])
     else:
-        out["opp_fg3a_share"] = _ratio(g["opp_fg3a"], g["opp_fga"])
-        out["opp_fta_per_fga"] = _ratio(g["opp_fta"], g["opp_fga"])
-        out["opp_ast_per_fgm"] = _ratio(g["opp_ast"], g["opp_fgm"])
-        out["dreb_rate"] = _ratio(g["dreb"], g["dreb"] + g["opp_oreb"])
-        out["forced_tov_per_poss"] = _ratio(g["opp_tov"], g["opp_poss"])
-        out["stl_per_poss"] = _ratio(g["stl"], g["opp_poss"])
-        out["blk_per_opp_fga"] = _ratio(g["blk"], g["opp_fga"])
+        out["opp_fg3a_share"] = ratio(g["opp_fg3a"], g["opp_fga"])
+        out["opp_fta_per_fga"] = ratio(g["opp_fta"], g["opp_fga"])
+        out["opp_ast_per_fgm"] = ratio(g["opp_ast"], g["opp_fgm"])
+        out["dreb_rate"] = ratio(g["dreb"], g["dreb"] + g["opp_oreb"])
+        out["forced_tov_per_poss"] = ratio(g["opp_tov"], g["opp_poss"])
+        out["stl_per_poss"] = ratio(g["stl"], g["opp_poss"])
+        out["blk_per_opp_fga"] = ratio(g["blk"], g["opp_fga"])
     return out
 
 
@@ -308,7 +297,7 @@ def _zone_features(g: pd.DataFrame, side: Side) -> pd.DataFrame:
     )  # unknown_fga is deliberately not part of the denominator
     out = pd.DataFrame(index=g.index)
     for zone in ("rim", "paint", "mid", "corner3"):
-        out[f"{prefix}{zone}_share"] = _ratio(cols[zone], total)
+        out[f"{prefix}{zone}_share"] = ratio(cols[zone], total)
     return out
 
 
@@ -318,7 +307,7 @@ def _team_table(
     """Load ``columns`` of a team-level view; at most one row per (season, team_id)."""
     # view and columns come only from fixed internal names, never from callers.
     sql = f"SELECT season, team_id, {', '.join(columns)} FROM {view} WHERE season IN ({{marks}})"
-    df = _query(con, sql, seasons)
+    df = query(con, sql, seasons)
     if df.duplicated(_KEY).any():
         raise ValueError(f"{view} has more than one row per (season, team_id)")
     return df
@@ -332,7 +321,7 @@ def _synergy_shares(
         SELECT season, team_id, play_type, poss FROM {_SYNERGY}
         WHERE season IN ({{marks}}) AND type_grouping = '{_SYNERGY_GROUPING[side]}'
     """
-    rows = _query(con, sql, seasons)
+    rows = query(con, sql, seasons)
     if rows.duplicated([*_KEY, "play_type"]).any():
         raise ValueError(f"{_SYNERGY} has more than one row per (season, team_id, play_type)")
     rows = rows[rows["play_type"].isin(_SYNERGY_TYPES)]
@@ -343,7 +332,7 @@ def _synergy_shares(
     total = poss.sum(axis=1, skipna=False)
     out = pd.DataFrame(index=poss.index)
     for name in _PLAYTYPE:
-        out[name] = _ratio(poss[list(_PLAYTYPE_SOURCES[name])].sum(axis=1, skipna=False), total)
+        out[name] = ratio(poss[list(_PLAYTYPE_SOURCES[name])].sum(axis=1, skipna=False), total)
     return out.reset_index()
 
 
@@ -363,8 +352,8 @@ def _full_features(
             .merge(three, on=_KEY, how="left")
         )
         out = base.copy()
-        out["rim_contest_share"] = _ratio(merged["fga_lt_06"], merged["d_fga"])
-        out["three_contest_share"] = _ratio(merged["fg3a"], merged["d_fga"])
+        out["rim_contest_share"] = ratio(merged["fga_lt_06"], merged["d_fga"])
+        out["three_contest_share"] = ratio(merged["fg3a"], merged["d_fga"])
         return out.merge(shares, on=_KEY, how="left")
     needed = {
         "possessions": ["touches", "avg_sec_per_touch", "post_touches", "paint_touches"],
@@ -378,14 +367,14 @@ def _full_features(
         table = _team_table(con, _TRACKING_VIEW.format(measure), columns, seasons)
         merged = merged.merge(table, on=_KEY, how="left")
     out = merged[_KEY].copy()
-    out["touches_per_poss"] = _ratio(merged["touches"], merged["poss"])
+    out["touches_per_poss"] = ratio(merged["touches"], merged["poss"])
     out["sec_per_touch"] = merged["avg_sec_per_touch"].astype("float64")
-    out["drives_per_poss"] = _ratio(merged["drives"], merged["poss"])
-    out["passes_per_poss"] = _ratio(merged["passes_made"], merged["poss"])
-    out["cs_share"] = _ratio(merged["catch_shoot_fga"], merged["fga"])
-    out["pullup_share"] = _ratio(merged["pull_up_fga"], merged["fga"])
-    out["post_touch_share"] = _ratio(merged["post_touches"], merged["touches"])
-    out["paint_touch_share"] = _ratio(merged["paint_touches"], merged["touches"])
+    out["drives_per_poss"] = ratio(merged["drives"], merged["poss"])
+    out["passes_per_poss"] = ratio(merged["passes_made"], merged["poss"])
+    out["cs_share"] = ratio(merged["catch_shoot_fga"], merged["fga"])
+    out["pullup_share"] = ratio(merged["pull_up_fga"], merged["fga"])
+    out["post_touch_share"] = ratio(merged["post_touches"], merged["touches"])
+    out["paint_touch_share"] = ratio(merged["paint_touches"], merged["touches"])
     return out.merge(shares, on=_KEY, how="left")
 
 

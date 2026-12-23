@@ -32,8 +32,8 @@ import numpy as np
 import pandas as pd
 from scipy.special import ndtr
 
+from simnba import era_data
 from simnba.benchmarks import (
-    _wilson,
     add_axes,
     benchmark_table,
     heldout_coverage,
@@ -46,12 +46,14 @@ from simnba.config import (
     REPORTS_GENERATED_DIR,
     ROOT,
     SEED,
+    TIE_Z,
+    TRAIN_LAST,
+    season_range,
     season_start_year,
     season_str,
 )
 from simnba.games import PLAYED_PREDICATE
 from simnba.phase2 import DEFAULT_OUTPUTS_DIR as PHASE2_OUTPUTS_DIR
-from simnba.phase2 import _fmt, _fmt_diff, _md_table, git_commit
 from simnba.phase3 import (
     DEFAULT_MODELS_DIR as PHASE3_MODELS_DIR,
 )
@@ -60,16 +62,6 @@ from simnba.phase3 import (
 )
 from simnba.phase3 import (
     TARGETS,
-    TIE_Z,
-    TRAIN_LAST,
-    _bullets,
-    _by_predictor,
-    _ci,
-    _model_meta,
-    _paired_gain,
-    _usable,
-    _write_json,
-    _write_parquet,
     ablation_gain,
     verdict_clause,
 )
@@ -81,6 +73,20 @@ from simnba.projection import (
     validate_projection,
 )
 from simnba.rapm import RapmFit, bootstrap_rapm_draws, fit_rapm
+from simnba.report_util import (
+    bullets,
+    by_predictor,
+    fmt,
+    fmt_diff,
+    git_commit,
+    interval,
+    md_table,
+    model_meta,
+    parse_subset,
+    read_table,
+    write_json,
+    write_parquet,
+)
 from simnba.simulator import (
     fit_margin_normal,
     fit_rating_logistic,
@@ -93,6 +99,7 @@ from simnba.simulator import (
     simulate_games,
     usage_adjustment,
 )
+from simnba.stats_util import paired_gain, usable, verdict, wilson
 from simnba.usage_curve import UsageCurve, usage_frame
 
 DEFAULT_OUTPUTS_DIR = ROOT / "outputs/phase4"
@@ -135,10 +142,6 @@ SIM_LABELS = {
 
 
 # ------------------------------------------------------------------ pure helpers
-
-
-def _season_range(first: str, last: str) -> list[str]:
-    return [season_str(y) for y in range(season_start_year(first), season_start_year(last) + 1)]
 
 
 def previous_season(season: str) -> str:
@@ -253,10 +256,10 @@ def gate_verdict(units: pd.DataFrame) -> dict[str, Any]:
     SE and z. Style terms are used iff gain > 0 and z >= 1.96. Also the 95% interval of the gain
     and the ablation's pooled gain over B1 (the scale for what a style gain could add).
     """
-    gain, se, z = _paired_gain(units, "dev_ablation", "dev_model")
+    gain, se, z = paired_gain(units, "dev_ablation", "dev_model")
     abl, abl_se, abl_z = ablation_gain(units, "dev_b1")
-    used = bool(gain > 0 and _usable(se) and z >= TIE_Z)
-    half = TIE_Z * se if _usable(se) else float("nan")
+    used = bool(gain > 0 and usable(se) and z >= TIE_Z)
+    half = TIE_Z * se if usable(se) else float("nan")
     return {
         "gain": float(gain),
         "se": float(se),
@@ -327,22 +330,10 @@ def sim_season_losses(scores: pd.DataFrame) -> str:
     return f"Per-season losses (z <= -{TIE_Z}): " + "; ".join(lost) + "."
 
 
-def _verdict(diff: float, se: float) -> str:
-    """'beats' / 'ties' / 'loses to' by the report's tie rule (same as ``verdict_clause``)."""
-    if _usable(se):
-        if abs(diff) < TIE_Z * se:
-            return "ties"
-    elif diff == 0:
-        return "ties"
-    return "beats" if diff > 0 else "loses to"
-
-
-def _verdict_group(ratings: list[str], verdict: str, baselines: tuple[str, ...]) -> str:
+def _verdict_group(ratings: list[str], word: str, baselines: tuple[str, ...]) -> str:
     """'net and ortg_c beat B1 and B1s' (verb agrees with the number of ratings)."""
     names = ", ".join(ratings[:-1]) + (" and " if len(ratings) > 1 else "") + ratings[-1]
-    verb = (
-        verdict if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(verdict, "lose to")
-    )
+    verb = word if len(ratings) == 1 else {"beats": "beat", "ties": "tie"}.get(word, "lose to")
     return f"{names} {verb} {' and '.join(baselines)}"
 
 
@@ -356,17 +347,17 @@ def projection_headline(val: pd.DataFrame) -> str:
     pooled = base[base["target_season"] == "both"]
     verdicts: dict[tuple[str, str], str] = {}
     for r in pooled.to_dict("records"):
-        verdicts[(str(r["rating"]), str(r["predictor"]))] = _verdict(
+        verdicts[(str(r["rating"]), str(r["predictor"]))] = verdict(
             float(r["mse_diff"]), float(r["se"])
         )
     groups: list[str] = []
-    for verdict in ("beats", "ties", "loses to"):
+    for word in ("beats", "ties", "loses to"):
         by_baselines: dict[tuple[str, ...], list[str]] = {}
         for rating in RATINGS:
-            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == verdict)
+            names = tuple(b for b in ("B1", "B1s") if verdicts.get((rating, b)) == word)
             if names:
                 by_baselines.setdefault(names, []).append(rating)
-        groups += [_verdict_group(rs, verdict, bs) for bs, rs in by_baselines.items()]
+        groups += [_verdict_group(rs, word, bs) for bs, rs in by_baselines.items()]
     pooled_text = "; ".join(groups) if groups else "no pooled rating rows"
     z_of = {
         (str(r["target_season"]), str(r["rating"]), str(r["predictor"])): float(r["z"])
@@ -401,14 +392,14 @@ def projection_headline(val: pd.DataFrame) -> str:
 
 def simulator_information_clause(both: pd.DataFrame) -> str:
     """The information caveat on the simulator's edge, worded from the R1 and R2 verdicts."""
-    by_pred = _by_predictor(both)
+    by_pred = by_predictor(both)
     r1, r2 = by_pred["r1"], by_pred["r2"]
     edge = (
         "its edge"
-        if _verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
+        if verdict(float(r1["brier_diff"]), float(r1["se_game"])) == "beats"
         else "any edge"
     )
-    word = _verdict(float(r2["brier_diff"]), float(r2["se_game"]))
+    word = verdict(float(r2["brier_diff"]), float(r2["se_game"]))
     return (
         "The simulator sees the actual held-out lineups and pace, which R1 does not, so part of "
         f"{edge} over R1 is information; R2 uses the same information and the simulator {word} R2."
@@ -424,16 +415,16 @@ def coverage_lines(cov: pd.DataFrame) -> list[str]:
     out = []
     for r in cov.to_dict("records"):
         n, coverage = int(r["n"]), float(r["coverage"])
-        lo, hi = _wilson(coverage * n, n)
+        lo, hi = wilson(coverage * n, n)
         if hi < NOMINAL_COVERAGE:
-            verdict = "the intervals are too narrow"
+            reading = "the intervals are too narrow"
         elif lo > NOMINAL_COVERAGE:
-            verdict = "the intervals are wider than needed"
+            reading = "the intervals are wider than needed"
         else:
-            verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+            reading = f"consistent with {NOMINAL_COVERAGE:.2f}"
         out.append(
             f"{r['rating']}: coverage {coverage:.2f} against nominal {NOMINAL_COVERAGE:.2f} "
-            f"(Wilson 95% {_ci(lo, hi)}, n {n}): {verdict}."
+            f"(Wilson 95% {interval(lo, hi, '.2f')}, n {n}): {reading}."
         )
     out.append(
         "The intervals carry only RAPM parameter uncertainty (bootstrap draws) and season "
@@ -463,7 +454,7 @@ def unseen_lines(diagnostics: Sequence[Mapping[str, Any]]) -> list[str]:
         out.append(
             f"Residual (actual - projected net) against the unseen offence share, "
             f"{d['target_season']} (n {d['n']}, mean share {d['mean_unseen_share_o']:.3f}): "
-            f"correlation {_fmt(corr, '.2f')}, OLS slope {_fmt(d['slope'], '.2f')} net points per "
+            f"correlation {fmt(corr, '.2f')}, OLS slope {fmt(d['slope'], '.2f')} net points per "
             f"unit share; {clause} (descriptive only, no test)."
         )
     return out
@@ -489,7 +480,7 @@ def _model_wilson_low(val: pd.DataFrame, season: str, rating: str) -> bool:
     if row.empty or not np.isfinite(row["coverage"].iloc[0]):
         return False
     n = int(row["n"].iloc[0])
-    return _wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
+    return wilson(float(row["coverage"].iloc[0]) * n, n)[1] < NOMINAL_COVERAGE
 
 
 def _model_rmse(val: pd.DataFrame, season: str, rating: str) -> float:
@@ -553,8 +544,8 @@ def raw_level_lines(proj: pd.DataFrame, val: pd.DataFrame) -> list[str]:
             # Centring subtracts the mean residual, so raw MSE = _c MSE + offset^2 exactly.
             share = offset**2 / raw**2 if raw > 0 else float("nan")
             cell = (
-                f"{season} {rating} (offset {offset:+.2f}, RMSE {_fmt(raw, '.2f')} raw against "
-                f"{_fmt(centred, '.2f')} for _c, level share {100 * share:.0f}%)"
+                f"{season} {rating} (offset {offset:+.2f}, RMSE {fmt(raw, '.2f')} raw against "
+                f"{fmt(centred, '.2f')} for _c, level share {100 * share:.0f}%)"
             )
             covered.append(cell)
             (half_or_more if share >= 0.5 else mostly_not).append(f"{season} {rating}")
@@ -671,13 +662,13 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     """Coverage of the 95% margin intervals with a Wilson interval and its verdict."""
     inside = (games["margin_lo"] <= games["margin"]) & (games["margin"] <= games["margin_hi"])
     n, k = len(games), int(inside.sum())
-    lo, hi = _wilson(k, n)
+    lo, hi = wilson(k, n)
     if hi < NOMINAL_COVERAGE:
-        verdict = "the margin intervals are too narrow"
+        reading = "the margin intervals are too narrow"
     elif lo > NOMINAL_COVERAGE:
-        verdict = "the margin intervals are too wide"
+        reading = "the margin intervals are too wide"
     else:
-        verdict = f"consistent with {NOMINAL_COVERAGE:.2f}"
+        reading = f"consistent with {NOMINAL_COVERAGE:.2f}"
     reason = (
         " Possessions are simulated as independent draws from pi, which does not match the "
         "observed spread (plan risk 3)."
@@ -686,7 +677,7 @@ def margin_interval_line(games: pd.DataFrame) -> str:
     )
     return (
         "Margin interval check (actual margin inside the simulator's 95% interval): "
-        f"coverage {k / n:.3f} (Wilson 95% {_ci(lo, hi, '.3f')}, n {n}): {verdict}.{reason}"
+        f"coverage {k / n:.3f} (Wilson 95% {interval(lo, hi, '.3f')}, n {n}): {reading}.{reason}"
     )
 
 
@@ -710,12 +701,12 @@ def calibration_stat_lines(games: pd.DataFrame) -> list[str]:
         if not np.isfinite(z):
             out.append(f"{col}: z not estimable.")
             continue
-        verdict = (
+        reading = (
             f"no evidence of miscalibration at n = {len(games)}"
             if abs(z) < TIE_Z
             else "miscalibrated"
         )
-        out.append(f"{col}: z {z:+.2f} ({verdict}).")
+        out.append(f"{col}: z {z:+.2f} ({reading}).")
     return out
 
 
@@ -872,17 +863,15 @@ def _phase2(phase2_dir: Path) -> tuple[pd.DataFrame, float]:
     summary = phase2_dir / "systems_summary.json"
     if not summary.exists():
         raise FileNotFoundError(f"{summary} not found; run Phase 2 first")
-    coef = json.loads(summary.read_text()).get("possession_coef")
-    if coef is None:
-        raise ValueError(f"{summary} has no possession_coef")
-    return pd.read_parquet(phase2_dir / "systems_assign.parquet"), float(coef)
+    coef = era_data.load_possession_coef(phase2_dir)  # strict: rejects NaN and non-numeric values
+    return pd.read_parquet(phase2_dir / "systems_assign.parquet"), coef
 
 
 class _RapmInputs:
     """Stints, the refitted pooled RAPM and its bootstrap draws, shared by projection and sim."""
 
     def __init__(self, args: argparse.Namespace) -> None:
-        train_seasons = _season_range(STINT_FIRST, TRAIN_LAST)
+        train_seasons = season_range(STINT_FIRST, TRAIN_LAST)
         self.train_seasons = train_seasons
         self.heldout = list(TARGETS)
         stints = {s: _read_stints(args.processed_dir, s) for s in [*train_seasons, *self.heldout]}
@@ -923,7 +912,7 @@ def run_benchmarks(
     outputs_dir: Path,
 ) -> dict[str, Any]:
     """Benchmark teams, the percentile table and the held-out coverage check (plan M2)."""
-    train_seasons = _season_range(BENCH_FIRST, TRAIN_LAST)
+    train_seasons = season_range(BENCH_FIRST, TRAIN_LAST)
     train = team_season_stats(con, train_seasons, coef)
     excluded_train = int(train.attrs["games_excluded"])  # attrs do not survive the merge
     train = add_axes(train, systems)
@@ -940,9 +929,9 @@ def run_benchmarks(
         ],
         ignore_index=True,
     )
-    _write_parquet(teams, outputs_dir / "benchmark_teams.parquet")
-    _write_parquet(table, outputs_dir / "benchmark_table.parquet")
-    _write_parquet(coverage, outputs_dir / "benchmark_coverage.parquet")
+    write_parquet(teams, outputs_dir / "benchmark_teams.parquet")
+    write_parquet(table, outputs_dir / "benchmark_table.parquet")
+    write_parquet(coverage, outputs_dir / "benchmark_coverage.parquet")
     per_season = mask.groupby(train["season"].to_numpy()).sum()
     return {
         "tiers": TIERS_BENCHMARKS,
@@ -1014,10 +1003,10 @@ def run_projection(
         on=["season", "team_id"],
         how="left",
     )
-    _write_parquet(merged, args.outputs_dir / "projection.parquet")
-    _write_parquet(validation, args.outputs_dir / "projection_validation.parquet")
+    write_parquet(merged, args.outputs_dir / "projection.parquet")
+    write_parquet(validation, args.outputs_dir / "projection_validation.parquet")
     wall = time.perf_counter() - start
-    model = _model_meta(
+    model = model_meta(
         seed=args.seed,
         B=args.B,
         train=inp.train_seasons,
@@ -1032,7 +1021,7 @@ def run_projection(
         "heldout_seasons": inp.heldout,
         "gate": dict(gate),
     }
-    _write_json(args.models_dir / "projection.json", model)
+    write_json(args.models_dir / "projection.json", model)
     return {
         "tiers": TIERS_PROJECTION,
         "B": args.B,
@@ -1050,7 +1039,7 @@ def run_projection(
 
 
 def _usage_table(con: duckdb.DuckDBPyConnection, curve: UsageCurve) -> pd.DataFrame:
-    seasons = _season_range(USAGE_FIRST, TRAIN_LAST)
+    seasons = season_range(USAGE_FIRST, TRAIN_LAST)
     frame = usage_frame(con, seasons, curve.k)
     tov = con.execute(
         "SELECT season, player_id, tov FROM raw_leaguedashplayerstats__base WHERE season = any(?)",
@@ -1075,7 +1064,7 @@ def _games_without_stints(con: duckdb.DuckDBPyConnection, games: pd.DataFrame) -
 
 def _r1_r2_seasons() -> list[str]:
     """Seasons whose games fit R1 and R2 (the first stint season has no previous one)."""
-    return _season_range(season_str(season_start_year(STINT_FIRST) + 1), TRAIN_LAST)
+    return season_range(season_str(season_start_year(STINT_FIRST) + 1), TRAIN_LAST)
 
 
 def _projection_meta(args: argparse.Namespace) -> dict[str, Any]:
@@ -1099,9 +1088,9 @@ def _r1_r2(
     seasons = _r1_r2_seasons()
     train_games = games_from_stints(inp.train[inp.train["season"].isin(seasons)])
     diff = prev_net_diff(train_games, inp.ratings)
-    usable = diff.notna()
+    usable_rows = diff.notna()
     a, b = fit_rating_logistic(
-        diff[usable].to_numpy(), train_games.loc[usable, "home_win"].to_numpy()
+        diff[usable_rows].to_numpy(), train_games.loc[usable_rows, "home_win"].to_numpy()
     )
     held_diff = prev_net_diff(held_games, inp.ratings)
     if held_diff.isna().any():
@@ -1131,8 +1120,8 @@ def _r1_r2(
     params = {
         "r1_a": a,
         "r1_b": b,
-        "r1_n_train": int(usable.sum()),
-        "r1_n_dropped_no_prior": int((~usable).sum()),
+        "r1_n_train": int(usable_rows.sum()),
+        "r1_n_dropped_no_prior": int((~usable_rows).sum()),
         "r2_hca": hca,
         "r2_sigma": sigma,
         "r2_n_train": len(train_games),
@@ -1160,7 +1149,7 @@ def run_sim(
     proj_meta = _projection_meta(args)
     pi, n_rows, n_over4 = points_distribution(inp.train)
     curve = UsageCurve.load(args.phase3_models_dir / "usage_curve.json")
-    usage_seasons = _season_range(USAGE_FIRST, TRAIN_LAST)
+    usage_seasons = season_range(USAGE_FIRST, TRAIN_LAST)
     usage = _usage_table(con, curve)
     r1_r2_seasons = _r1_r2_seasons()
 
@@ -1200,9 +1189,9 @@ def run_sim(
     rel = pd.concat(
         [reliability(frame, c).assign(predictor=c) for c in CALIBRATED], ignore_index=True
     )
-    _write_parquet(frame, args.outputs_dir / "sim_games.parquet")
-    _write_parquet(scores, args.outputs_dir / "sim_scores.parquet")
-    _write_parquet(rel, args.outputs_dir / "sim_reliability.parquet")
+    write_parquet(frame, args.outputs_dir / "sim_games.parquet")
+    write_parquet(scores, args.outputs_dir / "sim_scores.parquet")
+    write_parquet(rel, args.outputs_dir / "sim_reliability.parquet")
 
     resid_sd = float(np.std(frame["margin"] - frame["margin_mean"], ddof=1))
     implied_sd = float(((frame["margin_hi"] - frame["margin_lo"]) / 3.92).mean())
@@ -1235,7 +1224,7 @@ def run_sim(
         "mean_margin_actual": float(frame["margin"].mean()),
     } | params
     wall = time.perf_counter() - start
-    model = _model_meta(
+    model = model_meta(
         seed=args.seed,
         B=args.B,
         train=inp.train_seasons,
@@ -1254,49 +1243,45 @@ def run_sim(
         "r1_r2_train_seasons": r1_r2_seasons,
         "gate": dict(gate),
     }
-    _write_json(args.models_dir / "sim.json", model)
+    write_json(args.models_dir / "sim.json", model)
     return summary
 
 
 # ------------------------------------------------------------------ report
 
 
-def _read(out: Path, name: str) -> pd.DataFrame:
-    return pd.read_parquet(out / name)
-
-
 def _gate_section(gate: Mapping[str, Any]) -> str:
     gain, se, z = gate["gain"], gate["se"], gate["z"]
     lines = [
         f"Style gate verdict: **{gate['verdict']}**. Box-tier pooled held-out deviance gain of the "
-        f"system-aware model over its no-system ablation: {_fmt_diff(gain)} per unit "
-        f"(positive favours the model), player-clustered SE {_fmt_diff(se)}, z {_fmt(z, '.2f')}, "
-        f"95% interval {_ci(gate['ci_lo'], gate['ci_hi'], '.3f')} "
+        f"system-aware model over its no-system ablation: {fmt_diff(gain)} per unit "
+        f"(positive favours the model), player-clustered SE {fmt_diff(se)}, z {fmt(z, '.2f')}, "
+        f"95% interval {interval(gate['ci_lo'], gate['ci_hi'], '.3f')} "
         f"({gate['n_units']} units, {gate['n_players']} players).",
         f"Rule fixed in plan M1: style terms are used iff the gain is positive and z >= {TIE_Z}.",
     ]
     if not gate["style_used"]:
         hi, base = gate["ci_hi"], gate["ablation_gain_over_b1"]
         sentence = (
-            f"A style gain above {_fmt_diff(hi)} per unit (the upper end of the interval) is "
+            f"A style gain above {fmt_diff(hi)} per unit (the upper end of the interval) is "
             "excluded at 95%."
         )
         if np.isfinite(hi) and base > 0:
             sentence += (
                 f" That is {100 * hi / base:.1f}% of the ablation's own pooled gain over B1 "
-                f"({_fmt_diff(base)} per unit)."
+                f"({fmt_diff(base)} per unit)."
             )
         lines += [sentence, _TRADES_SENTENCE]
     counts = gate.get("prior_source_counts")
     if counts:
         lines.append(f"Prior-axis sources of the gate fit (unit counts): `{json.dumps(counts)}`.")
-    return "## Style gate\n\n" + _bullets(lines)
+    return "## Style gate\n\n" + bullets(lines)
 
 
 def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
     b = s["parts"]["benchmarks"]
-    coverage = _read(out, "benchmark_coverage.parquet")
-    table = _read(out, "benchmark_table.parquet")
+    coverage = read_table(out, "benchmark_coverage.parquet")
+    table = read_table(out, "benchmark_table.parquet")
     per = b["per_season_benchmarks"]
     headline = (
         f"Benchmarks: {b['n_benchmark']} of {b['n_team_seasons']} training team-seasons "
@@ -1315,36 +1300,37 @@ def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
         )
     else:
         cov_sentence = "Stats whose Wilson 95% interval excludes 0.80: " + ", ".join(
-            f"{r.stat} ({_fmt(r.inside, '.2f')} {_ci(r.lo, r.hi)})" for r in off.itertuples()
+            f"{r.stat} ({fmt(r.inside, '.2f')} {interval(r.lo, r.hi, '.2f')})"
+            for r in off.itertuples()
         )
     pivot = table.assign(key=lambda d: d["group"] + "_" + d["q"].round(2).astype(str))
     wide = pivot.pivot_table(index="stat", columns="key", values="value", sort=False)
     rows = [
         [
             stat,
-            _fmt(r.get("benchmark_0.1"), ".3f"),
-            _fmt(r.get("benchmark_0.5"), ".3f"),
-            _fmt(r.get("benchmark_0.9"), ".3f"),
-            _fmt(r.get("all_0.5"), ".3f"),
+            fmt(r.get("benchmark_0.1"), ".3f"),
+            fmt(r.get("benchmark_0.5"), ".3f"),
+            fmt(r.get("benchmark_0.9"), ".3f"),
+            fmt(r.get("all_0.5"), ".3f"),
         ]
         for stat, r in wide.iterrows()
     ]
     cov_rows = [
-        [r.stat, r.n, _fmt(r.inside, ".2f"), _ci(r.lo, r.hi), _fmt(r.expected, ".2f")]
+        [r.stat, r.n, fmt(r.inside, ".2f"), interval(r.lo, r.hi, ".2f"), fmt(r.expected, ".2f")]
         for r in coverage.itertuples()
     ]
     return "\n\n".join(
         [
             "## Benchmarks (F)",
             headline,
-            _bullets(
+            bullets(
                 [
                     "Data tiers: box game logs (team possessions from the M1 count) and the "
                     "Phase 2 box-tier style axes.",
                     "Benchmark rule: z = centred net / SE >= 1.96, SE from the team's per-game "
                     "net spread. " + _GMM_NOTE,
                     f"Benchmark teams per season: min {per['min']}, median "
-                    f"{_fmt(per['median'], '.1f')}, max {per['max']}.",
+                    f"{fmt(per['median'], '.1f')}, max {per['max']}.",
                     f"Games excluded for undefined possessions: training "
                     f"{b['games_excluded']['train']}, held-out {b['games_excluded']['heldout']}.",
                     f"Held-out team-seasons {b['n_heldout_team_seasons']}, of which "
@@ -1355,35 +1341,35 @@ def _benchmarks_section(s: Mapping[str, Any], out: Path) -> str:
                 ]
             ),
             "Percentiles of season-centred stats and axes (floor = benchmark p10, typical = p50):",
-            _md_table(
+            md_table(
                 ["stat", "benchmark p10", "benchmark p50", "benchmark p90", "all-team p50"], rows
             ),
             "Held-out coverage of the benchmark p10-p90 band (expected 0.80):",
             cov_sentence,
-            _md_table(["stat", "n", "inside", "Wilson 95%", "expected"], cov_rows),
+            md_table(["stat", "n", "inside", "Wilson 95%", "expected"], cov_rows),
         ]
     )
 
 
 def _projection_section(s: Mapping[str, Any], out: Path) -> str:
     p = s["parts"]["projection"]
-    val = _read(out, "projection_validation.parquet")
-    proj = _read(out, "projection.parquet")
+    val = read_table(out, "projection_validation.parquet")
+    proj = read_table(out, "projection.parquet")
     both = val[val["target_season"] == "both"]
 
     def line(rating: str) -> str:
-        sub = _by_predictor(both[both["rating"] == rating])
+        sub = by_predictor(both[both["rating"] == rating])
         model = sub["model"]
         parts = []
         for name in ("B1", "B1s"):
             if name in sub:
                 r = sub[name]
                 parts.append(
-                    f"vs {name} (RMSE {_fmt(r['rmse'], '.2f')}): the model "
+                    f"vs {name} (RMSE {fmt(r['rmse'], '.2f')}): the model "
                     + verdict_clause(float(r["mse_diff"]), float(r["se"]), name, "MSE")
                 )
         return (
-            f"{rating}: model RMSE {_fmt(model['rmse'], '.2f')} (n {int(model['n'])}); "
+            f"{rating}: model RMSE {fmt(model['rmse'], '.2f')} (n {int(model['n'])}); "
             + "; ".join(parts)
         )
 
@@ -1395,12 +1381,12 @@ def _projection_section(s: Mapping[str, Any], out: Path) -> str:
             r.target_season,
             r.rating,
             r.predictor,
-            _fmt(r.rmse, ".2f"),
+            fmt(r.rmse, ".2f"),
             r.n,
-            _fmt_diff(r.mse_diff),
-            _fmt_diff(r.se),
-            _fmt(r.z, ".1f"),
-            _fmt(r.coverage, ".2f"),
+            fmt_diff(r.mse_diff),
+            fmt_diff(r.se),
+            fmt(r.z, ".1f"),
+            fmt(r.coverage, ".2f"),
         ]
         for r in val.itertuples()
     ]
@@ -1414,15 +1400,15 @@ def _projection_section(s: Mapping[str, Any], out: Path) -> str:
                         season,
                         label,
                         r.team_id,
-                        f"{r.net_hat:.2f} {_ci(r.net_lo, r.net_hi, '.1f')}",
-                        _fmt(r.net_actual, ".2f"),
+                        f"{r.net_hat:.2f} {interval(r.net_lo, r.net_hi, '.1f')}",
+                        fmt(r.net_actual, ".2f"),
                     ]
                 )
     return "\n\n".join(
         [
             "## Team projection (G)",
             headline,
-            _bullets(
+            bullets(
                 [
                     "Data tiers: play-by-play stints and rotations (pooled RAPM).",
                     "This is a conditional test of the player model: minutes and lineups are the "
@@ -1444,12 +1430,12 @@ def _projection_section(s: Mapping[str, Any], out: Path) -> str:
             ),
             "Validation (mse_diff = baseline MSE minus model MSE, positive favours the model; "
             "SE clustered by team):",
-            _md_table(
+            md_table(
                 ["target", "rating", "predictor", "RMSE", "n", "mse_diff", "SE", "z", "coverage"],
                 val_rows,
             ),
             "Projected net rating, top and bottom five per season (95% interval; actual):",
-            _md_table(["season", "end", "team_id", "projected net", "actual net"], tb),
+            md_table(["season", "end", "team_id", "projected net", "actual net"], tb),
         ]
     )
 
@@ -1463,13 +1449,13 @@ def _sim_section(
         raise FileNotFoundError(f"{sim_model_path} not found; the report needs the sim model")
     sim_model = json.loads(sim_model_path.read_text())
     home, r2_hca = float(sim_model["home"]), float(sim_model["r2"]["hca"])
-    games = _read(out, "sim_games.parquet")
-    proj = _read(out, "projection.parquet")
-    scores = _read(out, "sim_scores.parquet")
-    rel = _read(out, "sim_reliability.parquet")
+    games = read_table(out, "sim_games.parquet")
+    proj = read_table(out, "projection.parquet")
+    scores = read_table(out, "sim_scores.parquet")
+    rel = read_table(out, "sim_reliability.parquet")
     both = scores[scores["season"] == "both"]
     names = SIM_LABELS
-    by_pred = _by_predictor(both)
+    by_pred = by_predictor(both)
     clauses = []
     for col, label in names.items():
         r = by_pred[col]
@@ -1477,8 +1463,8 @@ def _sim_section(
         se_team = float(r["se_team"])
         z_team = float(r["brier_diff"]) / se_team if se_team > 0 else float("nan")
         clauses.append(
-            f"The simulator {clause}; team-clustered SE {_fmt_diff(se_team)} "
-            f"(z {_fmt(z_team, '.1f')})."
+            f"The simulator {clause}; team-clustered SE {fmt_diff(se_team)} "
+            f"(z {fmt(z_team, '.1f')})."
         )
     clauses.append(simulator_information_clause(both))
     covered = 100 * (1 - m["no_usage_possession_share"])
@@ -1494,18 +1480,18 @@ def _sim_section(
             r.season,
             r.predictor,
             r.n,
-            _fmt(r.brier, ".4f"),
-            _fmt(r.log_loss, ".4f"),
-            _fmt_diff(r.brier_diff),
-            _fmt_diff(r.se_game),
-            _fmt_diff(r.se_team),
-            _fmt(r.z, ".1f"),
+            fmt(r.brier, ".4f"),
+            fmt(r.log_loss, ".4f"),
+            fmt_diff(r.brier_diff),
+            fmt_diff(r.se_game),
+            fmt_diff(r.se_team),
+            fmt(r.z, ".1f"),
         ]
         for r in scores.itertuples()
     ]
     rel_rows = [
-        [r.predictor, r.bin, f"{r.lo:.1f}-{r.hi:.1f}", r.n, _fmt(r.mean_pred, ".3f"),
-         _fmt(r.observed, ".3f")]
+        [r.predictor, r.bin, f"{r.lo:.1f}-{r.hi:.1f}", r.n, fmt(r.mean_pred, ".3f"),
+         fmt(r.observed, ".3f")]
         for r in rel.itertuples()
     ]  # fmt: skip
     ratio = m["margin_implied_sd"] / m["margin_resid_sd"]
@@ -1526,7 +1512,7 @@ def _sim_section(
         [
             "## Possession simulator (H)",
             " ".join(clauses),
-            _bullets(
+            bullets(
                 [
                     "Data tiers: play-by-play stints and rotations (lineups, possessions, RAPM "
                     "draws) plus box (usage rescale).",
@@ -1552,7 +1538,7 @@ def _sim_section(
                 ]
             ),
             "Disclosures:",
-            _bullets(
+            bullets(
                 [
                     "Each game's own stints are among the lineups it samples (about 1% of a "
                     "season).",
@@ -1569,7 +1555,7 @@ def _sim_section(
             ),
             "Scores (brier_diff = predictor minus simulator, positive favours the simulator; "
             "se_game is the iid SE, se_team the SE clustered by home team):",
-            _md_table(
+            md_table(
                 [
                     "season",
                     "predictor",
@@ -1584,9 +1570,9 @@ def _sim_section(
                 score_rows,
             ),  # fmt: skip
             f"![Calibration of home-win probabilities]({svg_link})",
-            _bullets(calibration_stat_lines(games)),
+            bullets(calibration_stat_lines(games)),
             "Reliability (10 equal-width bins):",
-            _md_table(["predictor", "bin", "range", "n", "mean predicted", "observed"], rel_rows),
+            md_table(["predictor", "bin", "range", "n", "mean predicted", "observed"], rel_rows),
         ]
     )
 
@@ -1606,7 +1592,7 @@ def render_report(
     ran = [p for p in PARTS if p in s["parts"]]
     header = [
         "# Phase 4 report: benchmarks, team projection and possession simulator",
-        _bullets(
+        bullets(
             [
                 f"Held-out seasons: {', '.join(s['heldout_seasons'])}",
                 *(
@@ -1638,14 +1624,6 @@ def render_report(
 # ------------------------------------------------------------------ CLI
 
 
-def _csv(raw: str, allowed: Sequence[str], parser: argparse.ArgumentParser) -> list[str]:
-    items = [x.strip() for x in raw.split(",") if x.strip()]
-    bad = [x for x in items if x not in allowed]
-    if bad or not items:
-        parser.error(f"--parts must be a non-empty subset of {list(allowed)}")
-    return items
-
-
 def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
     """Run the named parts and merge their summaries into ``phase4_summary.json``."""
     gate = load_gate(args.gate_dir)  # fails (or asks for a re-plan) before any heavy work
@@ -1674,6 +1652,7 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
             t0 = time.perf_counter()
             result = run_benchmarks(con, systems, coef, args.outputs_dir)
             summary["parts"]["benchmarks"] = stamp(time.perf_counter() - t0) | result
+            write_json(summary_path, summary)
         if "projection" in parts or "sim" in parts:
             t0 = time.perf_counter()
             inputs = _RapmInputs(args)
@@ -1682,13 +1661,14 @@ def run_parts(args: argparse.Namespace, parts: Sequence[str]) -> None:
             t0 = time.perf_counter()
             result = run_projection(inputs, args, gate, commit)
             summary["parts"]["projection"] = stamp(time.perf_counter() - t0, setup) | result
+            write_json(summary_path, summary)
         if "sim" in parts and inputs is not None:
             t0 = time.perf_counter()
             result = run_sim(con, inputs, args, gate, commit)
             summary["parts"]["sim"] = stamp(time.perf_counter() - t0, setup) | result
+            write_json(summary_path, summary)
     finally:
         con.close()
-    _write_json(summary_path, summary)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1710,7 +1690,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", type=Path, default=DUCKDB_PATH)
     parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DIR)
     args = parser.parse_args(argv)
-    parts = _csv(args.parts, PARTS, parser)
+    parts = parse_subset(args.parts, PARTS, "--parts", parser)
     if not args.report_only:
         run_parts(args, parts)
     rel_path = args.outputs_dir / "sim_reliability.parquet"

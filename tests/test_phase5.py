@@ -18,9 +18,9 @@ import pytest
 from scipy.special import ndtr, ndtri
 
 from simnba import era_data, era_segments, era_translate, phase5, three_point
-from simnba.benchmarks import _wilson
 from simnba.exposure import COUNT_STATS
-from simnba.phase2 import _fmt
+from simnba.report_util import fmt
+from simnba.stats_util import clustered_se, wilson
 
 N_PLAYERS = 120
 HEAVY_PLAYERS = 40  # players 1..40 also play ten high-volume games a season (>= 100 3PA)
@@ -294,7 +294,7 @@ def test_large_volume_clause_keeps_pairs_with_at_least_100_target_attempts() -> 
             "hi": [0.5] * 4,
         }
     )
-    lo, hi = _wilson(2, 3)
+    lo, hi = wilson(2, 3)
     assert phase5.large_volume_clause(units) == (
         f"0.667 [{lo:.3f}, {hi:.3f}] for the 3 pairs with at least 100 target-season 3PA"
     )
@@ -1371,7 +1371,7 @@ def test_rank_coverage_is_clustered_by_player() -> None:
     table = phase5.rank_coverage(units).set_index("bin")
     top = units[(units["pred_b2"].notna()) & (units["z_s"] >= 1.645)]
     covered = ((top["y"] >= top["lo"]) & (top["y"] <= top["hi"])).to_numpy(dtype=float)
-    expected = era_translate._clustered_se(covered, top["player_id"].to_numpy())
+    expected = clustered_se(covered, top["player_id"].to_numpy())
     assert table.loc["≥ 95%", "se"] == pytest.approx(expected, abs=1e-12)
 
 
@@ -1577,18 +1577,18 @@ def test_rendered_coefficient_table_prints_each_term_in_its_own_column(run: Path
     assert set(rows) == set(models.index)
     for stat, m in models.iterrows():
         expected = [
-            _fmt(m["const"], ".4f"),
-            _fmt(m["distance"], ".4f"),
-            _fmt(m["inv_minutes"], ".4f"),
-            _fmt(m["rank_sq"], ".4f"),
-            _fmt(m["intercept"], ".4f"),
-            _fmt(m["slope"], ".4f"),
-            _fmt(m["q_lo"], ".3f"),
-            _fmt(m["q_hi"], ".3f"),
+            fmt(m["const"], ".4f"),
+            fmt(m["distance"], ".4f"),
+            fmt(m["inv_minutes"], ".4f"),
+            fmt(m["rank_sq"], ".4f"),
+            fmt(m["intercept"], ".4f"),
+            fmt(m["slope"], ".4f"),
+            fmt(m["q_lo"], ".3f"),
+            fmt(m["q_hi"], ".3f"),
             str(int(m["n_pairs"])),
             str(int(m["n_cross"])),
-            _fmt(m["mean_e"]),
-            _fmt(m["rho"]),
+            fmt(m["mean_e"]),
+            fmt(m["rho"]),
         ]
         assert rows[stat][1:] == expected, stat
 
@@ -1612,10 +1612,10 @@ def _printed_coverage(text: str, header_start: str, table: pd.DataFrame, keys: l
         expected = [
             str(int(saved["n"])),
             str(int(saved["n_players"])),
-            _fmt(saved["coverage"]),
-            _fmt(saved["se"]),
-            _fmt(saved["below"]),
-            _fmt(saved["above"]),
+            fmt(saved["coverage"]),
+            fmt(saved["se"]),
+            fmt(saved["below"]),
+            fmt(saved["above"]),
         ]
         assert printed[len(keys) :] == expected
 
@@ -1646,7 +1646,7 @@ def test_printed_centre_sentence_gives_the_slope_range_in_order(run: Path) -> No
     slopes = _read(run, "interval_models")["slope"]
     text = _sections(run)["Translation back-test"]
     assert (
-        f"run from {_fmt(float(slopes.min()), '.3f')} to {_fmt(float(slopes.max()), '.3f')}" in text
+        f"run from {fmt(float(slopes.min()), '.3f')} to {fmt(float(slopes.max()), '.3f')}" in text
     )
 
 
@@ -1669,8 +1669,8 @@ def test_summary_names_top_coverage_in_both_directions_and_the_weakest_stat(run:
     star = _read(run, "translation_coverage_star_stat")
     worst = star.loc[star["coverage"].idxmin()]
     summary = _sections(run)["Summary"]
-    fwd = _fmt(table.loc[("forward", phase5.TOP_RANK_LABEL), "coverage"])
-    bwd = _fmt(table.loc[("backward", phase5.TOP_RANK_LABEL), "coverage"])
+    fwd = fmt(table.loc[("forward", phase5.TOP_RANK_LABEL), "coverage"])
+    bwd = fmt(table.loc[("backward", phase5.TOP_RANK_LABEL), "coverage"])
     assert f"Top-5% coverage is {fwd} forward and {bwd} backward" in summary
     assert f"the weakest top-5% stat is {worst['stat']} ({worst['direction']}, " in summary
 
@@ -1787,10 +1787,10 @@ def test_direction_sentences_read_the_cell_they_name() -> None:
         ):
             c = cells.loc[(direction, label)]
             assert (
-                f"{name} ({direction}) cover {_fmt(c['coverage'])} (player-clustered SE "
-                f"{_fmt(c['se'])}, n {int(c['n'])} pairs)"
+                f"{name} ({direction}) cover {fmt(c['coverage'])} (player-clustered SE "
+                f"{fmt(c['se'])}, n {int(c['n'])} pairs)"
             ) in text
-            assert f"under lo and over hi are {_fmt(c['below'])} and {_fmt(c['above'])}." in text
+            assert f"under lo and over hi are {fmt(c['below'])} and {fmt(c['above'])}." in text
 
 
 def test_disclosure_eleven_reads_each_direction_from_its_own_row(run: Path, tmp_path: Path) -> None:
@@ -1815,3 +1815,9 @@ def test_rank_reading_is_a_sentence_when_the_se_is_undefined() -> None:
     assert phase5.rank_reading(row) == (
         "Top-5% source ranks (≥ 95%) cover 0.200; the SE is undefined, so there is no verdict."
     )
+
+
+def test_counts_words_each_outcome_once_and_prints_loses() -> None:
+    # a win, a tie and a loss on the 1.96 SE band; the report prints "loses", not "loses to"
+    pairs = [(0.5, 0.1), (0.1, 0.1), (-0.5, 0.1)]
+    assert phase5._counts(pairs) == "beats 1, ties 1, loses 1"

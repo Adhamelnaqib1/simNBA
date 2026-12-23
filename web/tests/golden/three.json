@@ -1,0 +1,166 @@
+{
+ "_about": {
+  "file": "three.json",
+  "generator": "simnba.app_golden",
+  "seed": 42,
+  "what": "three-point translation of posterior intervals (M5b)"
+ },
+ "cases": [
+  {
+   "aSource": 0.0,
+   "aTarget": 0.0,
+   "driftVar": 0.0,
+   "expected": {
+    "hi": 0.41999999999999993,
+    "lo": 0.2800000000000001,
+    "point": 0.35
+   },
+   "hi": 0.42,
+   "lo": 0.28,
+   "median": 0.35
+  },
+  {
+   "aSource": 0.0,
+   "aTarget": 0.3,
+   "driftVar": 0.0,
+   "expected": {
+    "hi": 0.4943068979819996,
+    "lo": 0.34423868416363484,
+    "point": 0.4209099179542638
+   },
+   "hi": 0.42,
+   "lo": 0.28,
+   "median": 0.35
+  },
+  {
+   "aSource": 0.0,
+   "aTarget": 0.3,
+   "driftVar": 0.01,
+   "expected": {
+    "hi": 0.5090465940987127,
+    "lo": 0.33205028755802135,
+    "point": 0.4209099179542638
+   },
+   "hi": 0.42,
+   "lo": 0.28,
+   "median": 0.35
+  },
+  {
+   "aSource": 0.0,
+   "aTarget": -0.4,
+   "driftVar": 0.02,
+   "expected": {
+    "hi": 0.12013699616265593,
+    "lo": 0.03247744403205878,
+    "point": 0.06931725556595597
+   },
+   "hi": 0.16,
+   "lo": 0.05,
+   "median": 0.1
+  },
+  {
+   "aSource": 0.2,
+   "aTarget": 0.9,
+   "driftVar": 0.05,
+   "expected": {
+    "hi": 0.8449109675380678,
+    "lo": 0.6244336492221355,
+    "point": 0.7512827010955052
+   },
+   "hi": 0.69,
+   "lo": 0.5,
+   "median": 0.6
+  },
+  {
+   "aSource": -0.1,
+   "aTarget": 0.4,
+   "driftVar": 0.2,
+   "expected": {
+    "hi": 0.8004905422054333,
+    "lo": 0.31219034119401423,
+    "point": 0.5742785515509694
+   },
+   "hi": 0.61,
+   "lo": 0.3,
+   "median": 0.45
+  },
+  {
+   "aSource": 0.3,
+   "aTarget": -0.2,
+   "driftVar": 0.0,
+   "expected": {
+    "hi": 0.024649174160325003,
+    "lo": 0.006089265991852821,
+    "point": 0.012226830855664334
+   },
+   "hi": 0.04,
+   "lo": 0.01,
+   "median": 0.02
+  },
+  {
+   "aSource": 0.1,
+   "aTarget": 0.1,
+   "driftVar": 0.1,
+   "expected": {
+    "hi": 0.9049272507197098,
+    "lo": 0.6375891448875852,
+    "point": 0.8
+   },
+   "hi": 0.88,
+   "lo": 0.7,
+   "median": 0.8
+  },
+  {
+   "aSource": 0.5,
+   "aTarget": 0.5,
+   "driftVar": 0.03,
+   "expected": {
+    "hi": 0.3586480091892459,
+    "lo": 0.16288823322626705,
+    "point": 0.25
+   },
+   "hi": 0.33,
+   "lo": 0.18,
+   "median": 0.25
+  },
+  {
+   "aSource": -0.6,
+   "aTarget": -0.1,
+   "driftVar": 0.07,
+   "expected": {
+    "hi": 0.7522794678666348,
+    "lo": 0.4723266430527278,
+    "point": 0.6224593312018546
+   },
+   "hi": 0.58,
+   "lo": 0.42,
+   "median": 0.5
+  },
+  {
+   "aSource": 0.0,
+   "aTarget": 1.0,
+   "driftVar": 0.0,
+   "expected": {
+    "hi": 0.4339713018223114,
+    "lo": 0.21187922462605002,
+    "point": 0.324185870675201
+   },
+   "hi": 0.22,
+   "lo": 0.09,
+   "median": 0.15
+  },
+  {
+   "aSource": 0.25,
+   "aTarget": 0.25,
+   "driftVar": 0.0,
+   "expected": {
+    "hi": 0.47000000000000003,
+    "lo": 0.33,
+    "point": 0.4
+   },
+   "hi": 0.47,
+   "lo": 0.33,
+   "median": 0.4
+  }
+ ]
+}

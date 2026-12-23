@@ -46,11 +46,25 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 **M7. Learned miss (added 2026-12-22 at the user's request: fix the range or call it an estimate; both are done).** The Phase 4 range counted rating uncertainty and game luck, not how far the model itself misses. Learned on training seasons only:
 - Back-test: for every origin season Y from 2010-11 to 2022-23, fit `fit_app_rapm` (saved lambda, B = 100, seed 42) on 2007-08 to Y, project every team of Y+1 and Y+2 (as the Phase 4 test does) up to 2023-24. 750 team seasons.
 - Error e = actual - projected; for ortg and drtg e is centred on its origin-season mean, because the app knows the season's scoring level. `miss_sd_r^2 = max(0, mean(e^2 - draw_var - noise_sd^2))`, all rows equal weight.
-- Change: for each origin and team, de = e(Y+2) - e(Y+1); least squares of de^2 - (noise variances) on [1, C]; `change_miss_sd_r^2 = max(0, slope)`. The intercept is what changes with time at a team whose players stay; the tools change players, not time, so it is reported and not used.
+- Change: for each origin and team, de = e(Y+2) - e(Y+1); least squares of de^2 - (noise variances) - (variance over the draws of the paired projected change) on [1, C]; `change_miss_sd_r^2 = max(0, slope)`. The intercept is what changes with time at a team whose players stay; the tools change players, not time, so it is reported and not used.
 - Honest checks: (a) forward: miss_sd learned only from targets no later than the origin, coverage on later targets; (b) held-out 2024-25 and 2025-26, once, with values from training only. The recipe was fixed before (b) and is not changed after it.
+- Correction after review (2026-12-22): the first version did not subtract the draw variance of the change, although the tool adds it again through the mixture, so it was counted twice. This is a correction of the definition, decided before the new held-out counts were known.
+- Change coverage is reported twice: the range the tools show (slope only) and with the intercept (a real season change also has a year passing). Neither is a clean test of a swap, and the testing page says so.
+- Miss of 0 with C above 0: the ends are the plain 2.5 and 97.5 percentiles of the draws (linear interpolation, as numpy).
 - Disclosure for the testing page: the miss was added after the first held-out test had shown the range too narrow (37 of 60).
-- Prototype (orchestrator, scratch): miss_sd net 2.89, ortg 2.06, drtg 1.85; change 1.88, 1.43, 1.04; forward coverage 96%, 95%, 97% of 570; held-out 53, 56, 53 of 60; held-out changes 24, 29, 26 of 30.
+- Prototype (orchestrator, scratch, before the correction): miss_sd net 2.89, ortg 2.06, drtg 1.85; change 1.88, 1.43, 1.04; forward coverage 96%, 95%, 97% of 570; held-out 53, 56, 53 of 60; held-out changes 24, 29, 26 of 30.
 - The simulator does not use it: its margin ranges already hold 97%.
+
+**M8. Learned shrink (added 2026-12-22, user: "fix all problems").** Projections run too far from the league average: in the back-test actual net moved 0.72 per projected point.
+- One factor k for offence and defence (separate factors do not help: forward net rmse 3.26 with one, 3.29 with two; with one, ortg and drtg still run slightly far): k = sum(a p) / sum(p^2), a and p = actual and projected net minus their origin-season means, all M7 back-test rows (training seasons only). 95% interval by team bootstrap (seed 42).
+- Applied to every rating: o, d and their draws times k, Obar and Dbar (point and draws) times k, level' = level + (1 - k)(Obar - Dbar) with the point means. So rating' = league mean + k (rating - league mean). An unrated player stays 0. All tools use the scaled values; the exporter scales once and the site knows only scaled numbers.
+- Criterion, recorded before any held-out number of the scaled model is computed (the prototype had already met it on training rows, so it is a record, not a test): in the forward check (k from targets no later than the origin) the squared error of net falls with z >= 1.96, SE clustered by team, and the rmse of ortg and drtg is not higher. Prototype: net rmse 3.51 to 3.26, z 3.5, ortg and drtg also better.
+- M7 is learned after the shrink: errors, draw variances and changes all use scaled values. Centred squared errors, and the squared changes of ortg and drtg, are multiplied by n/(n - 1), n = teams in the origin and season.
+- Held-out, once, reported whatever it shows: rmse before and after, both against the Phase 4 baselines (`validate_projection`), coverage as in M7. Disclosure: the decision came after the unscaled held-out results were known.
+- Simulator: T18 scores the 2,454 held-out games again with scaled ratings, against the same baselines, and repeats the lineup check; the site quotes only these numbers.
+- **Meaning of the number:** a forecast of how good this group should be from here, not a description of 2025-26. With a season inside the ratings its own slope is about 1, so the scaled number is a worse description of that season. Every team screen says "how good this group should be from here, not how it did in 2025-26", and an unedited real team shows its actual 2025-26 net rating beside the estimate (from field.json). The number is never called the team's rating.
+- **Held-out result, to be shown on the testing page as it is:** the shrink met its criterion on training rows (net rmse 3.50 to 3.26, z 3.6, 570 rows), but the 60 held-out team-seasons do not confirm it: net rmse 4.42 to 4.51 (slightly worse, z -0.5), ortg 3.43 to 3.37 and drtg 3.47 to 3.44 (slightly better, z 0.6 and 0.4, on errors minus the season mean). Coverage of net 49 of 60. No page may say that the shrink made held-out team scores better.
+- Limits for the testing page: k is learned one (0.76) and two (0.68) seasons ahead, so ageing is part of it; its own uncertainty (SE about 0.04) is not in the ranges; k belongs to this lambda and is learned again if lambda changes; lambda itself was chosen on seasons that include the back-test targets; ortg and drtg coverage is judged relative to the season average; the change range is a rough estimate, no data here tests a pure swap; held-out teams missed by more than the training ones.
 
 **What each screen must say (from the reports; T5 exports the numbers, nobody types them):**
 
@@ -61,7 +75,7 @@ The simulator needs about 400,000 random possessions per game, which a browser w
 | Trade | System fit is left out because it did not improve predictions |
 | System fit | The style terms lost to the same model without them (0.107 worse, 2.7 SE). First line of the page |
 | Era machine | The translation lost to a pace-only adjustment for field goal attempts and defensive rebounds. Shown on those rows |
-| Simulator | Beat the rating-only baseline (Brier 0.224 against 0.234), tied the simple normal model. Its margin ranges are too wide (97% coverage) |
+| Simulator | Result against the rating-only baseline and the simple normal model, and margin coverage, from the T18 rerun (with unscaled ratings: Brier 0.224 against 0.234, a tie with the normal model, 97% coverage) |
 
 ## Design direction
 - **Product:** test a basketball decision and see how sure the answer is. **Character:** direct, physical, honest. **World:** a coach's magnet board in a school gym.
@@ -96,6 +110,13 @@ Each line has a test in the named task.
 3. A shared URL with an unknown player id or season, or cut short: opens with what is valid and says what was dropped (T4).
 4. A player with no rating, no position or no usage row: shown as unrated, never as 0.0 with a range (T7, T9).
 5. Data file fails to load, or a phone goes offline midway: error state with Retry, chosen team kept (T4).
+
+## UI first (user, 2026-12-22)
+Another branch is changing the formulas. Until it is done: work on the site's look and menus only (`web/`), no maths, no `src/`, no `main` merge, no model runs.
+- **On hold:** T17 (built, last review stopped, not merged), T18, T5, T6, T7, T8, T9, T12, T13, T14, T15.
+- **Go on:** T21, T22, T10, T11, T23, T24, T25, T26.
+- Pages never calculate. They ask an `Engine` (T22) and draw its answer. The site ships with the engine "not connected", which shows a plain message and no number. T12 to T14 later connect the real maths.
+- Sample numbers exist only in test pages under `/parts/`. A normal build leaves those pages out.
 
 ## Tasks
 
@@ -143,6 +164,45 @@ Each line has a test in the named task.
 - **Tests:** `uv run pytest -q tests/test_app_range.py`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** python-pro, data:statistical-analysis
 
+### T18 — Simulator check with scaled ratings
+- **Files:** `src/simnba/app_lineups.py`, `tests/test_app_lineups.py`
+- **Shared resources:** `outputs/app_lineups`
+- **Depends on:** T3, T17
+- **Acceptance criteria:**
+  - [ ] With k = 1 the Phase 4 probabilities come back exactly; with the learned k: Brier, log loss, margin coverage and verdicts against both Phase 4 baselines, and the sampled-lineup check, on the same 2,454 games
+  - [ ] The parked minors of T3 are fixed (simpler edge guard, two wiring tests, note built from numbers, stale comment)
+- **Tests:** `uv run pytest -q tests/test_app_lineups.py`
+- **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** python-pro, data:validate-data
+
+### T19 — Leftovers in the app ratings
+- **Files:** `src/simnba/app_model.py`, `tests/test_app_model.py`
+- **Shared resources:** none
+- **Depends on:** T2
+- **Acceptance criteria:**
+  - [ ] The `covers` text in the check is right for every `--train-last`; the factor branch of `main` is tested; synthetic tests raise no warnings; fitted numbers unchanged
+- **Tests:** `uv run pytest -q tests/test_app_model.py`
+- **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** python-pro
+
+### T20 — Leftovers in the web shell
+- **Files:** `web/components/TopNav.tsx`, `web/tests/e2e/shell.spec.ts`, `web/tests/e2e/helpers.ts`, `web/app/globals.css`
+- **Shared resources:** none
+- **Depends on:** T1
+- **Acceptance criteria:**
+  - [ ] Focus scrolling uses a React handler, not an effect; width tests do not depend on a project name; the nav shows that more links follow whenever it is cut off; the shell tests pass 5 times in a row with the machine busy
+- **Tests:** `npm --prefix web run e2e -- shell`
+- **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** hallmark, unslop
+
+### T21 — Test server that drops no requests
+- **Files:** `web/playwright.config.ts`, `web/tests/e2e/server.mjs`, `web/tests/e2e/shell.spec.ts`, `web/components/TopNav.tsx`
+- **Shared resources:** none
+- **Depends on:** T20
+- **Acceptance criteria:**
+  - [ ] e2e serves `web/out` with a small Node server (standard library only) instead of `python3 -m http.server`, which drops script requests under load (2 to 13% of runs of one test); each checkout gets its own port and never reuses another checkout's server
+  - [ ] "a hint appears when the links grow wider" passes 200 of 200; no retries, no longer timeouts
+  - [ ] Tests that need a running page wait for it; comment and code lines at most 100 characters
+- **Tests:** `npm --prefix web run e2e`
+- **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** superpowers:systematic-debugging, engineering:testing-strategy
+
 ### T4 — Data contract, loader, URL state, golden cases
 - **Files:** `web/lib/data/types.ts`, `web/lib/data/load.ts`, `web/lib/state/url.ts`, `web/tests/unit/data.test.ts`, `web/tests/unit/url.test.ts`, `web/tests/fixtures`, `web/tests/golden`, `src/simnba/app_golden.py`, `tests/test_app_golden.py`
 - **Shared resources:** `web data contract`
@@ -158,7 +218,7 @@ Each line has a test in the named task.
 ### T5 — Export: teams, ratings, statements
 - **Files:** `src/simnba/app_export.py`, `tests/test_app_export.py`
 - **Shared resources:** `web/public/data teams`
-- **Depends on:** T2, T3, T4, T17
+- **Depends on:** T2, T3, T4, T17, T18
 - **Acceptance criteria:**
   - [ ] Writes the T4 team files for the 30 teams of 2025-26: roster, position, minutes scaled to 240, pace; plus every player rated since 2007-08
   - [ ] A traded player appears once per team with that team's minutes; a player with no roster position gets `null`
@@ -207,10 +267,21 @@ Each line has a test in the named task.
 - **Tests:** `npm --prefix web test -- simulate`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical). **Skills:** typescript-pro
 
+### T22 — Results interface and test pages
+- **Files:** `web/lib/results`, `web/tests/fixtures/sampleEngine.ts`, `web/tests/unit/results.test.ts`, `web/next.config.ts`, `web/package.json`, `web/eslint.config.mjs`, `web/app/parts/page.parts.tsx`, `web/tests/e2e/parts.spec.ts`
+- **Shared resources:** `web results interface`
+- **Depends on:** T4, T21
+- **Acceptance criteria:**
+  - [ ] Types and `Engine` as in the brief; `notConnected` answers every call with the problem `not_connected`; no calculation
+  - [ ] `npm run build` holds no `/parts/` page and no sample number; `npm run build:e2e` holds them
+  - [ ] No new package; the lockfile does not change
+- **Tests:** `npm --prefix web test -- results`; `npm --prefix web run e2e -- parts`
+- **Model:** haiku. **Reviewer:** `reviewer` (public interface). **Skills:** typescript-pro
+
 ### T10 — Magnet board
-- **Files:** `web/components/board`, `web/tests/e2e/board.spec.ts`
+- **Files:** `web/components/board`, `web/app/parts/board`, `web/tests/e2e/board.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T4
+- **Depends on:** T4, T22
 - **Acceptance criteria:**
   - [ ] Court, five spots, bench tray, magnets as in the mockup, position on the disc; unrated players have a dashed disc and say so in text
   - [ ] Three ways to move a player: drag (mouse and touch), tap then tap, keyboard; each move announced to screen readers; Undo restores the last move
@@ -219,19 +290,69 @@ Each line has a test in the named task.
 - **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
 
 ### T11 — Range mark, dot field, histogram, picker, notes
-- **Files:** `web/components/ui`, `web/components/charts`, `web/tests/e2e/ui.spec.ts`
+- **Files:** `web/components/ui`, `web/components/charts`, `web/app/parts/ui`, `web/tests/e2e/ui.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T4
+- **Depends on:** T4, T22
 - **Acceptance criteria:**
   - [ ] `RangeMark`, `TeamField`, `MarginHistogram`, `RangeTable`, `PlayerPicker` (search ignores accents and case), `MinutesSlider`, `TestNote`, `Button`, `LoadState`
   - [ ] Charts have hover and keyboard read-out, a text summary and a table view; axis text is HTML, at least 12px on a phone
 - **Tests:** `npm --prefix web run e2e -- ui`
 - **Model:** haiku. **Reviewer:** `reviewer-routine`. **Skills:** dataviz, hallmark, unslop
 
+### T27 — Shared frame of the tool pages
+- **Files:** `web/components/pages/frame`, `web/lib/state/minutes.ts`, `web/lib/state/useLinkState.ts`, `web/lib/results/source.ts`, `web/tests/fixtures/sampleSource.ts`, `web/app/parts/frame`, `web/app/parts/page.parts.tsx`, `web/tests/unit/minutes.test.ts`, `web/tests/unit/linkState.test.ts`, `web/tests/e2e/frame.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22
+- **Acceptance criteria:**
+  - [ ] One page source (files and engine), link state with Back and Forward, minutes that always add to 240.0, page head, panel, answer states, copy link
+  - [ ] No model number is calculated; no new package
+- **Tests:** `npm --prefix web test -- minutes linkState`; `npm --prefix web run e2e -- frame`
+- **Model:** haiku. **Reviewer:** `reviewer` (public interface). **Skills:** typescript-pro, vercel:react-best-practices
+
+### T23 — Layout: Team builder and Player swap
+- **Files:** `web/components/pages/team`, `web/app/page.tsx`, `web/app/swap`, `web/app/parts/team`, `web/app/parts/swap`, `web/tests/e2e/team-layout.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22, T27
+- **Acceptance criteria:**
+  - [ ] Both screens match the design table and the mockup, with sample numbers under `/parts/`; minutes keep 240 and the user sees whose minutes moved
+  - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
+- **Tests:** `npm --prefix web run e2e -- team-layout`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+
+### T24 — Layout: Simulator and Trade lab
+- **Files:** `web/components/pages/games`, `web/app/simulator`, `web/app/trade`, `web/app/parts/simulator`, `web/app/parts/trade`, `web/tests/e2e/games-layout.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22, T27
+- **Acceptance criteria:**
+  - [ ] Both screens match the design table, with sample numbers under `/parts/`; Trade lab says salaries are not checked
+  - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
+- **Tests:** `npm --prefix web run e2e -- games-layout`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+
+### T25 — Layout: Era machine, System fit, How it was tested
+- **Files:** `web/components/pages/eras`, `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/app/parts/eras`, `web/app/parts/fit`, `web/app/parts/tested`, `web/tests/e2e/eras-layout.spec.ts`
+- **Shared resources:** none
+- **Depends on:** T10, T11, T22, T27
+- **Acceptance criteria:**
+  - [ ] The three screens match the design table, with sample numbers under `/parts/`; System fit opens with its verdict
+  - [ ] Loading, empty, error, not connected and full states; state in the URL; dropped link parts named; light, dark, 390, 768 and 1360px
+- **Tests:** `npm --prefix web run e2e -- eras-layout`
+- **Model:** haiku. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, apple-design
+
+### T26 — UI audit before the numbers
+- **Files:** `web/app`, `web/components`, `web/tests/e2e`
+- **Shared resources:** none
+- **Depends on:** T23, T24, T25
+- **Acceptance criteria:**
+  - [ ] sloplint app scope 0 FAIL; no-ai-slop, unslop and apple-design findings fixed; axe 0 violations in light and dark at 390, 768 and 1360px; full keyboard run; 200% text
+  - [ ] Pictures of all screens, marked as sample numbers, shown to the user
+- **Tests:** `npm --prefix web run e2e`
+- **Model:** haiku for fixes, opus for the audit. **Reviewer:** `reviewer`. **Skills:** hallmark, unslop, no-ai-slop, apple-design
+
 ### T12 — Team builder and Player swap pages
 - **Files:** `web/app/page.tsx`, `web/app/swap`, `web/tests/e2e/team.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T7, T10, T11
+- **Depends on:** T7, T10, T11, T23, T26
 - **Acceptance criteria:**
   - [ ] Both screens match the design table; the numbers update as minutes or players change; other players' minutes rescale to keep 240 and the user sees it
   - [ ] The five on the floor show their combined usage and what cutting to 100% costs, as information only
@@ -242,7 +363,7 @@ Each line has a test in the named task.
 ### T13 — Simulator and Trade lab pages
 - **Files:** `web/app/simulator`, `web/app/trade`, `web/tests/e2e/games.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T7, T9, T10, T11
+- **Depends on:** T7, T9, T10, T11, T24, T26
 - **Acceptance criteria:**
   - [ ] Simulator: two teams, home side choice, win chance, margin histogram, seed shown, share link repeats the result
   - [ ] Trade: up to all players either way; incoming players take the outgoing minutes in order, editable; both teams show change with range; says salaries are not checked
@@ -252,7 +373,7 @@ Each line has a test in the named task.
 ### T14 — Era machine, System fit, How it was tested
 - **Files:** `web/app/eras`, `web/app/fit`, `web/app/tested`, `web/tests/e2e/eras.spec.ts`
 - **Shared resources:** none
-- **Depends on:** T8, T11
+- **Depends on:** T8, T11, T25, T26
 - **Acceptance criteria:**
   - [ ] Era: all 11 stats and 3-point percentage with ranges; the two losing stats marked; warning flag shown
   - [ ] System fit opens with its verdict; testing page lists each model, its baseline, win, tie or loss, coverage, seasons, tiers, and the exact meaning of "likely"
@@ -287,18 +408,25 @@ Each line has a test in the named task.
 - T5 and T6 write different files under `web/public/data`; T15 is the only task that writes both.
 
 ## Execution waves
+Tasks on hold (see "UI first") are skipped until the formulas are done; the UI tasks keep this order among themselves.
+
 | Wave | Tasks (run simultaneously) | Waits for |
 |---|---|---|
 | 1 | T1 Web project, tokens, shell, T2 App ratings, T3 Sampled fives check | — |
-| 2 | T17 Learned miss for the ranges, T4 Data contract, loader, URL state, golden cases | W1 |
-| 3 | T5 Export: teams, ratings, statements, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage, T8 Model: era translation, 3-point, system fit | W2 |
-| 4 | T9 Model: simulator and worker, T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes | W3 |
-| 5 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested, T15 Full export run and output check | W4 |
-| 6 | T16 Finish pass, docs, commands | W5 |
+| 2 | T17 Learned miss for the ranges, T19 Leftovers in the app ratings, T20 Leftovers in the web shell, T4 Data contract, loader, URL state, golden cases | W1 |
+| 3 | T18 Simulator check with scaled ratings, T21 Test server that drops no requests, T6 Export: eras and system fit, T7 Model: projection, swap, trade, usage | W2 |
+| 4 | T8 Model: era translation, 3-point, system fit, T9 Model: simulator and worker | W3 |
+| 5 | T5 Export: teams, ratings, statements, T22 Results interface and test pages | W4 |
+| 6 | T10 Magnet board, T11 Range mark, dot field, histogram, picker, notes, T15 Full export run and output check | W5 |
+| 7 | T27 Shared frame of the tool pages | W6 |
+| 8 | T23 Layout: Team builder and Player swap, T24 Layout: Simulator and Trade lab, T25 Layout: Era machine, System fit, How it was tested | W7 |
+| 9 | T26 UI audit before the numbers | W8 |
+| 10 | T12 Team builder and Player swap pages, T13 Simulator and Trade lab pages, T14 Era machine, System fit, How it was tested | W9 |
+| 11 | T16 Finish pass, docs, commands | W10 |
 
 ## Risks
 1. **Ported maths drifts from Python.** Golden tests in T7-T9 and two real-number checks in T12 and T14.
-2. **Team ranges were too narrow (62% coverage).** Fixed with a learned miss (M7, T17) at the user's request. On the held-out teams it holds about 88%, still a little under 95%; the testing page says so.
+2. **Team ranges were too narrow (62% coverage).** Fixed with a learned miss (M7, T17) at the user's request. On the held-out teams it holds 49 of 60 (82%) after the shrink, was 37 of 60; still under 95%, the testing page says so.
 3. **Haiku on visual work.** The mockup fixes the look, and T16 has an Opus audit.
 4. **Merge with `feat/simnba-fixes-2`.** New files only; imports are the one contact point.
 5. **Public data.** The site would publish figures derived from stats.nba.com. The user should be comfortable with that before deploying.

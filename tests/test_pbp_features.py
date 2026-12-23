@@ -7,7 +7,9 @@ import duckdb
 import pandas as pd
 import pytest
 
+from simnba import pbp_features
 from simnba.config import DUCKDB_PATH
+from simnba.games import check_seasons
 from simnba.pbp_features import ZONES, games_without_pbp, pbp_zone_counts
 
 COLUMNS = [
@@ -147,6 +149,20 @@ def test_three_team_rows_raises() -> None:
 def test_invalid_season_raises() -> None:
     with pytest.raises(ValueError, match="invalid season"):
         pbp_zone_counts(make_con([shot(1, 0, 0)], LOG), ["2023-25"])
+
+
+def test_empty_seasons_raises_for_zone_counts() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        pbp_zone_counts(make_con([shot(1, 0, 0)], LOG), [])
+
+
+def test_empty_seasons_raises_for_games_without_pbp() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        games_without_pbp(make_con([shot(1, 0, 0)], LOG), [])
+
+
+def test_pbp_features_shares_check_seasons() -> None:
+    assert pbp_features.check_seasons is check_seasons
 
 
 def _real_db() -> Path | None:

@@ -1,6 +1,7 @@
 """Plan the exact stats.nba.com requests for each fetch tier."""
 
-from collections.abc import Sequence
+import itertools
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from simnba.config import Tier, tier_available
@@ -35,6 +36,123 @@ def _check(tier: Tier, season: str, allowed: tuple[Tier, ...], kind: str) -> Non
         raise ValueError(f"tier {tier!r} is not available for {season}")
 
 
+# A row of the season table: tier, endpoint, and params as (name, values). The planner
+# makes one request per combination of values, the first param varying slowest. Param names and
+# values form the cache key, so changing one triggers a new download; order is kept only so the
+# request lists stay stable. The season param is always first and is added by season_requests.
+_ParamSpec = tuple[tuple[str, tuple[Value, ...]], ...]
+_SeasonRow = tuple[Tier, str, _ParamSpec]
+
+_SEASON_TYPE = ("season_type_all_star", (REGULAR,))
+_PER_MODE_DETAILED = ("per_mode_detailed", ("Totals",))
+_PER_MODE_SIMPLE = ("per_mode_simple", ("Totals",))
+_PT_MEASURES = (
+    "SpeedDistance", "Rebounding", "Possessions", "CatchShoot", "PullUpShot", "Defense",
+    "Drives", "Passing", "ElbowTouch", "PostTouch", "PaintTouch", "Efficiency",
+)  # fmt: skip
+_DEFENSE_CATEGORIES = (
+    "Overall", "3 Pointers", "2 Pointers", "Less Than 6Ft", "Less Than 10Ft",
+    "Greater Than 15Ft",
+)  # fmt: skip
+_PLAY_TYPES = (
+    "Transition", "Isolation", "PRBallHandler", "PRRollman", "Postup", "Spotup",
+    "Handoff", "Cut", "OffScreen", "OffRebound", "Misc",
+)  # fmt: skip
+
+_SEASON_TABLE: tuple[_SeasonRow, ...] = (
+    (
+        "gamelogs",
+        "LeagueGameLog",
+        (("player_or_team_abbreviation", ("T", "P")), _SEASON_TYPE),
+    ),
+    (
+        "box",
+        "LeagueDashPlayerStats",
+        (
+            (
+                "measure_type_detailed_defense",
+                ("Base", "Advanced", "Usage", "Scoring", "Defense", "Misc"),
+            ),
+            _PER_MODE_DETAILED,
+            _SEASON_TYPE,
+        ),
+    ),
+    (
+        "box",
+        "LeagueDashTeamStats",
+        (
+            (
+                "measure_type_detailed_defense",
+                ("Base", "Advanced", "Four Factors", "Misc", "Scoring", "Opponent"),
+            ),
+            _PER_MODE_DETAILED,
+            _SEASON_TYPE,
+        ),
+    ),
+    (
+        "shots",
+        "LeagueDashPlayerShotLocations",
+        (
+            ("distance_range", ("By Zone",)),
+            ("measure_type_simple", ("Base",)),
+            _PER_MODE_DETAILED,
+            _SEASON_TYPE,
+        ),
+    ),
+    (
+        "shots",
+        "LeagueDashTeamShotLocations",
+        (
+            ("distance_range", ("By Zone",)),
+            ("measure_type_simple", ("Base", "Opponent")),
+            _PER_MODE_DETAILED,
+            _SEASON_TYPE,
+        ),
+    ),
+    ("schedule", "ScheduleLeagueV2", ()),
+    (
+        "tracking",
+        "LeagueDashPtStats",
+        (
+            ("player_or_team", ("Player", "Team")),
+            ("pt_measure_type", _PT_MEASURES),
+            _PER_MODE_SIMPLE,
+            _SEASON_TYPE,
+        ),
+    ),
+    (
+        "tracking",
+        "LeagueDashPtDefend",
+        (("defense_category", _DEFENSE_CATEGORIES), _PER_MODE_SIMPLE, _SEASON_TYPE),
+    ),
+    (
+        "tracking",
+        "LeagueDashPtTeamDefend",
+        (("defense_category", _DEFENSE_CATEGORIES), _PER_MODE_SIMPLE, _SEASON_TYPE),
+    ),
+    (
+        "playtypes",
+        "SynergyPlayTypes",
+        (
+            ("player_or_team_abbreviation", ("P", "T")),
+            ("type_grouping_nullable", ("offensive", "defensive")),
+            ("play_type_nullable", _PLAY_TYPES),
+            _PER_MODE_SIMPLE,
+            _SEASON_TYPE,
+        ),
+    ),
+    ("hustle", "LeagueHustleStatsPlayer", (("per_mode_time", ("Totals",)), _SEASON_TYPE)),
+    ("hustle", "LeagueHustleStatsTeam", (("per_mode_time", ("Totals",)), _SEASON_TYPE)),
+)
+
+
+def _expand(spec: _ParamSpec) -> Iterator[tuple[tuple[str, Value], ...]]:
+    """Yield one param tuple per combination of values, first param varying slowest."""
+    names = [name for name, _ in spec]
+    for combo in itertools.product(*(values for _, values in spec)):
+        yield tuple(zip(names, combo, strict=True))
+
+
 def season_requests(tier: Tier, season: str) -> list[Request]:
     """Requests for a tier that is fetched once per season."""
     _check(
@@ -43,119 +161,12 @@ def season_requests(tier: Tier, season: str) -> list[Request]:
         ("gamelogs", "box", "shots", "schedule", "tracking", "playtypes", "hustle"),
         "season",
     )
-    st = ("season_type_all_star", REGULAR)
-    s = ("season", season)
-    out: list[Request] = []
-    if tier == "gamelogs":
-        for pt in ("T", "P"):
-            out.append(_req("LeagueGameLog", season, s, ("player_or_team_abbreviation", pt), st))
-    elif tier == "box":
-        for m in ("Base", "Advanced", "Usage", "Scoring", "Defense", "Misc"):
-            out.append(
-                _req(
-                    "LeagueDashPlayerStats",
-                    season,
-                    s,
-                    ("measure_type_detailed_defense", m),
-                    ("per_mode_detailed", "Totals"),
-                    st,
-                )
-            )
-        for m in ("Base", "Advanced", "Four Factors", "Misc", "Scoring", "Opponent"):
-            out.append(
-                _req(
-                    "LeagueDashTeamStats",
-                    season,
-                    s,
-                    ("measure_type_detailed_defense", m),
-                    ("per_mode_detailed", "Totals"),
-                    st,
-                )
-            )
-    elif tier == "shots":
-        out.append(
-            _req(
-                "LeagueDashPlayerShotLocations",
-                season,
-                s,
-                ("distance_range", "By Zone"),
-                ("measure_type_simple", "Base"),
-                ("per_mode_detailed", "Totals"),
-                st,
-            )
-        )
-        for m in ("Base", "Opponent"):
-            out.append(
-                _req(
-                    "LeagueDashTeamShotLocations",
-                    season,
-                    s,
-                    ("distance_range", "By Zone"),
-                    ("measure_type_simple", m),
-                    ("per_mode_detailed", "Totals"),
-                    st,
-                )
-            )
-    elif tier == "schedule":
-        out.append(_req("ScheduleLeagueV2", season, s))
-    elif tier == "tracking":
-        measures = (
-            "SpeedDistance", "Rebounding", "Possessions", "CatchShoot", "PullUpShot", "Defense",
-            "Drives", "Passing", "ElbowTouch", "PostTouch", "PaintTouch", "Efficiency",
-        )  # fmt: skip
-        for pot in ("Player", "Team"):
-            for m in measures:
-                out.append(
-                    _req(
-                        "LeagueDashPtStats",
-                        season,
-                        s,
-                        ("player_or_team", pot),
-                        ("pt_measure_type", m),
-                        ("per_mode_simple", "Totals"),
-                        st,
-                    )
-                )
-        categories = (
-            "Overall", "3 Pointers", "2 Pointers", "Less Than 6Ft", "Less Than 10Ft",
-            "Greater Than 15Ft",
-        )  # fmt: skip
-        for endpoint in ("LeagueDashPtDefend", "LeagueDashPtTeamDefend"):
-            for c in categories:
-                out.append(
-                    _req(
-                        endpoint,
-                        season,
-                        s,
-                        ("defense_category", c),
-                        ("per_mode_simple", "Totals"),
-                        st,
-                    )
-                )
-    elif tier == "playtypes":
-        play_types = (
-            "Transition", "Isolation", "PRBallHandler", "PRRollman", "Postup", "Spotup",
-            "Handoff", "Cut", "OffScreen", "OffRebound", "Misc",
-        )  # fmt: skip
-        for pt in ("P", "T"):
-            for grouping in ("offensive", "defensive"):
-                for p in play_types:
-                    out.append(
-                        _req(
-                            "SynergyPlayTypes",
-                            season,
-                            s,
-                            ("player_or_team_abbreviation", pt),
-                            ("type_grouping_nullable", grouping),
-                            ("play_type_nullable", p),
-                            ("per_mode_simple", "Totals"),
-                            st,
-                        )
-                    )
-    else:  # hustle
-        for endpoint in ("LeagueHustleStatsPlayer", "LeagueHustleStatsTeam"):
-            out.append(_req(endpoint, season, s, ("per_mode_time", "Totals"), st))
-    return out
+    return [
+        _req(endpoint, season, ("season", season), *params)
+        for row_tier, endpoint, spec in _SEASON_TABLE
+        if row_tier == tier
+        for params in _expand(spec)
+    ]
 
 
 def team_requests(tier: Tier, season: str, team_ids: Sequence[int]) -> list[Request]:

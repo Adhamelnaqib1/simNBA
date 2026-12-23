@@ -6,11 +6,13 @@ the module constants (so the run needs 3 training seasons, not 17), and calls ``
 path given explicitly.
 """
 
+import argparse
 import json
 import math
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import numpy as np
@@ -1029,3 +1031,104 @@ def test_sim_alone_refuses_a_projection_made_with_another_B(
     args[args.index("--B") + 1] = "6"
     with pytest.raises(ValueError, match="projection"):
         phase4.main(args)
+
+
+def _raise(*args: Any, **kwargs: Any) -> Any:
+    raise RuntimeError("part failed")
+
+
+def _stub_run_parts(monkeypatch: pytest.MonkeyPatch, commit: str) -> None:
+    """Replace every heavy step of ``run_parts`` with a stub that returns small counts."""
+    gate = {"verdict": "stub"}
+    monkeypatch.setattr(phase4, "git_commit", lambda: commit)
+    monkeypatch.setattr(phase4, "load_gate", lambda gate_dir: gate)
+    monkeypatch.setattr(phase4, "_phase2", lambda phase2_dir: (None, None))
+    monkeypatch.setattr(phase4, "_RapmInputs", lambda args: object())
+    monkeypatch.setattr(phase4, "run_benchmarks", lambda *a, **k: {"n_rows": 4})
+    monkeypatch.setattr(phase4, "run_projection", lambda *a, **k: {"n_rows": 6})
+    monkeypatch.setattr(phase4, "run_sim", lambda *a, **k: {"n_rows": 8})
+
+
+def _run_parts_args(tmp_path: Path, seed: int) -> argparse.Namespace:
+    db = tmp_path / "simnba.duckdb"
+    duckdb.connect(str(db)).close()
+    return argparse.Namespace(
+        gate_dir=tmp_path / "gate",
+        outputs_dir=tmp_path / "outputs",
+        seed=seed,
+        phase2_dir=tmp_path / "phase2",
+        db=db,
+    )
+
+
+def test_run_parts_saves_part_one_before_part_two_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    monkeypatch.setattr(phase4, "run_projection", _raise)
+    args = _run_parts_args(tmp_path, seed=7)
+    summary_path = args.outputs_dir / phase4.SUMMARY_FILE
+    summary_path.parent.mkdir(parents=True)
+    old = {"parts": {"sim": {"seed": 42, "git_commit": "old-commit"}}, "gate": {"verdict": "old"}}
+    summary_path.write_text(json.dumps(old))
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        phase4.run_parts(args, ["benchmarks", "projection"])
+
+    saved = json.loads(summary_path.read_text())
+    assert saved["parts"]["benchmarks"]["seed"] == 7
+    assert saved["parts"]["benchmarks"]["git_commit"] == "new-commit"
+    assert saved["parts"]["benchmarks"]["n_rows"] == 4
+    assert saved["gate"] == {"verdict": "stub"}
+    assert "projection" not in saved["parts"]
+
+
+def test_run_parts_keeps_the_old_summary_byte_identical_when_part_one_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    monkeypatch.setattr(phase4, "run_benchmarks", _raise)
+    args = _run_parts_args(tmp_path, seed=7)
+    summary_path = args.outputs_dir / phase4.SUMMARY_FILE
+    summary_path.parent.mkdir(parents=True)
+    summary_path.write_text(json.dumps({"parts": {"sim": {"git_commit": "old-commit"}}}))
+    before = summary_path.read_bytes()
+
+    with pytest.raises(RuntimeError, match="part failed"):
+        phase4.run_parts(args, ["benchmarks", "projection"])
+
+    assert summary_path.read_bytes() == before
+
+
+def test_run_parts_full_run_records_every_part_with_its_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_run_parts(monkeypatch, commit="new-commit")
+    args = _run_parts_args(tmp_path, seed=7)
+
+    phase4.run_parts(args, ["benchmarks", "projection", "sim"])
+
+    saved = json.loads((args.outputs_dir / phase4.SUMMARY_FILE).read_text())
+    assert saved["heldout_seasons"] == list(phase4.TARGETS)
+    assert saved["gate"] == {"verdict": "stub"}
+    assert set(saved["parts"]) == {"benchmarks", "projection", "sim"}
+    for part in saved["parts"].values():
+        assert part["seed"] == 7
+        assert part["git_commit"] == "new-commit"
+
+
+def test_phase2_rejects_nan_possession_coef(tmp_path: Path) -> None:
+    (tmp_path / "systems_summary.json").write_text('{"possession_coef": NaN}')
+    with pytest.raises(ValueError, match="possession_coef"):
+        phase4._phase2(tmp_path)
+
+
+def test_phase2_missing_summary_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="run Phase 2 first"):
+        phase4._phase2(tmp_path)
+
+
+def test_cli_bad_parts_error_names_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        phase4.main(["--parts", "projection,nonsense"])
+    assert "--parts must be a non-empty subset" in capsys.readouterr().err

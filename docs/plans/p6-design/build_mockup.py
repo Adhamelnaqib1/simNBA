@@ -96,8 +96,8 @@ axis = "".join(
     f'<text x="{x(v)}" y="{H + 14}" text-anchor="middle">{signed(v) if v else "0"}</text>'
     for v in (-15, -10, -5, 0, 5, 10)
 ).replace(".0", "")
-chart = f"""<svg class="field" viewBox="0 0 {W} {H + 20}" role="img" aria-label="570 real team seasons by net rating. This team is projected at plus 7.4, range plus 2.9 to plus 11.0.">
-<rect class="band" x="{x(2.9)}" y="0" width="{x(11.0) - x(2.9):.1f}" height="{H}"/>{"".join(dots)}
+chart = f"""<svg class="field" viewBox="0 0 {W} {H + 20}" role="img" aria-label="570 real team seasons by net rating. This team is projected at plus 7.4, range 0.0 to plus 13.9.">
+<rect class="band" x="{x(0.0)}" y="0" width="{x(13.9) - x(0.0):.1f}" height="{H}"/>{"".join(dots)}
 <line class="here" x1="{x(7.35)}" x2="{x(7.35)}" y1="0" y2="{H}"/><g class="axis">{axis}</g></svg>"""
 
 tpl = (Path(__file__).parent / "mockup.template.html").read_text()

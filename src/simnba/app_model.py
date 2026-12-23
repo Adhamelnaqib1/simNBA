@@ -28,16 +28,23 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from simnba.config import DUCKDB_PATH, PROCESSED_DIR, ROOT, SEED, season_start_year, season_str
+from simnba.config import (
+    DUCKDB_PATH,
+    HELDOUT_SEASONS,
+    PROCESSED_DIR,
+    ROOT,
+    SEED,
+    TRAIN_LAST,
+    season_start_year,
+    season_str,
+)
 from simnba.exposure import COUNT_STATS
-from simnba.phase2 import HELDOUT_SEASONS, git_commit
 from simnba.phase3 import (
     EXPOSURE_FIRST,
     EXPOSURE_LAST,
     RAPM_FIRST,
     TIERS_FACTORS_BOX,
     TIERS_RAPM,
-    TRAIN_LAST,
     FactorInputs,
     _load_phase2,
     load_factor_data,
@@ -54,6 +61,7 @@ from simnba.rapm import (
     bootstrap_rapm_draws,
     rapm_design,
 )
+from simnba.report_util import git_commit
 from simnba.system_factors import (
     FactorFit,
     build_design,
@@ -333,6 +341,20 @@ def _saved_lam(path: Path) -> float:
     return float(saved["lam"])
 
 
+def _check_covers(full_fit: bool, train_last: str) -> str:
+    """What the ratings check reproduces, worded for the fit that was actually written.
+
+    The check refits 2023-24 only. That is the whole fit when ``train_last`` is 2023-24, and the
+    fit to ``train_last`` is otherwise not checked.
+    """
+    if full_fit:
+        return f"full fit to {train_last}, against the saved pooled RAPM"
+    return (
+        f"refit to {TRAIN_LAST} only, against the saved pooled RAPM; "
+        f"the full fit to {train_last} is not checked"
+    )
+
+
 def run_ratings(
     *,
     processed_dir: Path,
@@ -367,8 +389,7 @@ def run_ratings(
             "fit_seasons": check_seasons,
             "tolerance": CHECK_TOLERANCE,
             "worst_abs_diff": worst,
-            "covers": "refit to 2023-24 only, against the saved pooled RAPM; "
-            "the full fit to train_last is not checked",
+            "covers": _check_covers(check_seasons == seasons, train_last),
         }
     meta: dict[str, Any] = {
         "lam": lam,

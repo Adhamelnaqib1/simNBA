@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import duckdb
 import numpy as np
@@ -15,11 +15,12 @@ from simnba.rapm import (
     RapmFit,
     _gram,
     _nan_percentiles,
+    _season_terms,
+    _side_prediction,
     _solve,
     bootstrap_rapm,
     bootstrap_rapm_draws,
     fit_rapm,
-    predict_offence,
     rapm_design,
     validate_rapm,
 )
@@ -353,26 +354,6 @@ def test_lambda_edge_flag(train: pd.DataFrame) -> None:
     assert len(inner.cv_table) == 5
 
 
-def test_predict_offence_signs_and_unseen_players(fit: RapmFit, truth: Truth) -> None:
-    new = make_stints(truth, seed=5, n_games=3, season="2023-24").head(4).copy()
-    new.loc[new.index[0], "home_p1"] = 99999  # a player the fit never saw
-    pred = predict_offence(fit, new)
-    assert len(pred) == 8
-    assert pred["n_unseen"].tolist() == [1, 0, 0, 0, 1, 0, 0, 0]  # one row per side of stint 0
-    t = fit.table.set_index("player_id")
-    r = new.iloc[1]
-    home = [int(r[f"home_p{k}"]) for k in range(1, 6)]
-    away = [int(r[f"away_p{k}"]) for k in range(1, 6)]
-    expected = (
-        fit.level["2023-24"]
-        + fit.home["2023-24"]
-        + t.loc[home, "o_rapm"].sum()
-        - t.loc[away, "d_rapm"].sum()
-    )
-    got = pred[(pred.stint == r.stint) & (pred.offence == "home")]["pred"].iloc[0]
-    assert got == pytest.approx(expected)
-
-
 def test_validate_beats_league_average_on_planted_data(
     fit: RapmFit, truth: Truth, train: pd.DataFrame
 ) -> None:
@@ -545,6 +526,67 @@ def test_validate_drops_stints_without_possessions() -> None:
     assert v["n_stints"].tolist() == [1, 1, 1]
 
 
+HOME_COLS = [f"home_p{k}" for k in range(1, 6)]
+AWAY_COLS = [f"away_p{k}" for k in range(1, 6)]
+
+
+def _one_stint(home_ids: list[int], home_pts: float, away_pts: float) -> pd.DataFrame:
+    """One held-out stint of 20 possessions a side, so the margin is 5 * (home_pts - away_pts)."""
+    row: dict[str, object] = {
+        "game_id": "a",
+        "stint": 0,
+        "home_team_id": 100,
+        "away_team_id": 200,
+        "home_pts": home_pts,
+        "away_pts": away_pts,
+        "home_poss": 20.0,
+        "away_poss": 20.0,
+        "season": "2024-25",
+    }
+    row.update(dict(zip(HOME_COLS, home_ids, strict=True)))
+    row.update({c: 6 + k for k, c in enumerate(AWAY_COLS)})
+    return pd.DataFrame([row])
+
+
+def test_validate_predicted_margin_uses_signed_terms_and_counts_unseen_player() -> None:
+    # Hand fit: home offence 100 + 2 + 5 * 1.0 - 5 * 1.0 = 102, away offence 100 + 5 * 0 - 5 * 0.5
+    # = 97.5, so the predicted margin is 4.5. The margin is 5, so the model RMSE is 0.5.
+    net = pd.DataFrame({"team_id": [100, 200], "net": [0.0, 0.0]})
+    v = validate_rapm(_hand_fit(), _one_stint([1, 2, 3, 4, 5], 11.0, 10.0), net)
+    assert v.set_index("predictor").loc["model", "rmse"] == pytest.approx(0.5)
+    assert v.set_index("predictor").loc["model", "n_unseen_players"] == 0
+
+    # A home player the fit never saw adds 0: home offence 101, away offence 100 - 4 * 0.5 = 98,
+    # predicted margin 3, so the model RMSE is 2.
+    v = validate_rapm(_hand_fit(), _one_stint([99999, 2, 3, 4, 5], 11.0, 10.0), net)
+    assert v.set_index("predictor").loc["model", "rmse"] == pytest.approx(2.0)
+    assert v.set_index("predictor").loc["model", "n_unseen_players"] == 1
+
+
+def test_side_prediction_adds_known_terms_for_each_side() -> None:
+    stints = _one_stint([99999, 2, 3, 4, 5], 11.0, 10.0)
+    pred = _side_prediction(_hand_fit(), stints, HOME_COLS, AWAY_COLS, 1.0)
+    # 100 + 2 (home term) + 4 known home offence (1.0 each) - 5 away defence (1.0 each) = 101
+    assert pred.tolist() == pytest.approx([101.0])
+    pred = _side_prediction(_hand_fit(), stints, AWAY_COLS, HOME_COLS, 0.0)
+    # 100 + 0 + 0 away offence - 4 known home defenders (0.5 each) = 98; an unseen player adds 0
+    assert pred.tolist() == pytest.approx([98.0])
+
+
+def test_season_terms_uses_own_season_and_latest_training_season_for_unknown() -> None:
+    fit = replace(
+        _hand_fit(),
+        seasons=("2022-23", "2023-24"),
+        level={"2022-23": 90.0, "2023-24": 100.0},
+        home={"2022-23": 1.0, "2023-24": 2.0},
+    )
+    stints = pd.DataFrame({"season": ["2022-23", "2023-24", "2019-20", "2030-31"]})
+    level, home, fallback = _season_terms(fit, stints)
+    np.testing.assert_array_equal(level, [90.0, 100.0, 100.0, 100.0])
+    np.testing.assert_array_equal(home, [1.0, 2.0, 2.0, 2.0])
+    np.testing.assert_array_equal(fallback, [False, False, True, True])
+
+
 def _weighted_residual(ctrl: np.ndarray, w: np.ndarray, target: np.ndarray) -> np.ndarray:
     coef = np.linalg.solve(
         ctrl.T @ (w[:, None] * ctrl), ctrl.T @ (w[:, None] * target.reshape(len(w), -1))
@@ -656,29 +698,6 @@ def test_pooled_recovery_has_no_era_bias_and_single_level_does(
     full = np.array([i % ROSTER in range(1, 10) for i in range(N_PLAYERS)])
     assert np.corrcoef(_est(pooled, "o_rapm")[full], truth.o[full])[0, 1] >= 0.9
     assert np.corrcoef(_est(pooled, "d_rapm")[full], truth.d[full])[0, 1] >= 0.9
-
-
-def test_unseen_season_uses_latest_training_season_and_is_counted(
-    eras: pd.DataFrame, truth: Truth
-) -> None:
-    f = fit_rapm(eras, lams=[1e3])
-    assert f.level[ERAS[0]] != f.level[ERAS[2]]
-    new = make_stints(truth, seed=5, n_games=2, season="2024-25").head(3)
-    pred = predict_offence(f, new)
-    assert pred["season_fallback"].all()
-    t = f.table.set_index("player_id")
-    r = new.iloc[0]
-    home = [int(r[f"home_p{k}"]) for k in range(1, 6)]
-    away = [int(r[f"away_p{k}"]) for k in range(1, 6)]
-    expected = (
-        f.level[ERAS[2]]
-        + f.home[ERAS[2]]
-        + t.loc[home, "o_rapm"].sum()
-        - t.loc[away, "d_rapm"].sum()
-    )
-    got = pred[(pred.stint == r.stint) & (pred.offence == "home")]["pred"].iloc[0]
-    assert got == pytest.approx(expected)
-    assert not predict_offence(f, eras.head(3))["season_fallback"].any()
 
 
 def test_validate_counts_season_fallback(fit: RapmFit, truth: Truth) -> None:

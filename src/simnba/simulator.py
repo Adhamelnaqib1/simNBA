@@ -15,7 +15,7 @@ import numpy.typing as npt
 import pandas as pd
 from scipy.special import ndtr
 
-from simnba.factor_validation import _clustered_se
+from simnba.stats_util import clustered_se
 from simnba.usage_curve import UsageCurve
 
 FloatArray = npt.NDArray[np.float64]
@@ -490,7 +490,7 @@ def score_probs(frame: pd.DataFrame, cols: Sequence[str], reference: str) -> pd.
                     "n": len(y),
                     "brier_diff": float(d.mean()),
                     "se_game": se_game,
-                    "se_team": float("nan") if is_ref else _clustered_se(d, teams),
+                    "se_team": float("nan") if is_ref else clustered_se(d, teams),
                     "z": float("nan") if is_ref or se_game == 0 else float(d.mean()) / se_game,
                 }
             )

@@ -34,11 +34,11 @@ from pathlib import Path
 import pandas as pd
 
 from simnba import bref_coaches
+from simnba.config import season_start_year
 from simnba.nba_client import RawCache, RequestKey
 
 DATE_KINDS = frozenset({"announced", "first_game"})
 DATE_CONFIDENCES = frozenset({"exact", "approx"})
-_SEASON_RE = re.compile(r"^\d{4}-\d{2}$")
 _COACH_COLUMNS = ["outgoing_coach", "incoming_coach"]
 _SEGMENT_COLUMNS = [
     "season",
@@ -87,8 +87,10 @@ def load_coach_changes(path: Path) -> pd.DataFrame:
             reasons.append(
                 f"date_confidence {row['date_confidence']!r} not in {sorted(DATE_CONFIDENCES)}"
             )
-        if not _SEASON_RE.match(row["season"]):
-            reasons.append(f"season {row['season']!r} is not YYYY-YY")
+        try:
+            season_start_year(row["season"])
+        except ValueError as exc:
+            reasons.append(str(exc))
         for col in _COACH_COLUMNS:
             if not row[col].strip():
                 reasons.append(f"{col} is empty")
