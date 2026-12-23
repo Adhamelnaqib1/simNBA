@@ -302,12 +302,13 @@ test.describe("simulator page layout", () => {
   test("the test note keeps a section gap below the result panel", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: PLAY_NAME }).click();
-    // Both boxes are read once the result is drawn, so they belong to the same layout.
     await expect(resultHeading(page, "Halvard wins")).toBeVisible();
-    const panel = await page.getByRole("region", { name: "Simulated games" }).boundingBox();
-    const note = await page.getByText("This is an estimate.").boundingBox();
-    if (panel === null || note === null) throw new Error("the result panel or the note is not drawn");
-    expect(note.y - (panel.y + panel.height)).toBeGreaterThanOrEqual(20);
+    const note = await page.getByText("This is an estimate.").elementHandle();
+    // Both places are read in one step: on a phone the page is still scrolling to the result.
+    const gap = await page
+      .getByRole("region", { name: "Simulated games" })
+      .evaluate((panel, below) => (below as Element).getBoundingClientRect().top - panel.getBoundingClientRect().bottom, note);
+    expect(gap).toBeGreaterThanOrEqual(20);
   });
 
   test("on a wide screen the boards stay in view while the result scrolls, when they fit the window", async ({ page }) => {
