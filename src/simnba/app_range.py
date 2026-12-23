@@ -1069,7 +1069,8 @@ def _write_range(models_dir: Path, doc: Mapping[str, Any]) -> None:
 
 
 def _tree_state() -> str:
-    """``clean`` when git reports no changes in the working tree, ``changed`` otherwise."""
+    """``clean`` when git reports no changes in the working tree, ``changed`` when it reports some,
+    and ``unknown`` when git cannot be run or does not answer in time."""
     try:
         done = subprocess.run(
             ["git", "status", "--porcelain"],
