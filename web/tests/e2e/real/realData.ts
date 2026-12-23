@@ -60,7 +60,9 @@ export function watchPage(page: Page): {
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
   page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
-  page.on("requestfailed", (request) => problems.push(`failed request: ${request.url()}`));
+  page.on("requestfailed", (request) =>
+    problems.push(`failed request (${request.failure()?.errorText ?? "unknown"}): ${request.url()}`),
+  );
   page.on("request", (request) => requests.push(request.url()));
   return { problems: () => problems, requests: () => requests };
 }

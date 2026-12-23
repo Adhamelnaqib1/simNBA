@@ -121,3 +121,76 @@ test("the trade link opened in a new page repeats both teams' changes", async ({
   expect(await changeOf(second, "Washington")).toBe(washington);
   await second.close();
 });
+
+/** The simulator's result text, with its shares, margin and seed sentences. */
+async function simulatorResult(page: Page): Promise<string> {
+  const text = await page.locator("body").innerText();
+  const start = text.indexOf(" wins");
+  if (start < 0) throw new Error("the simulator shows no win shares yet");
+  return text.slice(start - 40, text.indexOf("This is an estimate", start));
+}
+
+/** The two win shares, as whole percents, from the "wins" lines (the range in the text is not a share). */
+function sharesOf(result: string): number[] {
+  return [...result.matchAll(/wins\s+(\d+)%/g)].map((match) => Number(match[1]));
+}
+
+const PLAY = { name: "Play 2,000 games", exact: true } as const;
+
+test("the simulator's win shares add up to 100% and show a result within 5 s", async ({
+  page,
+}) => {
+  const watch = watchPage(page);
+  await page.goto("/simulator/");
+  const started = Date.now();
+  await page.getByRole("button", PLAY).click();
+  await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
+    timeout: 5000,
+  });
+  expect(Date.now() - started).toBeLessThan(5000);
+  const shares = sharesOf(await simulatorResult(page));
+  expect(shares.length).toBe(2);
+  expect(shares.reduce((sum, share) => sum + share, 0)).toBe(100);
+  await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible();
+  await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
+
+test("the simulator's link repeats the same result, and New games changes it", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/simulator/");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+  await page.getByRole("button", PLAY).click();
+  await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
+    timeout: 5000,
+  });
+  const result = await simulatorResult(page);
+  await page.getByRole("button", { name: "Copy link", exact: true }).click();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  const second = await context.newPage();
+  await second.goto(link);
+  await expect(second.getByRole("button", { name: "New games", exact: true })).toBeVisible({
+    timeout: 5000,
+  });
+  expect(await simulatorResult(second)).toBe(result);
+  await second.close();
+  await page.getByRole("button", { name: "New games", exact: true }).click();
+  await expect.poll(() => simulatorResult(page), { timeout: 5000 }).not.toBe(result);
+});
+
+test("leaving the simulator during a run gives no error", async ({ page }) => {
+  const watch = watchPage(page);
+  await page.goto("/simulator/");
+  await page.getByRole("button", PLAY).click();
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Undo", exact: true }).first()).toBeVisible({
+    timeout: 5000,
+  });
+  // A worker chunk still loading when we leave is cut off by the navigation itself (ERR_ABORTED);
+  // that is not an error of the page. Any other failure is.
+  expect(watch.problems().filter((problem) => !problem.includes("ERR_ABORTED"))).toEqual([]);
+});
