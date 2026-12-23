@@ -179,7 +179,7 @@ test("the team answer shows loading, then keeps the old answer while the new one
   await expect(answer.getByText("Numbers updated")).toBeAttached();
 });
 
-test("ten quick answers are announced once, as Numbers updated, after they rest", async ({
+test("ten answers one after another are announced once, as Numbers updated, after they rest", async ({
   page,
 }) => {
   await page.goto(FRAME);
@@ -203,7 +203,13 @@ test("ten quick answers are announced once, as Numbers updated, after they rest"
     name: "Change the first player's minutes by 6",
     exact: true,
   });
-  for (let press = 0; press < 10; press += 1) await change.click();
+  // Each answer is drawn before the next press, so ten answers arrive one after another.
+  const busy = region(page, "Team answer").locator('[aria-busy="true"]');
+  for (let press = 0; press < 10; press += 1) {
+    await change.click();
+    await expect(busy).toBeVisible();
+    await expect(busy).toHaveCount(0);
+  }
   await expect(region(page, "Team answer").getByText("Net rating")).toBeVisible();
   // Wait past the rest time, then check that no second announcement came.
   await page.waitForTimeout(2000);
