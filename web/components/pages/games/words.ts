@@ -41,6 +41,17 @@ export function changeSentence(change: Estimate): string {
   return `${headline(change.point)}, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
 }
 
+/** One line per side drawn from its minutes, or one line for both. Names ending in s take a bare apostrophe. */
+export function fiveLines(
+  home: { readonly name: string; readonly sampled: boolean },
+  away: { readonly name: string; readonly sampled: boolean },
+): string[] {
+  if (home.sampled && away.sampled) return ["Both teams' fives are drawn from their minutes."];
+  return [home, away]
+    .filter((side) => side.sampled)
+    .map((side) => `${side.name}${side.name.endsWith("s") ? "'" : "'s"} fives are drawn from its minutes.`);
+}
+
 /**
  * The line naming players with no rating, who count as 0. Five names at most, then how many more.
  * Null when every player has a rating, so the page has no line to show.

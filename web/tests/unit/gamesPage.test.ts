@@ -10,6 +10,7 @@ import { firstVisitTeams } from "@/components/pages/games/firstVisit";
 import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
+import { fiveLines } from "@/components/pages/games/words";
 import {
   minutesAfterMove,
   simLayout,
@@ -999,5 +1000,26 @@ describe("the trade lab opens with the first-visit teams when the address names 
 describe("the courts line on the simulator and the trade lab", () => {
   it("says the courts open with the five who played the most minutes in the data's season", () => {
     expect(courtsSentence("2025-26")).toBe("Each court opens with the five who played the most minutes in 2025-26.");
+  });
+});
+
+describe("which sides have fives drawn from minutes", () => {
+  it("says both at once when both sides are drawn from minutes", () => {
+    expect(fiveLines({ name: "Halvard", sampled: true }, { name: "Northfield", sampled: true })).toEqual([
+      "Both teams' fives are drawn from their minutes.",
+    ]);
+  });
+
+  it("gives one line for a side alone, with the possessive right for a name ending in s", () => {
+    expect(fiveLines({ name: "Halvard", sampled: true }, { name: "Northfield", sampled: false })).toEqual([
+      "Halvard's fives are drawn from its minutes.",
+    ]);
+    expect(fiveLines({ name: "Halvard", sampled: false }, { name: "LA Lakers", sampled: true })).toEqual([
+      "LA Lakers' fives are drawn from its minutes.",
+    ]);
+  });
+
+  it("says nothing when neither side is drawn from minutes", () => {
+    expect(fiveLines({ name: "Halvard", sampled: false }, { name: "Northfield", sampled: false })).toEqual([]);
   });
 });

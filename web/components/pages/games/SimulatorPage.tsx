@@ -16,7 +16,14 @@ import {
   withPlacement,
   withTeam,
 } from "@/components/pages/games/simState";
-import { courtsSentence, pageNames, sharedSentence, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
+import {
+  courtsSentence,
+  fiveLines,
+  pageNames,
+  sharedSentence,
+  type TeamPlace,
+  unratedSentence,
+} from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
@@ -107,12 +114,12 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
         margin={margin}
         homeWins={homeWins}
       />
-      {answer.lineups.home === "sampled" ? (
-        <p className={styles.quiet}>{`${homeName}'s fives are drawn from its minutes.`}</p>
-      ) : null}
-      {answer.lineups.away === "sampled" ? (
-        <p className={styles.quiet}>{`${awayName}'s fives are drawn from its minutes.`}</p>
-      ) : null}
+      {fiveLines(
+        { name: homeName, sampled: answer.lineups.home === "sampled" },
+        { name: awayName, sampled: answer.lineups.away === "sampled" },
+      ).map((line) => (
+        <p key={line} className={styles.quiet}>{line}</p>
+      ))}
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
       <p className={styles.quiet}>{`Seed ${answer.seed}: the same link gives the same games.`}</p>
       <Button onPress={onNewGames}>New games</Button>
