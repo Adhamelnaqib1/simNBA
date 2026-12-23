@@ -863,7 +863,7 @@ test.describe("trade lab moves", () => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`${TRADE}?a=4&b=1`);
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
-    const home = Number(await page.getByRole("slider", { name: SLIDER }).getAttribute("aria-valuenow"));
+    const home = Number(await page.getByRole("slider", { name: SLIDER }).inputValue());
     await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
     await page.getByRole("button", { name: SEND_TO_LANE }).click();
     await page.getByRole("region", { name: "Northfield players" }).getByRole("button", { name: "Change minutes" }).click();
@@ -873,7 +873,7 @@ test.describe("trade lab moves", () => {
     await page.getByRole("button", { name: new RegExp(`^${ALDOUS}, `) }).click();
     await page.getByRole("button", { name: BACK_HOME }).click();
     await page.getByRole("region", { name: "Halvard players" }).getByRole("button", { name: "Change minutes" }).click();
-    expect(Number(await page.getByRole("slider", { name: SLIDER }).getAttribute("aria-valuenow"))).toBe(home);
+    expect(Number(await page.getByRole("slider", { name: SLIDER }).inputValue())).toBe(home);
   });
 
   test("a late answer for a trade the page has left is not shown", async ({ page }) => {
