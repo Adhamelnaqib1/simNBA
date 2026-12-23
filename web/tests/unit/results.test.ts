@@ -830,6 +830,9 @@ const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
 const SAMPLE_ENGINE = fileURLToPath(new URL("../fixtures/sampleEngine.ts", import.meta.url));
 const FIXTURE_PLAYERS = fileURLToPath(new URL("../fixtures/data/players.json", import.meta.url));
 
+/** The words of the removed state: "not connected" and its code name "not_connected". */
+const NOT_CONNECTED = /not[ _]connected/i;
+
 /** Every file under a folder, found recursively. */
 function filesUnder(folder: string): string[] {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
@@ -856,6 +859,13 @@ describe.runIf(process.env.SIMNBA_NORMAL_BUILD === "1")("a normal build", () => 
   it("holds no sample engine text in any file", () => {
     for (const file of filesUnder(OUT)) {
       expect(readFileSync(file).includes(SAMPLE_MARKER), file).toBe(false);
+    }
+  });
+
+  it("holds no not-connected wording in any file", () => {
+    // The site is connected to the real engine, so the removed state's words must not ship.
+    for (const file of filesUnder(OUT)) {
+      expect(NOT_CONNECTED.test(readFileSync(file, "utf8")), file).toBe(false);
     }
   });
 
