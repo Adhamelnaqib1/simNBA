@@ -500,13 +500,10 @@ function readTest(r: Reader, value: unknown, path: string): TestResult {
   const num = (key: string): number => r.num(r.field(o, key, path), `${path}.${key}`);
   return {
     key: str("key"),
-    pages: r.nonEmpty(
-      r
-        .list(r.field(o, "pages", path), `${path}.pages`)
-        .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
-      `${path}.pages`,
-      "page",
-    ),
+    // An empty list is valid: the test is shown only on the testing page.
+    pages: r
+      .list(r.field(o, "pages", path), `${path}.pages`)
+      .map((p, i) => r.oneOf(p, `${path}.pages[${i}]`, TOOL_PAGES)),
     stat: r.nullable(r.field(o, "stat", path), `${path}.stat`, (v, p) => r.oneOf(v, p, TEST_STATS)),
     model: str("model"),
     target: str("target"),

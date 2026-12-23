@@ -1167,14 +1167,6 @@ const guardCases: GuardCase[] = [
     message: "league.json is not valid JSON.",
   },
   {
-    name: "an accuracy test on no pages",
-    file: "meta.json",
-    override: edited("meta.json", (r) => {
-      obj(arr(r.tests)[0]).pages = [];
-    }),
-    load: (l) => l.loadMeta(),
-  },
-  {
     name: "an era player in no season",
     file: "eras/players.json",
     override: edited("eras/players.json", (r) => {
@@ -1426,6 +1418,32 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadMeta(),
   },
 ];
+
+describe("a test shown only on the testing page", () => {
+  it("loads with an empty pages list and keeps its place in the tests", async () => {
+    const meta = await createDataLoaders(
+      fixtureIo({
+        "meta.json": edited("meta.json", (r) => {
+          obj(arr(r.tests)[0]).pages = [];
+        }),
+      }),
+    ).loadMeta();
+    expect(meta.tests[0]?.pages).toEqual([]);
+    expect(meta.tests.length).toBe(arr(fixtureRecord("meta.json").tests).length);
+  });
+
+  it("still refuses a page name the site does not know", async () => {
+    const loaders = createDataLoaders(
+      fixtureIo({
+        "meta.json": edited("meta.json", (r) => {
+          obj(arr(r.tests)[0]).pages = ["nowhere"];
+        }),
+      }),
+    );
+    const error = await errorOf(loaders.loadMeta());
+    expect(error.kind).toBe("invalid");
+  });
+});
 
 describe("every guard rule rejects its broken copy as invalid", () => {
   it.each(guardCases)("rejects $name", async ({ file, override, load, message }) => {

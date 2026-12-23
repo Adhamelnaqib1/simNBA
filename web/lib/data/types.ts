@@ -25,7 +25,7 @@ export type ToolPage = "team" | "swap" | "fit" | "eras" | "simulator" | "trade";
 export interface TestResult {
   /** Stable key, unique in the list. Pages find a result by key, never by its text. */
   key: string;
-  /** Pages that show this result. */
+  /** Tool pages that show this result. An empty list means it is shown only on the testing page. */
   pages: ToolPage[];
   /** The era stat it is about ("fg3_pct" for 3-point percentage), or null. */
   stat: EraStat | "fg3_pct" | null;
