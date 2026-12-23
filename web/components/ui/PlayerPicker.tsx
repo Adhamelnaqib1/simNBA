@@ -11,6 +11,9 @@ import { searchNames } from "@/components/ui/search";
 
 import styles from "./PlayerPicker.module.css";
 
+/** The rows a player can be picked from; a row shown disabled is skipped by the arrow keys. */
+const PICKABLE = '[role="option"]:not([aria-disabled="true"])';
+
 /** Most matches drawn at once. The rest are counted, so a short search is always quick. */
 export const SHOWN_MATCHES = 60;
 
@@ -72,9 +75,12 @@ export function PlayerPicker({
   };
   // Enter picks only when one player is left: with more, the reader chooses from the list.
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === "ArrowDown" && options.length > 0) {
+    // The first row that can be picked, not the list itself: the list would return to the row it
+    // last had, and a disabled row is not something ArrowDown should land on.
+    const firstPickable = listRef.current?.querySelector<HTMLElement>(PICKABLE);
+    if (event.key === "ArrowDown" && firstPickable) {
       event.preventDefault();
-      listRef.current?.focus();
+      firstPickable.focus();
     }
     const [only] = options;
     if (event.key === "Enter" && only !== undefined && options.length === 1) {
@@ -83,10 +89,10 @@ export function PlayerPicker({
       pick(only.key);
     }
   };
-  // ArrowUp on the first option goes back to the search box, as in a combo box.
+  // ArrowUp on the first option that can be picked goes back to the search box, as in a combo box.
   const onListKey = (event: KeyboardEvent<HTMLDivElement>): void => {
-    const first = listRef.current?.querySelector('[role="option"]');
-    if (event.key === "ArrowUp" && event.target === first) {
+    const first = listRef.current?.querySelector(PICKABLE);
+    if (event.key === "ArrowUp" && first !== null && event.target === first) {
       event.preventDefault();
       inputRef.current?.focus();
     }
