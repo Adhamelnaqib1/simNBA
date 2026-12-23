@@ -33,6 +33,9 @@ export function createRng(seed: number, stream: number): Rng {
   if (!Number.isInteger(stream) || stream < 0) {
     throw new RangeError(`stream must be a non-negative integer, got ${stream}`);
   }
+  // The four state words are filled from this one 32-bit base, so distinct (seed, stream) pairs
+  // can share a base and therefore a stream. The three streams one run uses (0, 1 and 2) never
+  // do: for one seed their bases differ, and the finaliser is a bijection.
   const base = mix32(seed) ^ mix32(Math.imul(stream + 1, 0x9e3779b9));
   const words = [1, 2, 3, 4].map((k) => mix32(base + Math.imul(k, 0x6a09e667)));
   const allZero = words.every((word) => word === 0); // the all-zero state is a fixed point
