@@ -238,6 +238,68 @@ test.describe("simulator page, two team editors", () => {
     await expect(page.getByText("You changed something. Play again to see the new result.")).toBeVisible();
   });
 
+  test("a change after a run dims the result until Play is pressed again", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await expect(page.getByText("You changed something. Play again to see the new result.")).toBeVisible();
+    await playButton(page).click();
+    await expect(resultHeading(page, "Northfield win chance")).toBeVisible();
+    await expect(page.getByText("You changed something. Play again to see the new result.")).toHaveCount(0);
+  });
+
+  test("after a swap the old result keeps its own team names, dimmed, and offers Play again", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await expect(resultHeading(page, "Northfield win chance")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
+    // The dimming fades in over the short transition, so the opacity is read until it settles.
+    await expect
+      .poll(() => resultHeading(page, "Halvard win chance").evaluate((el) => Number(getComputedStyle(el.parentElement as HTMLElement).opacity)))
+      .toBeLessThan(1);
+  });
+
+  test("after Change team on the home side the old result still names the team that played", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await sideRegion(page, "Home").getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose a team, home" }).getByRole("option", { name: /Foxes/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Cold River against Northfield" })).toBeVisible();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await expect(resultHeading(page, "Cold River win chance")).toHaveCount(0);
+  });
+
+  test("the away share is what the home share leaves, so the two add up to 100%", async ({ page }) => {
+    // The tie case wins 50.5% for the home side: the away side must take its share from the same rule.
+    await page.goto("/parts/simulator/?case=tie");
+    await playButton(page).click();
+    await expect(page.getByText("51%", { exact: true })).toBeVisible();
+    await expect(page.getByText("Northfield wins 49%.")).toBeVisible();
+  });
+
+  test("the second answer is announced once, not twice", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await page.getByRole("button", { name: "Play again" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+  });
+
+  test("Play again moves focus to the new result, because the button it was on is gone", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await page.getByRole("button", { name: "Play again" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: /win chance$/ })).toBeFocused();
+  });
+
   test("a shared link with both teams plays at once", async ({ page }) => {
     await page.goto(`${SIMULATOR}?h=${HALVARD_ID}&a=${NORTHFIELD_ID}`);
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
