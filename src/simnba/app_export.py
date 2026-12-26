@@ -36,6 +36,7 @@ from simnba.app_range import (
     backtest_targets,
     scale_ratings,
 )
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.era_regression import ENV as ERA_ENV
 from simnba.phase4 import NOMINAL_COVERAGE, pace_map, usage_inputs
 from simnba.projection import oncourt_shares, team_ratings
@@ -205,7 +206,7 @@ def checked_statement(
 
 # ---------------------------------------------------------------- inputs
 
-FIRST_FIELD_SEASON = "2007-08"  # the first season with stints (the play-by-play tier)
+FIRST_FIELD_SEASON = PBP_BACKFILL_FIRST_SEASON  # the first season with stints (play-by-play)
 USAGE_FIRST = "1996-97"  # the box tier's usage (LeagueDashPlayerStats) starts here
 USAGE_LAST = (
     LATEST_SEASON  # usage is recorded fact, read through the latest season; nothing is fitted on it

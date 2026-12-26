@@ -616,7 +616,7 @@ describe("stackDots", () => {
   }
 
   for (const width of [208, 278, 640, 1216]) {
-    for (const n of [570, 700]) {
+    for (const n of [570, 700, 892]) {
       it(`places ${n} seasons (sd 5) at ${width}px: near their value, inside, apart`, () => {
         checkLayout(gaussian(n, 0, 5, width + n), width, 240);
       });

@@ -17,7 +17,7 @@ from scipy.optimize import brentq
 from scipy.stats import norm
 from test_rapm import make_stints, make_truth
 
-from simnba import app_range
+from simnba import app_export, app_lineups, app_range
 from simnba.app_model import fit_app_rapm
 from simnba.app_range import (
     BacktestJob,
@@ -48,6 +48,7 @@ from simnba.app_range import (
     team_draws,
     team_miss,
 )
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.phase2 import HELDOUT_SEASONS
 from simnba.projection import oncourt_shares, project_teams, rating_noise_sd
 
@@ -156,6 +157,13 @@ def _hand_world() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, np.ndarray]]:
 
 
 # --- projection: the draws reproduce project_teams --------------------------------------
+
+
+def test_app_start_seasons_follow_the_play_by_play_backfill_config() -> None:
+    # The play-by-play tier starts in PBP_BACKFILL_FIRST_SEASON; the app must not keep 2007-08.
+    assert app_export.FIRST_FIELD_SEASON == PBP_BACKFILL_FIRST_SEASON
+    assert app_lineups.STINT_FIRST == PBP_BACKFILL_FIRST_SEASON
+    assert app_range.FIRST_SEASON == PBP_BACKFILL_FIRST_SEASON
 
 
 def test_team_draws_match_project_teams_point_and_zero_noise() -> None:
