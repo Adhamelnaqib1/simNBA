@@ -25,3 +25,6 @@ Decision: such a game takes its home side from ScheduleLeagueV2 and gets the usu
 Task T2: review round 1 (02f7ba7): changes required, 0 Critical, 4 Important (forward block not labelled in-sample; one-time guard reads one file only; runner untested, 10 planted faults survive; season.json names a commit without the code), 3 Minor. Scores reproduced independently: 7.62 against 10.27, z 8.34, 372 of 390; with miss and shrink learned only from earlier seasons z 7.32 on 300 rows; one shared draw or one per team changes the range by less than 0.3 wins on average
 Task T2: review round 2 approved (352dd1d | 3 parked, Minor: module docstring still says neutral games are refused; no test pins the season_id filter; test header says "No files")
 Held-out run of the season model: started once from 352dd1d (clean tree), 2024-25 and 2025-26; its result is written below whatever it says
+Held-out result (60 team seasons, 2024-25 and 2025-26, ratings to 2023-24, real minutes): RMSE 9.86 wins against 12.74 for last season's win share, z 2.53, beats; each season alone is a tie (z 1.83 and 1.73); real wins in the 95% range 54 of 60 (90%). Files copied to this worktree's models/app_season and outputs/app_season
+Task T2: complete (branch feat/simnba-team-years-t2, commits 02f7ba7..352dd1d, approved in review round 2 | 3 parked)
+Wave 1: merged into feat/simnba-team-years
