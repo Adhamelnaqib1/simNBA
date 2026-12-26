@@ -1037,7 +1037,8 @@ SEASON_MISS = 2.2
 SEASON_SEED = SEED
 SEASON_SIMS = 20_000
 SEASON_DRAWS = 100
-SEASON_PACE: tuple[float, ...] = (98.0, 100.0, 101.5, 99.0)
+# Paces well off 100, so the possession scale n / 100 is visibly not 1.
+SEASON_PACE: tuple[float, ...] = (87.0, 88.0, 89.0, 90.0)
 SEASON_CONF: tuple[int, ...] = (0, 0, 1, 1)
 SEASON_BASE: tuple[float, ...] = (-4.0, 1.0, 3.0, 0.0)  # team mean nets; draws add noise
 SEASON_DRAW_SD = 3.0
@@ -1053,9 +1054,17 @@ SEASON_GAME_CASES: tuple[tuple[float, float, int], ...] = (
 
 
 def _season_schedule() -> list[tuple[int, int]]:
-    """Every ordered pair of teams twice: each pair meets once at each home court."""
+    """Unbalanced: each pair meets 15 times, 12 at the lower team's home and 3 at the other's.
+
+    A balanced schedule cancels the home edge out of every team's wins, so the golden league is
+    lopsided on purpose: the home edge then moves the wins the test has to detect.
+    """
     teams = len(SEASON_PACE)
-    return [(h, a) for _ in range(2) for h in range(teams) for a in range(teams) if h != a]
+    games: list[tuple[int, int]] = []
+    for a in range(teams):
+        for b in range(a + 1, teams):
+            games += [(a, b)] * 12 + [(b, a)] * 3
+    return games
 
 
 def build_season() -> dict[str, Any]:
@@ -1075,6 +1084,9 @@ def build_season() -> dict[str, Any]:
     # seasons at or below the low end and at or above the high end; the TypeScript test compares
     # those shares with a two-proportion standard error.
     mean_se = wins.std(axis=0, ddof=1) / math.sqrt(SEASON_SIMS)
+    # Standard deviation of wins, and its standard error from the normal approximation.
+    sd = wins.std(axis=0, ddof=1)
+    sd_se = sd / math.sqrt(2 * (SEASON_SIMS - 1))
     lo_share = (wins <= lo).mean(axis=0)
     hi_share = (wins >= hi).mean(axis=0)
     cases = []
@@ -1107,6 +1119,8 @@ def build_season() -> dict[str, Any]:
             "lo": lo.tolist(),
             "hi": hi.tolist(),
             "meanSe": mean_se.tolist(),
+            "sd": sd.tolist(),
+            "sdSe": sd_se.tolist(),
             "loShare": lo_share.tolist(),
             "hiShare": hi_share.tolist(),
         },
