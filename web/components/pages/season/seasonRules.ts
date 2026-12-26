@@ -29,7 +29,10 @@ export function otherUnrated(
   const ids = new Set<number>();
   for (const team of teams) {
     if (team.id === replaces) continue;
-    for (const slot of team.roster) ids.add(slot.playerId);
+    // A player with no minutes plays no game, so the engine never counts him: neither does the page.
+    for (const slot of team.roster) {
+      if (slot.minutes > 0) ids.add(slot.playerId);
+    }
   }
   return [...ids].filter((id) => (players.get(id)?.o ?? null) === null).length;
 }
