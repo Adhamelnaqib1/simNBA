@@ -204,10 +204,28 @@ test("the simulator's link repeats the same result, and New games changes it", a
 });
 
 test("leaving the simulator during a run gives no error", async ({ page }) => {
+  // units.json is held until the page has been left, so a run is still waiting on it when the
+  // navigation happens. Whatever the late answer does, the page we went to must show no error.
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = { asked: false };
+  await page.route(/\/data\/units\.json/, async (route) => {
+    held.asked = true;
+    await released;
+    await route.continue();
+  });
   const watch = watchPage(page);
   await page.goto("/simulator/");
   await page.getByRole("button", PLAY).click();
-  await page.goto("/");
+  await expect.poll(() => held.asked, { timeout: 5000 }).toBe(true);
+  await page
+    .getByRole("navigation", { name: "Tools" })
+    .getByRole("link", { name: "Team builder", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 5000 });
+  release();
   await expect(page.getByRole("button", { name: "Undo", exact: true }).first()).toBeVisible({
     timeout: 5000,
   });
