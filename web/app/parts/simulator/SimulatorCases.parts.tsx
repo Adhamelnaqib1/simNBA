@@ -9,13 +9,12 @@ import type { Outcome, SimAnswer } from "@/lib/results/types";
 import { sampleSource } from "@/tests/fixtures/sampleSource";
 
 import { longRosterSource } from "./longRoster.parts";
-import { sharedRosterSource } from "./sharedRoster.parts";
 
 // The simulator's test page. Every number is a sample. The case is read from ?case= once the page is
 // on the client: quick (default), loading (the files wait), slow (answers wait), failed (the first
 // answer fails, so Retry can be tested), secondFails and secondProblem (the second answer fails, or
 // names a problem), firstFails (the first file request fails), problem (the engine names a team's
-// problem), roster21 and roster33 (a long roster), tie (50.5% home wins), shared (two players on both teams).
+// problem), roster21 and roster33 (a long roster), tie (50.5% home wins), noHalvard2012 (Halvard has no 2012-13 season file).
 // This file is a *.parts.tsx file, so it may import the sample wiring.
 
 type Case =
@@ -30,7 +29,7 @@ type Case =
   | "roster21"
   | "roster33"
   | "tie"
-  | "shared";
+  | "noHalvard2012";
 
 const quick = sampleSource();
 
@@ -70,6 +69,23 @@ function halfTie(): PageSource {
   };
 }
 
+/** The fixture with Halvard left out of its 2012-13 season file, so a link to that team and year finds no team. */
+function missingIn2012(): PageSource {
+  const base = sampleSource();
+  return {
+    engine: base.engine,
+    data: {
+      ...base.data,
+      loadSeason: async (season) => {
+        const file = await base.data.loadSeason(season);
+        return season === "2012-13" ? { ...file, teams: file.teams.filter((t) => t.id !== HALVARD) } : file;
+      },
+    },
+  };
+}
+
+const HALVARD = 4;
+
 const SOURCES: Record<Case, PageSource> = {
   tie: halfTie(),
   quick,
@@ -80,8 +96,8 @@ const SOURCES: Record<Case, PageSource> = {
   secondProblem: endingAt(2, problem),
   firstFails: sampleSource({ dataFails: true }),
   roster21: longRosterSource(4, 21),
-  shared: sharedRosterSource(),
   roster33: longRosterSource(4, 33),
+  noHalvard2012: missingIn2012(),
   problem: { data: quick.data, engine: { ...quick.engine, simulate: problem } },
 };
 
