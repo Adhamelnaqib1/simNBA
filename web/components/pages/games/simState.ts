@@ -2,7 +2,7 @@ import type { EditorView } from "@/components/pages/team/rosterState";
 import { type Opening, type TeamFiles, rosterOf, teamStateFor } from "@/components/pages/team/teamFiles";
 import { rankedFirstVisit } from "@/components/pages/games/firstVisit";
 import type { SeasonTeam } from "@/lib/data/types";
-import { LINK_SEASON, type SideState, type SimState, encodeSim } from "@/lib/state/url";
+import { LINK_SEASON, MAX_SEED, type SideState, type SimState, encodeSim } from "@/lib/state/url";
 
 /** Loads the teams of one season, from its season file. */
 export type SeasonLoader = (season: string) => Promise<readonly SeasonTeam[]>;
@@ -49,12 +49,9 @@ export function sideOf(view: EditorView): SideState {
   return { team: view.state.team, season: view.state.season, slots: view.state.slots };
 }
 
-/** The largest seed the link can hold: the limit in lib/state/url.ts. New games wraps past it. */
-const LAST_SEED = 2 ** 31 - 1;
-
-/** The seed New games moves to: the next one, and back to 0 after the largest the link holds. */
+/** The seed New games moves to: the next one, and back to 0 after MAX_SEED, the largest the link holds. */
 export function nextSeed(seed: number): number {
-  return seed >= LAST_SEED ? 0 : seed + 1;
+  return seed >= MAX_SEED ? 0 : seed + 1;
 }
 
 /** The state the engine is asked: both sides and the seed. */
