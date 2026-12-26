@@ -104,3 +104,6 @@ Task T7: fix round 2 done by a fresh implementer (e849e9d, b9994e4, 98d1410; sit
 Task T7: complete (branch feat/simnba-team-years-t7, commits 3ee7c6c..98d1410, approved in review round 3; 1 parked: a failed or refused run leaves focus on the page body, on Play again too)
 Wave 3: merged into feat/simnba-team-years (eeb9b22 T7, d338ae3 T8); integration gate running
 Decision: merge conflict in lib/state/url.ts resolved by the orchestrator — both branches export the same MAX_SEED, T8 with a comment above it, which is kept — cost if wrong: none
+Wave 3: integration gate green (d338ae3): Python 2,336 passed, 3 skipped with real data; site unit tests, typecheck, lint, build:e2e, ruff, format, mypy clean; full e2e desktop and phone 1,376 passed, 48 skipped (test-page and first-project guards)
+Wave 4: dispatched T9 (branch feat/simnba-team-years-t9, worktree ty-t9)
+Decision: T9 also edits lib/data/types.ts (two comments) and SeasonPage.tsx (announceFirst, parked M2) with its e2e check — small leftovers no other task owns — cost if wrong: two files outside the plan's list, reviewed
