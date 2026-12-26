@@ -403,3 +403,7 @@ Final gate on feat/simnba-p6, installed Chrome: typecheck, lint 0; unit 1,184 pa
 Task T16: complete
 Phase 6: reported to user on 2026-12-26; waiting for approval
 Merge: user approved the merge into main on 2026-12-26 ("yes merge into main"); local merge only, no push, no deploy
+Merged into local main (f833a73), not pushed. Gate on main: Python 2,180 passed, 3 skipped, ruff, format, mypy clean; site unit 1,184 passed, 6 skipped; installed Chrome 1,190 passed, 48 skipped, 0 failed; real data 62 passed
+Deploy: user asked on 2026-12-26 for Vercel and CI/CD from GitHub, was told that the code and the site data become public, and pushed main (d00a5d9) themselves. Live at https://simnba.vercel.app (Vercel project simnba, Hobby, root folder web); every push to main goes live, other branches get a preview behind the Vercel login
+Decision: web/public/data (5.7 MB, generated) is in git, against the plan's "generated and gitignored" — Vercel builds from git — cost if wrong: about 5 MB more history per export
+First GitHub run (Linux): site on real numbers passed; 4 tests failed that pass on macOS: two compare the last digit of floats (now 12 digits), one page test read a table before it loaded, and two_way_se let a rounding-size variance through as positive (255 of 400 random cases on this Mac too; now refused, red first). No published number changes: the returned value is the same whenever it is returned

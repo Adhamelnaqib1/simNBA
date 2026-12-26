@@ -476,8 +476,20 @@ def test_two_way_se_refuses_a_variance_that_is_not_positive() -> None:
     away = np.array([2, 3, 1, 3])
     with pytest.raises(ValueError, match="not positive"):
         two_way_se(np.array([0.1, -0.2, 0.3, 0.0]), home, away)
+    # Rounding can leave a tiny positive number in place of that zero; it is refused too.
+    for d in np.random.default_rng(0).normal(size=(200, 4)).round(1):
+        with pytest.raises(ValueError, match="not positive"):
+            two_way_se(d, home, away)
     with pytest.raises(ValueError, match="at least two teams"):
         two_way_se(np.array([0.1]), np.array([1]), np.array([1]))
+
+
+def test_two_way_se_does_not_depend_on_the_scale_of_the_differences() -> None:
+    home, away = _pair_games()
+    d = np.random.default_rng(3).normal(size=len(home))
+    assert two_way_se(d * 1e-9, home, away) == pytest.approx(
+        1e-9 * two_way_se(d, home, away), rel=1e-9
+    )
 
 
 def test_two_way_table_has_each_candidate_per_season_and_pooled_and_no_test_for_references() -> (

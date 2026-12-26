@@ -677,7 +677,9 @@ def two_way_se(d: FloatArray, home: npt.NDArray[Any], away: npt.NDArray[Any]) ->
     plus every pair of games that share a team, counted in both orders: each unordered pair once,
     doubled by symmetry. G is the number of distinct teams (30 across the held-out seasons), and
     G / (G - 1) is the small-sample factor of clustered_se. SE = sqrt(G / (G - 1) * e'Se) / n.
-    Raises ValueError when the variance is not positive, rather than returning a zero SE.
+    Raises ValueError when the variance is not positive, rather than returning a zero SE. A sum that
+    is zero in exact maths can come out as a tiny positive number, so anything no larger than the
+    rounding error of the sum counts as zero.
     """
     n = len(d)
     if len(home) != n or len(away) != n:
@@ -693,7 +695,9 @@ def two_way_se(d: FloatArray, home: npt.NDArray[Any], away: npt.NDArray[Any]) ->
     shared = (incidence @ incidence.T > 0).astype(np.float64)
     e = d - d.mean()
     variance = g / (g - 1) * float(e @ shared @ e)
-    if not variance > 0:
+    size = float(np.abs(e) @ shared @ np.abs(e))  # the same sum with nothing cancelling
+    rounding = 2 * n * float(np.finfo(np.float64).eps) * size
+    if not variance > rounding:
         raise ValueError(f"two-way variance is not positive ({variance!r}); SE is undefined")
     return float(np.sqrt(variance) / n)
 
