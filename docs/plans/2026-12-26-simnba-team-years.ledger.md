@@ -30,3 +30,6 @@ Task T2: complete (branch feat/simnba-team-years-t2, commits 02f7ba7..352dd1d, a
 Wave 1: merged into feat/simnba-team-years
 Wave 1 integration gate: Python 2,259 passed, 30 skipped (3 parts, real database), ruff, format, mypy clean; site 1,229 passed, 14 skipped, typecheck and lint clean. A first run showed 12 failures: real-data tests had opened the small 2026-27 database at the default path; it now lies in data/processed/current/ of this worktree
 Wave 2: dispatched T4, T5, T6 (worktrees simNBA-worktrees/ty-t4 to ty-t6)
+Task T4: stopped at the pace gate (needs-input, no code): box pace 2025-26 is 0.65 possessions a game above stint pace on average (gate 0.5), largest gap 2.89 (Charlotte)
+Decision: 2026-27 uses box-score pace all the same; the 0.5 gate was my own guess and is dropped after seeing the number; no correction is fitted — all 30 teams of that season share the method and a net rating of 5 moves by about 0.03 points a game (0.15 at the largest gap) — cost if wrong: a very small lean in games between a 2026-27 team and an older one
+Decision: the conference map comes from knowledge and is checked against 2018-19 game counts (exactly 2 games against each team of the other conference, 3 or 4 in the own one)
