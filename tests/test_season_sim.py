@@ -701,12 +701,13 @@ def _args(tmp: Path, *extra: str) -> argparse.Namespace:
 
 @pytest.fixture
 def league(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A synthetic league with its stints replaced by per-team pace; the real pace code runs."""
     _setup(tmp_path)
-    monkeypatch.setattr(
-        season_sim,
-        "_real_pace",
-        lambda processed, season, team_ids: np.asarray(_PACE[: len(team_ids)]),
+    stints_table = pd.DataFrame(
+        {"team_id": [1, 2, 3, 4], "poss_o": [p * 10.0 for p in _PACE], "games": [10] * 4}
     )
+    monkeypatch.setattr(season_sim, "read_stints", lambda processed, season: pd.DataFrame())
+    monkeypatch.setattr(season_sim, "team_ratings", lambda stints: stints_table)
     return tmp_path
 
 
