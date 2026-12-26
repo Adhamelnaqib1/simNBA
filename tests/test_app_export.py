@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -22,6 +23,7 @@ import pytest
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings, read_stints
+from simnba.app_seasons import check_conference_pattern, season_pairs
 from simnba.era_data import load_possession_coef
 from simnba.exposure import team_game_poss
 from simnba.projection import oncourt_shares, project_teams, team_ratings
@@ -2002,15 +2004,14 @@ def test_real_field_and_units_and_pace_match_the_stints(real_export: Path) -> No
     teams = {int(t["id"]): t for t in _json(real_export / "teams.json")["teams"]}
     assert len(teams) == 30
     # 2026-27 pace is the box-score estimate (exposure.team_game_poss), computed here directly.
-    box = (
-        team_game_poss(
-            duckdb.connect(REAL_CURRENT_DB, read_only=True),
-            ["2026-27"],
-            load_possession_coef(main / "outputs" / "phase2"),
+    current_con = duckdb.connect(REAL_CURRENT_DB, read_only=True)
+    try:
+        poss = team_game_poss(
+            current_con, ["2026-27"], load_possession_coef(main / "outputs" / "phase2")
         )
-        .groupby("team_id")["poss"]
-        .mean()
-    )
+    finally:
+        current_con.close()
+    box = poss.groupby("team_id")["poss"].mean()
     for team_id, team in teams.items():
         assert team["pace"] == pytest.approx(float(box.loc[team_id]), abs=1e-9)
     units = {int(t["teamId"]): t for t in _json(real_export / "units.json")["teams"]}
@@ -2957,10 +2958,20 @@ def test_player_with_2026_27_minutes_on_no_roster_is_named_and_left_out() -> Non
 
 
 def test_roster_date_must_be_an_iso_date() -> None:
-    assert ex.checked_as_of("2026-12-26") == "2026-12-26"
+    last, today = date(2026, 12, 25), date(2026, 12, 26)
+    assert ex.checked_as_of("2026-12-26", last_played=last, today=today) == "2026-12-26"
     for bad in ["26/12/2026", "2026-12-26 ", "2026-02-30"]:
         with pytest.raises(ValueError):
-            ex.checked_as_of(bad)
+            ex.checked_as_of(bad, last_played=last, today=today)
+
+
+def test_roster_date_must_not_be_before_the_last_played_game_or_after_today() -> None:
+    last, today = date(2026, 12, 25), date(2026, 12, 26)
+    with pytest.raises(ValueError, match="before the last played"):
+        ex.checked_as_of("2026-12-24", last_played=last, today=today)
+    with pytest.raises(ValueError, match="after today"):
+        ex.checked_as_of("2026-12-27", last_played=last, today=today)
+    assert ex.checked_as_of("2026-12-25", last_played=last, today=today) == "2026-12-25"
 
 
 def test_each_rostered_player_has_his_current_team_as_his_only_team() -> None:
@@ -3001,3 +3012,249 @@ def test_a_roster_player_with_no_minutes_is_named_once_when_on_two_rosters(
     players = ex.player_records(rated, roster, {}, {}, usage, {}, current=current)
     assert players == []
     assert capsys.readouterr().out.count("Never Played (7)") == 1
+
+
+# ---------------------------------------------------------- one past season, from a small database
+
+BOS, MIL, LAL, DAL = 1610612738, 1610612749, 1610612747, 1610612742
+SEASON_LINEUPS = {
+    BOS: [1, 2, 3, 4, 5],
+    MIL: [11, 12, 13, 14, 15],
+    LAL: [21, 22, 23, 24, 25],
+    DAL: [31, 32, 33, 34, 35],
+}
+
+
+def _past_season_db() -> duckdb.DuckDBPyConnection:
+    """2024-25 in memory: four teams and four games, two of them on 2025-01-01, one neutral game
+    with its schedule row, and a preseason game (season id 12024) that must not count."""
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t (season VARCHAR, season_id VARCHAR, team_id BIGINT, "
+        "team_abbreviation VARCHAR, team_name VARCHAR, game_id VARCHAR, game_date VARCHAR, "
+        'matchup VARCHAR, wl VARCHAR, "min" DOUBLE)'
+    )
+    games = [
+        # game, date, season id, home team, away team, home abbr, away abbr, wl home, wl away
+        ("0022400001", "2025-01-01", "22024", BOS, MIL, "BOS", "MIL", "W", "L"),
+        ("0022400004", "2025-01-01", "22024", MIL, DAL, "MIL", "DAL", "W", "L"),
+        ("0022400002", "2025-01-03", "22024", LAL, DAL, "LAL", "DAL", "W", "L"),
+        ("0022400003", "2025-01-05", "22024", BOS, LAL, "BOS", "LAL", "W", "L"),  # neutral
+        ("0012400001", "2024-10-05", "12024", BOS, MIL, "BOS", "MIL", "W", "L"),  # preseason
+    ]
+    names = {
+        BOS: "Boston Celtics",
+        MIL: "Milwaukee Bucks",
+        LAL: "Los Angeles Lakers",
+        DAL: "Dallas Mavericks",
+    }
+    for game_id, date_, sid, home, away, h_abbr, a_abbr, h_wl, a_wl in games:
+        neutral = game_id == "0022400003"
+        rows = [
+            (home, h_abbr, f"{h_abbr} @ {a_abbr}" if neutral else f"{h_abbr} vs. {a_abbr}", h_wl),
+            (away, a_abbr, f"{a_abbr} @ {h_abbr}", a_wl),
+        ]
+        for team, abbr, matchup, wl in rows:
+            con.execute(
+                "INSERT INTO raw_leaguegamelog__t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 240.0)",
+                ["2024-25", sid, team, abbr, names[team], game_id, date_, matchup, wl],
+            )
+    con.execute(
+        "CREATE TABLE raw_scheduleleaguev2__seasongames (game_id VARCHAR, season VARCHAR, "
+        "home_team__team_id BIGINT, away_team__team_id BIGINT)"
+    )
+    con.execute(
+        "INSERT INTO raw_scheduleleaguev2__seasongames VALUES ('0022400003', '2024-25', ?, ?)",
+        [BOS, LAL],
+    )
+    return con
+
+
+def _past_season_stints() -> pd.DataFrame:
+    """One stint per game, five players a side. Possessions per side: A 100, D 104, B 96, C 100."""
+    plan = [
+        ("0022400001", BOS, MIL, 100.0),
+        ("0022400004", MIL, DAL, 104.0),
+        ("0022400002", LAL, DAL, 96.0),
+        ("0022400003", BOS, LAL, 100.0),
+    ]
+    rows = []
+    for game_id, home, away, poss in plan:
+        row: dict[str, Any] = {
+            "season": "2024-25",
+            "game_id": game_id,
+            "home_team_id": home,
+            "away_team_id": away,
+            "home_pts": 100.0,
+            "away_pts": 98.0,
+            "home_poss": poss,
+            "away_poss": poss,
+        }
+        for i, pid in enumerate(SEASON_LINEUPS[home], 1):
+            row[f"home_p{i}"] = pid
+        for i, pid in enumerate(SEASON_LINEUPS[away], 1):
+            row[f"away_p{i}"] = pid
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_past_season_file_has_names_conferences_records_pace_and_games_in_date_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    con = _past_season_db()
+    monkeypatch.setattr(ex, "read_stints", lambda processed, season: _past_season_stints())
+    known = {pid for lineup in SEASON_LINEUPS.values() for pid in lineup}
+    doc = ex.past_season_doc(con, Path("unused"), "2024-25", known)
+    con.close()
+    by_id = {t["id"]: t for t in doc["teams"]}
+    # Team order is by abbreviation: BOS, DAL, LAL, MIL.
+    assert [t["abbr"] for t in doc["teams"]] == ["BOS", "DAL", "LAL", "MIL"]
+    # Pace is possessions a game from the stints: BOS (100, 100), MIL (100, 104), DAL (104, 96).
+    assert by_id[BOS]["pace"] == pytest.approx(100.0)
+    assert by_id[MIL]["pace"] == pytest.approx(102.0)
+    assert by_id[DAL]["pace"] == pytest.approx(100.0)
+    assert by_id[LAL]["pace"] == pytest.approx(98.0)
+    # Wins and losses from the game log: Boston 2-0, Milwaukee 1-1, Dallas 0-2, Lakers 1-1.
+    assert by_id[BOS]["record"] == {"w": 2, "l": 0}
+    assert by_id[DAL]["record"] == {"w": 0, "l": 2}
+    assert by_id[MIL]["record"] == {"w": 1, "l": 1}
+    assert by_id[LAL]["record"] == {"w": 1, "l": 1}
+    # Conferences: Boston and Milwaukee East, Dallas and the Lakers West.
+    assert by_id[MIL]["conf"] == "East" and by_id[DAL]["conf"] == "West"
+    assert by_id[BOS]["conf"] == "East" and by_id[LAL]["conf"] == "West"
+    # Games as [home, away] positions: A and D (both 2025-01-01, by game id), B, then C (neutral,
+    # home from the schedule table). The preseason game is not listed.
+    assert doc["games"] == [[0, 3], [3, 1], [2, 1], [0, 2]]
+
+
+# ---------------------------------------------------------------- real data: the season files
+
+
+@real
+def test_real_past_season_files_have_the_game_log_records_and_home_sides(real_export: Path) -> None:
+    """Each team's wins and losses, and each game's home side, against the game log. A neutral
+    game has no 'vs.' row, so its home side comes from the schedule table."""
+    main, _ = _real_inputs()
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT season, game_id, team_id, matchup, wl FROM raw_leaguegamelog__t "
+            "WHERE season BETWEEN '2007-08' AND '2025-26' "
+            "AND season_id = '2' || substr(season, 1, 4) AND \"min\" > 0 AND wl IS NOT NULL"
+        ).fetchall()
+        schedule = {
+            (str(season), str(game_id)): (int(home), int(away))
+            for season, game_id, home, away in con.execute(
+                "SELECT season, game_id, home_team__team_id, away_team__team_id "
+                "FROM raw_scheduleleaguev2__seasongames "
+                "WHERE season BETWEEN '2007-08' AND '2025-26'"
+            ).fetchall()
+        }
+    finally:
+        con.close()
+    by_season: dict[str, dict[str, list[tuple[int, str, str]]]] = {}
+    for season, game_id, team_id, matchup, wl in rows:
+        by_season.setdefault(str(season), {}).setdefault(str(game_id), []).append(
+            (int(team_id), str(matchup), str(wl))
+        )
+    assert sorted(by_season) == sorted(_season_names())
+    for season, games in by_season.items():
+        doc = _json(real_export / "seasons" / f"{season}.json")
+        ids = [int(t["id"]) for t in doc["teams"]]
+        wins = {tid: [0, 0] for tid in ids}
+        pairs = []
+        for game_id, sides in games.items():
+            assert len(sides) == 2, (season, game_id)
+            for tid, _, wl in sides:
+                wins[tid][0 if wl == "W" else 1] += 1
+            homes = [tid for tid, matchup, _ in sides if "vs." in matchup]
+            if len(homes) == 1:
+                home = homes[0]
+                away = next(tid for tid, _, _ in sides if tid != home)
+            else:
+                home, away = schedule[(season, game_id)]
+                assert {home, away} == {tid for tid, _, _ in sides}, (season, game_id)
+            pairs.append((home, away))
+        for team in doc["teams"]:
+            won, lost = wins[int(team["id"])]
+            assert team["record"] == {"w": won, "l": lost}, (season, team["abbr"])
+        file_pairs = [(ids[h], ids[a]) for h, a in doc["games"]]
+        assert sorted(file_pairs) == sorted(pairs), season
+
+
+def _season_names() -> list[str]:
+    return [f"{year}-{str(year + 1)[-2:]}" for year in range(2007, 2026)]
+
+
+@real
+def test_real_2026_27_games_are_the_schedule_table_regular_season(real_export: Path) -> None:
+    assert REAL_CURRENT_DB is not None
+    con = duckdb.connect(REAL_CURRENT_DB, read_only=True)
+    try:
+        schedule = con.execute(
+            "SELECT CAST(home_team__team_id AS BIGINT), CAST(away_team__team_id AS BIGINT) "
+            "FROM raw_scheduleleaguev2__seasongames WHERE season = '2026-27' "
+            "AND left(game_id, 3) = '002'"
+        ).fetchall()
+    finally:
+        con.close()
+    doc = _json(real_export / "seasons" / "2026-27.json")
+    ids = [int(t["id"]) for t in doc["teams"]]
+    assert len(doc["games"]) == len(schedule) == 1230
+    file_pairs = sorted((ids[h], ids[a]) for h, a in doc["games"])
+    assert file_pairs == sorted((int(h), int(a)) for h, a in schedule)
+
+
+@real
+def test_real_past_pace_of_every_season_file_is_the_stint_pace(real_export: Path) -> None:
+    main, _ = _real_inputs()
+    for season in _season_names():
+        doc = _json(real_export / "seasons" / f"{season}.json")
+        latest = team_ratings(read_stints(main / "data/processed", season)).set_index("team_id")
+        for team in doc["teams"]:
+            tr = latest.loc[int(team["id"])]
+            assert team["pace"] == pytest.approx(float(tr["poss_o"] / tr["games"]), abs=1e-9), (
+                season,
+                team["abbr"],
+            )
+
+
+@real
+def test_real_2026_27_minutes_are_the_season_totals_shared_out(real_export: Path) -> None:
+    """Each slot is the team's 240 minutes shared by season minutes, to within one tenth."""
+    assert REAL_CURRENT_DB is not None
+    con = duckdb.connect(REAL_CURRENT_DB, read_only=True)
+    try:
+        roster = dict(
+            con.execute(
+                "SELECT player_id, team_id FROM raw_commonteamroster__commonteamroster "
+                "WHERE season = '2026-27'"
+            ).fetchall()
+        )
+        totals = dict(
+            con.execute(
+                'SELECT player_id, SUM("min") FROM raw_leaguegamelog__p '
+                "WHERE season = '2026-27' AND \"min\" > 0 GROUP BY player_id"
+            ).fetchall()
+        )
+    finally:
+        con.close()
+    teams = _json(real_export / "teams.json")["teams"]
+    for team in teams:
+        members = [int(p) for p, t in roster.items() if int(t) == int(team["id"])]
+        team_total = sum(float(totals.get(p, 0.0)) for p in members)
+        for slot in team["roster"]:
+            pid = int(slot["playerId"])
+            assert pid in members, (team["abbr"], pid)
+            exact = 240.0 * float(totals[pid]) / team_total
+            assert abs(float(slot["minutes"]) - exact) < 0.1, (team["abbr"], pid)
+
+
+@real
+def test_real_conference_map_matches_the_2018_19_schedule_pattern() -> None:
+    main, _ = _real_inputs()
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        check_conference_pattern(season_pairs(con, "2018-19"))
+    finally:
+        con.close()

@@ -42,6 +42,7 @@ from simnba.app_range import (
 )
 from simnba.app_seasons import (
     box_paces,
+    check_conference_pattern,
     current_minutes,
     current_roster_rows,
     current_schedule,
@@ -49,10 +50,12 @@ from simnba.app_seasons import (
     current_team_records,
     game_dates,
     keep_played,
+    last_played_date,
     newest_names,
     ordered_games,
     season_file,
     season_index,
+    season_pairs,
     team_minutes,
 )
 from simnba.config import CURRENT_SEASON
@@ -208,6 +211,7 @@ POSITIONS = ("G", "F", "C", "G-F", "F-G", "F-C", "C-F")  # the contract's Positi
 # The one NBA nickname of two words; every other nickname is the last word of the team name.
 TWO_WORD_NICKNAMES = ("Trail Blazers",)
 ROUNDING_LIMIT = 0.005  # the largest draw rounding error the brief allows (points)
+CONFERENCE_CHECK_SEASON = "2018-19"  # the season the conference map was checked on (app_seasons)
 PHASE2_DIR = "outputs/phase2"  # holds systems_summary.json, the saved possession coefficient
 PHASE4_MODEL = "models/phase4/projection.json"
 SIM_MODEL = "models/phase4/sim.json"
@@ -518,11 +522,19 @@ def split_names(team_info: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def checked_as_of(value: str) -> str:
-    """The roster date as YYYY-MM-DD; anything else, or an impossible date, is an error."""
+def checked_as_of(value: str, *, last_played: date, today: date) -> str:
+    """The roster date as YYYY-MM-DD. It must not be before the last played 2026-27 game (the
+    rosters are read after the games they reflect) and not after ``today``. Anything else, or an
+    impossible date, is an error."""
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         raise ValueError(f"--as-of must be a date as YYYY-MM-DD, got {value!r}")
-    date.fromisoformat(value)
+    chosen = date.fromisoformat(value)
+    if chosen < last_played:
+        raise ValueError(
+            f"--as-of {value} is before the last played {CURRENT_SEASON} game ({last_played})"
+        )
+    if chosen > today:
+        raise ValueError(f"--as-of {value} is after today ({today})")
     return value
 
 
@@ -1764,12 +1776,17 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     shares = oncourt_shares(stints)
     scaled = scale_team_ratings(ratings, shares, factor)
     require_input(Path(args.current_db))
-    as_of = checked_as_of(str(args.as_of))
     season_doc = load_json(Path(args.season_model))
     coef = load_possession_coef(main / PHASE2_DIR)
     con = duckdb.connect(str(args.db), read_only=True)
-    current = duckdb.connect(str(args.current_db), read_only=True)
+    current: duckdb.DuckDBPyConnection | None = None
     try:
+        # The conference map must match the 2018-19 schedule pattern it was checked on.
+        check_conference_pattern(season_pairs(con, CONFERENCE_CHECK_SEASON))
+        current = duckdb.connect(str(args.current_db), read_only=True)
+        as_of = checked_as_of(
+            str(args.as_of), last_played=last_played_date(current), today=date.today()
+        )
         paces = pace_map({LATEST_SEASON: team_ratings(stints)})
         team_info = team_names(con, LATEST_SEASON)
         pace_by_team = {as_int(t): paces[(LATEST_SEASON, as_int(t))] for t in team_info["team_id"]}
@@ -1816,7 +1833,8 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         units = units_payload(stints, LATEST_SEASON, known, team_ids)
     finally:
         con.close()
-        current.close()
+        if current is not None:
+            current.close()
     draw_data, draw_error = draws_bytes(scaled, drawn)
     print(f"largest draw rounding error {draw_error:.6f} points (scale {DRAW_SCALE})")
     league_pace = as_float(np.mean(list(pace_by_team.values())))
