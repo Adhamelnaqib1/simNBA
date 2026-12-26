@@ -1311,7 +1311,9 @@ test.describe("simulator late answers", () => {
     await dialog.getByLabel("Season").selectOption("2012-13");
     await dialog.getByRole("option", { name: /Tides/ }).click();
     await page.getByRole("button", { name: "Play again" }).click();
-    // The new question is still working out (the slow case waits 600 ms): the old numbers must not be on screen.
+    // The new question is still working out (the slow case waits 600 ms): no result may be on screen under
+    // the new title, since its numbers would be the old team's.
+    expect(await page.getByRole("heading", { level: 2, name: "Halvard 2012-13 win chance" }).count()).toBe(0);
     expect(await page.getByRole("heading", { level: 2, name: "Halvard win chance" }).count()).toBe(0);
     await expect(page.getByRole("heading", { level: 2, name: "Halvard 2012-13 win chance" })).toBeVisible();
   });
