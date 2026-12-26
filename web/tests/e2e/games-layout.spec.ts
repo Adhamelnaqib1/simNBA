@@ -346,9 +346,9 @@ const TRADE = "/parts/trade/";
 const AWAY_PLAYER = "Put Pia Lindqvist on the bench of Northfield";
 
 test.describe("trade lab", () => {
-  test("a bare address opens with the first-visit teams and says what to do in the result area", async ({ page }) => {
+  test("a bare address opens with the first-visit teams and says what to do at the top of the lab", async ({ page }) => {
     await page.goto(TRADE);
-    await expect(page.getByText("Tap a player to send them to the other team.")).toBeVisible();
+    await expect(page.getByText("Tap or drag a player into the middle.")).toBeVisible();
     await expect(page.getByText("Choose two teams, then tap a player.")).toHaveCount(0);
     await expect(page.getByText("Choose both teams first.")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();

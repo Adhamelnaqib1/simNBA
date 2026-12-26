@@ -7,7 +7,7 @@ import teams from "../fixtures/data/teams.json";
 import players from "../fixtures/data/players.json";
 import type { FieldFile, PlayersFile, Position, Slot, TeamsFile } from "@/lib/data/types";
 import { firstVisitTeams } from "@/components/pages/games/firstVisit";
-import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
+import { BARE_TRADE, addressTrade, openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import {
@@ -24,7 +24,7 @@ import {
   withTeam,
   type SimLoaded,
 } from "@/components/pages/games/simState";
-import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade, encodeSim } from "@/lib/state/url";
+import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade, encodeSim, encodeTrade } from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
 import { totalMinutes } from "@/lib/state/minutes";
 import { pairRosters } from "@/lib/state/pairRosters";
@@ -42,6 +42,7 @@ import {
   undoTrade,
   type TradeLoaded,
   layoutFor,
+  NEEDS_BOTH_TEAMS_TEXT,
   rostersOf,
 } from "@/components/pages/games/tradeState";
 import { sharedSentence } from "@/components/pages/games/words";
@@ -988,6 +989,34 @@ describe("the trade lab opens with the first-visit teams when the address names 
     expect(opened.dropped.length).toBeGreaterThan(0);
   });
 
+  it("drops the players and minutes of a link that names no team, and says so", () => {
+    const [sent, other] = players.players;
+    const search = encodeTrade({
+      a: null,
+      b: null,
+      aOut: [sent?.id ?? -1],
+      bOut: [other?.id ?? -1],
+      minutes: [{ playerId: sent?.id ?? -1, minutes: 20 }],
+    });
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBe(defaults?.homeId);
+    expect(opened.state.b).toBe(defaults?.awayId);
+    expect(opened.state.aOut).toEqual([]);
+    expect(opened.state.bOut).toEqual([]);
+    expect(opened.state.minutes).toEqual([]);
+    expect(opened.dropped.map((d) => d.text)).toContain(NEEDS_BOTH_TEAMS_TEXT);
+  });
+
+  it("writes a minute set by a keyboard change on a first visit, before the change is settled", () => {
+    const opened = openingTrade(decodeTrade("", tradeKnown), "", defaults);
+    const start = startTrade(opened.state, tradeLoaded).history;
+    expect(addressTrade(start, true)).toEqual(BARE_TRADE);
+    const playerId = rostersOf(tradeLoaded, start.now.trade).a?.[0]?.playerId ?? -1;
+    const moving = moveMinute(start, playerId, 12, tradeLoaded);
+    expect(moving.open).not.toBeNull();
+    expect(addressTrade(moving, true).minutes.length).toBeGreaterThan(0);
+  });
+
   it("keeps the address bare until the reader changes something", () => {
     expect(opensOnDefaults("", defaults)).toBe(true);
     expect(opensOnDefaults(`a=${teamIds[0]}`, defaults)).toBe(false);
@@ -997,7 +1026,7 @@ describe("the trade lab opens with the first-visit teams when the address names 
 });
 
 describe("the courts line on the simulator and the trade lab", () => {
-  it("says the courts open with the five who played the most minutes in the data's season", () => {
-    expect(courtsSentence("2025-26")).toBe("Each court opens with the five who played the most minutes in 2025-26.");
+  it("says the five who played the most minutes start when a team is chosen, in the data's season", () => {
+    expect(courtsSentence("2025-26")).toBe("When you choose a team, the five who played the most minutes in 2025-26 start.");
   });
 });

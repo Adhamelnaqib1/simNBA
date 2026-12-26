@@ -135,7 +135,7 @@ export interface TradeStart {
   readonly dropped: Dropped[];
 }
 
-const NEEDS_BOTH_TEAMS_TEXT = "Players can be sent once both teams are chosen, so the players the link sent were left out.";
+export const NEEDS_BOTH_TEAMS_TEXT = "Players can be sent once both teams are chosen, so the players the link sent were left out.";
 
 function playerNameOf(loaded: TradeLoaded, id: number): string {
   return loaded.players.players.find((p) => p.id === id)?.name ?? `Player ${id}`;

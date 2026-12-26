@@ -19,7 +19,7 @@ import {
 } from "@/components/pages/games/words";
 import { firstVisitTeams, type FirstVisit } from "@/components/pages/games/firstVisit";
 import { type TradeSide, tradeRule, tradeZones } from "@/components/pages/games/tradeBoard";
-import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
+import { addressTrade, openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import {
   type TradeHistory,
   type TradeLoaded,
@@ -56,7 +56,6 @@ import { measureDomains, type MeasureDomains } from "./measureScale";
 import styles from "./TradePage.module.css";
 
 const IDLE_TEXT = "Choose two teams, then tap a player.";
-const SEND_TEXT = "Tap a player to send them to the other team.";
 const LANE_EMPTY_TEXT = "Tap or drag a player into the middle.";
 const NO_TEAMS_TEXT = "Choose both teams first.";
 const NOTE_TEXT = "Salaries and trade rules are not checked.";
@@ -171,8 +170,6 @@ function currentSearch(): string {
   return typeof window === "undefined" ? "" : window.location.search;
 }
 
-/** The trade nobody has made: the address stays bare for it. */
-const EMPTY_TRADE: TradeState = { a: null, b: null, aOut: [], bOut: [], minutes: [] };
 
 /** The lab once its files are loaded. Remounted when the address changes from outside. */
 function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
@@ -204,7 +201,7 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
 
   // The address follows the trade; the link writes it after a short quiet time.
   const { write } = link;
-  const shown = onDefaults && history.past.length === 0 ? EMPTY_TRADE : trade;
+  const shown = addressTrade(history, onDefaults);
   useEffect(() => {
     write(shown);
   }, [write, shown]);
@@ -428,7 +425,7 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
       <Answer
         state={answer}
         nameOf={nameOf}
-        idle={bothChosen ? <p>{SEND_TEXT}</p> : null}
+        idle={null}
         // Room for the answer while it is worked out, so the page does not jump; not kept after a failure.
         minHeight={asking && answer.status === "working" ? 240 : 0}
         sideName={(side) => (side === "a" ? aName : bName)}
