@@ -1643,8 +1643,9 @@ test.describe("team builder, the address, the words and the editors", () => {
     await dialog.getByRole("status").evaluate((el) => el.setAttribute("data-kept", "yes"));
     await dialog.getByLabel("Season").selectOption("2012-13");
     await expect(dialog.getByText("Loading the teams", { exact: true })).toBeVisible();
-    await expect(liveRegions(dialog)).toHaveCount(1);
-    await expect(liveRegions(dialog)).toHaveAttribute("data-kept", "yes");
+    // One read, not a retrying expect: the count must hold while the season is loading, not only once it has loaded.
+    expect(await liveRegions(dialog).count()).toBe(1);
+    expect(await liveRegions(dialog).getAttribute("data-kept")).toBe("yes");
     await expect(dialog.getByRole("listbox", { name: /^Teams of 2012-13$/ })).toBeVisible();
     await expect(liveRegions(dialog)).toHaveCount(1);
     await expect(liveRegions(dialog)).toHaveAttribute("data-kept", "yes");
@@ -1675,14 +1676,15 @@ test.describe("team builder, the address, the words and the editors", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Season").selectOption("2012-13");
     await dialog.getByRole("option", { name: /Kestrels/ }).click();
+    // While the new year's answer is worked out, no row of the players table keeps the old year's numbers:
+    // each row says "No numbers yet", one per roster player (a board magnet is one per player).
+    const players = await page.getByRole("button", { name: /Tap to pick up/ }).count();
+    await expect(page.getByText("No numbers yet")).toHaveCount(players);
     await expect(title).not.toHaveText(oldTitle ?? "");
     // The same team id, another season: the 2025-26 rating must not be kept under the 2012-13 title.
     const label = page.getByText("Projected net rating, points per 100 possessions");
     await expect(label).toHaveCount(0, { timeout: 400 });
     expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
-    // The players table has no numbers while the new year's answer is worked out: the old ones are not kept there either.
-    await expect(page.getByText("No numbers yet").first()).toBeVisible();
-    await expect(page.getByText("No rating, counted as 0")).toHaveCount(0);
     await waitForRating(page);
     expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
   });
