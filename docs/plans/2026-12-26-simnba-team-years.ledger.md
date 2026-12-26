@@ -84,3 +84,5 @@ Task T8: fix round 1 done (20c7ce6, 2f6d8b7; site 1,362 passed, 14 skipped; e2e 
 Decision: T8's one-word export of MAX_SEED in lib/state/url.ts is accepted after the fact — outside its files, T7 edits a comment in the same file — cost if wrong: a trivial merge
 Task T8: review round 2 (2f6d8b7): changes required, 0 Critical, 2 Important (the note under the title is false for an edited team; five of ten planted faults pass), 4 Minor. Real data: Oklahoma City 2026-27 says 61 unrated players on the other teams, checked against the export (64 in the league, 3 its own); every other season has none
 Task T8: second failed review, so a fresh implementer takes over (section 1 ladder) with the open findings, m1 and m2
+Task T8: fix round 2 done by a fresh implementer (c958bdb, 47d7a94, 0742e9e; site 1,365 passed, 14 skipped; e2e season, shell, parts 166 passed, 44 skipped by design; five planted faults and m2 caught). Re-review running
+Decision: the sample check expects 3 unrated opponents, not 1 — the fixture has one unrated player on each team and the built team replaces one — cost if wrong: none, the singular wording has a unit test
