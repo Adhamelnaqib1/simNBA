@@ -177,13 +177,15 @@ describe("the state a page opens with", () => {
     ]);
   });
 
-  it("uses the 2025-26 season when the link names a team and no season", async () => {
+  it("uses the 2025-26 season when the link names a team and no season, not the season in progress", async () => {
+    // teams.json is for 2026-27 here, so a fallback to it would be a different season from 2025-26.
+    const inProgress = { ...withField(), teams: { ...withField().teams, season: "2026-27" } };
     const asked: string[] = [];
     const recording = async (season: string): Promise<readonly SeasonTeam[]> => {
       asked.push(season);
       return [{ ...team(1, []), conf: "East", record: null }];
     };
-    const opening = await loadOpening(withField(), link(1, null), recording);
+    const opening = await loadOpening(inProgress, link(1, null), recording);
     expect(asked[0]).toBe("2025-26");
     expect(opening?.roster.season).toBe("2025-26");
   });
