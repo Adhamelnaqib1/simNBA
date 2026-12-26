@@ -44,6 +44,10 @@ exists. **Losses are reported next to wins**, including for the idea the project
 standard errors). Clustered by both teams, the lead is 2.0, right at the cut-off of 1.96, and it was
 1.9 before the older seasons were added. Treat that advantage as unproven.
 
+**Note on the older seasons.** Play-by-play from 1996-97 to 2006-07 was added later. It did not make
+the tests on 2024-25 and 2025-26 clearly better or worse. The player impact model now covers 2,652
+players in its training seasons, against 1,893 before.
+
 ## How it works
 
 ```mermaid
