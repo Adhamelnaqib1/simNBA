@@ -356,6 +356,7 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                   idle={IDLE_TEXT}
                   minHeight={ANSWER_MIN_HEIGHT}
                   canKeep={(k) => k.startsWith(`${subject}|`)}
+                  announceFirst
                 >
                   {(value) => {
                     const row = value.table.findIndex((r) => r.built);

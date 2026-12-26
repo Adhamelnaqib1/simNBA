@@ -33,6 +33,13 @@ test.describe("season simulator page", () => {
     await expect(playButton(page)).toBeEnabled();
   });
 
+  test("the first Play is announced once", async ({ page }) => {
+    await page.goto(SEASON);
+    await playButton(page).click();
+    await expect(resultHeading(page)).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+  });
+
   test("Play shows average wins, the usual range, the games and the replaced team's record", async ({ page }) => {
     await playFirst(page);
     await expect(resultHeading(page)).toHaveText(SAMPLE_BUILT_NAME);
