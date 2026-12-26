@@ -1,9 +1,9 @@
 """Model outputs for the Phase 6 app: player ratings (M1) and system-factor draws (M6).
 
-Data tiers. Ratings: play-by-play and rotation stints from 2007-08. Factor draws: the box tier,
+Data tiers. Ratings: play-by-play and rotation stints from 1996-97. Factor draws: the box tier,
 fitted on 1985-86 to 2023-24 exactly as Phase 3 did.
 
-Ratings. The saved Phase 3 pooled RAPM is trained on 2007-08 to 2023-24, and ``fit_rapm`` refuses
+Ratings. The saved Phase 3 pooled RAPM is trained on 1996-97 to 2023-24, and ``fit_rapm`` refuses
 later seasons on purpose. The app needs the same model trained through 2025-26 so that players who
 arrived since are rated. ``fit_app_rapm`` therefore never calls ``fit_rapm``, and the held-out guard
 in ``rapm.py`` is left as it is. The two held-out seasons enter here with the user's approval

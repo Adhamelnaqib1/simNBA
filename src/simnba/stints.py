@@ -1,7 +1,7 @@
 """Stints: constant 5-v-5 lineups with the points and possessions scored in each.
 
 Inputs are GameRotation (``in_time_real`` / ``out_time_real``, tenths of a second of elapsed game
-time) for both teams and PlayByPlayV3 rows for one game. Tier: play-by-play (2007-08 onwards in
+time) for both teams and PlayByPlayV3 rows for one game. Tier: play-by-play (1996-97 onwards in
 this project's backfill).
 
 Output layout (one row per stint with exactly five home and five away players)
@@ -20,6 +20,13 @@ earlier stint, as does any event past the last boundary.
 
 Elapsed time. Periods 1-4 last 720 s, each overtime 300 s:
 ``elapsed = start_of_period + (period_length - clock_seconds)``.
+
+Rotation integrity (season runner only, :func:`build_season_stints`). A game is skipped, with the
+reason ``rotation spell runs backwards`` or ``rotation minutes do not add up``, when for either
+team a spell ends before it starts or the team's distinct spells (an exact repeat counts once) do
+not sum to exactly five players for the whole game (5 x the game length, 4 x 12 minutes plus 5 per
+overtime period played). Such rotations are broken source data. They are counted as skipped, never
+repaired.
 
 Rows are taken in ``action_id`` order, the order of the response. ``action_number`` is not
 chronological (in 2023-24 the clock runs backwards under it in 1,144 of 1,230 games, under
@@ -129,6 +136,15 @@ _FT_SKIPPABLE = frozenset(
 # prefixes in PBP V3; ``Personal Take`` is an ordinary bonus foul and is not in the list).
 _RETAINING_FOULS = ("Flagrant", "Clear Path", "Transition Take", "Away From Play")
 _FT_TRIP_LOOKBACK = 12
+# Skip reasons from the season runner. Constant text (no numbers) so the counts by reason in
+# phase 3 stay stable from game to game.
+ROTATION_RUNS_BACKWARDS = "rotation spell runs backwards"
+ROTATION_MINUTES_DO_NOT_ADD_UP = "rotation minutes do not add up"
+# Old PBP files some Charlotte team rows (team_id 0) with New Orleans' id in person_id, although
+# Charlotte's id in those games is 1610612766. The remap applies only when New Orleans is not one
+# of the game's two teams, so a game with New Orleans playing is never changed.
+CHARLOTTE_ID = 1610612766
+NEW_ORLEANS_ID = 1610612740
 
 
 class StintError(ValueError):
@@ -355,6 +371,20 @@ class _Possessions:
         self.pending, self.holder, self.since = None, None, -1
 
 
+def _row_teams(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> np.ndarray:
+    """Team id of each PBP row: ``team_id``, or ``person_id`` for a team row (``team_id`` 0).
+
+    Applies the Charlotte remap described at :data:`CHARLOTTE_ID`. Any other unknown id is left
+    as it is and rejected by the possession rules.
+    """
+    raw_team = pbp["team_id"].to_numpy("int64")
+    team = np.where(raw_team == 0, pbp["person_id"].to_numpy("int64"), raw_team)
+    game_teams = {home_team_id, away_team_id}
+    if CHARLOTTE_ID in game_teams and NEW_ORLEANS_ID not in game_teams:
+        team = np.where(team == NEW_ORLEANS_ID, CHARLOTTE_ID, team)
+    return team
+
+
 def game_events(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> pd.DataFrame:
     """Return the points and possession credits of one game, placed in elapsed time.
 
@@ -371,8 +401,7 @@ def game_events(pbp: pd.DataFrame, home_team_id: int, away_team_id: int) -> pd.D
     time = np.array([elapsed_tenths(int(p), c) for p, c in zip(period, clock, strict=True)])
     atype = ev["action_type"].fillna("").astype(str).to_numpy()
     sub = ev["sub_type"].fillna("").astype(str).to_numpy()
-    raw_team = ev["team_id"].to_numpy("int64")
-    team = np.where(raw_team == 0, ev["person_id"].to_numpy("int64"), raw_team)
+    team = _row_teams(ev, home_team_id, away_team_id)
     home_pts, away_pts = _score_changes(ev)
     placed, undetermined, retained = _free_throw_context(time, atype, sub, team)
 
@@ -514,6 +543,39 @@ def build_stints(
     return table[_STINT_COLUMNS].reset_index(drop=True)
 
 
+def _game_length_tenths(pbp: pd.DataFrame) -> int:
+    """Length of a game in tenths: regulation, plus one overtime per period beyond the fourth.
+
+    The latest period in the PBP rows gives the number of periods played.
+    """
+    overtimes = max(int(pbp["period"].max()) - REGULATION_PERIODS, 0)
+    return REGULATION_PERIODS * REGULATION_PERIOD_TENTHS + overtimes * OVERTIME_PERIOD_TENTHS
+
+
+def _rotation_problem(home: pd.DataFrame, away: pd.DataFrame, pbp: pd.DataFrame) -> str | None:
+    """Return why a game's rotation is broken, or None when both teams pass.
+
+    A team's spells must run forward, and together they must cover exactly five players for the
+    whole game. Times are compared as integer tenths, as in :func:`_intervals`. The sum is over
+    distinct (person, in, out) spells because the API sometimes lists a spell twice: in 2008-09
+    every Oklahoma City spell appears twice, differing only in its team name, so summing the rows
+    would double its minutes. There is no tolerance: over the real 1996-97 games the smallest
+    wrong sum is 2,650 tenths, and over the cached 2007-08 to 2025-26 seasons it is 177 (2017-18).
+    """
+    length = _game_length_tenths(pbp)
+    for rotation in (home, away):
+        start = np.rint(rotation["in_time_real"].to_numpy("float64")).astype("int64")
+        end = np.rint(rotation["out_time_real"].to_numpy("float64")).astype("int64")
+        if (end < start).any():
+            return ROTATION_RUNS_BACKWARDS
+        spells = pd.DataFrame(
+            {"person_id": rotation["person_id"].to_numpy("int64"), "start": start, "end": end}
+        ).drop_duplicates()
+        if int((spells["end"] - spells["start"]).sum()) != 5 * length:
+            return ROTATION_MINUTES_DO_NOT_ADD_UP
+    return None
+
+
 def _validate_season(season: str) -> None:
     season_start_year(season)
 
@@ -530,8 +592,8 @@ def build_season_stints(
     Reads ``raw_gamerotation__hometeam`` / ``__awayteam`` and ``raw_playbyplayv3__playbyplay``
     (season bound as a parameter). Returns ``(stints, skipped)``: ``stints`` has the
     :func:`build_stints` columns plus ``season``; ``skipped`` has ``game_id, reason`` for games
-    with a missing input, malformed data or no valid stint. Raises ValueError for a malformed
-    season or one with no rotation rows.
+    with a missing input, broken rotation minutes (see the module docstring), malformed data or
+    no valid stint. Raises ValueError for a malformed season or one with no rotation rows.
     """
     _validate_season(season)
     rot = ", ".join(_ROTATION_COLUMNS)
@@ -564,6 +626,10 @@ def build_season_stints(
         ]
         if missing:
             skipped.append({"game_id": game_id, "reason": f"missing {', '.join(missing)}"})
+            continue
+        problem = _rotation_problem(homes[game_id], aways[game_id], pbps[game_id])
+        if problem is not None:
+            skipped.append({"game_id": game_id, "reason": problem})
             continue
         try:
             built = build_stints(homes[game_id], aways[game_id], pbps[game_id])

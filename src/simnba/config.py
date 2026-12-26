@@ -34,7 +34,7 @@ FIRST_SEASON: dict[Tier, str] = {
     "pbp": "1996-97",
 }
 LAST_COMPLETE_SEASON = "2025-26"
-PBP_BACKFILL_FIRST_SEASON = "2007-08"
+PBP_BACKFILL_FIRST_SEASON = "1996-97"  # first season of PlayByPlayV3 and GameRotation
 SEED = 42
 
 # Seasons are fixed by the plan before any fitting. Held-out seasons never touch training:

@@ -22,6 +22,7 @@ import pytest
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings, read_stints
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.projection import oncourt_shares, project_teams, team_ratings
 from simnba.stats_util import clustered_se
 
@@ -149,6 +150,15 @@ def test_draw_rounding_error_is_below_tolerance() -> None:
         * ex.DRAW_SCALE
     )
     assert np.abs(decoded[:2] - values[0]).max() < 0.005
+
+
+def test_draw_scale_is_the_coarsest_power_of_two_whose_rounding_error_is_below_the_limit() -> None:
+    # Rounding to a step of s is off by at most s / 2. The scale must keep that below the limit,
+    # and the next coarser step (2 * DRAW_SCALE, error DRAW_SCALE) must not, or the file is
+    # needlessly larger than it has to be.
+    assert ex.DRAW_SCALE / 2 < ex.ROUNDING_LIMIT
+    assert ex.DRAW_SCALE >= ex.ROUNDING_LIMIT
+    assert ex.DRAW_SCALE == 2.0**-7
 
 
 # ---------------------------------------------------------------- minutes
@@ -1065,12 +1075,12 @@ def _coverage_range_doc() -> dict[str, Any]:
     }
 
 
-def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> None:
+def test_netbefore_says_it_has_no_allowance_and_no_pull() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
     assert block["netBefore"]["what"] == (
         "Team net rating without the error allowance and without the pull toward the average, "
-        "as first published, given who really played"
+        "given who really played"
     )
     assert block["netBefore"]["held"] == 37
 
@@ -1432,9 +1442,8 @@ def test_real_player_teams_match_the_rosters_and_end_with_the_final_team_list(
     listed = {(pid, tid) for pid, p in players.items() for tid in p["teams"]}
     assert {tid for _, tid in listed} == set(teams)
     assert slots <= listed
-    # Played there, but 48 times his share rounds to 0.0 minutes a game: no roster slot.
+    # Played there, but his minutes share rounds to 0.0 a game: no roster slot.
     assert {(players[pid]["name"], teams[tid]["abbr"]) for pid, tid in listed - slots} == {
-        ("Charles Bassey", "PHI"),
         ("Patrick Baldwin Jr.", "PHI"),
         ("Darius Brown", "CLE"),
     }
@@ -1652,11 +1661,11 @@ def test_real_coverage_cells_are_the_saved_cells(real_export: Path) -> None:
         assert exported[name]["held"] == int(cell["hits"]), name
         assert exported[name]["n"] == int(cell["n"]), name
         assert exported[name]["coverage"] == pytest.approx(float(cell["rate"]), abs=1e-12), name
-    # netBefore: the 37 of 60 held-out team seasons whose actual net sits in the published range.
+    # netBefore: the 36 of 60 held-out team seasons whose actual net sits in the published range.
     proj = pd.read_parquet(main / "outputs/phase4/projection.parquet")
     held = proj[proj["season"].isin(["2024-25", "2025-26"])]
     inside = (held["net_actual"] >= held["net_lo"]) & (held["net_actual"] <= held["net_hi"])
-    assert int(inside.sum()) == int(cells["netBefore"]["hits"]) == 37
+    assert int(inside.sum()) == int(cells["netBefore"]["hits"]) == 36
 
 
 @real
@@ -1737,7 +1746,8 @@ def test_real_field_names_and_player_positions_are_the_source_ones(real_export: 
     try:
         logs = con.execute(
             "SELECT DISTINCT season, team_id, team_abbreviation, team_name "
-            "FROM raw_leaguegamelog__t WHERE season BETWEEN '2007-08' AND '2025-26'"
+            "FROM raw_leaguegamelog__t WHERE season BETWEEN ? AND '2025-26'",
+            [PBP_BACKFILL_FIRST_SEASON],
         ).fetchall()
         rosters = con.execute(
             "SELECT player_id, season, position FROM raw_commonteamroster__commonteamroster "
@@ -1931,7 +1941,7 @@ def test_real_lineup_style_and_missing_usage_are_the_saved_values(real_export: P
     assert sim["verdict"] == check["verdict"]
     assert sim["difference"] == pytest.approx(float(check["difference"]), rel=1e-12)
     assert sim["z"] == pytest.approx(float(check["z_two_team"]), rel=1e-12)
-    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2454
+    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2451
     assert sim["verdict"] == (
         "sampled_worse" if float(check["z_two_team"]) >= NORMAL_95 else "sampled_ok"
     )
@@ -1958,7 +1968,16 @@ def test_real_lineup_style_and_missing_usage_are_the_saved_values(real_export: P
 def test_real_field_and_units_and_pace_match_the_stints(real_export: Path) -> None:
     main, _ = _real_inputs()
     field = _json(real_export / "field.json")["seasons"]
-    assert len(field) == 570
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        (team_seasons,) = con.execute(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT season, team_id FROM raw_leaguegamelog__t "
+            "WHERE season BETWEEN ? AND '2025-26')",
+            [PBP_BACKFILL_FIRST_SEASON],
+        ).fetchone()
+    finally:
+        con.close()
+    assert len(field) == team_seasons
     by_season: dict[str, dict[int, dict[str, Any]]] = {}
     for row in field:
         by_season.setdefault(row["season"], {})[int(row["teamId"])] = row
@@ -2321,7 +2340,7 @@ def test_net_row_and_net_before_row_read_their_own_saved_cells() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": coverage}, summary)
     assert block["net"]["held"] == 51  # the after cell; before_no_miss holds 40
-    assert block["netBefore"]["held"] == 37  # as first published; before_no_miss holds 40
+    assert block["netBefore"]["held"] == 37  # the netBefore cell; before_no_miss holds 40
 
 
 def test_field_row_takes_offence_and_defence_from_their_own_columns() -> None:

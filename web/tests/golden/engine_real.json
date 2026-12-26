@@ -3,9 +3,9 @@
   "command": "uv run python web/tests/golden/make_engine_real.py --main <main> --app <app> --export <export> --out web/tests/golden/engine_real.json",
   "oklahomaCity": {
     "teamId": 1610612760,
-    "net": 7.400264371762873,
-    "ortg": 117.21651253699385,
-    "drtg": 109.81624816523097
+    "net": 7.249795002162912,
+    "ortg": 117.17171397004982,
+    "drtg": 109.92191896788691
   },
   "jordan": {
     "playerId": 893,
