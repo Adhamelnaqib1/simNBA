@@ -286,6 +286,8 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
   const ratingsLine = ratingsSentence(files.meta.ratings.testedThrough, files.meta.ratings.trainSeasons[1], index.seasons);
   const loading = state.year.status === "loading" ? state.year.season : null;
   const failed = state.year.status === "failed" ? state.year.season : null;
+  // Play, Play again and New games wait while a year's teams load or have failed to load.
+  const busy = loading !== null || failed !== null;
   const shown = shownOf(answer, subject);
 
   return (
@@ -343,7 +345,9 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                 {stale ? (
                   <div className={styles.staleRow}>
                     <p className={styles.staleText}>{STALE_TEXT}</p>
-                    <Button onPress={() => playNow(current, true)}>Play again</Button>
+                    <Button isDisabled={busy} onPress={() => playNow(current, true)}>
+                      Play again
+                    </Button>
                   </div>
                 ) : null}
                 <Answer
@@ -370,7 +374,7 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                           bars={winBars(value)}
                           record={builtRow.record}
                           ratingFrom={files.meta.ratings.trainSeasons[0]}
-                          busy={loading !== null || failed !== null}
+                          busy={busy}
                           onNewGames={newGames}
                         />
                       </div>

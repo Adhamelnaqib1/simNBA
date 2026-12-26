@@ -9,6 +9,7 @@ import { expectNoSidewaysScroll } from "./helpers";
 // The season simulator's test page shows sample numbers: 2025-26 and 2012-13, four fixture teams each.
 const SEASON = "/parts/season/";
 const PLAY_NAME = "Play 2,000 seasons";
+const STALE_TEXT = "You changed something. Play again to see the new result.";
 const SAMPLE_BUILT_NAME = /^(Northfield|Bayport|Cold River|Halvard) in the 2025-26 season$/;
 const WIDTHS = [320, 390, 1100, 1360] as const;
 
@@ -415,6 +416,59 @@ test.describe("season page review checks", () => {
       expect(broken).toEqual([]);
     });
   }
+});
+
+/** Changes the built team's first player's minutes by one step, as a reader does with the slider. */
+async function changeMinutes(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  await page.getByRole("list", { name: "Players on the team" }).getByRole("slider").first().focus();
+  await page.keyboard.press("ArrowRight");
+}
+
+test.describe("season page edits, chart and unrated players", () => {
+  test("an edited team that has a result is marked stale, and Play again is there", async ({ page }) => {
+    await playFirst(page);
+    await changeMinutes(page);
+    await expect(page.getByText(STALE_TEXT)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Play again" })).toBeEnabled();
+  });
+
+  test("the average line sits at the average wins between the bars", async ({ page }) => {
+    // The sample's first bar is 0 wins, so the average of 2.5 wins sits 3 slots from the left edge.
+    await playFirst(page);
+    const figure = page.locator("figure").filter({ has: page.getByRole("switch", { name: "Show as table" }) });
+    const drawn = await figure.evaluate((el) => {
+      const centres = [...el.querySelectorAll("svg rect")].map((rect) => Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")) / 2);
+      const line = el.querySelector("svg line");
+      const average = /average, ([\d.]+) wins/.exec(el.textContent ?? "");
+      return { centres, lineX: Number(line?.getAttribute("x1")), average: Number(average?.[1]) };
+    });
+    const slot = (drawn.centres[1] ?? 0) - (drawn.centres[0] ?? 0);
+    expect(drawn.average).toBe(2.5);
+    expect(Math.abs(drawn.lineX - (drawn.average + 0.5) * slot)).toBeLessThan(1);
+  });
+
+  test("the built team's unrated player is named, and the other teams' unrated players are counted", async ({ page }) => {
+    await playFirst(page, `${SEASON}?case=unrated`);
+    await expect(page.getByText("No rating, so counted as an average player: Tobin Greaves.")).toBeVisible();
+    // Halvard is replaced, so the other three teams' unrated players count: Solheim, Lindahl and Marr.
+    await expect(page.getByText("3 players on the other teams in 2025-26 have no rating and count as average.")).toBeVisible();
+  });
+
+  test("New games is off while a year's teams have failed to load", async ({ page }) => {
+    await playFirst(page, `${SEASON}?case=yearFails`);
+    await page.getByRole("combobox", { name: "Plays in the season" }).selectOption("2012-13");
+    await expect(page.getByText("The teams of 2012-13 could not be read. Try again.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "New games" })).toBeDisabled();
+  });
+
+  test("Play again is off while a year's teams have failed to load", async ({ page }) => {
+    await playFirst(page, `${SEASON}?case=yearFails`);
+    await changeMinutes(page);
+    await page.getByRole("combobox", { name: "Plays in the season" }).selectOption("2012-13");
+    await expect(page.getByText("The teams of 2012-13 could not be read. Try again.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Play again" })).toBeDisabled();
+  });
 });
 
 const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
