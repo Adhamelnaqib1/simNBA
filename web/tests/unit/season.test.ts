@@ -3,20 +3,20 @@
  * web/tests/golden/season.json. The TypeScript run uses its own random numbers, so the season
  * numbers are compared within the Monte Carlo standard errors of both runs, not to the digit.
  */
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import seasonGolden from "../golden/season.json";
-import { gameWinChance, possessionCount, simulateSeason, type SeasonInput, type SeasonOutput } from "@/lib/model/season";
-import { createSeasonEngine } from "@/lib/engine/season";
-import { createDataLoaders, DATA_BASE, type DataIo, type DataLoaders, type Draws } from "@/lib/data/load";
+import { type DataIo, type DataLoaders, DATA_BASE, type Draws, createDataLoaders } from "@/lib/data/load";
 import type { Meta, PlayersFile, SeasonFile, SeasonIndex, Slot } from "@/lib/data/types";
+import { createSeasonEngine } from "@/lib/engine/season";
+import { type SeasonInput, type SeasonOutput, gameWinChance, possessionCount, simulateSeason } from "@/lib/model/season";
+import { runSeasonInWorker } from "@/lib/model/seasonClient";
+import { runSeasonRequest } from "@/lib/model/seasonRun";
+import type { WorkerPort } from "@/lib/model/simulateClient";
 import type { Outcome, SeasonAnswer } from "@/lib/results/types";
 import type { SeasonState } from "@/lib/state/url";
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { runSeasonRequest } from "@/lib/model/seasonRun";
-import { runSeasonInWorker } from "@/lib/model/seasonClient";
-import type { WorkerPort } from "@/lib/model/simulateClient";
 
 /** The golden league as the pure model takes it: nets flattened draw by draw. */
 function goldenInput(overrides: Partial<SeasonInput> = {}): SeasonInput {

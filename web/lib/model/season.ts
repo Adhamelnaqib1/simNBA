@@ -156,7 +156,7 @@ export function simulateSeason(input: SeasonInput): SeasonOutput {
   const draws = checkInput(input);
   const { teams, sims, net, pace, schedule, hca, sigma, missSd, seed } = input;
   const games = schedule.length / 2;
-  // Possessions per game over sigma's scale: the margin is (net difference) * n / 100 + hca.
+  // Each game's scale is its possessions over 100, so its margin is the net difference times it.
   const scale = new Float64Array(games);
   for (let g = 0; g < games; g += 1) {
     const home = schedule[2 * g] ?? 0;
