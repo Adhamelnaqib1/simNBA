@@ -40,11 +40,16 @@
   padding-top: var(--space-4);
 }
 
+/* The rule spans the figures above it; only the words are held to a readable measure. */
 .five {
   color: var(--ink-2);
   font-size: var(--size-small);
   border-top: 1px solid var(--rule);
   padding-top: var(--space-3);
+}
+
+.fiveText {
+  display: block;
   max-width: 60ch;
 }
 

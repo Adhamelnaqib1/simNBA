@@ -68,12 +68,26 @@ export default defineConfig({
     stderr: "pipe",
   },
   projects: [
+    // The fixture pages and the real-export specs are separate: the real specs run on the normal
+    // build (npm run build) with web/public/data, and each skips itself when that data is absent.
     {
       name: "desktop",
       use: browserFor({ width: 1360, height: 850 }),
+      testIgnore: "real/**",
     },
     {
       name: "phone",
+      use: browserFor({ width: 390, height: 844 }),
+      testIgnore: "real/**",
+    },
+    {
+      name: "real",
+      testMatch: "real/**/*.spec.ts",
+      use: browserFor({ width: 1360, height: 850 }),
+    },
+    {
+      name: "real-phone",
+      testMatch: "real/**/*.spec.ts",
       use: browserFor({ width: 390, height: 844 }),
     },
   ],

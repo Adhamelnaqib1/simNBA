@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  EXAMPLE_FROM_SEASON,
+  EXAMPLE_PLAYER_ID,
+  eraExample,
+  fitExample,
+  opensWithExample,
+} from "@/components/pages/eras/example";
+import type { FieldFile, Player, Slot, TeamsFile } from "@/lib/data/types";
+import type { Decoded, EraState } from "@/lib/state/url";
+
+import {
   type EraBand,
   type PlacedLabel,
   STAT_ROWS,
@@ -8,11 +18,13 @@ import {
   headNote,
   headTitle,
   placeEraLabels,
+  seasonsEndSentence,
   defaultsFor,
   eraBands,
   ESTIMATE_MARK,
   TOP_END_MARK,
   marksFor,
+  pickerDetails,
   rowMarks,
   chosenLabels,
   nextTarget,
@@ -28,6 +40,7 @@ import {
   fitLead,
   fitValue,
   fitVerdict,
+  fitPickerDetail,
   fitPickerPlayers,
   keepsFitAnswer,
   rangeReading,
@@ -86,8 +99,11 @@ function test(overrides: Partial<TestResult>): TestResult {
 
 describe("era heading", () => {
   it("names the target season, the one the numbers are moved to", () => {
-    expect(headTitle("Marlo Quill", "2023-24", "1995-96")).toBe("Marlo Quill in 1995-96");
-    expect(headTitle(null, null, null)).toBe("Move a player to another season");
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96", false)).toBe("Marlo Quill in 1995-96");
+    expect(headTitle(null, null, null, false)).toBe("Move a player to another season");
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96", true)).toBe(
+      "Move a player to another season",
+    );
   });
 
   it("says which season moved to which league once everything is chosen", () => {
@@ -95,6 +111,18 @@ describe("era heading", () => {
       "The 2023-24 season, moved to the 1995-96 league. Per 36 minutes.",
     );
     expect(headNote(null, null)).toBe("Per 36 minutes. The same season, moved to another year's league.");
+  });
+});
+
+describe("the Era machine's last season", () => {
+  it("says its seasons end before the other tools' season, both read from the files", () => {
+    expect(seasonsEndSentence(INDEX, "2025-26")).toBe(
+      "The Era machine's seasons end at 2023-24. The other tools use seasons to 2025-26.",
+    );
+  });
+
+  it("says nothing when the Era machine ends on the same season as the other tools", () => {
+    expect(seasonsEndSentence(INDEX, "2023-24")).toBeNull();
   });
 });
 
@@ -112,7 +140,7 @@ describe("era defaults", () => {
     expect(swapAllowed(SHORT, 0, 2)).toBe(false);
   });
 
-  it("describes the player's span with the first and last season he played", () => {
+  it("describes the player's span with the first and last season played", () => {
     expect(playerSpan(PLAYER, INDEX)).toBe("1995-96 to 2023-24");
     expect(playerSpan(SHORT, INDEX)).toBe("1995-96 to 2010-11");
   });
@@ -137,6 +165,47 @@ describe("a group of results is titled by the tools its rows show", () => {
       test({ key: "b", pages: [] }),
     ]);
     expect(groups.map(groupTitle)).toEqual(["Era machine", "Shown only here"]);
+  });
+});
+
+describe("the Era machine picker tells two players of one name and span apart", () => {
+  // Two real players in the era data: George Johnson, 6 and 5 seasons; Tony Mitchell, 1 each.
+  const index = { seasons: ["1980-81", "1981-82", "1982-83", "1983-84", "1984-85", "1985-86"] };
+  const players = [
+    { id: 77149, name: "George Johnson", seasons: [0, 1, 2, 4, 5] },
+    { id: 77148, name: "George Johnson", seasons: [0, 1, 2, 3, 4, 5] },
+    { id: 9, name: "Ann Lee", seasons: [0, 1] },
+    { id: 4, name: "Tony Mitchell", seasons: [2] },
+    { id: 5, name: "Tony Mitchell", seasons: [2] },
+  ];
+
+  it("adds the number of seasons when a name and span are shared with different counts", () => {
+    const details = pickerDetails(players, index.seasons);
+    expect(details.get(77148)).toBe("1980-81 to 1985-86, 6 seasons");
+    expect(details.get(77149)).toBe("1980-81 to 1985-86, 5 seasons");
+  });
+
+  it("says first or second of two, in file order, when the counts are equal too", () => {
+    const details = pickerDetails(players, index.seasons);
+    expect(details.get(4)).toBe("1982-83, first of two");
+    expect(details.get(5)).toBe("1982-83, second of two");
+  });
+
+  it("shows the span alone for a name that is not shared", () => {
+    expect(pickerDetails(players, index.seasons).get(9)).toBe("1980-81 to 1981-82");
+  });
+});
+
+describe("the system fit picker tells two players of one name apart", () => {
+  // Mike James is in the real player file twice: both guards, last played in different seasons.
+  const player = (id: number, lastSeason: string): Player =>
+    ({ id, name: "Mike James", pos: "G", lastSeason, teams: [], draw: id }) as unknown as Player;
+
+  it("gives each a line with its last season, so the two rows read differently", () => {
+    const first = fitPickerDetail(player(1, "2013-14"), true);
+    const second = fitPickerDetail(player(2, "2020-21"), true);
+    expect(first).toBe("G, last played 2013-14");
+    expect(second).toBe("G, last played 2020-21");
   });
 });
 
@@ -342,6 +411,10 @@ describe("the 3-point percentage row says both numbers are estimates", () => {
   it("marks the rate row always, and before the top-end mark when both apply", () => {
     expect(rowMarks("fg3_pct", [], false)).toEqual([ESTIMATE_MARK]);
     expect(rowMarks("fg3_pct", [], true)).toEqual([ESTIMATE_MARK, TOP_END_MARK]);
+  });
+
+  it("says the top end is above every regular player's rate that season, not every real season", () => {
+    expect(TOP_END_MARK).toBe("The top end is above every regular player's rate that season");
   });
 
   it("leaves the count rows unmarked when nothing else applies", () => {
@@ -684,5 +757,72 @@ describe("testing page rows", () => {
       }, 0);
       expect(drawn).toBe(tests.length);
     }
+  });
+});
+
+describe("the Era machine's example, opened when the address names nothing", () => {
+  const exampleSeasons = ["1994-95", "1995-96", "1996-97"];
+  const jordanLike: EraPlayer = { id: EXAMPLE_PLAYER_ID, name: "Example", seasons: [1, 2] };
+  const bare: Decoded<EraState> = { state: { player: null, from: null, to: null }, dropped: [] };
+  const example: EraState = { player: EXAMPLE_PLAYER_ID, from: EXAMPLE_FROM_SEASON, to: "1996-97" };
+
+  it("is the example player, moved from 1995-96 to the last season in the index", () => {
+    expect(eraExample([jordanLike], exampleSeasons)).toEqual(example);
+  });
+
+  it("is not shown when the example player is not in the files", () => {
+    expect(eraExample([{ ...jordanLike, id: 1 }], exampleSeasons)).toBeNull();
+  });
+
+  it("is not shown when the example season is not in the index", () => {
+    expect(eraExample([jordanLike], ["1994-95", "1996-97"])).toBeNull();
+  });
+
+  it("is not shown when the example player did not play the example season", () => {
+    expect(eraExample([{ ...jordanLike, seasons: [0] }], exampleSeasons)).toBeNull();
+  });
+
+  it("opens the example when the address names no part at all", () => {
+    expect(opensWithExample(bare, "", example).state).toEqual(example);
+  });
+
+  it("switches the example off when the address holds any part, even a broken one", () => {
+    const named: Decoded<EraState> = { state: { player: null, from: null, to: null }, dropped: [] };
+    expect(opensWithExample(named, "p=999999", example)).toBe(named);
+    expect(opensWithExample(named, "utm=1", example)).toBe(named);
+  });
+
+  it("opens as today when there is no example", () => {
+    expect(opensWithExample(bare, "", null)).toBe(bare);
+  });
+});
+
+describe("the System fit example, opened when the address names nothing", () => {
+  const sortedRoster = (ids: readonly number[]): Slot[] => ids.map((playerId, i) => ({ playerId, minutes: 40 - i }));
+  const fieldFor = (best: number, second: number): FieldFile => ({
+    seasons: [
+      { season: "2024-25", teamId: second, abbr: "B", name: "B", net: 1, ortg: 110, drtg: 109 },
+      { season: "2025-26", teamId: best, abbr: "A", name: "A", net: 9, ortg: 118, drtg: 109 },
+      { season: "2025-26", teamId: second, abbr: "B", name: "B", net: 2, ortg: 111, drtg: 109 },
+    ],
+  });
+  const teamsWith = (best: TeamsFile["teams"][number], second: TeamsFile["teams"][number]): TeamsFile => ({
+    season: "2025-26",
+    teams: [best, second],
+  } as TeamsFile);
+  const bestTeam = { id: 1, abbr: "A", city: "Alpha", name: "Ones", pace: 100, roster: sortedRoster([10, 11, 12]) };
+  const secondTeam = { id: 2, abbr: "B", city: "Beta", name: "Twos", pace: 100, roster: sortedRoster([20]) };
+
+  it("is the most-minutes player of the best team who has fit data, on the second team", () => {
+    const fitIds = new Set([11, 12, 20]);
+    expect(fitExample(fieldFor(1, 2), teamsWith(bestTeam, secondTeam), fitIds)).toEqual({ player: 11, team: 2 });
+  });
+
+  it("skips players with no fit data", () => {
+    expect(fitExample(fieldFor(1, 2), teamsWith(bestTeam, secondTeam), new Set([12]))).toEqual({ player: 12, team: 2 });
+  });
+
+  it("is not shown when nobody on the best team has fit data", () => {
+    expect(fitExample(fieldFor(1, 2), teamsWith(bestTeam, secondTeam), new Set([20]))).toBeNull();
   });
 });

@@ -90,11 +90,18 @@ describe("LinkChannel", () => {
     expect(page.replaced).toEqual(["/parts/frame/?t=3"]);
   });
 
-  test("a waiting state goes to the page the channel was made on, even if the page has moved since", () => {
+  test("a waiting state is dropped when the page has moved", () => {
     page.go("/parts/answers/");
     channel.schedule("t=1");
     vi.advanceTimersByTime(150);
     expect(page.replaced).toEqual([]);
+  });
+
+  test("a waiting state is written when the address only drops its trailing slash", () => {
+    channel.schedule("t=5");
+    page.go("/parts/frame");
+    channel.flush();
+    expect(page.replaced).toEqual(["/parts/frame/?t=5"]);
   });
 
   test("a waiting state is never written onto another page's address", () => {

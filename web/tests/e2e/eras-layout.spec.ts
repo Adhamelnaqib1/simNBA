@@ -129,6 +129,13 @@ for (const target of PAGES) {
   }
 }
 
+test("the Era machine's last season is said on the page, before any choice is made", async ({ page }) => {
+  await page.goto(ERAS);
+  await expect(
+    page.getByText("The Era machine's seasons end at 2023-24. The other tools use seasons to 2025-26."),
+  ).toBeVisible();
+});
+
 test("the era page shows the loading, failed and retry states", async ({ page }) => {
   await page.goto(`${ERAS}?case=slow`);
   await page.getByRole("button", { name: /^Player/ }).click();
@@ -152,12 +159,13 @@ test("a failed data file shows Retry, and Retry loads the page", async ({ page }
   await expect(page.getByRole("heading", { level: 1, name: "Move a player to another season" })).toBeVisible();
 });
 
-test("the real era page shows the not connected message and no figure", async ({ page }) => {
+test("the real era page answers the chosen player from the served files, with no sample note", async ({ page }) => {
   await serveFixtures(page);
   await page.goto("/eras/");
   await chooseMarlo(page);
-  await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Era result" }).getByRole("table")).toBeVisible();
+  await expect(page.getByText("Sample numbers, made up to test the look.")).toHaveCount(0);
+  await expect(page.getByText(/not connected/i)).toHaveCount(0);
 });
 
 test("the system fit page shows its verdict first", async ({ page }) => {
@@ -184,11 +192,13 @@ test("the testing page counts its results and names the Era machine", async ({ p
   await page.goto(TESTED);
   await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
   await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("On 2,454 test games that did as well as real lineups")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Era machine" })).toBeVisible();
 });
 
 test("the system fit page asks for a player and a team before it shows numbers", async ({ page }) => {
-  await page.goto(FIT);
+  // A broken part switches the example off, so the page opens as it did before the example.
+  await page.goto(`${FIT}?p=999999`);
   await expect(page.getByText("Choose a player and a team to see the numbers.")).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
 });
@@ -231,12 +241,14 @@ test("the system fit page lists what a broken link dropped", async ({ page }) =>
   await expect(page.getByRole("region", { name: "Left out of the shared link" })).toBeVisible();
 });
 
-test("the real system fit page shows the not connected message and no figure", async ({ page }) => {
+test("the real system fit page answers the chosen player and team from the served files", async ({ page }) => {
   await serveFixtures(page);
   await page.goto("/fit/");
   await chooseDarioAndTeam(page);
-  await expect(page.getByText("The numbers are not connected yet.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "System fit result" }).getByRole("table")).toHaveCount(0);
+  const result = page.getByRole("region", { name: "System fit result" });
+  await expect(result.getByRole("table", { name: "On offence" })).toBeVisible();
+  await expect(result.getByRole("table", { name: "On defence" })).toBeVisible();
+  await expect(page.getByText(/not connected/i)).toHaveCount(0);
 });
 
 test("the real testing page shows its loading state, then its numbers from the served file", async ({ page }) => {
@@ -474,12 +486,14 @@ test("the possessions sentence stands directly under the Simulator table", async
   await page.goto(TESTED);
   const section = page.getByRole("region", { name: "Simulator" });
   await expect(section.getByRole("table")).toBeVisible();
-  const last = await section.evaluate((el) => {
-    const child = el.lastElementChild;
+  // The possessions sentence is the first thing under the table; the lineup check follows it.
+  const under = await section.evaluate((el) => {
+    const holder = Array.from(el.children).find((c) => c.querySelector("table") !== null);
+    const child = holder?.nextElementSibling;
     return { tag: child?.tagName ?? "", text: child?.textContent ?? "" };
   });
-  expect(last.tag).toBe("P");
-  expect(last.text).toMatch(/^In the simulator's test games, /);
+  expect(under.tag).toBe("P");
+  expect(under.text).toMatch(/^In the simulator's test games, /);
 });
 
 test("the phone notes name only the marks and lines that are drawn at that width", async ({
@@ -521,53 +535,86 @@ test("at 320 pixels the change and the range of a System fit row keep 8 pixels o
 /** What the page shows in one drawn frame, for tests that must miss no moment between two answers. */
 interface Frame {
   readonly height: number;
-  readonly team: string;
+  /** The player and team buttons together, so a change of either one is seen. */
+  readonly choice: string;
   readonly table: string;
   readonly note: boolean;
 }
 
-test("on a phone, a new team keeps the test note and the page height, and never shows the old numbers", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${FIT}?case=slow`);
-  await chooseDarioAndTeam(page);
-  const table = page.getByRole("table", { name: "On offence" });
-  await expect(table).toBeVisible({ timeout: 5000 });
-  const oldTable = (await table.textContent()) ?? "";
-  const oldTeam = (await page.getByRole("button", { name: /^Team/ }).textContent()) ?? "";
-  // Every frame is kept, so a short jump or a flash of old numbers cannot slip between two checks.
-  const frames = await page.evaluateHandle(() => {
-    const seen: Frame[] = [];
-    const look = (): void => {
-      const buttons = Array.from(document.querySelectorAll("main button"));
-      seen.push({
-        height: document.documentElement.scrollHeight,
-        team: buttons.find((b) => b.textContent?.startsWith("Team"))?.textContent ?? "",
-        table: document.querySelector("main table")?.textContent ?? "",
-        note: document.body.innerText.includes("This is an estimate."),
-      });
-      requestAnimationFrame(look);
-    };
-    look();
-    return seen;
-  });
+const HEIGHT_SIZES = [
+  { label: "on a phone", width: 390, height: 844 },
+  { label: "at 1360 wide", width: 1360, height: 800 },
+] as const;
+
+/** Changes the team: the first team gives way to the last one. */
+async function changeTeam(page: Page): Promise<void> {
   await page.getByRole("button", { name: /^Team/ }).click();
   // The sample's numbers for the first and the last team differ; for two neighbours they read alike.
   await page.getByRole("option").last().click();
-  await expect(page.getByText("The new numbers are on their way.")).toBeVisible();
-  await expect(table).toBeVisible({ timeout: 5000 });
-  const newTable = (await table.textContent()) ?? "";
-  expect(newTable).not.toBe(oldTable);
+}
 
-  const seen = await frames.jsonValue();
-  const underNewTeam = seen.filter((frame) => frame.team !== "" && frame.team !== oldTeam);
-  expect(underNewTeam.some((frame) => frame.table === "")).toBe(true);
-  expect(underNewTeam.filter((frame) => frame.table === oldTable)).toEqual([]);
-  expect(seen.filter((frame) => !frame.note)).toEqual([]);
-  const heights = seen.map((frame) => frame.height);
-  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(80);
-});
+/** Changes the player: Dario Velasquez gives way to Pell Ostrander, on the same team. */
+async function changePlayer(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Player/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill("Pell");
+  await page.getByRole("option", { name: "Pell Ostrander" }).click();
+}
+
+for (const size of HEIGHT_SIZES) {
+  for (const change of [
+    { name: "a new team", run: changeTeam },
+    { name: "a new player", run: changePlayer },
+  ]) {
+    test(`${size.label}, ${change.name} keeps the test note and the page height, and never shows the old numbers`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.goto(`${FIT}?case=slow`);
+      await chooseDarioAndTeam(page);
+      const table = page.getByRole("table", { name: "On offence" });
+      await expect(table).toBeVisible({ timeout: 5000 });
+      const oldTable = (await table.textContent()) ?? "";
+      const oldChoice = await page.evaluate(() =>
+        Array.from(document.querySelectorAll("main button"))
+          .map((b) => b.textContent ?? "")
+          .filter((text) => /^(Player|Team)/.test(text))
+          .join("|"),
+      );
+      // Every frame is kept, so a short jump or a flash of old numbers cannot slip between two checks.
+      const frames = await page.evaluateHandle(() => {
+        const seen: Frame[] = [];
+        const look = (): void => {
+          const buttons = Array.from(document.querySelectorAll("main button"));
+          seen.push({
+            height: document.documentElement.scrollHeight,
+            choice: buttons
+              .filter((b) => /^(Player|Team)/.test(b.textContent ?? ""))
+              .map((b) => b.textContent ?? "")
+              .join("|"),
+            table: document.querySelector("main table")?.textContent ?? "",
+            note: document.body.innerText.includes("This is an estimate."),
+          });
+          requestAnimationFrame(look);
+        };
+        look();
+        return seen;
+      });
+      await change.run(page);
+      await expect(page.getByText("The new numbers are on their way.")).toBeVisible();
+      await expect(table).toBeVisible({ timeout: 5000 });
+      const newTable = (await table.textContent()) ?? "";
+      expect(newTable).not.toBe(oldTable);
+
+      const seen = await frames.jsonValue();
+      const underNewChoice = seen.filter((frame) => frame.choice !== "" && frame.choice !== oldChoice);
+      expect(underNewChoice.some((frame) => frame.table === "")).toBe(true);
+      expect(underNewChoice.filter((frame) => frame.table === oldTable)).toEqual([]);
+      expect(seen.filter((frame) => !frame.note)).toEqual([]);
+      const heights = seen.map((frame) => frame.height);
+      expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(80);
+    });
+  }
+}
 
 const FULL_LIST = "43 players match.";
 const FIT_LIST = "42 players match.";
@@ -607,6 +654,7 @@ test("the fit data loads behind the first view, and the player list shrinks to i
   };
   const teams = gate();
   const fit = gate();
+  // A broken part keeps the page off the example, so the first view does not wait for the fit file.
   await page.route("**/data/teams.json", async (route) => {
     await teams.opened;
     await route.fallback();
@@ -616,7 +664,7 @@ test("the fit data loads behind the first view, and the player list shrinks to i
     await route.fulfill({ status: 200, contentType: "application/json", body: fitFileWithoutMarek() });
   });
 
-  await page.goto("/fit/");
+  await page.goto("/fit/?p=0");
   await expect(page.getByText("Loading the data")).toBeVisible();
   await expect.poll(() => asked.some((path) => path.endsWith("/data/teams.json"))).toBe(true);
   expect(askedForFit()).toBe(false);

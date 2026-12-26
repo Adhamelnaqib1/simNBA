@@ -397,7 +397,7 @@ function dragLayer(
   };
   return createPortal(
     <div className={styles.dragFace} data-drag-layer="" aria-hidden="true" style={style}>
-      <MagnetFace player={player} tag={tagText(player, tags, { tray: false })} />
+      <MagnetFace player={player} tag={tagText(player, tags)} />
     </div>,
     document.body,
   );

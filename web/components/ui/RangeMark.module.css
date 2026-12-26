@@ -29,7 +29,7 @@
    both ends, so all tracks are equally long and their reference lines line up. */
 @media (min-width: 721px) {
   .compact.fill .track {
-    min-width: min(var(--size-track), 28vw);
+    min-width: min(var(--size-track), var(--track-share, 28vw));
   }
 
   .compact.fill .ends {

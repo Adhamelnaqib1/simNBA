@@ -50,8 +50,8 @@ export function changeWords(change: Estimate): string {
 /** Names of the unrated players in the swap, as one sentence, or null when there are none. */
 export function unratedSentence(names: readonly string[]): string | null {
   if (names.length === 0) return null;
-  if (names.length === 1) return `${names[0]} has no rating yet and counts as 0.`;
-  return `${joinWords(names)} have no rating yet and count as 0.`;
+  if (names.length === 1) return `${names[0]} has no rating and counts as 0.`;
+  return `${joinWords(names)} have no rating and count as 0.`;
 }
 
 /** The incoming player takes the minutes of the one going out. */

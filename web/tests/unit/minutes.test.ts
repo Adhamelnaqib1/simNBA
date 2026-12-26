@@ -6,6 +6,7 @@ import {
   removeSlot,
   replaceSlots,
   setMinutes,
+  teamTenths,
   totalMinutes,
 } from "@/lib/state/minutes";
 
@@ -156,7 +157,7 @@ describe("addSlot", () => {
 });
 
 describe("removeSlot", () => {
-  test("the others take his minutes in proportion, so the team stays at 240", () => {
+  test("the others take the minutes in proportion, so the team stays at 240", () => {
     const start = slots([1, 40], [2, 40], [3, 40], [4, 40], [5, 40], [6, 40]);
     const change = removeSlot(start, 6);
     expect(ids(change.slots)).toEqual([1, 2, 3, 4, 5]);
@@ -172,7 +173,7 @@ describe("removeSlot", () => {
 });
 
 describe("replaceSlots", () => {
-  test("a new player takes the place and minutes of the one he replaces", () => {
+  test("a new player takes the place and minutes of the one replaced", () => {
     const start = slots([1, 48], [2, 48], [3, 48], [4, 48], [5, 48]);
     const change = replaceSlots(start, [2], [9]);
     expect(ids(change.slots)).toEqual([1, 9, 3, 4, 5]);
@@ -255,6 +256,23 @@ describe("rounding a team's minutes", () => {
     const change = setMinutes(start, 5, 47.3);
     expect(minutesOf(change.slots)).toEqual([48, 48, 48, 48, 47.3, 0.7]);
     expect(change.moved).toEqual([]);
+  });
+});
+
+describe("teamTenths, the one rounding rule for a team's minutes", () => {
+  test("rounds 27.7 up to 277 when the team adds to 240, so the URL and the page agree", () => {
+    expect(teamTenths([27.7, 212.3], false)).toEqual([277, 2123]);
+  });
+
+  test("reads a float like 4.3 - 1.6 (26.999999999999996 ten-fold) as 27 before it rounds the team", () => {
+    // Without the six-decimal step the team sums to 27.4999… and rounds to 27, so the 0.05 gets
+    // no tenth; with it the team is 27.5, which rounds to 28.
+    expect(teamTenths([4.3 - 1.6, 0.05], false)).toEqual([27, 1]);
+  });
+
+  test("does not clamp minutes when asked not to, and clamps to 48 when asked", () => {
+    expect(teamTenths([50, 0], false)).toEqual([500, 0]);
+    expect(teamTenths([50, 0], true)).toEqual([480, 0]);
   });
 });
 

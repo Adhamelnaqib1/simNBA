@@ -46,7 +46,11 @@ export function TeamFigures({ answer, team, teams, field, real }: TeamFiguresPro
           format={(x) => plain(x, 1)}
         />
       </div>
-      {five === null ? null : <p className={styles.five}>{five}</p>}
+      {five === null ? null : (
+        <p className={styles.five}>
+          <span className={styles.fiveText}>{five}</span>
+        </p>
+      )}
     </div>
   );
 }

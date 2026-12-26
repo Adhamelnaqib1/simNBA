@@ -68,12 +68,51 @@ export function defaultsFor(
 
 /** The first and the last season the player played, as "1995-96 to 2023-24", or one season alone. */
 export function playerSpan(player: EraPlayer, index: EraIndex): string {
-  const first = index.seasons[Math.min(...player.seasons)] ?? "";
-  const last = index.seasons[Math.max(...player.seasons)] ?? "";
+  return spanOf(player, index.seasons);
+}
+
+function spanOf(player: EraPlayer, seasons: readonly string[]): string {
+  const first = seasons[Math.min(...player.seasons)] ?? "";
+  const last = seasons[Math.max(...player.seasons)] ?? "";
   return first === last ? first : `${first} to ${last}`;
 }
 
-/** A swap is offered only when the player has a record in the season he would move to. */
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
+const COUNTS = ["", "", "two", "three", "four", "five", "six", "seven", "eight"];
+
+/**
+ * The detail line for each player in the Era machine's picker. Two players with one name and one
+ * span are told apart by their number of seasons; if those are equal too, by their place in the
+ * file ("first of two"), since no other line the picker has differs.
+ */
+export function pickerDetails(
+  players: readonly EraPlayer[],
+  seasons: readonly string[],
+): ReadonlyMap<number, string> {
+  const groups = new Map<string, EraPlayer[]>();
+  for (const player of players) {
+    const key = `${player.name}\u0000${spanOf(player, seasons)}`;
+    groups.set(key, [...(groups.get(key) ?? []), player]);
+  }
+  const details = new Map<number, string>();
+  for (const group of groups.values()) {
+    const counts = new Set(group.map((p) => p.seasons.length));
+    group.forEach((player, place) => {
+      const span = spanOf(player, seasons);
+      if (group.length === 1) {
+        details.set(player.id, span);
+      } else if (counts.size === group.length) {
+        details.set(player.id, `${span}, ${player.seasons.length} seasons`);
+      } else {
+        const count = COUNTS[group.length] ?? String(group.length);
+        details.set(player.id, `${span}, ${ORDINALS[place] ?? `No. ${place + 1}`} of ${count}`);
+      }
+    });
+  }
+  return details;
+}
+
+/** A swap is offered only when the player has a record in the season the move goes to. */
 export function swapAllowed(player: EraPlayer, from: number, to: number): boolean {
   return from !== to && player.seasons.includes(to);
 }
@@ -237,6 +276,16 @@ export function seasonHelp(seasons: readonly string[]): string {
   return "1979-80 is not in the list because it has no pace data, so its rates cannot be worked out.";
 }
 
+/**
+ * Says where the Era machine's seasons stop when the other tools go on to a later season. Both
+ * seasons come from the data files, so the sentence follows them. Null when they agree.
+ */
+export function seasonsEndSentence(index: EraIndex, latestSeason: string): string | null {
+  const last = index.seasons[index.seasons.length - 1];
+  if (last === undefined || last === latestSeason) return null;
+  return `The Era machine's seasons end at ${last}. The other tools use seasons to ${latestSeason}.`;
+}
+
 /** The marks for one stat: each losing comparison in words, from the tests of the Era machine. */
 export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"): string[] {
   return tests
@@ -246,7 +295,7 @@ export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"
 
 /** The 3-point rate is the model's estimate, evened out for few shots, never the recorded rate. */
 export const ESTIMATE_MARK = "Both are estimates, evened out for few shots";
-export const TOP_END_MARK = "The top end is above every real season";
+export const TOP_END_MARK = "The top end is above every regular player's rate that season";
 
 /** The marks under a row's stat name, in the order the page shows them. */
 export function rowMarks(
@@ -261,9 +310,15 @@ export function rowMarks(
   ];
 }
 
-/** The heading: the player in the season he is moved to, once both are chosen. */
-export function headTitle(name: string | null, from: string | null, to: string | null): string {
-  if (name === null || from === null || to === null) return "Move a player to another season";
+/** The heading: the player in the season moved to, once both are chosen. */
+export function headTitle(
+  name: string | null,
+  from: string | null,
+  to: string | null,
+  problem: boolean,
+): string {
+  // A question that ends in a problem names no season: the problem sentence says what is wrong.
+  if (problem || name === null || from === null || to === null) return "Move a player to another season";
   return `${name} in ${to}`;
 }
 

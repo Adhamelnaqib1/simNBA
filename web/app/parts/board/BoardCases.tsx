@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Court, MagnetTable, Tray, useBoard } from "@/components/board";
+import { PickerDialog } from "@/components/ui/PickerDialog";
 import type { Board, BoardPlayer, MoveGuard, Placement, Zone } from "@/components/board";
 
 import styles from "./cases.module.css";
@@ -36,7 +37,7 @@ const AWAY: Zone = { id: "away", kind: "spots", label: "Boston", phrase: "Boston
 const TEAM_ZONES = [FLOOR, BENCH] as const;
 const TRADE_ZONES = [HOME, LANE, AWAY] as const;
 
-// One player is injured: the page refuses to move him onto the floor, and says why.
+// One player is injured: the page refuses to move the player onto the floor, and says why.
 const INJURED_ID = 107;
 const refuseInjured: MoveGuard = (move) =>
   move.playerId === INJURED_ID && move.to.zone === FLOOR.id
@@ -181,7 +182,7 @@ function EmptySpotsCase() {
 function TradeCase() {
   const start: Placement = {
     home: [101, 102, null, null, null],
-    lane: [108],
+    lane: [108, 150],
     away: [111, 112, null, null, null],
   };
   const board = useBoard(TRADE_ZONES, start, PLAYERS);
@@ -202,10 +203,10 @@ function TradeCase() {
   );
 }
 
-// One player is resting on the swap board: nobody may change places with him.
+// One player is resting on the swap board: nobody may change places with the player.
 const RESTING_ID = 104;
 const refuseResting: MoveGuard = (_move, occupant) =>
-  occupant === RESTING_ID ? "Ben Harlow is resting, so nobody changes places with him." : null;
+  occupant === RESTING_ID ? "Ben Harlow is resting, so nobody changes places with Ben Harlow." : null;
 
 function SwapCase() {
   const start: Placement = { floor: [101, 102, 103, 104, null], bench: [105, 106] };
@@ -285,11 +286,93 @@ function NamesCase() {
   );
 }
 
+const NO_BENCH: Placement = { floor: [101, 102, 103, 104, 105], bench: [] };
+
+function EmptyBenchCase() {
+  const board = useBoard(TEAM_ZONES, NO_BENCH, PLAYERS);
+  return (
+    <section className={styles.case} aria-labelledby="case-no-bench">
+      <h2 id="case-no-bench">Empty bench</h2>
+      <p>Five on the floor and nobody on the bench.</p>
+      <MagnetTable zones={TEAM_ZONES} players={PLAYERS} board={board} label="Empty bench">
+        <Court zone={FLOOR} />
+        <Tray zone={BENCH} emptyText="Nobody on the bench" />
+      </MagnetTable>
+      <Message text={board.message} />
+    </section>
+  );
+}
+
+// Thirteen on the bench, as a full team has: more than a tray shows at once, so it scrolls.
+const BENCH_NAMES = [
+  "Ada Quill", "Bruno Kessler", "Cass Obi", "Dev Anand", "Eli Strand", "Farah Idris", "Gus Moreau",
+  "Hana Lind", "Ivo Petrak", "June Area", "Kofi Mensah", "Liam Dorsey", "Mina Okafor",
+];
+const BENCH_PLAYERS: readonly BoardPlayer[] = BENCH_NAMES.map((name, index) => ({
+  id: 301 + index,
+  name,
+  pos: "F",
+  rated: true,
+}));
+const FULL_BENCH: Placement = {
+  floor: [101, 102, 103, 104, 105],
+  bench: BENCH_PLAYERS.map((player) => player.id),
+};
+
+function FullBenchCase() {
+  const board = useBoard(TEAM_ZONES, FULL_BENCH, [...PLAYERS, ...BENCH_PLAYERS]);
+  return (
+    <section className={styles.case} aria-labelledby="case-full-bench">
+      <h2 id="case-full-bench">Full bench</h2>
+      <p>Five on the floor and thirteen on the bench, more than the bench shows at once.</p>
+      <MagnetTable zones={TEAM_ZONES} players={[...PLAYERS, ...BENCH_PLAYERS]} board={board} label="Full bench">
+        <Court zone={FLOOR} />
+        <Tray zone={BENCH} emptyText="Nobody on the bench" />
+      </MagnetTable>
+      <Message text={board.message} />
+    </section>
+  );
+}
+
+function DialogBoard() {
+  const board = useBoard(TEAM_ZONES, NO_BENCH, PLAYERS);
+  return (
+    <>
+      <MagnetTable zones={TEAM_ZONES} players={PLAYERS} board={board} label="Board in a dialog">
+        <Court zone={FLOOR} />
+        <Tray zone={BENCH} emptyText="Nobody on the bench" />
+      </MagnetTable>
+      <Message text={board.message} />
+    </>
+  );
+}
+
+function DialogCase() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className={styles.case} aria-labelledby="case-dialog">
+      <h2 id="case-dialog">Board in a dialog</h2>
+      <p>The same board, opened in a dialog. A magnet lifted inside the dialog is drawn on top of it.</p>
+      <div className={styles.controls}>
+        <button type="button" className={styles.button} onClick={() => setOpen(true)}>
+          Open the board in a dialog
+        </button>
+      </div>
+      <PickerDialog heading="Lineup" isOpen={open} onOpenChange={setOpen}>
+        <DialogBoard />
+      </PickerDialog>
+    </section>
+  );
+}
+
 export function BoardCases() {
   return (
     <div className={styles.cases}>
       <TeamCase start={{ floor: [101, 102, 103, 104, 105], bench: [106, 107, 120, 140, 130, 131] }} />
       <EmptySpotsCase />
+      <EmptyBenchCase />
+      <FullBenchCase />
+      <DialogCase />
       <TradeCase />
       <SwapCase />
       <NamesCase />

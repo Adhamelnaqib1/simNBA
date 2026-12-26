@@ -4,9 +4,18 @@
  */
 import type { BoardPlayer } from "@/components/board/types";
 import type { PickerPlayer } from "@/components/ui/PlayerPicker";
-import { playerDetail } from "@/components/ui/playerDetail";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import type { TeamPickerTeam } from "@/components/ui/TeamPicker";
-import type { FieldFile, Player, PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type {
+  FieldFile,
+  Meta,
+  Player,
+  PlayersFile,
+  Position,
+  Slot,
+  Team,
+  TeamsFile,
+} from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { KnownIds } from "@/lib/state/url";
 import {
@@ -21,6 +30,7 @@ export interface TeamFiles {
   readonly players: PlayersFile;
   readonly teams: TeamsFile;
   readonly field: FieldFile;
+  readonly meta: Meta;
 }
 
 /** The files, keyed by id. */
@@ -31,12 +41,13 @@ export interface FileIndex {
 
 /** The three files the team pages need, asked for together. */
 export async function loadTeamFiles(source: PageSource): Promise<TeamFiles> {
-  const [players, teams, field] = await Promise.all([
+  const [players, teams, field, meta] = await Promise.all([
     source.data.loadPlayers(),
     source.data.loadTeams(),
     source.data.loadField(),
+    source.data.loadMeta(),
   ]);
-  return { players, teams, field };
+  return { players, teams, field, meta };
 }
 
 export function indexFiles(files: TeamFiles): FileIndex {
@@ -98,10 +109,11 @@ export function boardPlayers(players: readonly Player[]): BoardPlayer[] {
 
 /** Every player for the picker, with the reason a player on the team cannot be picked. */
 export function pickerPlayers(players: readonly Player[], onTeam: ReadonlySet<number>): PickerPlayer[] {
+  const shared = sharedNames(players);
   return players.map((p) => ({
     id: p.id,
     name: p.name,
-    detail: `${playerDetail(p)}, last played ${p.lastSeason}`,
+    detail: `${playerDetail(p, shared.has(p.name))}, last played ${p.lastSeason}`,
     ...(onTeam.has(p.id) ? { disabledReason: "already on this team" } : {}),
   }));
 }

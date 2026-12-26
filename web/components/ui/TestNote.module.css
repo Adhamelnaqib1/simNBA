@@ -26,3 +26,8 @@
   color: var(--ink);
   white-space: nowrap;
 }
+
+/* A season such as 2007-08 must not break at its hyphen. */
+.season {
+  white-space: nowrap;
+}

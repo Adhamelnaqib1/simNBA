@@ -7,14 +7,17 @@ import teams from "../fixtures/data/teams.json";
 import players from "../fixtures/data/players.json";
 import type { FieldFile, PlayersFile, Position, Slot, TeamsFile } from "@/lib/data/types";
 import { firstVisitTeams } from "@/components/pages/games/firstVisit";
+import { BARE_TRADE, addressTrade, openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
+import { fiveLines, simulatorTestSentence } from "@/components/pages/games/words";
+import { tradePickerPlayers } from "@/components/pages/games/tradeState";
 import {
   minutesAfterMove,
   simLayout,
   simRule,
 } from "@/components/pages/games/simBoard";
-import { changeSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
+import { changeSentence, courtsSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
 import {
   startSim,
@@ -23,7 +26,7 @@ import {
   withTeam,
   type SimLoaded,
 } from "@/components/pages/games/simState";
-import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade, encodeSim } from "@/lib/state/url";
+import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade, encodeSim, encodeTrade } from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
 import { totalMinutes } from "@/lib/state/minutes";
 import { pairRosters } from "@/lib/state/pairRosters";
@@ -41,6 +44,7 @@ import {
   undoTrade,
   type TradeLoaded,
   layoutFor,
+  NEEDS_BOTH_TEAMS_TEXT,
   rostersOf,
 } from "@/components/pages/games/tradeState";
 import { sharedSentence } from "@/components/pages/games/words";
@@ -202,16 +206,23 @@ describe("team names on a page", () => {
     expect(pageNames(halvard, { city: "Northfield", name: "Kestrels" })).toEqual(["Halvard", "Northfield"]);
   });
 
-  it("uses place and name when both teams would show the same place, LA and Los Angeles alike", () => {
-    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "Los Angeles Lakers"]);
+  it("uses the two Los Angeles teams' own names, which already differ", () => {
+    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "LA Lakers"]);
     expect(pageNames({ city: "Los Angeles", name: "Clippers" }, { city: "LA", name: "Lakers" })).toEqual([
-      "Los Angeles Clippers",
+      "LA Clippers",
       "LA Lakers",
     ]);
   });
 
+  it("uses place and name when both teams would show the same place", () => {
+    expect(pageNames({ city: "Halvard", name: "Tides" }, { city: "Halvard", name: "Kestrels" })).toEqual([
+      "Halvard Tides",
+      "Halvard Kestrels",
+    ]);
+  });
+
   it("gives an empty name for a team not yet chosen, and the place of the one chosen", () => {
-    expect(pageNames(clippers, null)).toEqual(["LA", ""]);
+    expect(pageNames(clippers, null)).toEqual(["LA Clippers", ""]);
   });
 });
 
@@ -230,15 +241,15 @@ describe("wording", () => {
 
   it("names up to five players with no rating, then how many more", () => {
     expect(unratedSentence([])).toBeNull();
-    expect(unratedSentence(["A", "B"])).toBe("No rating yet, counted as 0: A and B.");
+    expect(unratedSentence(["A", "B"])).toBe("No rating, counted as 0: A and B.");
     expect(unratedSentence(["A", "B", "C", "D", "E", "F", "G"])).toBe(
-      "No rating yet, counted as 0: A, B, C, D, E and 2 more.",
+      "No rating, counted as 0: A, B, C, D, E and 2 more.",
     );
   });
 
   it("ends with one full stop when the last name ends with its own", () => {
     expect(unratedSentence(["Ron Holland", "Gary Payton Jr."])).toBe(
-      "No rating yet, counted as 0: Ron Holland and Gary Payton Jr.",
+      "No rating, counted as 0: Ron Holland and Gary Payton Jr.",
     );
   });
 
@@ -350,6 +361,33 @@ describe("withTeam and swapSides", () => {
     const page = withTeam(start.page, "away", halvard, loaded);
     expect(page.state.away.team).toBe(halvard);
     expect(page.state.away.slots).toHaveLength(11);
+  });
+
+  it("does not leave a player on both sides when a link held another team's player at home", () => {
+    // A hand-made link puts a Northfield player at home, next to Halvard. Choosing Northfield as
+    // away must lay the home side out again from Halvard's roster, so nobody stands on both sides.
+    const cold = teamsFile.teams.find((t) => t.abbr === "CRF")?.id ?? -1;
+    const halvardIds = new Set(teamsFile.teams.find((t) => t.id === halvard)?.roster.map((r) => r.playerId));
+    const northfieldOnly = teamsFile.teams
+      .find((t) => t.id === northfield)
+      ?.roster.map((r) => r.playerId)
+      .find((id) => !halvardIds.has(id));
+    expect(northfieldOnly).toBeDefined();
+    const knownIds: KnownIds = {
+      players: new Set((players as PlayersFile).players.map((p) => p.id)),
+      eraPlayers: new Set<number>(),
+      teams: new Set(teamsFile.teams.map((t) => t.id)),
+      seasons: new Set<string>(),
+    };
+    const decoded = decodeSim(`h=${halvard}&hs=${northfieldOnly}:24`, knownIds);
+    const start = startSim(decoded.state, loaded, { homeId: halvard, awayId: cold });
+    const page = withTeam(start.page, "away", northfield, loaded);
+    const homeIds = page.state.home.slots.map((s) => s.playerId);
+    const awayIds = page.state.away.slots.map((s) => s.playerId);
+    expect(page.state.away.team).toBe(northfield);
+    expect(awayIds.filter((id) => homeIds.includes(id))).toEqual([]);
+    expect(homeIds).not.toContain(northfieldOnly);
+    expect(page.state.home.slots).toHaveLength(11);
   });
 
   it("swaps home and away, teams and placement together", () => {
@@ -561,11 +599,11 @@ describe("startTrade and the links it is given", () => {
     return { history: start.history, dropped: [...decoded.dropped, ...start.dropped] };
   };
 
-  it("a=4&b=1&ao=101 leaves out a player who is not on Halvard, and says so in a sentence", () => {
+  it("a=4&b=1&ao=101 leaves out a player who is not on the Halvard team, and says so in a sentence", () => {
     const start = open("a=4&b=1&ao=101");
     expect(start.history.now.trade.aOut).toEqual([]);
     expect(start.dropped.map((d) => d.text)).toContain(
-      "Dario Velasquez is not on Halvard, so that part of the link was left out.",
+      "Dario Velasquez is not on the Halvard team, so that part of the link was left out.",
     );
   });
 
@@ -912,5 +950,176 @@ describe("a simulator link that lists one player on both sides", () => {
       }
     }
     expect(pairs).toBe(104);
+  });
+});
+
+describe("the trade lab opens with the first-visit teams when the address names no team", () => {
+  const defaults = firstVisitTeams(fieldFile, teamsFile);
+  const tradeKnown: KnownIds = {
+    players: new Set(players.players.map((p) => p.id)),
+    eraPlayers: new Set(),
+    teams: new Set(teamsFile.teams.map((t) => t.id)),
+    seasons: new Set(),
+  };
+  const [first, second] = teamsFile.teams;
+  const teamIds = [first?.id ?? -1, second?.id ?? -1];
+
+  it("has first-visit teams to open with", () => {
+    expect(defaults).not.toBeNull();
+  });
+
+  it("opens with both first-visit teams and nobody traded when the address is bare", () => {
+    const opened = openingTrade(decodeTrade("", tradeKnown), "", defaults);
+    expect(opened.state.a).toBe(defaults?.homeId);
+    expect(opened.state.b).toBe(defaults?.awayId);
+    expect(opened.state.aOut).toEqual([]);
+    expect(opened.state.bOut).toEqual([]);
+  });
+
+  it("leaves an address that names one team as it is", () => {
+    const search = `a=${teamIds[0]}`;
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBe(teamIds[0]);
+    expect(opened.state.b).toBeNull();
+  });
+
+  it("leaves an address that names both teams as it is", () => {
+    const search = `a=${teamIds[1]}&b=${teamIds[0]}`;
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBe(teamIds[1]);
+    expect(opened.state.b).toBe(teamIds[0]);
+  });
+
+  it("opens as today, with its sentence, when the address holds a broken team", () => {
+    const search = "a=999999";
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBeNull();
+    expect(opened.state.b).toBeNull();
+    expect(opened.dropped.length).toBeGreaterThan(0);
+  });
+
+  it("drops the players and minutes of a link that names no team, and says so", () => {
+    const [sent, other] = players.players;
+    const search = encodeTrade({
+      a: null,
+      b: null,
+      aOut: [sent?.id ?? -1],
+      bOut: [other?.id ?? -1],
+      minutes: [{ playerId: sent?.id ?? -1, minutes: 20 }],
+    });
+    const opened = openingTrade(decodeTrade(search, tradeKnown), search, defaults);
+    expect(opened.state.a).toBe(defaults?.homeId);
+    expect(opened.state.b).toBe(defaults?.awayId);
+    expect(opened.state.aOut).toEqual([]);
+    expect(opened.state.bOut).toEqual([]);
+    expect(opened.state.minutes).toEqual([]);
+    expect(opened.dropped.map((d) => d.text)).toContain(NEEDS_BOTH_TEAMS_TEXT);
+  });
+
+  it("writes a minute set by a keyboard change on a first visit, before the change is settled", () => {
+    const opened = openingTrade(decodeTrade("", tradeKnown), "", defaults);
+    const start = startTrade(opened.state, tradeLoaded).history;
+    expect(addressTrade(start, true)).toEqual(BARE_TRADE);
+    const playerId = rostersOf(tradeLoaded, start.now.trade).a?.[0]?.playerId ?? -1;
+    const moving = moveMinute(start, playerId, 12, tradeLoaded);
+    expect(moving.open).not.toBeNull();
+    expect(addressTrade(moving, true).minutes.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the address bare until the reader changes something", () => {
+    expect(opensOnDefaults("", defaults)).toBe(true);
+    expect(opensOnDefaults(`a=${teamIds[0]}`, defaults)).toBe(false);
+    expect(opensOnDefaults("a=999999", defaults)).toBe(false);
+    expect(opensOnDefaults("", null)).toBe(false);
+  });
+});
+
+describe("the courts line on the simulator and the trade lab", () => {
+  it("says the five who played the most minutes start when a team is chosen, in the data's season", () => {
+    expect(courtsSentence("2025-26")).toBe("When you choose a team, the five who played the most minutes in 2025-26 start.");
+  });
+});
+
+describe("which sides have fives drawn from minutes", () => {
+  it("says both at once when both sides are drawn from minutes", () => {
+    expect(fiveLines({ name: "Halvard", sampled: true }, { name: "Northfield", sampled: true })).toEqual([
+      "Both teams' fives are drawn from their minutes.",
+    ]);
+  });
+
+  it("gives one line for a side alone, with the possessive right for a name ending in s", () => {
+    expect(fiveLines({ name: "Halvard", sampled: true }, { name: "Northfield", sampled: false })).toEqual([
+      "Halvard's fives are drawn from its minutes.",
+    ]);
+    expect(fiveLines({ name: "Halvard", sampled: false }, { name: "LA Lakers", sampled: true })).toEqual([
+      "LA Lakers' fives are drawn from its minutes.",
+    ]);
+  });
+
+  it("says nothing when neither side is drawn from minutes", () => {
+    expect(fiveLines({ name: "Halvard", sampled: false }, { name: "Northfield", sampled: false })).toEqual([]);
+  });
+});
+
+describe("the simulator's test sentence", () => {
+  const row = (verdict: "beats" | "ties" | "loses") => ({ pages: ["simulator" as const], verdict });
+
+  it("says it did about as well as two simpler methods when both are ties", () => {
+    expect(simulatorTestSentence([row("ties"), row("ties")])).toBe(
+      "In tests it did about as well as two simpler methods.",
+    );
+  });
+
+  it("says it beat two simpler methods when both are beaten", () => {
+    expect(simulatorTestSentence([row("beats"), row("beats")])).toBe("In tests it beat two simpler methods.");
+  });
+
+  it("says it did worse than two simpler methods when both lose", () => {
+    expect(simulatorTestSentence([row("loses"), row("loses")])).toBe(
+      "In tests it did worse than two simpler methods.",
+    );
+  });
+
+  it("names each simpler method's outcome when the two differ, in row order", () => {
+    expect(simulatorTestSentence([row("beats"), row("ties")])).toBe(
+      "In tests it beat one simpler method and did about as well as the other.",
+    );
+    expect(simulatorTestSentence([row("beats"), row("loses")])).toBe(
+      "In tests it beat one simpler method and did worse than the other.",
+    );
+    expect(simulatorTestSentence([row("ties"), row("beats")])).toBe(
+      "In tests it did about as well as one simpler method and beat the other.",
+    );
+    expect(simulatorTestSentence([row("ties"), row("loses")])).toBe(
+      "In tests it did about as well as one simpler method and did worse than the other.",
+    );
+    expect(simulatorTestSentence([row("loses"), row("beats")])).toBe(
+      "In tests it did worse than one simpler method and beat the other.",
+    );
+    expect(simulatorTestSentence([row("loses"), row("ties")])).toBe(
+      "In tests it did worse than one simpler method and did about as well as the other.",
+    );
+  });
+
+  it("says nothing when the page has no two rows", () => {
+    expect(simulatorTestSentence([])).toBe(null);
+    expect(simulatorTestSentence([row("ties")])).toBe(null);
+    expect(simulatorTestSentence([{ pages: ["team"], verdict: "ties" }, row("ties")])).toBe(null);
+  });
+});
+
+describe("the trade lab's player picker", () => {
+  it("reads two players of one name differently when one has no position", () => {
+    const base = (players as PlayersFile).players[0];
+    if (base === undefined) throw new Error("the fixture has no players");
+    const withPos = { ...base, id: 900, name: "Tony Mitchell", pos: "F" as const, draw: base.draw };
+    const noPos = { ...base, id: 901, name: "Tony Mitchell", pos: null, draw: base.draw };
+    const rows = tradePickerPlayers(
+      [{ playerId: 900 }, { playerId: 901 }],
+      [900, 901],
+      [withPos, noPos],
+      () => "Tony Mitchell",
+    );
+    expect(rows.map((r) => r.detail)).toEqual(["F", "no position listed"]);
   });
 });

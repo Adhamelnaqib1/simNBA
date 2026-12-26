@@ -56,13 +56,6 @@ function groupLabels(group: (NameParts & { id: number })[]): [number, string][] 
   return group.map((p): [number, string] => [p.id, p.first ? `${p.first} ${p.last}` : p.last]);
 }
 
-/** Cuts text to `limit` characters, the last one an ellipsis. Counts characters, not UTF-16 units. */
-export function cutText(text: string, limit: number): string {
-  const chars = Array.from(text);
-  if (chars.length <= limit) return text;
-  return `${chars.slice(0, limit - 1).join("")}…`;
-}
-
 export interface PositionText {
   /** The letters on the disc: "G", "G-F", or "?". */
   text: string;

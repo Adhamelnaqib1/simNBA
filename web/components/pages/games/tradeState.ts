@@ -2,8 +2,11 @@ import type { Placement } from "@/components/board";
 import { samePlacement } from "@/components/pages/games/placement";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import { pageNames, sharedLinkSentence } from "@/components/pages/games/words";
+import { cityName } from "@/components/ui/teamCity";
 import type { TradeSide } from "@/components/pages/games/tradeBoard";
-import type { PlayersFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { PlayersFile, Player, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { PickerPlayer } from "@/components/ui/PlayerPicker";
+import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { type SharedPlayer, pageRosters } from "@/lib/state/pairRosters";
 import type { Dropped, TradeState } from "@/lib/state/url";
 import { type TradeRosters, minutesAfterTrade } from "@/lib/state/tradeMinutes";
@@ -135,7 +138,7 @@ export interface TradeStart {
   readonly dropped: Dropped[];
 }
 
-const NEEDS_BOTH_TEAMS_TEXT = "Players can be sent once both teams are chosen, so the players the link sent were left out.";
+export const NEEDS_BOTH_TEAMS_TEXT = "Players can be sent once both teams are chosen, so the players the link sent were left out.";
 
 function playerNameOf(loaded: TradeLoaded, id: number): string {
   return loaded.players.players.find((p) => p.id === id)?.name ?? `Player ${id}`;
@@ -169,7 +172,7 @@ function sentFrom(
     const moved = shared.find((s) => s.playerId === id);
     const text =
       moved === undefined
-        ? `${name} is not on ${team.city}, so that part of the link was left out.`
+        ? `${name} is not on the ${cityName(team)} team, so that part of the link was left out.`
         : sharedLinkSentence(name, labelOf(moved.keptBy));
     dropped.push({ text, playerId: null });
   }
@@ -299,4 +302,27 @@ function minutesIn(view: TradeView, playerId: number, loaded: TradeLoaded): numb
 export function resetMinutes(history: TradeHistory): TradeHistory {
   const trade = { ...history.now.trade, minutes: [] };
   return pushed(history, { trade, layout: history.now.layout });
+}
+
+/**
+ * The players of one team the picker lists: those on its floor or bench in the layout. A name two
+ * listed players share gets the "no position listed" wording, so the two rows read differently.
+ */
+export function tradePickerPlayers(
+  roster: readonly { readonly playerId: number }[],
+  atHome: readonly (number | null)[],
+  players: readonly Player[],
+  nameOf: (id: number) => string,
+): PickerPlayer[] {
+  const shared = sharedNames(players);
+  return roster
+    .filter((s) => atHome.includes(s.playerId))
+    .map((s) => {
+      const player = players.find((p) => p.id === s.playerId);
+      return {
+        id: s.playerId,
+        name: nameOf(s.playerId),
+        detail: player === undefined ? "no position" : playerDetail(player, shared.has(player.name)),
+      };
+    });
 }

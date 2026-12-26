@@ -306,7 +306,6 @@ export default async function UiPartsPage() {
         <TestNote tiers={["pbp", "rotation", "box"]}>The range counts game luck and past misses.</TestNote>
         <DroppedNote items={[{ text: "The second team is not on this season" }, { text: "Minutes were out of range", playerName: "Ty Harlow" }]} />
         <ul className={styles.list}>
-          <li><ProblemNote problem={{ kind: "not_connected" }} nameOf={nameOf} /></li>
           <li><ProblemNote problem={{ kind: "incomplete" }} nameOf={nameOf} sideName={sideName} /></li>
           <li><ProblemNote problem={{ kind: "minutes_total", total: 236 }} nameOf={nameOf} sideName={sideName} /></li>
           <li><ProblemNote problem={{ kind: "minutes_total", total: 236, side: "home" }} nameOf={nameOf} sideName={sideName} /></li>
@@ -325,7 +324,6 @@ export default async function UiPartsPage() {
       <section className={styles.section}>
         <h2>Load states</h2>
         <LoadState state="loading" text="This can take a moment. Your choices are kept." minHeight={120} />
-        <LoadState state="notConnected" text="The numbers are not connected yet." minHeight={120} />
         <LoadState state="empty" text="Pick a player or a team to see a result here." minHeight={120} />
         <RetryDemo />
         <h3>Changes while it stays on the page</h3>
