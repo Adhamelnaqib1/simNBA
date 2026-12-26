@@ -237,7 +237,7 @@ describe("adding, removing and setting minutes", () => {
 describe("the team's real roster", () => {
   const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
   const BOS: Team = { id: 2, abbr: "BOS", city: "Boston", name: "Celtics", pace: 99, roster: [] };
-  const teams: TeamsFile = { season: "2025-26", teams: [OKC, BOS] };
+  const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [OKC, BOS] };
 
   it("is the real one when the players and minutes match, and not after a change", () => {
     expect(isRealRoster(SLOTS, OKC)).toBe(true);

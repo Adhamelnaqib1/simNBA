@@ -5,13 +5,19 @@
  * tenths of a minute, slots as `id:tenths` joined by `,`. Decoding never throws. Anything unknown,
  * malformed, duplicated or out of range is left out. Each left-out part adds one plain sentence
  * and the player it names (if any) to `dropped`; equal sentences are merged and at most five
- * are reported, so a hostile link cannot flood the page.
+ * are reported, so a hostile link cannot flood the page. A year given without a team means
+ * nothing, so it is ignored without a sentence.
  */
 import { MAX_MINUTES } from "@/lib/data/load";
 import type { Slot } from "@/lib/data/types";
 import { teamTenths } from "@/lib/state/minutes";
 
 export const DEFAULT_SEED = 42;
+/**
+ * The season a team means when its link has no year. Links from before the year was written could
+ * only mean this one, so they keep their meaning.
+ */
+export const LINK_SEASON = "2025-26";
 const MAX_FLOOR = 5;
 const MAX_SEED = 2 ** 31 - 1;
 /** Team ids have 10 digits and player ids up to 7 in the real data (teams.json, players.json). */
@@ -20,9 +26,10 @@ const SEED_TEXT = /^\d{1,10}$/;
 /** Whole tenths of a minute: 345 is 34.5. */
 const MINUTES_TEXT = /^-?\d{1,4}$/;
 const MAX_DROPPED = 5;
-/** Said of a player listed twice. The simulator page says it too, for a player on both of its sides. */
+/** Said of a player listed twice on one side. A player may stand on both sides of the simulator. */
 export const ALREADY_PLACED_TEXT = "A player is already placed, so this place was left out.";
 const OVERFLOW_TEXT = "More parts of the link were left out.";
+const YEAR_TEXT = `The year in the link is not in the data, so ${LINK_SEASON} was used.`;
 
 /** The ids and seasons the data actually has. Anything else in a link is dropped. */
 export interface KnownIds {
@@ -47,6 +54,8 @@ export interface Decoded<S> {
 
 export interface TeamState {
   team: number | null;
+  /** The season the team is from; null when no team is set. */
+  season: string | null;
   slots: Slot[];
   floor: number[];
 }
@@ -71,12 +80,27 @@ export interface EraState {
 
 export interface SideState {
   team: number | null;
+  season: string | null;
   slots: Slot[];
 }
 
 export interface SimState {
   home: SideState;
   away: SideState;
+  seed: number;
+}
+
+/** The season simulator: a team built from a season, and the team of that season it replaces. */
+export interface SeasonState {
+  team: number | null;
+  /** The season the built team is from. */
+  season: string | null;
+  slots: Slot[];
+  floor: number[];
+  /** The season to play. */
+  in: string | null;
+  /** The team of that season the built team takes the place of. */
+  replaces: number | null;
   seed: number;
 }
 
@@ -115,9 +139,15 @@ function listText(ids: readonly number[]): string {
   return ids.join(",");
 }
 
+/** A year is written only with a team: without one it means nothing. */
+function yearText(team: number | null, season: string | null): string | null {
+  return team === null ? null : season;
+}
+
 export function encodeTeam(state: TeamState): string {
   return query([
     ["t", idText(state.team)],
+    ["y", yearText(state.team, state.season)],
     ["s", slotText(state.slots)],
     ["f", listText(state.floor)],
   ]);
@@ -150,9 +180,23 @@ export function encodeEra(state: EraState): string {
 export function encodeSim(state: SimState): string {
   return query([
     ["h", idText(state.home.team)],
+    ["hy", yearText(state.home.team, state.home.season)],
     ["hs", slotText(state.home.slots)],
     ["a", idText(state.away.team)],
+    ["ay", yearText(state.away.team, state.away.season)],
     ["as", slotText(state.away.slots)],
+    ["seed", String(state.seed)],
+  ]);
+}
+
+export function encodeSeason(state: SeasonState): string {
+  return query([
+    ["t", idText(state.team)],
+    ["y", yearText(state.team, state.season)],
+    ["s", slotText(state.slots)],
+    ["f", listText(state.floor)],
+    ["in", state.in],
+    ["r", idText(state.replaces)],
     ["seed", String(state.seed)],
   ]);
 }
@@ -335,23 +379,40 @@ function readSeed(text: string | null, parts: Parts): number {
   return Number(text);
 }
 
+/** A team's year: 2025-26 when the link has none or its year is not in the data. */
+function readYear(text: string | null, team: number | null, known: KnownIds, parts: Parts): string | null {
+  if (team === null) return null;
+  if (text === null || text === "") return LINK_SEASON;
+  if (known.seasons.has(text)) return text;
+  parts.drop(YEAR_TEXT);
+  return LINK_SEASON;
+}
+
+/** The floor. With minutes given, the floor can only hold players who have minutes. */
+function readTeamFloor(
+  text: string | null,
+  known: ReadonlySet<number>,
+  slots: readonly Slot[],
+  parts: Parts,
+): number[] {
+  const floor = readFloor(text, known, parts);
+  if (slots.length === 0) return floor;
+  const onTeam = new Set(slots.map((s) => s.playerId));
+  return floor.filter((id) => {
+    if (onTeam.has(id)) return true;
+    parts.drop("A player on the floor is not in the team's minutes, so that player was left out.", id);
+    return false;
+  });
+}
+
 export function decodeTeam(text: string, known: KnownIds): Decoded<TeamState> {
   const parts = new Parts(text);
   const taken = new Set<number>();
   const team = readId(parts.get("t"), known.teams, "team", parts);
+  const season = readYear(parts.get("y"), team, known, parts);
   const slots = readSlots(parts.get("s"), known.players, taken, parts);
-  const floor = readFloor(parts.get("f"), known.players, parts);
-  // With minutes given, the floor can only hold players who have minutes.
-  const onTeam = new Set(slots.map((s) => s.playerId));
-  const checked =
-    slots.length === 0
-      ? floor
-      : floor.filter((id) => {
-          if (onTeam.has(id)) return true;
-          parts.drop("A player on the floor is not in the team's minutes, so that player was left out.", id);
-          return false;
-        });
-  return { state: { team, slots, floor: checked }, dropped: parts.report() };
+  const floor = readTeamFloor(parts.get("f"), known.players, slots, parts);
+  return { state: { team, season, slots, floor }, dropped: parts.report() };
 }
 
 export function decodeSwap(text: string, known: KnownIds): Decoded<SwapState> {
@@ -405,16 +466,40 @@ export function decodeEra(text: string, known: KnownIds): Decoded<EraState> {
 export function decodeSim(text: string, known: KnownIds): Decoded<SimState> {
   const parts = new Parts(text);
   const homeTeam = readId(parts.get("h"), known.teams, "home team", parts);
+  const homeSeason = readYear(parts.get("hy"), homeTeam, known, parts);
   const homeSlots = readSlots(parts.get("hs"), known.players, new Set(), parts);
   const awayTeam = readId(parts.get("a"), known.teams, "away team", parts);
+  const awaySeason = readYear(parts.get("ay"), awayTeam, known, parts);
   const awaySlots = readSlots(parts.get("as"), known.players, new Set(), parts);
   const seed = readSeed(parts.get("seed"), parts);
   return {
     state: {
-      home: { team: homeTeam, slots: homeSlots },
-      away: { team: awayTeam, slots: awaySlots },
+      home: { team: homeTeam, season: homeSeason, slots: homeSlots },
+      away: { team: awayTeam, season: awaySeason, slots: awaySlots },
       seed,
     },
+    dropped: parts.report(),
+  };
+}
+
+/** The season simulator: the built team as the team page reads it, the season to play and the team it replaces. */
+export function decodeSeason(text: string, known: KnownIds): Decoded<SeasonState> {
+  const parts = new Parts(text);
+  const taken = new Set<number>();
+  const team = readId(parts.get("t"), known.teams, "team", parts);
+  const season = readYear(parts.get("y"), team, known, parts);
+  const slots = readSlots(parts.get("s"), known.players, taken, parts);
+  const floor = readTeamFloor(parts.get("f"), known.players, slots, parts);
+  const playing = readSeason(
+    parts.get("in"),
+    known.seasons,
+    "The season to play is not in the data, so it was left out.",
+    parts,
+  );
+  const replaces = readId(parts.get("r"), known.teams, "team to replace", parts);
+  const seed = readSeed(parts.get("seed"), parts);
+  return {
+    state: { team, season, slots, floor, in: playing, replaces, seed },
     dropped: parts.report(),
   };
 }

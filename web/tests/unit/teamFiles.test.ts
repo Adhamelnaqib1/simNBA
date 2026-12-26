@@ -8,7 +8,7 @@ function team(id: number, roster: Slot[]): Team {
 }
 
 function filesWith(teams: Team[]): TeamFiles {
-  const teamsFile: TeamsFile = { season: "2025-26", teams };
+  const teamsFile: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams };
   const players: PlayersFile = { players: [] } as unknown as PlayersFile;
   const field = {} as FieldFile;
   const meta = {} as Meta;

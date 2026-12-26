@@ -45,6 +45,14 @@ ERA_ENV_SD: tuple[float, ...] = (4.0, 3.0, 0.03, 0.10)
 ROLES: tuple[str, ...] = ("Perimeter", "Interior", "Creator")
 MINUTE_WEIGHTS: tuple[float, ...] = (36, 34, 32, 30, 28, 26, 22, 20, 14, 10, 8)
 UNEVEN_TEAM = 4
+# The date the fixture rosters were read (teams.json asOf), and the season files' own team split.
+AS_OF = "2025-10-20"
+PREVIOUS_SEASON = "2012-13"
+PREVIOUS_RECORD_WINS: dict[str, tuple[int, ...]] = {
+    SEASON: (4, 2, 4, 2),
+    PREVIOUS_SEASON: (3, 3, 3, 3),
+}
+CONFERENCE: dict[int, str] = {1: "East", 2: "East", 3: "West", 4: "West"}
 UNEVEN_MINUTES: tuple[float, ...] = (
     41.45, 36.85, 33.25, 28.65, 24.15, 19.85, 18.25, 15.65, 11.05, 7.55, 3.30,
 )  # fmt: skip
@@ -435,7 +443,7 @@ def _meta() -> Obj:
     ]  # fmt: skip
     cov: Obj = {"what": "Team range", "held": 37, "n": 60, "coverage": 0.62, "nominal": 0.95}
     return {
-        "version": 3,
+        "version": 4,
         "latestSeason": SEASON,
         "ratings": {
             **prov,
@@ -485,7 +493,10 @@ def write_fixtures(out: Path) -> None:
     _dump(out / "meta.json", meta)
     _dump(out / "players.json", {"players": players})
     (out / "draws.bin").write_bytes(_draws_bytes(rng, players, n_rated))
-    _dump(out / "teams.json", {"season": SEASON, "teams": teams})
+    _dump(out / "teams.json", {"season": SEASON, "asOf": AS_OF, "teams": teams})
+    _dump(out / "seasons" / "index.json", _season_index())
+    for season, body in _season_files(teams).items():
+        _dump(out / "seasons" / f"{season}.json", body)
     _dump(out / "field.json", {"seasons": _field(rng)})
     _dump(out / "units.json", {"season": SEASON, "teams": _units(rng, teams)})
     _dump(out / "league.json", _league(rng))
@@ -495,6 +506,64 @@ def write_fixtures(out: Path) -> None:
     for season, body in seasons.items():
         _dump(out / "eras" / f"{season}.json", body)
     _dump(out / "fit.json", _fit(rng, players))
+
+
+def _season_roster(members: list[int]) -> list[Obj]:
+    """A roster of any size: minutes fall from the first man to the last and total 240."""
+    w = np.linspace(36.0, 8.0, len(members))
+    mins = np.round(w / w.sum() * 240.0, 2)
+    mins[-1] = round(240.0 - float(mins[:-1].sum()), 2)
+    roster = [
+        {"playerId": 101 + i, "minutes": float(m)} for i, m in zip(members, mins, strict=True)
+    ]
+    roster.sort(key=lambda s: -s["minutes"])
+    return roster
+
+
+def _season_files(teams: list[Obj]) -> dict[str, Obj]:
+    """
+    The season files. 2025-26 is the same as teams.json. In 2012-13 Ilse Brannock (107) was on
+    team 2 only, so he is on a team in both seasons. Games are a double round robin of the four
+    teams: every team plays six games, so the records add to six.
+    """
+    brannock = next(i for i, p in enumerate(PLAYERS) if p[0] == "Ilse Brannock")
+    games = [
+        [home, away] for home in range(len(TEAMS)) for away in range(len(TEAMS)) if home != away
+    ]
+    files: dict[str, Obj] = {}
+    for season in (SEASON, PREVIOUS_SEASON):
+        rows: list[Obj] = []
+        for index, (tid, abbr, city, name) in enumerate(TEAMS):
+            members = [i for i, p in enumerate(PLAYERS) if tid in p[4]]
+            if season == PREVIOUS_SEASON:
+                members = [i for i in members if i != brannock]
+                if tid == 2:
+                    members.append(brannock)
+            wins = PREVIOUS_RECORD_WINS[season][index]
+            rows.append({
+                "id": tid, "abbr": abbr, "city": city, "name": name,
+                "pace": teams[index]["pace"], "roster": _season_roster(members),
+                "conf": CONFERENCE[tid], "record": {"w": wins, "l": 6 - wins},
+            })  # fmt: skip
+        files[season] = {"season": season, "teams": rows, "games": games}
+    return files
+
+
+def _season_index() -> Obj:
+    """seasons/index.json. The model values are fixture values, not the fitted ones."""
+    return {
+        "seasons": [SEASON, PREVIOUS_SEASON],
+        "model": {"hca": 2.6, "sigma": 12.0, "missSd": 2.2, "sims": 2000, "seed": 42},
+        "test": {
+            "rmse": 3.1,
+            "baselineRmse": 3.4,
+            "z": 1.2,
+            "verdict": "ties",
+            "n": 60,
+            "held": 37,
+            "heldout": "2024-25 to 2025-26",
+        },  # fmt: skip
+    }
 
 
 def _league(rng: np.random.Generator) -> Obj:

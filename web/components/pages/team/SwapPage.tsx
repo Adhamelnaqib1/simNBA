@@ -320,7 +320,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
                 Swap someone else or{" "}
                 <Link
                   className={styles.link}
-                  href={`/?${encodeTeam({ team: view.team, slots: [...view.slots], floor: [] })}`}
+                  href={`/?${encodeTeam({ team: view.team, season: null, slots: [...view.slots], floor: [] })}`}
                 >
                   open the team in Team builder
                 </Link>

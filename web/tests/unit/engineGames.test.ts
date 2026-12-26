@@ -369,7 +369,7 @@ function rosterOf(teamId: number): Slot[] {
 }
 
 function sideOf(teamId: number | null, slots: Slot[] = []): SideState {
-  return { team: teamId, slots };
+  return { team: teamId, season: null, slots };
 }
 
 function simState(overrides: Partial<SimState> = {}): SimState {

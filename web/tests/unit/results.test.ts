@@ -6,7 +6,15 @@ import { describe, expect, it } from "vitest";
 
 import teamsFile from "../fixtures/data/teams.json";
 import { sampleEngine, sampleEngineWith } from "../fixtures/sampleEngine";
-import type { EraState, FitState, SimState, SwapState, TeamState, TradeState } from "@/lib/state/url";
+import type {
+  EraState,
+  FitState,
+  SeasonState,
+  SimState,
+  SwapState,
+  TeamState,
+  TradeState,
+} from "@/lib/state/url";
 import { abortError } from "@/lib/results/abort";
 import { liveSource } from "@/lib/results/source";
 import {
@@ -39,7 +47,7 @@ function isAbortError(cause: unknown): boolean {
 
 /** The six questions, each asked with the same state, so every method is covered. */
 const questions: ReadonlyArray<(engine: Engine, signal: AbortSignal) => Promise<unknown>> = [
-  (engine, signal) => engine.team({ team: null, slots: [], floor: [] }, signal),
+  (engine, signal) => engine.team({ team: null, season: null, slots: [], floor: [] }, signal),
   (engine, signal) => engine.swap({ team: null, slots: [], out: null, in: null }, signal),
   (engine, signal) =>
     engine.trade({ a: null, b: null, aOut: [], bOut: [], minutes: [] }, signal),
@@ -48,8 +56,8 @@ const questions: ReadonlyArray<(engine: Engine, signal: AbortSignal) => Promise<
   (engine, signal) =>
     engine.simulate(
       {
-        home: { team: null, slots: [] },
-        away: { team: null, slots: [] },
+        home: { team: null, season: null, slots: [] },
+        away: { team: null, season: null, slots: [] },
         seed: 42,
       },
       signal,
@@ -296,7 +304,7 @@ if (TEAM_ONE === undefined || TEAM_TWO === undefined) {
 /** Team 1's roster from the fixture, with its minutes (they add to 240). */
 const roster = TEAM_ONE.roster;
 const FLOOR = [101, 102, 103, 104, 105];
-const teamState: TeamState = { team: TEAM_ONE.id, slots: roster, floor: FLOOR };
+const teamState: TeamState = { team: TEAM_ONE.id, season: null, slots: roster, floor: FLOOR };
 const rosterSwap: SwapState = { team: TEAM_ONE.id, slots: roster, out: 101, in: 112 };
 const trade: TradeState = {
   a: TEAM_ONE.id,
@@ -308,8 +316,8 @@ const trade: TradeState = {
 const era: EraState = { player: 1001, from: "2010-11", to: "2023-24" };
 const fit: FitState = { player: 101, team: TEAM_ONE.id };
 const sim: SimState = {
-  home: { team: TEAM_ONE.id, slots: roster },
-  away: { team: TEAM_TWO.id, slots: TEAM_TWO.roster },
+  home: { team: TEAM_ONE.id, season: null, slots: roster },
+  away: { team: TEAM_TWO.id, season: null, slots: TEAM_TWO.roster },
   seed: 42,
 };
 const live = new AbortController().signal;
@@ -508,7 +516,7 @@ describe("the sample engine keeps the promises of the types", () => {
 
   it("puts a player with no rating at a null impact, and a rated one a number", async () => {
     const slots = [108, 101, 102, 103, 104].map((playerId) => ({ playerId, minutes: 48 }));
-    const { players } = valueOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live));
+    const { players } = valueOf(await sampleEngine.team({ team: 1, season: null, slots, floor: [] }, live));
     const impact = (id: number): unknown => players.find((p) => p.playerId === id)?.impact;
     expect(impact(108)).toBeNull();
     expect(impact(101)).not.toBeNull();
@@ -530,7 +538,7 @@ describe("the sample engine returns the problems the real engine will", () => {
 
   it("reports minutes that do not add up to 240", async () => {
     const slots = five([46, 46, 46, 46, 46]);
-    expect(problemOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots, floor: [] }, live))).toEqual({
       kind: "minutes_total",
       total: 230,
     });
@@ -539,15 +547,15 @@ describe("the sample engine returns the problems the real engine will", () => {
   it("accepts a total within 0.05 of 240 and refuses one beyond it", async () => {
     const within = five([48, 48, 48, 48, 47.5, 0.54]);
     const beyond = five([48, 48, 48, 48, 47.5, 0.6]);
-    valueOf(await sampleEngine.team({ team: 1, slots: within, floor: [] }, live));
-    expect(problemOf(await sampleEngine.team({ team: 1, slots: beyond, floor: [] }, live)).kind).toBe(
+    valueOf(await sampleEngine.team({ team: 1, season: null, slots: within, floor: [] }, live));
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots: beyond, floor: [] }, live)).kind).toBe(
       "minutes_total",
     );
   });
 
   it("reports a player above 48 minutes", async () => {
     const slots = five([49, 48, 48, 48, 47]);
-    expect(problemOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots, floor: [] }, live))).toEqual({
       kind: "minutes_player",
       playerId: 101,
       minutes: 49,
@@ -557,10 +565,10 @@ describe("the sample engine returns the problems the real engine will", () => {
   it("refuses NaN and negative minutes as minutes outside 0 to 48", async () => {
     const nan = five([NaN, 48, 48, 48, 48]);
     const negative = five([-1, 48, 48, 48, 48]);
-    expect(problemOf(await sampleEngine.team({ team: 1, slots: nan, floor: [] }, live)).kind).toBe(
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots: nan, floor: [] }, live)).kind).toBe(
       "minutes_player",
     );
-    expect(problemOf(await sampleEngine.team({ team: 1, slots: negative, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots: negative, floor: [] }, live))).toEqual({
       kind: "minutes_player",
       playerId: 101,
       minutes: -1,
@@ -569,7 +577,7 @@ describe("the sample engine returns the problems the real engine will", () => {
 
   it("reports fewer than five players", async () => {
     const slots = [{ playerId: 101, minutes: 48 }, { playerId: 102, minutes: 48 }];
-    expect(problemOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots, floor: [] }, live))).toEqual({
       kind: "too_few_players",
       count: 2,
     });
@@ -598,7 +606,7 @@ describe("the sample engine returns the problems the real engine will", () => {
 
   it("reports a player listed twice as a duplicate", async () => {
     const slots = five([48, 48, 48, 48, 48], [101, 101, 102, 103, 104]);
-    expect(problemOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots, floor: [] }, live))).toEqual({
       kind: "duplicate_player",
       playerId: 101,
     });
@@ -606,14 +614,14 @@ describe("the sample engine returns the problems the real engine will", () => {
 
   it("reports a player the data does not know", async () => {
     const slots = five([48, 48, 48, 48, 48], [101, 102, 103, 104, 999]);
-    expect(problemOf(await sampleEngine.team({ team: 1, slots, floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: 1, season: null, slots, floor: [] }, live))).toEqual({
       kind: "unknown_player",
       playerId: 999,
     });
   });
 
   it("says incomplete when something is not chosen", async () => {
-    expect(problemOf(await sampleEngine.team({ team: null, slots: [], floor: [] }, live))).toEqual({
+    expect(problemOf(await sampleEngine.team({ team: null, season: null, slots: [], floor: [] }, live))).toEqual({
       kind: "incomplete",
     });
     expect(problemOf(await sampleEngine.swap({ ...rosterSwap, out: null }, live))).toEqual({
@@ -625,19 +633,19 @@ describe("the sample engine returns the problems the real engine will", () => {
     expect(problemOf(await sampleEngine.era({ ...era, from: null }, live))).toEqual({
       kind: "incomplete",
     });
-    expect(problemOf(await sampleEngine.simulate({ ...sim, away: { team: null, slots: [] } }, live))).toEqual({
+    expect(problemOf(await sampleEngine.simulate({ ...sim, away: { team: null, season: null, slots: [] } }, live))).toEqual({
       kind: "incomplete",
     });
   });
 
   it("answers a team with no base team when its roster is a full 240 minutes", async () => {
-    valueOf(await sampleEngine.team({ team: null, slots: roster, floor: [] }, live));
+    valueOf(await sampleEngine.team({ team: null, season: null, slots: roster, floor: [] }, live));
     valueOf(await sampleEngine.swap({ ...rosterSwap, team: null }, live));
     valueOf(
       await sampleEngine.simulate(
         {
-          home: { team: null, slots: roster },
-          away: { team: null, slots: TEAM_TWO.roster },
+          home: { team: null, season: null, slots: roster },
+          away: { team: null, season: null, slots: TEAM_TWO.roster },
           seed: 42,
         },
         live,
@@ -745,20 +753,20 @@ describe("the sample engine returns the problems the real engine will", () => {
 
   it("reports a player on both sides of a simulation as a duplicate, after each roster's own checks", async () => {
     // Team one's first player is on both sides here, so the simulation names that player.
-    const away = { team: TEAM_TWO.id, slots: roster };
+    const away = { team: TEAM_TWO.id, season: null, slots: roster };
     expect(problemOf(await sampleEngine.simulate({ ...sim, away }, live))).toEqual({
       kind: "duplicate_player",
       playerId: 101,
     });
     // A roster with its own fault is reported as that fault, not as a shared player.
-    const broken = { team: TEAM_TWO.id, slots: five([49, 48, 48, 48, 47], [101, 102, 103, 104, 105]) };
+    const broken = { team: TEAM_TWO.id, season: null, slots: five([49, 48, 48, 48, 47], [101, 102, 103, 104, 105]) };
     expect(problemOf(await sampleEngine.simulate({ ...sim, away: broken }, live)).kind).toBe(
       "minutes_player",
     );
   });
 
   it("checks the away roster of a simulation and names the side", async () => {
-    const away = { team: TEAM_ONE.id, slots: five([49, 48, 48, 48, 47]) };
+    const away = { team: TEAM_ONE.id, season: null, slots: five([49, 48, 48, 48, 47]) };
     expect(problemOf(await sampleEngine.simulate({ ...sim, away }, live))).toEqual({
       kind: "minutes_player",
       playerId: 101,
@@ -768,7 +776,7 @@ describe("the sample engine returns the problems the real engine will", () => {
   });
 
   it("checks the home roster of a simulation and names the side", async () => {
-    const home = { team: TEAM_ONE.id, slots: five([49, 48, 48, 48, 47]) };
+    const home = { team: TEAM_ONE.id, season: null, slots: five([49, 48, 48, 48, 47]) };
     expect(problemOf(await sampleEngine.simulate({ ...sim, home }, live))).toEqual({
       kind: "minutes_player",
       playerId: 101,
@@ -779,7 +787,7 @@ describe("the sample engine returns the problems the real engine will", () => {
 });
 
 describe("the sample engine's delay and failure respect the signal", () => {
-  const state: TeamState = { team: 1, slots: [], floor: [] };
+  const state: TeamState = { team: 1, season: null, slots: [], floor: [] };
 
   it("stops a delayed answer as soon as its signal aborts", async () => {
     const engine = sampleEngineWith({ delayMs: 60_000 });
@@ -882,5 +890,66 @@ describe.runIf(process.env.SIMNBA_NORMAL_BUILD === "1")("a normal build", () => 
 
   it("still carries the marker in the sample engine, so the check above cannot pass by accident", () => {
     expect(readFileSync(SAMPLE_ENGINE, "utf8").includes(SAMPLE_MARKER)).toBe(true);
+  });
+});
+
+describe("the season sample answers like the real season answer will", () => {
+  const live = new AbortController().signal;
+  const state: SeasonState = {
+    team: 2,
+    season: "2025-26",
+    slots: [],
+    floor: [],
+    in: "2012-13",
+    replaces: 3,
+    seed: 9,
+  };
+
+  it("is incomplete until a team and a season to play are chosen", async () => {
+    expect(problemOf(await sampleEngine.season({ ...state, team: null }, live))).toEqual({
+      kind: "incomplete",
+    });
+    expect(problemOf(await sampleEngine.season({ ...state, in: null }, live))).toEqual({
+      kind: "incomplete",
+    });
+  });
+
+  it("echoes the seed it was asked with", async () => {
+    expect(valueOf(await sampleEngine.season(state, live)).seed).toBe(9);
+  });
+
+  it("builds exactly the replaced team's row", async () => {
+    const answer = valueOf(await sampleEngine.season(state, live));
+    expect(answer.table.filter((row) => row.built).map((row) => row.teamId)).toEqual([3]);
+  });
+
+  it("agrees with the season fixture: six games, two teams per conference, totals that add up", async () => {
+    const answer = valueOf(await sampleEngine.season(state, live));
+    expect(answer.games).toBe(6);
+    expect(answer.table).toHaveLength(4);
+    const means = answer.table.reduce((sum, row) => sum + row.wins.point, 0);
+    expect(means).toBeCloseTo(12, 9);
+    for (const conf of ["East", "West"] as const) {
+      expect(answer.table.filter((row) => row.conf === conf)).toHaveLength(2);
+    }
+    const counted = answer.winCounts.reduce((sum, row) => sum + row.seasons, 0);
+    expect(counted).toBe(answer.seasons);
+    for (const row of answer.winCounts) {
+      expect(row.wins).toBeGreaterThanOrEqual(0);
+      expect(row.wins).toBeLessThanOrEqual(answer.games);
+    }
+    for (const row of answer.table) {
+      expect(row.wins.lo).toBeGreaterThanOrEqual(0);
+      expect(row.wins.hi).toBeLessThanOrEqual(answer.games);
+    }
+    expect(answer.place.average).toBeGreaterThanOrEqual(1);
+    expect(answer.place.average).toBeLessThanOrEqual(2);
+    expect(answer.place.topEight).toBe(1);
+  });
+
+  it("the live season answer is not connected yet, so it rejects with a plain error", async () => {
+    await expect(liveSource.engine.season(state, live)).rejects.toThrow(
+      "The season engine is not connected yet.",
+    );
   });
 });

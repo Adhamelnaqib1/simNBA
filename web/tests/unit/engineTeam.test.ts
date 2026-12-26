@@ -95,7 +95,7 @@ function slotsOf(ids: readonly number[], minutes = 48): Slot[] {
 const FIVE = [101, 102, 103, 104, 105];
 
 function teamState(slots: Slot[], floor: number[] = []): TeamState {
-  return { team: 1, slots, floor };
+  return { team: 1, season: null, slots, floor };
 }
 
 function swapState(overrides: Partial<SwapState>): SwapState {
@@ -126,7 +126,7 @@ describe("the team answer", () => {
   it("is incomplete while no team is chosen and no slots are given", async () => {
     const { data } = fixtureData();
     const engine = createTeamEngine(data);
-    const outcome = await engine.team({ team: null, slots: [], floor: [] }, new AbortController().signal);
+    const outcome = await engine.team({ team: null, season: null, slots: [], floor: [] }, new AbortController().signal);
     expectProblem(outcome, { kind: "incomplete" });
   });
 

@@ -59,7 +59,7 @@ async function loadKnown(): Promise<Known> {
     names: new Map(players.players.map((p) => [p.id, p.name])),
     playerIds: players.players.map((p) => p.id),
     teams: teams.teams.map((t) => ({ id: t.id, roster: [...t.roster] })),
-    defaultTeam: { team: first?.id ?? null, slots: [...(first?.roster ?? [])], floor: [] },
+    defaultTeam: { team: first?.id ?? null, season: null, slots: [...(first?.roster ?? [])], floor: [] },
   };
 }
 
@@ -202,11 +202,11 @@ function FrameBody({
       const index = known.teams.findIndex((t) => t.id === prev.team);
       const next = known.teams[(index + 1) % known.teams.length];
       if (next === undefined || next.id === prev.team) return prev;
-      return { team: next.id, slots: [...next.roster], floor: [] };
+      return { team: next.id, season: null, slots: [...next.roster], floor: [] };
     });
   }
 
-  const noTeam: TeamState = { team: null, slots: [], floor: [] };
+  const noTeam: TeamState = { team: null, season: null, slots: [], floor: [] };
   return (
     <Columns>
       <TeamForm
