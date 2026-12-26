@@ -240,6 +240,8 @@ export function TeamEditor({
 
   /** Puts a team of a season on the board with its real roster. The picker has loaded that season. */
   function changeTeam(season: string, teamId: number): void {
+    // The team and year already on the board change nothing: no new step, no new undo.
+    if (current.team === teamId && current.season === season) return;
     const next = (seasonTeams[season] ?? []).find((t) => t.id === teamId);
     if (next === undefined) return;
     const roster = teamStateFor(files, season, next, rosterOf(next), []);

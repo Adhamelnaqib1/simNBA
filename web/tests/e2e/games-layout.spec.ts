@@ -155,6 +155,90 @@ test.describe("simulator page, two team editors", () => {
     expect(urlParam(page, "hy")).toBe("2025-26");
   });
 
+  test("picking the team and year already on the board changes nothing, so no undo is added", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    const home = sideRegion(page, "Home");
+    await home.getByRole("button", { name: "Change team" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose a team, home" });
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Tides/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard 2012-13 against Northfield 2025-26" })).toBeVisible();
+    // The same team in the same year again: it is already on the board, so this must not be a step of its own.
+    await home.getByRole("button", { name: "Change team" }).click();
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Tides/ }).click();
+    await home.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
+  });
+
+  test("the first Play is announced once, and focus stays on the Play button", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+    await expect(playButton(page)).toBeFocused();
+  });
+
+  test("a link with only one team opens both sides and waits for Play", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?h=${HALVARD_ID}&hy=2025-26`);
+    await expect(sideRegion(page, "Home").getByText("Halvard, 2025-26", { exact: true })).toBeVisible();
+    // The side the link does not name opens on its default, not on the other side's team.
+    await expect(sideRegion(page, "Away").getByText("Northfield, 2025-26", { exact: true })).toBeVisible();
+    await expect(page.getByText("Press Play to see the games.")).toBeVisible();
+    await expect(resultHeading(page, "Halvard win chance")).toHaveCount(0);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+  });
+
+  test("after a swap, the Home side is still the left one, and the Away side keeps its own colour", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(SIMULATOR);
+    const home = sideRegion(page, "Home");
+    const away = sideRegion(page, "Away");
+    await page.getByRole("button", { name: "Swap home and away" }).click();
+    await expect(home).toContainText("Northfield");
+    const homeBox = await home.boundingBox();
+    const awayBox = await away.boundingBox();
+    if (homeBox === null || awayBox === null) throw new Error("the sides have no box");
+    expect(homeBox.x).toBeLessThan(awayBox.x);
+    const edgeOf = (side: Locator) => side.evaluate((el) => getComputedStyle(el).borderTopColor);
+    const homeEdge = await edgeOf(home);
+    const awayEdge = await edgeOf(away);
+    expect(awayEdge).not.toBe("");
+    expect(awayEdge).not.toBe(homeEdge);
+  });
+
+  test("the two Add player buttons have their own ids, and no id repeats on the page", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    const addButtons = page.getByRole("button", { name: "Add player" });
+    await expect(addButtons).toHaveCount(2);
+    const ids = await addButtons.evaluateAll((els) => els.map((el) => el.id));
+    expect(ids[0]).not.toBe("");
+    expect(ids[0]).not.toBe(ids[1]);
+    const all = await page.locator("[id]").evaluateAll((els) => els.map((el) => el.id));
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  test("a link that leaves the away team out of its year says so on the away side", async ({ page }) => {
+    await page.goto(`/parts/simulator/?case=noHalvard2012&h=${NORTHFIELD_ID}&hy=2025-26&a=4&ay=2012-13`);
+    await expect(
+      page.getByText(/^Halvard Tides did not play in 2012-13, so .+ is shown instead\.$/),
+    ).toBeVisible();
+  });
+
+  test("New games moves the seed in the address, and wraps from the largest seed to 0", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await page.getByRole("button", { name: "New games" }).click();
+    await expect.poll(() => urlParam(page, "seed")).toBe("43");
+    await page.goto(`${SIMULATOR}?h=${HALVARD_ID}&a=${NORTHFIELD_ID}&seed=2147483647`);
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await page.getByRole("button", { name: "New games" }).click();
+    await expect.poll(() => urlParam(page, "seed")).toBe("0");
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+  });
+
   test("the very same team on both sides is told apart by home and away, in the labels", async ({ page }) => {
     await page.goto(`${SIMULATOR}?h=4&hy=2025-26&a=4&ay=2025-26`);
     await expect(page.getByRole("heading", { level: 1, name: "Halvard 2025-26 home against Halvard 2025-26 away" })).toBeVisible();
@@ -1217,6 +1301,21 @@ test.describe("trade lab moves", () => {
 test.describe("simulator late answers", () => {
   // The slow case answers after 600 ms. The question was asked before the swap, so the answer
   // that arrives later is the old result: it names the teams that played, dimmed, never the new ones.
+  test("Play again after a change of team shows no old number under the new title", async ({ page }) => {
+    await page.goto("/parts/simulator/?case=slow");
+    await playButton(page).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Halvard win chance" })).toBeVisible();
+    const home = sideRegion(page, "Home");
+    await home.getByRole("button", { name: "Change team" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose a team, home" });
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Tides/ }).click();
+    await page.getByRole("button", { name: "Play again" }).click();
+    // The new question is still working out (the slow case waits 600 ms): the old numbers must not be on screen.
+    expect(await page.getByRole("heading", { level: 2, name: "Halvard win chance" }).count()).toBe(0);
+    await expect(page.getByRole("heading", { level: 2, name: "Halvard 2012-13 win chance" })).toBeVisible();
+  });
+
   test("an answer that arrives after the sides were swapped names the teams that played it", async ({ page }) => {
     await page.goto("/parts/simulator/?case=slow");
     await playButton(page).click();
