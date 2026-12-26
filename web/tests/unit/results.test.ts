@@ -751,14 +751,11 @@ describe("the sample engine returns the problems the real engine will", () => {
     });
   });
 
-  it("reports a player on both sides of a simulation as a duplicate, after each roster's own checks", async () => {
-    // Team one's first player is on both sides here, so the simulation names that player.
+  it("lets a player stand on both sides of a simulation, as the real engine does, after each roster's own checks", async () => {
+    // Team one's first player is on both sides here: the simulation plays him for each side.
     const away = { team: TEAM_TWO.id, season: null, slots: roster };
-    expect(problemOf(await sampleEngine.simulate({ ...sim, away }, live))).toEqual({
-      kind: "duplicate_player",
-      playerId: 101,
-    });
-    // A roster with its own fault is reported as that fault, not as a shared player.
+    expect((await sampleEngine.simulate({ ...sim, away }, live)).ok).toBe(true);
+    // A roster with its own fault is still reported as that fault.
     const broken = { team: TEAM_TWO.id, season: null, slots: five([49, 48, 48, 48, 47], [101, 102, 103, 104, 105]) };
     expect(problemOf(await sampleEngine.simulate({ ...sim, away: broken }, live)).kind).toBe(
       "minutes_player",
