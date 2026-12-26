@@ -125,7 +125,7 @@ export function MarginHistogram({
         <TableSwitch isSelected={showTable} onChange={setShowTable} />
       </figcaption>
       {showTable ? (
-        <div className={styles.tableWrap}>
+        <div className={styles.tableWrap} role="region" tabIndex={0} aria-label="Games by final margin">
           <table className={styles.table}>
             <caption className={styles.tableCaption}>Games by final margin</caption>
             <thead>

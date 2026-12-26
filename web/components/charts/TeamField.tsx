@@ -123,7 +123,7 @@ export function TeamField({ seasons, estimate }: TeamFieldProps) {
         <TableSwitch isSelected={showTable} onChange={setShowTable} />
       </figcaption>
       {showTable ? (
-        <div className={styles.tableWrap}>
+        <div className={styles.tableWrap} role="region" tabIndex={0} aria-label="Team seasons by net rating">
           <table className={styles.table}>
             <caption className={styles.tableCaption}>Team seasons by net rating</caption>
             <thead>

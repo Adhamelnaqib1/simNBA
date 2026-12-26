@@ -19,7 +19,7 @@ export const DEFAULT_SEED = 42;
  */
 export const LINK_SEASON = "2025-26";
 const MAX_FLOOR = 5;
-const MAX_SEED = 2 ** 31 - 1;
+export const MAX_SEED = 2 ** 31 - 1;
 /** Team ids have 10 digits and player ids up to 7 in the real data (teams.json, players.json). */
 const ID_TEXT = /^\d{1,10}$/;
 const SEED_TEXT = /^\d{1,10}$/;
@@ -460,8 +460,8 @@ export function decodeEra(text: string, known: KnownIds): Decoded<EraState> {
 }
 
 /**
- * A player listed twice on one side is dropped here. A player on both sides is kept on both: which
- * side that player leaves depends on the rosters, so the page settles it (`startSim`).
+ * A player listed twice on one side is dropped here. A player on both sides is kept on both: each side
+ * plays him with its own minutes, as the engine allows.
  */
 export function decodeSim(text: string, known: KnownIds): Decoded<SimState> {
   const parts = new Parts(text);

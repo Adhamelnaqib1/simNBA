@@ -1455,8 +1455,8 @@ test.describe("team builder, two editors on one page", () => {
 
   test("two editors keep their own boards and history, and their ids do not repeat", async ({ page }) => {
     await page.goto(PAIR);
-    const home = page.getByRole("region", { name: "Home team" });
-    const away = page.getByRole("region", { name: "Away team" });
+    const home = page.getByRole("region", { name: "Home team", exact: true });
+    const away = page.getByRole("region", { name: "Away team", exact: true });
     await expect(home).toBeVisible();
     await expect(away).toBeVisible();
     // The page puts each editor's Change team button before its editor.
@@ -1475,7 +1475,7 @@ test.describe("team builder, two editors on one page", () => {
     for (const width of [390, 1360]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(PAIR);
-      await expect(page.getByRole("region", { name: "Away team" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Away team", exact: true })).toBeVisible();
       await expectNoSidewaysScroll(page);
     }
   });
@@ -1527,7 +1527,7 @@ test.describe("range text fits its table", () => {
     test(`the pair page's range text is not clipped and has no sideways scroll at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/parts/team/pair/");
-      await expect(page.getByRole("region", { name: "Away team" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Away team", exact: true })).toBeVisible();
       expect(await rangeTextProblems(page)).toEqual([]);
       await expectNoSidewaysScroll(page);
     });
@@ -1537,8 +1537,8 @@ test.describe("range text fits its table", () => {
     await page.goto("/parts/team/pair/");
     for (const [width, sideBySide] of [[995, false], [996, true]] as const) {
       await page.setViewportSize({ width, height: 900 });
-      const home = await page.getByRole("region", { name: "Home team" }).boundingBox();
-      const away = await page.getByRole("region", { name: "Away team" }).boundingBox();
+      const home = await page.getByRole("region", { name: "Home team", exact: true }).boundingBox();
+      const away = await page.getByRole("region", { name: "Away team", exact: true }).boundingBox();
       expect(home && away, `boxes at ${width}px`).toBeTruthy();
       if (!home || !away) continue;
       expect(Math.abs(home.y - away.y) < 2, `side by side at ${width}px`).toBe(sideBySide);
@@ -1710,7 +1710,7 @@ test.describe("team builder, the address, the words and the editors", () => {
 
   test("the page hears of a roster change, and not of the Change team dialog opening", async ({ page }) => {
     await page.goto(PAIR);
-    const home = page.getByRole("region", { name: "Home team" });
+    const home = page.getByRole("region", { name: "Home team", exact: true });
     const changes = page.getByLabel("Home team changes", { exact: true });
     await expect(changes).toHaveText("0");
     // A floor magnet dragged to the home bench is one roster change, and only the home editor's.
@@ -1736,8 +1736,8 @@ test.describe("team builder, the address, the words and the editors", () => {
 
   test("a magnet dragged from one editor onto the other's court changes neither", async ({ page }) => {
     await page.goto(PAIR);
-    const home = page.getByRole("region", { name: "Home team" });
-    const away = page.getByRole("region", { name: "Away team" });
+    const home = page.getByRole("region", { name: "Home team", exact: true });
+    const away = page.getByRole("region", { name: "Away team", exact: true });
     await expect(home).toBeVisible();
     const homeBefore = await home.textContent();
     const awayBefore = await away.textContent();
@@ -1760,7 +1760,7 @@ test.describe("team builder, the address, the words and the editors", () => {
 
   test("the same player can stand in both editors, and focus after a pick stays in its own editor", async ({ page }) => {
     await page.goto(PAIR);
-    const away = page.getByRole("region", { name: "Away team" });
+    const away = page.getByRole("region", { name: "Away team", exact: true });
     // Free a place on the away floor: the magnet on its first occupied place goes to the bench.
     const occupied = away.locator('[data-zone="floor"][data-index]').filter({ has: page.locator("[data-player]") }).first();
     const freed = await occupied.getAttribute("data-index");
@@ -1782,7 +1782,7 @@ test.describe("team builder, the address, the words and the editors", () => {
     const added = away.locator(`[data-player="${ALDOUS}"]`);
     await expect(added).toHaveCount(1);
     await expect(added).toBeFocused();
-    await expect(page.getByRole("region", { name: "Home team" }).locator(`[data-player="${ALDOUS}"]`)).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Home team", exact: true }).locator(`[data-player="${ALDOUS}"]`)).toHaveCount(1);
   });
 });
 

@@ -29,7 +29,7 @@ import {
   viewOf,
 } from "@/components/pages/team/rosterState";
 import { dialogHeading } from "@/components/pages/team/teamWords";
-import { PlayersSection } from "@/components/pages/team/PlayersSection";
+import { PlayersSection, playersName } from "@/components/pages/team/PlayersSection";
 import { type DragState, dragEnd, dragTick } from "@/components/pages/team/minutesDrag";
 import {
   type FileIndex,
@@ -240,6 +240,8 @@ export function TeamEditor({
 
   /** Puts a team of a season on the board with its real roster. The picker has loaded that season. */
   function changeTeam(season: string, teamId: number): void {
+    // The team and year already on the board change nothing: no new step, no new undo.
+    if (current.team === teamId && current.season === season) return;
     const next = (seasonTeams[season] ?? []).find((t) => t.id === teamId);
     if (next === undefined) return;
     const roster = teamStateFor(files, season, next, rosterOf(next), []);
@@ -388,6 +390,7 @@ export function TeamEditor({
     <section ref={rootRef} aria-label={name} className={styles.editor}>
       {result === undefined ? court : <Columns>{court}{result(resultView)}</Columns>}
       <PlayersSection
+        label={playersName(name)}
         roster={current}
         index={index}
         answer={shown}

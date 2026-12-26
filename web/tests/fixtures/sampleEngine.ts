@@ -390,15 +390,11 @@ function quantile(margins: readonly { margin: number; games: number }[], share: 
 }
 
 /**
- * Each side's own roster checks come first. Then a player on both sides is named once, by id:
- * a side adds nothing, since he is on both teams.
+ * Each side's own roster checks. A player on both sides is allowed, as in the real engine: each side
+ * plays him with its own minutes.
  */
 function simulationProblem(state: SimState): Problem | null {
-  const own = rosterProblem(state.home.slots, "home") ?? rosterProblem(state.away.slots, "away");
-  if (own !== null) return own;
-  const homeIds = new Set(state.home.slots.map((slot) => slot.playerId));
-  const shared = state.away.slots.find((slot) => homeIds.has(slot.playerId));
-  return shared === undefined ? null : { kind: "duplicate_player", playerId: shared.playerId };
+  return rosterProblem(state.home.slots, "home") ?? rosterProblem(state.away.slots, "away");
 }
 
 function simAnswer(state: SimState, question: string): SimAnswer {

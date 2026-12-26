@@ -409,6 +409,32 @@ for (const scheme of ["light", "dark"] as const) {
   }
 }
 
+for (const scheme of ["light", "dark"] as const) {
+  test(`each chart's Show as table switch is a named switch a keyboard user reaches, and its open table has no axe violations at 390px in ${scheme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto(PAGE);
+    const switches = page.getByRole("switch", { name: "Show as table" });
+    const total = await switches.count();
+    expect(total).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < total; i += 1) {
+      const toggle = switches.nth(i);
+      await toggle.focus();
+      await expect(toggle).toBeFocused();
+      expect(await toggle.evaluate((el) => el.tabIndex)).toBe(0);
+      // One table at a time: two charts of the same kind on this page share a table name.
+      await page.keyboard.press("Space");
+      await expect(toggle).toBeChecked();
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations.map((v) => v.id)).toEqual([]);
+      await page.keyboard.press("Space");
+      await expect(toggle).not.toBeChecked();
+    }
+  });
+}
+
 test("the player picker dialog has no axe violations at 390px", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(PAGE);
