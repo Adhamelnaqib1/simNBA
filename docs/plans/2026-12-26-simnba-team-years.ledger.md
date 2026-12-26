@@ -51,3 +51,4 @@ Task T5: complete (branch feat/simnba-team-years-t5, commits cacfa91..1fe18d8, r
 Task T6: 07ae719 (stacks below 450 px per editor, range track 80 px from 500 px on; site 1,244 passed, e2e 606 passed on four specs). Review running (reviewer). Known: at 450 px per editor the range bar is hidden by its dot, the numbers stay readable
 Task T4: fix round 1 done (47159a7, acdbfc4; 211 passed without real data, 243 with; all five planted faults caught by synthetic tests; export byte-identical). Re-review running
 Task T4: review round 2 (acdbfc4): changes required, 1 Important (real-data tests fix the date 2026-12-26 and break at the next refresh), 2 Minor; code and data right, export identical. Second failed review: a fresh implementer does the test-only fix
+Task T4: fix round 2 by a fresh implementer (5b90a5b, tests only; 212 passed without real data, 244 with, 244 on a refreshed copy). Last scoped check running
