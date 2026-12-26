@@ -75,3 +75,6 @@ Finding: that session is feat/simnba-recent-ratings ("pick the season of a playe
 Decision: keep simNBA-worktrees/ty and its data/ (raw 2026-27 logs, rosters, schedule) after this plan; that session reads them
 Task T8: rulings done (556f863, 218ca29; site 1,353 passed, 14 skipped; e2e season 68, shell and parts 64 passed). Review running (reviewer)
 Task T7: rulings done (32159ab, 7a02951, d9ef32c; site 1,320 passed, 13 skipped; e2e games, team, parts 509 passed). Review running (reviewer)
+Task T8: review round 1 (218ca29): changes required, 0 Critical, 6 Important (garbled and wrong test sentence, two untrue sentences, unrated opponents not mentioned, silent year loading, table view fails axe, eight planted wiring faults pass), 7 Minor. Six real cases agree with 20,000 Python seasons (largest gap in average wins 0.4); a run takes 0.2 to 0.35 s in the browser
+Correction: 9.86 wins (held-out) and 7.63 (forward) are RMSEs; the plain average miss on the 60 held-out rows is 8.2 wins against 9.8 for the baseline. The site says "typical miss" for the RMSE
+Follow-up for T9 or later: MarginHistogram.tsx:128 and TeamField.tsx:126 have the same unfocusable table box; the first Play is not announced on both simulator pages (M2); seed wrap on the Simulator (M3)
