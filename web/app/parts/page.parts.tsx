@@ -13,6 +13,7 @@ const TEST_PAGES: readonly (readonly [href: string, label: string])[] = [
   ["/parts/team/", "Team builder"],
   ["/parts/swap/", "Player swap"],
   ["/parts/simulator/", "Simulator"],
+  ["/parts/season/", "Season simulator"],
   ["/parts/trade/", "Trade lab"],
   ["/parts/eras/", "Era machine"],
   ["/parts/fit/", "System fit"],

@@ -110,7 +110,7 @@ nav {
   overflow-x: auto;
   scrollbar-width: none;
   /* Keeps a link brought into view clear of the scroll hints at each end. */
-  scroll-padding-inline: var(--space-8);
+  scroll-padding-inline: calc(var(--space-8) + 1px);
 }
 
 /* Holds the nav and the scroll hints drawn over its two edges. */
