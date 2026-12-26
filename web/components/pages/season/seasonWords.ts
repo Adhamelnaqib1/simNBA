@@ -92,12 +92,16 @@ export function unratedLine(names: readonly string[]): string | null {
  * so a built team from one year and a season played in another read correctly.
  */
 export function minutesLines(playing: string, builtSeason: string, current: string, games: number, real: boolean): string[] {
+  const own = "Your team plays with the minutes shown above.";
   if (playing === current) {
-    return [
-      `For ${playing} the minutes are only those so far. All ${count(games)} games are played from the first one, and results so far do not count.`,
-    ];
+    const fromFirst = `All ${count(games)} games are played from the first one, and results so far do not count.`;
+    // An edited team of this season no longer has its minutes so far, so only the others are said to.
+    if (builtSeason === current && !real) {
+      return [`For ${playing} the other teams' minutes are only those so far. ${fromFirst} ${own}`];
+    }
+    return [`For ${playing} the minutes are only those so far. ${fromFirst}`];
   }
-  const other = "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above.";
+  const other = `Every other team plays with the minutes its players really had in the season it plays. ${own}`;
   // An edited team's minutes are its own, so only a real roster of the season so far is said to be partial.
   return [builtSeason === current && real ? `${other} Your team's minutes are only those so far in ${builtSeason}.` : other];
 }
