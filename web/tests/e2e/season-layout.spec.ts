@@ -433,6 +433,30 @@ test.describe("season page edits, chart and unrated players", () => {
     await expect(page.getByRole("button", { name: "Play again" })).toBeEnabled();
   });
 
+  test("an edited team of a past year says where it started, and Undo says its real roster again", async ({ page }) => {
+    const real = page.getByText("The roster and minutes are those of 2012-13; one rating per player for all his years.", { exact: true });
+    const started = page.getByText("Started from the 2012-13 roster; one rating per player for all his years.", { exact: true });
+    await page.goto(`${SEASON}?t=1&y=2012-13&in=2025-26&r=2`);
+    await expect(real).toBeVisible();
+    await changeMinutes(page);
+    await expect(started).toBeVisible();
+    await expect(real).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(real).toBeVisible();
+    await expect(started).toHaveCount(0);
+  });
+
+  test("a team of the season so far says its minutes are partial only until it is edited", async ({ page }) => {
+    // The sample's season in progress is 2025-26, and the team plays in 2012-13.
+    const soFar = page.getByText("Your team's minutes are only those so far");
+    await page.goto(`${SEASON}?t=1&y=2025-26&in=2012-13&r=2`);
+    await playButton(page).click();
+    await expect(soFar).toBeVisible();
+    await changeMinutes(page);
+    await expect(soFar).toHaveCount(0);
+    await expect(page.getByText("Your team plays with the minutes shown above.")).toBeVisible();
+  });
+
   test("the average line sits at the average wins between the bars", async ({ page }) => {
     // The sample's first bar is 0 wins, so the average of 2.5 wins sits 3 slots from the left edge.
     await playFirst(page);
