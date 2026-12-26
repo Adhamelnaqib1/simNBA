@@ -5,7 +5,34 @@
  */
 import { seasonFallbackLine } from "@/components/pages/season/seasonWords";
 import type { SeasonTeam } from "@/lib/data/types";
-import { type SeasonState, encodeSeason } from "@/lib/state/url";
+import { MAX_SEED, type SeasonState, encodeSeason } from "@/lib/state/url";
+
+export { MAX_SEED };
+
+/**
+ * The seed New games moves to: the next whole number. The largest seed a link can carry wraps to 0,
+ * so the seed on screen and in the address is always a valid one.
+ */
+export function nextSeed(seed: number): number {
+  return seed >= MAX_SEED ? 0 : seed + 1;
+}
+
+/**
+ * Players on the teams other than the replaced one who have no offence rating, each counted once.
+ * A player the players file does not know has no rating either.
+ */
+export function otherUnrated(
+  teams: readonly SeasonTeam[],
+  replaces: number,
+  players: ReadonlyMap<number, { readonly o: number | null }>,
+): number {
+  const ids = new Set<number>();
+  for (const team of teams) {
+    if (team.id === replaces) continue;
+    for (const slot of team.roster) ids.add(slot.playerId);
+  }
+  return [...ids].filter((id) => (players.get(id)?.o ?? null) === null).length;
+}
 
 /** The team a season page replaces, and the sentence said when it is not the one asked for. */
 export interface Replaces {

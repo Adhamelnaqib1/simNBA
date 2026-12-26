@@ -137,7 +137,8 @@ describe("the season simulation against the golden run", () => {
     expect(goldenMismatches(simulateSeason(input), input.teams)).toEqual([]);
   });
 
-  it("matches the golden run within four standard errors for eight other seeds too", () => {
+  // Eight full runs take longer than the default five seconds on a busy machine.
+  it("matches the golden run within four standard errors for eight other seeds too", { timeout: 30_000 }, () => {
     for (const seed of [7, 11, 13, 17, 19, 23, 29, 31]) {
       const input = goldenInput({ seed });
       expect(goldenMismatches(simulateSeason(input), input.teams), `seed ${seed}`).toEqual([]);

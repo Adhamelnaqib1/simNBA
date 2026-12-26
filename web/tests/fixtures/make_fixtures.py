@@ -561,7 +561,7 @@ def _season_index() -> Obj:
             "verdict": "ties",
             "n": 60,
             "held": 37,
-            "heldout": "2024-25 to 2025-26",
+            "heldout": "Test seasons 2024-25 and 2025-26",
         },  # fmt: skip
     }
 

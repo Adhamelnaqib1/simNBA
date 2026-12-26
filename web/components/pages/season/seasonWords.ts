@@ -5,6 +5,7 @@
  */
 import { count, plain, sharePercent } from "@/components/ui/format";
 import { joinWords } from "@/components/ui/words";
+import { asOfWords } from "@/components/pages/team/teamWords";
 import type { Conference, SeasonIndex } from "@/lib/data/types";
 import type { Estimate, SeasonAnswer } from "@/lib/results/types";
 
@@ -49,11 +50,31 @@ export function placeLines(conf: Conference, place: SeasonAnswer["place"]): stri
 }
 
 /**
- * The season model's test against last season's win share, in one short paragraph: the miss, the
- * baseline, the count inside the range, the seasons held out, and that it used real minutes.
+ * The season model's test against last season's win share, in one short paragraph. The seasons held
+ * out come from the file's own words; `ratings` says where the page's ratings go past the test.
  */
-export function testParagraph(test: SeasonIndex["test"]): string {
-  return `Held-out seasons ${test.heldout}: the average miss was ${plain(test.rmse, 1)} wins, and last season's win share missed by ${plain(test.baselineRmse, 1)}, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals were inside the model's 95% range. The test used real minutes, so it checks strength against wins, not a forecast made before the season.`;
+export function testParagraph(test: SeasonIndex["test"], ratings: string): string {
+  return `${test.heldout}: the typical miss was ${plain(test.rmse, 1)} wins, against ${plain(test.baselineRmse, 1)} for last season's win share, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals (${sharePercent(test.n === 0 ? 0 : test.held / test.n)}) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. ${ratings}`;
+}
+
+/**
+ * Where the page's ratings go past the test's: the seasons after the last one the test trained on,
+ * up to the last season the ratings cover. `seasons` is every season, newest first.
+ */
+export function ratingsSentence(testedThrough: string, lastRated: string, seasons: readonly string[]): string {
+  const after = seasons.filter((season) => season > testedThrough && season <= lastRated).reverse();
+  if (after.length === 0) return `The test's ratings and the page's both stop at ${testedThrough}.`;
+  return `The test's ratings stopped at ${testedThrough}; the page's also cover ${joinWords(after)}.`;
+}
+
+/**
+ * The players on the other teams with no rating, counted as average, for the season played. Null
+ * when there are none, so the page says nothing rather than "0 players".
+ */
+export function unratedOpponentsLine(total: number, season: string): string | null {
+  if (total === 0) return null;
+  const one = total === 1;
+  return `${count(total)} ${one ? "player" : "players"} on the other teams in ${season} ${one ? "has" : "have"} no rating and ${one ? "counts" : "count"} as average.`;
 }
 
 /** Players with no rating, named and counted as average. Null when everyone has a rating. */
@@ -71,18 +92,22 @@ export function unratedLine(names: readonly string[]): string | null {
  * so a built team from one year and a season played in another read correctly.
  */
 export function minutesLines(playing: string, builtSeason: string, current: string, games: number): string[] {
-  const lines: string[] = [];
   if (playing === current) {
-    lines.push(
+    return [
       `For ${playing} the minutes are only those so far. All ${count(games)} games are played from the first one, and results so far do not count.`,
-    );
-  } else {
-    lines.push("Every team plays with the minutes its players really had in the season it plays.");
+    ];
   }
-  if (builtSeason === current && playing !== current) {
-    lines.push(`Your team's minutes are only those so far in ${builtSeason}.`);
-  }
-  return lines;
+  const other = "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above.";
+  return [builtSeason === current ? `${other} Your team's minutes are only those so far in ${builtSeason}.` : other];
+}
+
+/**
+ * The line under the page's title. The season in progress says when its rosters were read; any other
+ * season says only what is true of this page: whose roster and minutes they are, and the one rating.
+ */
+export function seasonNote(builtSeason: string, current: string, asOf: string): string {
+  if (builtSeason === current) return `Rosters of ${asOfWords(asOf)}, minutes so far this season.`;
+  return `The roster and minutes are those of ${builtSeason}; one rating per player for all his years.`;
 }
 
 /** The seed in words: the same choices always give the same seasons. */

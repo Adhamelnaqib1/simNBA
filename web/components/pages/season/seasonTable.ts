@@ -68,6 +68,25 @@ export function standingsOf(
   return { East: of("East"), West: of("West") };
 }
 
+/**
+ * The x position of the average on the chart: at its own win total, between the centres of the bars
+ * it falls among. `first` is the win total of the first bar, `slot` the width of one bar's slot.
+ */
+export function averageX(average: number, first: number, slot: number): number {
+  return (average - first + 0.5) * slot;
+}
+
+/**
+ * The gap between labelled win totals: 10, or 5 or 1 when 10 would leave fewer than two labels, so a
+ * narrow distribution still has its axis read.
+ */
+export function axisStep(bars: readonly WinBar[]): number {
+  for (const step of [10, 5]) {
+    if (bars.filter((bar) => bar.wins % step === 0).length >= 2) return step;
+  }
+  return 1;
+}
+
 /** Win totals of room drawn either side of the lowest and highest simulated total. */
 const BAR_ROOM = 1;
 

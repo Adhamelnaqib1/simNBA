@@ -2,11 +2,24 @@ import { describe, expect, it } from "vitest";
 
 import { loadSeasonStart } from "@/components/pages/season/seasonStart";
 import { standingsOf, winBars } from "@/components/pages/season/seasonTable";
-import { answerKey, defaultReplaces, isStale, replacesFor, subjectKey } from "@/components/pages/season/seasonRules";
+import {
+  MAX_SEED,
+  answerKey,
+  defaultReplaces,
+  isStale,
+  nextSeed,
+  otherUnrated,
+  replacesFor,
+  subjectKey,
+} from "@/components/pages/season/seasonRules";
+import { averageX, axisStep } from "@/components/pages/season/seasonTable";
 import {
   resultTitle,
+  seasonNote,
   standingName,
   testParagraph,
+  unratedOpponentsLine,
+  ratingsSentence,
   gamesLine,
   minutesLines,
   realRecordLine,
@@ -26,6 +39,9 @@ import { sampleSource } from "@/tests/fixtures/sampleSource";
 function expectPlain(text: string): void {
   expect(text).not.toMatch(/[\u2012-\u2015]/);
 }
+
+/** The rating sentence the test paragraph ends with: the page's ratings run past the test's last season. */
+const RATINGS = "The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.";
 
 const SLOTS = [
   { playerId: 1, minutes: 30 },
@@ -138,22 +154,22 @@ describe("season words", () => {
       verdict: "ties",
       n: 60,
       held: 37,
-      heldout: "2024-25 to 2025-26",
+      heldout: "Test seasons 2024-25 and 2025-26",
     };
-    const paragraph = testParagraph(test);
+    const paragraph = testParagraph(test, RATINGS);
     expect(paragraph).toBe(
-      "Held-out seasons 2024-25 to 2025-26: the average miss was 3.1 wins, and last season's win share missed by 3.4, so it did about as well as that baseline. 37 of 60 real win totals were inside the model's 95% range. The test used real minutes, so it checks strength against wins, not a forecast made before the season.",
+      "Test seasons 2024-25 and 2025-26: the typical miss was 3.1 wins, against 3.4 for last season's win share, so it did about as well as that baseline. 37 of 60 real win totals (62%) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.",
     );
     expectPlain(paragraph);
   });
 
   it("uses the verdict's words for beating or losing to the baseline", () => {
     const base: SeasonIndex["test"] = { rmse: 2.5, baselineRmse: 3.4, z: -2.6, verdict: "beats", n: 60, held: 50, heldout: "x" };
-    expect(testParagraph(base)).toContain("so it did better than that baseline");
-    expect(testParagraph({ ...base, verdict: "loses" })).toContain("so it did worse than that baseline");
+    expect(testParagraph(base, RATINGS)).toContain("so it did better than that baseline");
+    expect(testParagraph({ ...base, verdict: "loses" }, RATINGS)).toContain("so it did worse than that baseline");
   });
 
-  it("names unrated players as average, five by name and the rest counted", () => {
+  it("names the built team's unrated players as average, five by name and the rest counted", () => {
     expect(unratedLine([])).toBeNull();
     expect(unratedLine(["A. One"])).toBe("No rating, so counted as an average player: A. One.");
     expect(unratedLine(["A", "B", "C", "D", "E", "F", "G"])).toBe(
@@ -166,12 +182,28 @@ describe("season words", () => {
       "For 2026-27 the minutes are only those so far. All 82 games are played from the first one, and results so far do not count.",
     ]);
     expect(minutesLines("2012-13", "2012-13", "2026-27", 82)).toEqual([
-      "Every team plays with the minutes its players really had in the season it plays.",
+      "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above.",
     ]);
     expect(minutesLines("2012-13", "2026-27", "2026-27", 82)).toEqual([
-      "Every team plays with the minutes its players really had in the season it plays.",
-      "Your team's minutes are only those so far in 2026-27.",
+      "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above. Your team's minutes are only those so far in 2026-27.",
     ]);
+  });
+
+  it("says what the page's roster and minutes are, one rating for all his years, and nothing about today's league", () => {
+    expect(seasonNote("2026-27", "2026-27", "2026-12-26")).toBe("Rosters of 26 December 2026, minutes so far this season.");
+    expect(seasonNote("2012-13", "2026-27", "2026-12-26")).toBe(
+      "The roster and minutes are those of 2012-13; one rating per player for all his years.",
+    );
+  });
+
+  it("says how many players on the other teams count as average, in one line, and nothing when there are none", () => {
+    expect(unratedOpponentsLine(0, "2012-13")).toBeNull();
+    expect(unratedOpponentsLine(1, "2012-13")).toBe("1 player on the other teams in 2012-13 has no rating and counts as average.");
+    expect(unratedOpponentsLine(61, "2012-13")).toBe("61 players on the other teams in 2012-13 have no rating and count as average.");
+  });
+
+  it("says the built team's conference in the place sentences", () => {
+    expect(placeLines("West", { average: 4, first: 0.1, topEight: 0.5 })[0]).toBe("Average place in the West: 4.0, where 1 is first.");
   });
 
   it("gives the seed in words", () => {
@@ -238,8 +270,52 @@ describe("standings", () => {
     expect(rows.West[1]?.average).toBe("33.3");
   });
 
+  it("is stale when the team changes, as it is when the minutes change", () => {
+    expect(isStale({ ...state(), team: 1 }, { ...state(), team: 3 })).toBe(true);
+  });
+
   it("refuses a table that does not match the season's teams", () => {
     expect(() => standingsOf(answer(), SEASON_TEAMS.slice(0, 2), "x")).toThrow(RangeError);
+  });
+});
+
+describe("the next seed and the rating sentence", () => {
+  it("moves the seed on by one, and wraps the largest seed to 0", () => {
+    expect(nextSeed(42)).toBe(43);
+    expect(nextSeed(MAX_SEED)).toBe(0);
+  });
+
+  it("says where the page's ratings go past the test's, in seasons", () => {
+    expect(ratingsSentence("2023-24", "2025-26", ["2026-27", "2025-26", "2024-25", "2023-24", "2022-23"])).toBe(
+      "The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.",
+    );
+  });
+
+  it("counts the other teams' players without an offence rating, each player once", () => {
+    const players = new Map([
+      [1, { o: 1 }],
+      [2, { o: null }],
+      [3, { o: null }],
+    ]);
+    const teams = [
+      { ...team(1, "A", "One"), roster: [{ playerId: 1, minutes: 10 }, { playerId: 9, minutes: 5 }] },
+      { ...team(2, "B", "Two"), roster: [{ playerId: 2, minutes: 10 }, { playerId: 2, minutes: 4 }] },
+      { ...team(3, "C", "Three"), roster: [{ playerId: 3, minutes: 9 }] },
+    ];
+    expect(otherUnrated(teams, 3, players)).toBe(2);
+  });
+});
+
+describe("the chart's marks", () => {
+  it("places the average between the centres of the bars it falls among", () => {
+    expect(averageX(51.4, 30, 10)).toBeCloseTo((21.4 + 0.5) * 10, 6);
+  });
+
+  it("labels at least two win totals on a narrow distribution", () => {
+    const narrow = [45, 46, 47, 48, 49, 50].map((wins) => ({ wins, seasons: 1 }));
+    expect(axisStep(narrow)).toBe(5);
+    const wide = Array.from({ length: 83 }, (_, wins) => ({ wins, seasons: 1 }));
+    expect(axisStep(wide)).toBe(10);
   });
 });
 
