@@ -182,7 +182,14 @@ describe.skipIf(REAL_DIR === undefined)(
       }
 
       expect(pairs).toBe(435);
-      expect(sharedTotal).toBeGreaterThanOrEqual(5);
+      // Each player on k rosters is shared by k(k-1)/2 pairs, and each pair is asked in both orders:
+      // k(k-1) in all. Counted from the same file, so a season with no shared player expects 0.
+      const rosterCount = new Map<number, number>();
+      for (const team of teams.teams) {
+        for (const slot of team.roster) rosterCount.set(slot.playerId, (rosterCount.get(slot.playerId) ?? 0) + 1);
+      }
+      const expected = [...rosterCount.values()].reduce((sum, k) => sum + k * (k - 1), 0);
+      expect(sharedTotal).toBe(expected);
     });
   },
 );
