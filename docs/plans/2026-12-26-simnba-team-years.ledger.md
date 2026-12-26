@@ -36,3 +36,5 @@ Decision: the conference map comes from knowledge and is checked against 2018-19
 Task T4: resumed with the pace ruling; 2026-27 database rebuilt with absolute view paths
 Task T5: built (cacfa91..7be1e51; site 1,279 passed, 14 skipped; golden 25 passed; 157 ms for 2,000 seasons). Review running (reviewer)
 Decision: the season golden compares tail shares at the range ends, not the ends themselves — win counts are whole numbers, so an end can jump by a win — cost if wrong: a weaker check of the range; the reviewer tests its power
+Task T4: built (e13072b, 890b4a8; 231 passed with real data; 20 season files, about 143 KB gzip together; the six older files byte-identical; conference pattern holds on 2018-19). Review running (reviewer)
+Finding: Charlotte's 2025-26 stint pace is low, 1.03 of the 2.89 gap from one game (0022500620, 16 possessions in the stints against 101 in the box score); the rest is unexplained. Existing data, not touched here; a follow-up
