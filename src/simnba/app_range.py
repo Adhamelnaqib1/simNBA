@@ -1109,10 +1109,10 @@ def append_heldout_log(path: Path, record: Mapping[str, Any]) -> None:
         fh.write(json.dumps(record, sort_keys=True, allow_nan=False) + "\n")
 
 
-def _disclosure(published_net_hits: int, published_net_n: int) -> str:
+def _disclosure(net_hits: int, net_n: int) -> str:
     return (
         "The miss and the shrink were added after the first held-out test had shown the ranges "
-        f"too narrow ({published_net_hits} of {published_net_n} for net, as published). The shrink "
+        f"too narrow (without them, {net_hits} of {net_n} for net in this run). The shrink "
         "was decided after the unscaled held-out results were known. The shrink criterion was "
         "written after a prototype had met it on the same training rows, so it is a record and "
         "not a fresh test."
@@ -1205,7 +1205,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     val_after = validate_projection(
         _projection_frame(h_scaled, held_scaled.draws, miss), actual, baselines
     )
-    published = levels["net"]["before_phase4_as_published"]["by_season"]["both"]
+    net_before = levels["net"]["before_phase4_as_published"]["by_season"]["both"]
     coverage_doc = {"levels": levels, "changes": changes, "forward": fwd}
     meta: dict[str, Any] = {
         "shrink": shrink,
@@ -1229,7 +1229,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "origins": origins,
         "forward_origins": forward_origins,
         "git_commit": git_commit(),
-        "disclosure": _disclosure(published["hits"], published["n"]),
+        "disclosure": _disclosure(net_before["hits"], net_before["n"]),
     }
     _write_outputs(
         args, meta, learn, learn_pairs, h_scaled, pairs_scaled, held_scaled, coverage_doc
