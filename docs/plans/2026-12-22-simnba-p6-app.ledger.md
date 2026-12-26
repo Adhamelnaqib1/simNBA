@@ -383,3 +383,4 @@ Decision: the two Los Angeles teams are called "LA Lakers" and "LA Clippers" eve
 Tasks T30a (page wording) and T30b (real-data specs) added: the one fix pass
 Task T26c: Sonnet review changes required (4 important: equal rows in the Era picker, one test name, the other verdict's sentence, wiring without tests); they go to T30c and T30a
 Task T26b: re-review approved (d47f31e; 0 critical, 0 important; minor parked: bench state can be stale by a few px when the web font loads late; the bench button also counts the empty landing place)
+2026-12-24 01:40: weekly usage limit stopped T14b, T29, T30a, T30b, T30c; nothing lost (all points committed or in the worktree). 2026-12-26: their unreviewed diffs read by the orchestrator, no foreign or odd change; T29, T30a, T30b, T30c resumed; T14b complete (last commit 03cc33b), its full browser run is covered by the gate on the joined branch
