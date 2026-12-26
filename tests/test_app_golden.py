@@ -43,19 +43,43 @@ def test_small_fresh_runs_are_byte_identical(tmp_path: Path) -> None:
         assert first == second, name
 
 
+def _assert_same(fresh: Any, saved: Any, where: str) -> None:
+    """Same keys, lengths, types and values; floats to 12 digits.
+
+    The last one or two digits differ between macOS and Linux maths libraries.
+    """
+    assert type(fresh) is type(saved), where
+    if isinstance(saved, dict):
+        assert list(fresh) == list(saved), where
+        for key in saved:
+            _assert_same(fresh[key], saved[key], f"{where}.{key}")
+    elif isinstance(saved, list):
+        assert len(fresh) == len(saved), where
+        for i, (a, b) in enumerate(zip(fresh, saved, strict=True)):
+            _assert_same(a, b, f"{where}[{i}]")
+    elif isinstance(saved, float):
+        assert fresh == pytest.approx(saved, rel=1e-12, abs=1e-12, nan_ok=True), where
+    else:
+        assert fresh == saved, where
+
+
 def test_committed_golden_equals_a_fresh_run() -> None:
     fresh = golden.build_all(simulate_matchups=range(3))
     for name in golden.GOLDEN_FILES:
         committed = (GOLDEN_DIR / name).read_text()
-        if name != "simulate.json":
-            assert golden.dump_json(fresh[name]) == committed, name
-            continue
-        # The simulator is re-run for three match-ups only; each game has its own seed.
         saved = json.loads(committed)
-        assert fresh[name]["matchups"] == saved["matchups"][:3]
-        without = {k: v for k, v in saved.items() if k != "matchups"}
-        expect = {k: v for k, v in fresh[name].items() if k != "matchups"}
-        assert expect == without
+        assert golden.dump_json(saved) == committed, name  # the file is laid out as we write it
+        if name == "simulate.json":
+            # The simulator is re-run for three match-ups only; each game has its own seed.
+            saved["matchups"] = saved["matchups"][:3]
+        _assert_same(json.loads(golden.dump_json(fresh[name])), saved, name)
+
+
+def test_the_golden_comparison_sees_a_change_past_rounding() -> None:
+    _assert_same({"a": [1.0, 2]}, {"a": [1.0 + 2e-16, 2]}, "x")
+    for changed in ({"a": [1.0 + 1e-9, 2]}, {"a": [1.0, 3]}, {"a": [1.0]}, {"b": [1.0, 2]}):
+        with pytest.raises(AssertionError):
+            _assert_same(changed, {"a": [1.0, 2]}, "x")
 
 
 def test_exact_mixture_agrees_with_project_teams_within_tolerance() -> None:

@@ -368,6 +368,7 @@ test("the era choice buttons are at least 44 pixels high on a phone", async ({ p
 test("the testing page puts each era score in its own stat row and baseline column", async ({ page }) => {
   await page.goto(TESTED);
   const grid = page.getByRole("table", { name: "Era machine comparisons, one row per stat" });
+  await expect(grid).toBeVisible(); // reading all texts does not wait for the data
   const headers = await grid.getByRole("columnheader").allTextContents();
   const cells = await grid.getByRole("row", { name: /3-point attempts/ }).getByRole("cell").allTextContents();
   // The row header holds the stat, so the cell under header i is cells[i - 1]: each score must sit
