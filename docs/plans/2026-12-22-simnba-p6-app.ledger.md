@@ -402,3 +402,4 @@ Tasks T14, T14b, T26b, T26c, T29, T30a, T30b, T30c: complete, merged into feat/s
 Final gate on feat/simnba-p6, installed Chrome: typecheck, lint 0; unit 1,184 passed, 6 skipped; normal build 79 of 79; real data 62 passed; all pages 1,188 passed, 48 skipped, 2 failed (one test, two sizes: it counted on the headless shell refusing a copy; the refusal is now forced; that spec file rerun in Chrome: 207 passed, 1 skipped). Python: 2,180 passed, 3 skipped. 42 of 42 page views: axe 0, no overflow, no errors
 Task T16: complete
 Phase 6: reported to user on 2026-12-26; waiting for approval
+Merge: user approved the merge into main on 2026-12-26 ("yes merge into main"); local merge only, no push, no deploy
