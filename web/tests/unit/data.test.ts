@@ -668,6 +668,32 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadSeasonIndex(),
   },
   {
+    name: "the seasons in oldest-first order",
+    file: "seasons/index.json",
+    override: edited("seasons/index.json", (r) => {
+      r.seasons = ["2012-13", "2025-26"];
+    }),
+    load: (l) => l.loadSeasonIndex(),
+  },
+  {
+    name: "held cases above the number of cases",
+    file: "seasons/index.json",
+    override: edited("seasons/index.json", (r) => {
+      obj(r.test).held = 61;
+      obj(r.test).n = 60;
+    }),
+    load: (l) => l.loadSeasonIndex(),
+  },
+  {
+    name: "a season file with no teams",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      r.teams = [];
+      r.games = [];
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
     name: "a zero sigma in the season model",
     file: "seasons/index.json",
     override: edited("seasons/index.json", (r) => {
@@ -738,6 +764,35 @@ const guardCases: GuardCase[] = [
     file: "seasons/2012-13.json",
     override: edited("seasons/2012-13.json", (r) => {
       obj(arr(r.teams)[0]).conf = "North";
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a game with a negative team position",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      arr(r.games)[0] = [-1, 0];
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a player at 60 minutes in a season, with the team still at 240",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      const roster = arr(obj(arr(r.teams)[0]).roster);
+      const first = obj(roster[0]);
+      const second = obj(roster[1]);
+      const extra = 60 - Number(first.minutes);
+      first.minutes = 60;
+      second.minutes = Number(second.minutes) - extra;
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a record with negative losses",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      obj(arr(r.teams)[0]).record = { w: 7, l: -1 };
     }),
     load: (l) => l.loadSeason("2012-13"),
   },

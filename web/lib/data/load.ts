@@ -842,6 +842,10 @@ export function parseSeasonIndex(raw: unknown): SeasonIndex {
     "season",
   );
   r.unique(seasons, "seasons.seasons");
+  // Labels such as 2025-26 sort by date as text, so newest first means each is smaller than the last.
+  if (seasons.some((season, i) => i > 0 && season >= (seasons[i - 1] ?? season))) {
+    r.fail("seasons.seasons", "newest first");
+  }
   const modelRaw = r.obj(r.field(o, "model", "seasons"), "seasons.model");
   const model = {
     hca: r.num(r.field(modelRaw, "hca", "seasons.model"), "seasons.model.hca"),
@@ -915,11 +919,15 @@ export function parseSeason(raw: unknown, season: string, known: ReadonlySet<num
   const r = new Reader(`seasons/${season}.json`);
   const o = r.obj(raw, "season");
   if (r.str(r.field(o, "season", "season"), "season.season") !== season) {
-    r.fail("season.season", `${season}`);
+    r.fail("season.season", season);
   }
-  const teams = r
-    .list(r.field(o, "teams", "season"), "season.teams")
-    .map((t, i) => readSeasonTeam(r, t, `season.teams[${i}]`, known));
+  const teams = r.nonEmpty(
+    r
+      .list(r.field(o, "teams", "season"), "season.teams")
+      .map((t, i) => readSeasonTeam(r, t, `season.teams[${i}]`, known)),
+    "season.teams",
+    "team",
+  );
   r.unique(
     teams.map((t) => t.id),
     "season.teams ids",

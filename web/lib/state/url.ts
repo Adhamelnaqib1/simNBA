@@ -5,7 +5,8 @@
  * tenths of a minute, slots as `id:tenths` joined by `,`. Decoding never throws. Anything unknown,
  * malformed, duplicated or out of range is left out. Each left-out part adds one plain sentence
  * and the player it names (if any) to `dropped`; equal sentences are merged and at most five
- * are reported, so a hostile link cannot flood the page.
+ * are reported, so a hostile link cannot flood the page. A year given without a team means
+ * nothing, so it is ignored without a sentence.
  */
 import { MAX_MINUTES } from "@/lib/data/load";
 import type { Slot } from "@/lib/data/types";
