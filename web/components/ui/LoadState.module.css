@@ -1,0 +1,28 @@
+.box {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  border: 1px solid var(--rule);
+}
+
+.title {
+  font: 600 var(--size-section) / 24px var(--body);
+}
+
+.text {
+  color: var(--ink-2);
+  max-width: 60ch;
+}
+
+/* Inside a panel that already has its frame: the text alone, with no second box. */
+.plain {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}

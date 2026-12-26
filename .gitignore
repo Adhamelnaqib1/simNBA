@@ -17,3 +17,11 @@ models/
 reports/generated/
 outputs/
 data/external/
+# Web app: dependencies, builds and test output. web/public/data/ is in git: Vercel builds from it.
+web/node_modules/
+web/.next/
+web/out/
+web/test-results/
+web/playwright-report/
+web/next-env.d.ts
+web/tsconfig.tsbuildinfo

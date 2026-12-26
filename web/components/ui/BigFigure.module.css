@@ -1,0 +1,48 @@
+/*
+ * A figure spans two rows of its parent grid and takes their heights from it, so figures side by
+ * side share the height of their labels: a number then sits on one line even when a label wraps.
+ * Outside a grid the subgrid falls back to plain rows, and the figure stacks as before.
+ */
+.figure {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: var(--space-1);
+}
+
+.label {
+  color: var(--ink-2);
+  font-size: var(--size-body);
+}
+
+/* The number row starts at the top of its own track: pushed to the foot, a taller row would move its number. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: start;
+  gap: var(--space-2) var(--space-4);
+}
+
+.hero {
+  font: 700 var(--size-hero) / 1 var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A phone gets a smaller hero: the same token, held to the width of the screen. */
+@media (max-width: 720px) {
+  .hero {
+    font-size: min(var(--size-hero), 18.5vw);
+  }
+}
+
+.side {
+  font: 600 var(--size-figure) / 32px var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+.likely {
+  color: var(--ink-2);
+  font-size: var(--size-lead);
+  font-variant-numeric: tabular-nums;
+}

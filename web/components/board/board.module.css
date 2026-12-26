@@ -1,0 +1,569 @@
+/* Hallmark · waive 26b · guard: magnets are buttons, not form controls, with no aria-disabled · magnets and places are never disabled, so a page says why in words beside the board */
+/*
+ * The magnet board. Colours, fonts and radii come from tokens.css only. Sizes that tokens do not
+ * name are set once below, so the court, the tray and the magnet in the air share them.
+ * Motion is state only: transform and colour, 140ms, one curve; globals.css turns it off for
+ * reduced motion.
+ */
+
+/* Named sizes, in px unless said otherwise. The court's own sizes are in its container width (cqi). */
+.table,
+.dragFace {
+  --board-stroke: 2px;
+  --board-edge: 3px;
+  --board-halo: 2px;
+  --board-ring: 3px;
+  --board-target: 44px;
+  --board-bench-disc: 44px;
+  --board-tray-min: 96px;
+  --board-hidden: 1px;
+  --board-circle: 50%;
+  --board-tag-radius: 4px;
+  --board-tag-line: 18px;
+  --board-tag-line-min: 14px;
+  --board-tag-gap-min: 2px;
+  --board-tag-pad: 2px;
+  --board-caption-line: 20px;
+  --board-room-gap: 3px;
+  --board-plank: 1px;
+  --board-line: 2px;
+  --board-rim: 3px;
+  --board-hover-lift: 2px;
+  --board-two-letters: 0.38;
+  --board-court-max: 760px;
+  --board-court-ratio: 0.76;
+  --board-disc-min: 40px;
+  /* The disc is 52px on a court from 340px wide up to 581px; above that it grows to 68px at 760px. */
+  --board-disc-face: 52;
+  --board-court-face: 340;
+  --board-disc-ref: 68;
+  --board-tag-ref: 13;
+  --board-court-ref: 760;
+  /* The smallest court the names are laid out for: there a tag's lines are at their least height. */
+  --board-court-min: 240;
+}
+
+.table {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* The court and the bench sit this far apart. The court's tags hang inside the court. */
+  gap: var(--space-3);
+}
+
+/* Read by screen readers only. Taken out of the flow so it takes no grid cell. */
+.announce,
+.srOnly {
+  position: absolute;
+  width: var(--board-hidden);
+  height: var(--board-hidden);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.caption {
+  margin-bottom: var(--space-2);
+  font: 600 var(--size-small) / var(--board-caption-line) var(--body);
+  color: var(--ink-2);
+}
+
+/* Court */
+
+/* The court is the width of its column, up to its largest size. Its children size from that width. */
+.court {
+  position: relative;
+  container: court / inline-size;
+  min-width: 0;
+  width: 100%;
+  max-width: var(--board-court-max);
+}
+
+/* The drawn half court. Its height follows its width, so the places are set in percent of it. */
+.floor {
+  position: relative;
+  width: 100%;
+  height: calc(100cqi * var(--board-court-ratio));
+  border-radius: var(--radius-panel);
+  /* Sizes of a magnet on this court: the disc, its letters and its tag. */
+  /* Smaller courts shrink the disc in step with the width, never below the minimum. */
+  --d: max(
+    var(--board-disc-min),
+    min(calc(var(--board-disc-face) * 1px), calc(100cqi * var(--board-disc-face) / var(--board-court-face))),
+    calc(100cqi * var(--board-disc-ref) / var(--board-court-ref))
+  );
+  --tag-font: max(var(--size-min), calc(100cqi * var(--board-tag-ref) / var(--board-court-ref)));
+  /* The approved tag of a phone court. A line is 18px high from a 309px court up, and shrinks below it. */
+  --tag-line: clamp(
+    var(--board-tag-line-min),
+    calc(100cqi * 14 / var(--board-court-min)),
+    var(--board-tag-line)
+  );
+  --tag-pad-x: var(--space-1);
+  --tag-pad-y: 0px;
+  /* Between a disc and its name. */
+  --tag-gap: var(--space-1);
+}
+
+@container (max-width: 299.98px) {
+  .floor {
+    --tag-gap: var(--board-tag-gap-min);
+  }
+}
+
+/* The approved tag of a desktop court. */
+@container (min-width: 500px) {
+  .floor {
+    --tag-pad-x: var(--space-2);
+    --tag-pad-y: var(--board-tag-pad);
+  }
+}
+
+.drawing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+.wood {
+  fill: var(--wood);
+}
+
+.plank line {
+  stroke: var(--plank);
+  stroke-width: var(--board-plank);
+  vector-effect: non-scaling-stroke;
+}
+
+.paint {
+  fill: var(--accent);
+}
+
+.lines * {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: var(--board-line);
+  vector-effect: non-scaling-stroke;
+}
+
+.lines .rim {
+  stroke: var(--rim);
+  stroke-width: var(--board-rim);
+}
+
+/* A place sits at its drawn height, unless its disc and the name under it would come within 4px of the
+   court's bottom edge: then it moves up by as much as they need. --hang is what hangs below the disc:
+   nothing for an empty place, else the name, which has a second line when it says "no rating". */
+.spot {
+  --hang: 0px;
+  --reach: calc(max(var(--board-target), var(--d)) / 2);
+  /* Half the court's width on the nearer side of this place: a name centred here stays on the court. */
+  --m: min(var(--x), 100cqi - var(--x));
+  position: absolute;
+  left: var(--x);
+  top: min(var(--y), calc(100% - var(--space-1) - var(--reach) - var(--hang)));
+  transform: translate(-50%, -50%);
+}
+
+.spot:has(.tag) {
+  --reach: calc(var(--d) / 2);
+  --hang: calc(var(--tag-gap) + 2 * var(--tag-pad-y) + var(--tag-line));
+}
+
+.spot:has(.norating) {
+  --hang: calc(var(--tag-gap) + 2 * var(--tag-pad-y) + 2 * var(--tag-line));
+}
+
+/* Rings. Two tones: --tag as the outer ring, --line as a halo just outside the disc, so one of the
+   two shows on the key, on maple and on the card in both modes. A real outline, so it also shows in
+   forced colours. */
+.magnet:focus-visible,
+.empty:focus-visible,
+.endSlot:focus-visible {
+  outline: none;
+}
+
+.magnet:focus-visible [data-disc],
+.picked [data-disc],
+.empty:focus-visible,
+.endSlot:focus-visible,
+.spot[data-over] [data-disc],
+.item[data-over] [data-disc] {
+  outline: var(--board-ring) solid var(--tag);
+  outline-offset: var(--board-halo);
+  box-shadow: 0 0 0 var(--board-halo) var(--line), var(--lift);
+}
+
+/* An empty place: a dashed ring with a 44px target. The drawn ring may be smaller than the target. */
+.empty {
+  display: block;
+  width: max(var(--board-target), var(--d));
+  height: max(var(--board-target), var(--d));
+  padding: 0;
+  border: var(--board-stroke) dashed var(--tag);
+  border-radius: var(--board-circle);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Magnets */
+
+.magnet {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform var(--fast) var(--ease);
+}
+
+/* A magnet's parts take no pointer: the button is the target, so a touch that starts on a disc or a
+   name still lands on the button that the drag is following. */
+.magnet > * {
+  pointer-events: none;
+}
+
+/* On the court the name hangs outside the button, so it takes the pointer for it. Only the tag does:
+   the box it is centred in is as wide as its side of the court. */
+.courtMagnet .tag {
+  pointer-events: auto;
+}
+
+/* The name of a magnet in the air: kept in place, not shown, so the place still has its size. */
+.away {
+  visibility: hidden;
+}
+
+/* A court magnet is its disc. Its name hangs below and takes no room, so the disc is the place. */
+.courtMagnet {
+  padding: 0;
+  touch-action: pan-y;
+}
+
+/* A tray scrolls sideways when a finger swipes sideways on a tray magnet; up and down is a drag. */
+.bench {
+  --d: var(--board-bench-disc);
+  --tag-font: var(--size-min);
+  --tag-line: var(--board-tag-line);
+  /* Read when a magnet is lifted off the bench: its name in the air is on the phone court's tag. */
+  --tag-pad-x: var(--space-1);
+  --tag-pad-y: 0px;
+  --tag-gap: var(--space-1);
+  touch-action: pan-x;
+}
+
+.magnet:hover {
+  transform: translateY(calc(-1 * var(--board-hover-lift)));
+}
+
+/* A magnet whose place is the drop target hides its name, so it does not mix with the one in the air. */
+.underDrop .label {
+  visibility: hidden;
+}
+
+/* The magnet in the air: fixed to the page, drawn above the court and the tray, moved by transform
+   only and never with a transition, so it stays under the pointer. Its centre is the disc's centre.
+   The sizes of its disc and its name are the ones it had where it was lifted: see MagnetTable. */
+.dragFace {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  width: max-content;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform;
+}
+
+/* While a magnet is dragged, the table's text is not selected. */
+.selectNone {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.disc {
+  display: grid;
+  place-items: center;
+  width: var(--d);
+  height: var(--d);
+  border: var(--board-edge) solid var(--disc-edge);
+  border-radius: var(--board-circle);
+  background: var(--disc);
+  color: var(--disc-ink);
+  box-shadow: var(--lift);
+  font: 700 calc(var(--d) / 2) / 1 var(--figure);
+  font-variant-numeric: tabular-nums;
+}
+
+.disc.two {
+  font-size: calc(var(--d) * var(--board-two-letters));
+}
+
+/* No rating: an empty dashed disc, never a number. Its edge reads on the key, on maple and on the bench. */
+.disc.unrated {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--tag);
+  color: var(--tag);
+  box-shadow: none;
+}
+
+/* The name under a magnet. It is in the flow on the bench and hangs below the disc on the court and
+   in the air. */
+.dragFace .label {
+  position: absolute;
+  top: calc(100% + var(--tag-gap));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+}
+
+/* On the court a name is a box as wide as its side of the court, centred under its disc. Its text
+   is centred inside it when it fits. When it is wider, it moves in to the court's edge on its own
+   side: safe alignment starts it at the edge it hangs from. The box is the court's width on the
+   nearer side, so it never leaves the court by itself. */
+.courtMagnet .label {
+  position: absolute;
+  top: calc(100% + var(--tag-gap));
+  left: calc(var(--d) / 2 - var(--m));
+  width: calc(2 * var(--m));
+  display: flex;
+  flex-direction: column;
+  align-items: safe center;
+}
+
+/* A name on the right of the court hangs from the court's right edge: a right-to-left box, so that
+   safe alignment starts an overflowing name at that edge. Its text stays left-to-right. */
+.courtMagnet .alignEnd {
+  direction: rtl;
+}
+
+/* The room of each place: how wide its tag may be before it could touch a neighbour's tag or disc,
+   whatever the names are. Worked out from the five fixed places (spots.ts), in the court's width W, the
+   disc size and the height of a tag with "no rating" in it:
+   - Right block and right corner hang side by side. The block's name is centred at 58.4% of W and the
+     corner's ends at the edge, so half of one and all of the other share 41.6%: two equal rooms.
+   - Left wing starts at the left edge and stops before the top's disc. On a court from 500px it hangs
+     above that disc and stops before the right wing's.
+   - Right wing is centred at 78.4%, or ends at the right edge when it is wider than that side of the
+     court, and stops before the top's disc either way.
+   - Top hangs below everybody, so it has the whole court. A second line in its tag, or in the right
+     wing's, brings the two side by side on a court under 500px: then half of the top's and all of the
+     right wing's share half the court, and a long right wing name starts beside the top's. */
+.courtMagnet .tag {
+  width: max-content;
+  max-width: var(--room);
+}
+
+.spot[data-index="0"] {
+  --room: 100cqi;
+}
+
+.spot[data-index="1"] {
+  --room: min(
+    calc(56.8cqi - var(--d) - 2 * var(--board-room-gap)),
+    calc(50cqi - var(--d) / 2 - var(--board-room-gap))
+  );
+}
+
+.spot[data-index="3"] {
+  --room: calc(50cqi - var(--d) / 2 - var(--board-room-gap));
+}
+
+.spot[data-index="2"],
+.spot[data-index="4"] {
+  --room: calc((41.6cqi - var(--board-room-gap)) / 1.5);
+}
+
+@container (max-width: 499.98px) {
+  .floor:has([data-index="0"] .norating, [data-index="1"] .norating) .spot[data-index="0"] {
+    --room: 34cqi;
+  }
+
+  .floor:has([data-index="0"] .norating, [data-index="1"] .norating) .spot[data-index="1"] {
+    /* From the disc's centre at 78.4% to the end of the top's room at 67%. */
+    --m: calc(11.4cqi - var(--board-room-gap));
+    --room: calc(33cqi - var(--board-room-gap));
+  }
+
+  .floor:has([data-index="0"] .norating, [data-index="1"] .norating) .spot[data-index="1"] .label {
+    direction: ltr;
+  }
+}
+
+@container (min-width: 500px) {
+  .spot[data-index="3"] {
+    --room: 70cqi;
+  }
+}
+
+/* The dark tag: the name, and under it "no rating" when there is none. A name that is too long for its
+   place is cut with an ellipsis, by its width alone. */
+.tag {
+  direction: ltr;
+  display: block;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  padding: var(--tag-pad-y) var(--tag-pad-x);
+  border-radius: var(--board-tag-radius);
+  background: var(--tag);
+  color: var(--tag-ink);
+  font: 500 var(--tag-font) / var(--tag-line) var(--body);
+  white-space: nowrap;
+}
+
+/* Smaller than the name's line, so it never makes its own line higher than the tag counts with. */
+.norating {
+  font-size: var(--size-min);
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* On the bench the name is plain text, not a tag. A bench is a row that scrolls, so the name takes
+   the width it needs; the names are cut to 16 characters by the page's own label, not by a disc. */
+.bench .tag {
+  width: max-content;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.bench .norating {
+  color: var(--muted);
+}
+
+.bench .disc.unrated {
+  border-color: var(--ink-2);
+  color: var(--ink-2);
+}
+
+/* Tray */
+
+.trayWrap {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+
+/* The well holds the list and, while the tray scrolls, the gutter beside it. */
+.trayBox {
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--radius-panel);
+  background: var(--well);
+}
+
+.tray {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--board-tray-min);
+  margin: 0;
+  padding: var(--space-3);
+  overflow-x: auto;
+}
+
+.item {
+  flex: none;
+  border-radius: var(--board-circle);
+}
+
+.emptyText {
+  align-self: center;
+  padding: var(--space-2);
+  color: var(--ink-2);
+}
+
+/* Level with the discs: the same inset a magnet's disc has inside its button. */
+.endSlot {
+  display: block;
+  width: var(--board-target);
+  height: var(--board-target);
+  margin: var(--space-1);
+  padding: 0;
+  border: var(--board-stroke) dashed var(--ink-2);
+  border-radius: var(--board-circle);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Kept in the row so the row does not change width; not shown or focusable until a magnet is in the air. */
+.endIdle {
+  visibility: hidden;
+}
+
+/* A name is cut to 16 characters only when the tray cuts names or scrolls (see Tray). Otherwise it takes
+   the width it needs, and the free space of the tray. */
+.tray[data-layout="cut"] .tag,
+.tray[data-layout="scroll"] .tag {
+  max-width: 16ch;
+}
+
+/* The button beside a tray that scrolls: a 44 px target in the gutter, level with the discs. A quiet
+   glyph with no fill and no shadow, so it reads as a control only on focus or hover. */
+.more {
+  flex: none;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: var(--board-target);
+  height: var(--board-target);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--board-circle);
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  font: 600 var(--size-body) / 1 var(--body);
+  cursor: pointer;
+}
+
+/* The same chevron as the top nav's edge: a thin stroke in the button's colour. */
+.more svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.more:hover {
+  color: var(--ink);
+}
+
+.more:focus-visible {
+  outline: var(--board-ring) solid var(--tag);
+  outline-offset: var(--board-halo);
+}
+
+/* Kept in the gutter so nothing jumps; not shown or focusable at the end of the scroll. */
+.moreHidden {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magnet {
+    transition: none;
+  }
+}
+
+/* A magnet is pressed while the pointer or a key is down. Magnets and places are never disabled, so there is no disabled look. */
+.magnet:active {
+  opacity: 0.85;
+}

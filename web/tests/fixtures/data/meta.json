@@ -1,0 +1,233 @@
+{
+  "version": 3,
+  "latestSeason": "2025-26",
+  "ratings": {
+    "tiers": [
+      "pbp",
+      "rotation"
+    ],
+    "trainSeasons": [
+      "2007-08",
+      "2025-26"
+    ],
+    "seed": 42,
+    "gitCommit": "fixture0000",
+    "lambda": 2154.4346900318824,
+    "draws": 20,
+    "includesHeldout": true,
+    "testedThrough": "2023-24"
+  },
+  "drawsFile": {
+    "file": "draws.bin",
+    "players": 39,
+    "draws": 20,
+    "scale": 0.01
+  },
+  "coverage": {
+    "net": {
+      "what": "Team range",
+      "held": 37,
+      "n": 60,
+      "coverage": 0.62,
+      "nominal": 0.95
+    },
+    "ortg": {
+      "what": "Offence",
+      "held": 37,
+      "n": 60,
+      "coverage": 0.62,
+      "nominal": 0.95
+    },
+    "drtg": {
+      "what": "Defence",
+      "held": 37,
+      "n": 60,
+      "coverage": 0.62,
+      "nominal": 0.95
+    },
+    "netBefore": {
+      "what": "Net before the change",
+      "held": 52,
+      "n": 60,
+      "coverage": 0.87,
+      "nominal": 0.95
+    },
+    "change": {
+      "what": "Change in net",
+      "held": 55,
+      "n": 60,
+      "coverage": 0.92,
+      "nominal": 0.95
+    },
+    "changeWithSeason": {
+      "what": "Change in net with a season's drift",
+      "held": 53,
+      "n": 60,
+      "coverage": 0.88,
+      "nominal": 0.95
+    },
+    "margin": {
+      "what": "Margin",
+      "held": 37,
+      "n": 60,
+      "coverage": 0.62,
+      "nominal": 0.95
+    }
+  },
+  "tests": [
+    {
+      "key": "team-range",
+      "pages": [
+        "team",
+        "swap",
+        "trade"
+      ],
+      "stat": null,
+      "model": "Team range",
+      "target": "Held-out team seasons",
+      "baseline": "Last season's rating",
+      "metric": "Interval hit rate",
+      "modelScore": 0.62,
+      "baselineScore": 0.0,
+      "z": 2.4,
+      "verdict": "beats",
+      "n": 60,
+      "heldout": "2024-25 to 2025-26"
+    },
+    {
+      "key": "simulator-brier",
+      "pages": [
+        "simulator"
+      ],
+      "stat": null,
+      "model": "Simulator",
+      "target": "Win probability",
+      "baseline": "Rating-only",
+      "metric": "Brier score",
+      "modelScore": 0.224,
+      "baselineScore": 0.234,
+      "z": 1.1,
+      "verdict": "ties",
+      "n": 2454,
+      "heldout": "2024-25 to 2025-26"
+    },
+    {
+      "key": "era-fg3a-rank",
+      "pages": [
+        "eras"
+      ],
+      "stat": "fg3a",
+      "model": "Era translation",
+      "target": "3-point attempts",
+      "baseline": "Rank matching",
+      "metric": "Mean squared error",
+      "modelScore": 4.1,
+      "baselineScore": 3.6,
+      "z": -2.5,
+      "verdict": "loses",
+      "n": 300,
+      "heldout": "1995-96 to 2023-24"
+    },
+    {
+      "key": "era-pts-pace",
+      "pages": [
+        "eras"
+      ],
+      "stat": "pts",
+      "model": "Era translation",
+      "target": "Points",
+      "baseline": "Pace adjustment",
+      "metric": "Mean squared error",
+      "modelScore": 2.05,
+      "baselineScore": 2.06,
+      "z": 0.4,
+      "verdict": "ties",
+      "n": 300,
+      "heldout": "1995-96 to 2023-24"
+    },
+    {
+      "key": "system-fit-style",
+      "pages": [
+        "fit"
+      ],
+      "stat": null,
+      "model": "System fit",
+      "target": "Per-100 stats of players in another team's style",
+      "baseline": "Same model without team style",
+      "metric": "Mean deviation",
+      "modelScore": 7.538,
+      "baselineScore": 7.432,
+      "z": -2.7,
+      "verdict": "loses",
+      "n": 2454,
+      "heldout": "2024-25 to 2025-26"
+    }
+  ],
+  "shrink": {
+    "factor": 0.8,
+    "lo": 0.6,
+    "hi": 0.95,
+    "n": 480,
+    "heldout": {
+      "before": 4.1,
+      "after": 3.9,
+      "n": 60
+    }
+  },
+  "simulatorUsageMissing": 0.03,
+  "styleTest": {
+    "difference": -0.107,
+    "z": -2.7,
+    "used": false
+  },
+  "provenance": {
+    "projection": {
+      "tiers": [
+        "pbp",
+        "rotation"
+      ],
+      "trainSeasons": [
+        "2007-08",
+        "2025-26"
+      ],
+      "seed": 42,
+      "gitCommit": "fixture0000"
+    },
+    "simulator": {
+      "tiers": [
+        "pbp",
+        "rotation"
+      ],
+      "trainSeasons": [
+        "2007-08",
+        "2025-26"
+      ],
+      "seed": 42,
+      "gitCommit": "fixture0000"
+    },
+    "era": {
+      "tiers": [
+        "pbp",
+        "rotation"
+      ],
+      "trainSeasons": [
+        "2007-08",
+        "2025-26"
+      ],
+      "seed": 42,
+      "gitCommit": "fixture0000"
+    },
+    "fit": {
+      "tiers": [
+        "pbp",
+        "rotation"
+      ],
+      "trainSeasons": [
+        "2007-08",
+        "2025-26"
+      ],
+      "seed": 42,
+      "gitCommit": "fixture0000"
+    }
+  }
+}

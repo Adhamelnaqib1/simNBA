@@ -1,0 +1,227 @@
+/* Shared by the team builder and the player swap. Colours, type and space come from tokens.css. */
+
+/* The dropped-link note sits a section above the results, the same gap as between the columns. */
+.dropped {
+  margin-block-end: var(--space-8);
+}
+
+.court {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.lead {
+  font-size: var(--size-lead);
+  color: var(--ink);
+}
+
+.caption,
+.note,
+.hint {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  max-width: 60ch;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--space-4);
+}
+
+/* The rule spans the figures above it; only the words are held to a readable measure. */
+.five {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--space-3);
+}
+
+.fiveText {
+  display: block;
+  max-width: 60ch;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The status line is one reserved line in the actions block, so an empty status leaves little space. */
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.message {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--size-body);
+  min-height: 1.5em;
+}
+
+.players {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+}
+
+/* The result panel is only as tall as its answer: it does not stretch to the column beside it. */
+.result {
+  align-self: start;
+  min-width: 0;
+}
+
+/* The test note is a section below the table it belongs to, like every other section. */
+.testNote {
+  margin-top: var(--space-8);
+}
+
+.playersHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.playersHead h2 {
+  font-size: var(--size-section);
+  text-wrap: balance;
+}
+
+.small {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+.editList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+}
+
+.editRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) minmax(4.5em, auto) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+  border-bottom: 1px solid var(--rule);
+}
+
+.editName {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Half the thumb of room at each end, so a thumb at 0 or 48 does not run into the figures beside it. */
+.editSlider {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  padding-inline: 12px;
+}
+
+.editMinutes {
+  grid-column: 3;
+  grid-row: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.editRemove {
+  grid-column: 4;
+  grid-row: 1;
+  font-size: var(--size-small);
+}
+
+.delta {
+  color: var(--ink-2);
+}
+
+.minutesTable caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  /* Two lines per player: the name, minutes and Remove, then the slider across the row. */
+  .editRow {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 var(--space-3);
+    padding-block: 0;
+  }
+
+  .editName {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .editMinutes {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .editRemove {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  /* On a phone Remove is a text action: no box, so the target is the 44 pixel hit area alone. */
+  .editRemove button,
+  .editRemove button[data-hovered],
+  .editRemove button[data-pressed] {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--space-1);
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    font-size: var(--size-small);
+  }
+
+  .editSlider {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A button kept focusable but switched off: the press is guarded in code, so it only looks off. */
+.controls [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* While a new answer is worked out, the table shows the last one dimmed, like the panel beside it. */
+.dim {
+  opacity: 0.55;
+}

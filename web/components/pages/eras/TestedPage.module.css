@@ -1,0 +1,165 @@
+/* Layout only. Colours, sizes and spacing come from the tokens. The prose is kept to 68 characters a line;
+   the tables take the full width of the page. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.page p,
+.page ul {
+  max-width: 68ch;
+}
+
+.page section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  scroll-margin-top: var(--space-8);
+}
+
+/* The banner of a test page sits above the title; the title keeps its own space from it. */
+.page h1 {
+  margin-top: var(--space-4);
+}
+
+.page h1,
+.page h2 {
+  text-wrap: balance;
+}
+
+.page h2 {
+  font-size: var(--size-section);
+  font-weight: 600;
+}
+
+.page h3 {
+  margin: 0;
+  font-size: var(--size-body);
+  font-weight: 600;
+}
+
+.lead {
+  font-size: var(--size-lead);
+  color: var(--ink-2);
+}
+
+.group {
+  gap: var(--space-3);
+}
+
+/* A heading sits 12px above its table; the next group starts further down, so the two read apart. */
+.group + .group {
+  margin-top: var(--space-4);
+}
+
+.scroll {
+  width: 100%;
+  max-width: none;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--size-small);
+}
+
+.caption {
+  text-align: start;
+  padding-bottom: var(--space-2);
+  color: var(--ink-2);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table th {
+  font-weight: 600;
+}
+
+/* Numbers sit at the end of their column, header and value on the same edge. The table's own cell
+   rule is one class deeper, so this one names the table too. */
+.table .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.strong {
+  display: block;
+  font-weight: 600;
+}
+
+.small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+
+/* On a phone each row becomes a short block, with its column names in front of each value. */
+@media (max-width: 720px) {
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table tr {
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  /* A value sits right after its label; numbers and small notes are pushed to the end. */
+  .table td {
+    display: flex;
+    justify-content: flex-start;
+    gap: var(--space-3);
+    border-bottom: 0;
+    padding-block: var(--space-1);
+  }
+
+  .table td.num,
+  .table td .small {
+    margin-inline-start: auto;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: var(--ink-2);
+  }
+
+  .table td .small {
+    text-align: end;
+  }
+
+  /* The table is a block on a phone, so its caption would shrink to fit; it keeps the full width. */
+  .caption {
+    display: block;
+    width: 100%;
+  }
+}

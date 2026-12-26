@@ -876,7 +876,8 @@ def _golden_case() -> dict[str, Any]:
 def test_backtest_units_golden_output_is_unchanged() -> None:
     out = backtest_units(**_golden_case())
     expected = pd.DataFrame(_GOLDEN_EXPECTED)
-    pd.testing.assert_frame_equal(out, expected, check_exact=True)
+    # Equal to 12 digits: the last one or two differ between macOS and Linux maths libraries.
+    pd.testing.assert_frame_equal(out, expected, check_exact=False, rtol=1e-12, atol=0.0)
 
 
 def test_backtest_units_missing_league_fallback_season_raises() -> None:

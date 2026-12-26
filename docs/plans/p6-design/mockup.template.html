@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team builder, simNBA</title>
+<meta name="description" content="Put a team on the floor and see its projected net rating with the range around it.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600&family=Saira+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Sport, dealt 2/3, seed nba-analytics-tool-put-02b5 · nav: top bar, six tools · signature: the magnet board · states: full only (mockup) · axes: light/display-condensed/court-green · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: E, the court is the only rich object so the rest stays quiet */
+:root{
+  color-scheme:light dark;
+  --paper:#f6f8fa;--card:#ffffff;--well:#eceff3;--ink:#0d1526;--ink-2:#48526a;--muted:#5f687c;--rule:#d5dae2;--rule-2:#2c3854;
+  --accent:#12805f;--accent-press:#0d684d;--on-accent:#ffffff;--other:#c9480f;--band:#d9ebe4;--dot:#a9b2c1;
+  --wood:#e2c08d;--plank:#d3ad76;--line:#ffffff;--rim:#c9480f;--disc:#fbfcfd;--disc-edge:#c3cad5;--disc-ink:#0d1526;--tag:#0d1526;--tag-ink:#ffffff;
+  --lift:0 1px 1px rgb(13 21 38/.18),0 4px 8px rgb(13 21 38/.22);
+  --body:"Albert Sans",ui-sans-serif,system-ui,sans-serif;--figure:"Saira Condensed","Arial Narrow",sans-serif;
+  --ease:cubic-bezier(.22,1,.36,1);--fast:140ms;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#0f131b;--card:#161b25;--well:#1e2531;--ink:#e9edf4;--ink-2:#adb6c6;--muted:#929cae;--rule:#2a3240;--rule-2:#93a0b8;
+  --accent:#2fa383;--accent-press:#47b797;--on-accent:#07130f;--other:#e8743b;--band:#17382f;--dot:#566176;
+  --wood:#8a6b41;--plank:#7b5e38;--line:#f3ead9;--disc:#e9edf4;--disc-edge:#a5afc0;--tag:#0b0f16;--tag-ink:#f2f5f9;
+}}
+*,*::before,*::after{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 15px/1.45 var(--body);-webkit-font-smoothing:antialiased}
+h1,h2,p,ol,ul,table{margin:0;padding:0}ol,ul{list-style:none}button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1360px;margin-inline:auto;padding-inline:32px}
+.top{border-bottom:1px solid var(--rule);background:var(--card)}
+.top .wrap{display:flex;align-items:center;gap:32px;height:60px}
+.logo{font:700 24px/1 var(--figure);text-decoration:none;color:var(--ink)}
+nav ul{display:flex;gap:4px}
+nav a{display:block;padding:8px 12px;border-radius:8px;text-decoration:none;color:var(--ink-2);font-weight:500;transition:background-color var(--fast) var(--ease),color var(--fast) var(--ease)}
+nav a:hover{color:var(--ink);background:var(--well)}nav a[aria-current]{color:var(--ink);background:var(--well)}
+.head{display:flex;align-items:center;gap:12px;padding-block:20px 16px}
+h1{font:600 22px/28px var(--body)}h1,h2{text-wrap:balance}
+.pick{margin-inline-start:auto;display:flex;gap:8px}
+.btn{height:40px;padding:0 16px;border-radius:8px;border:1px solid var(--rule);background:var(--card);font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color var(--fast) var(--ease),transform var(--fast) var(--ease)}
+.btn:hover{background:var(--well)}.btn:active{transform:scale(.98)}
+.btn:disabled{opacity:.55;cursor:not-allowed}.btn.go{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.go:hover{background:var(--accent-press)}
+.board{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,10fr);gap:32px;align-items:stretch}
+.floor{position:relative;border-radius:12px;overflow:hidden;aspect-ratio:500/380}
+.floor svg{position:absolute;inset:0;width:100%;height:100%}
+.wood{fill:var(--wood)}.planks line{stroke:var(--plank);stroke-width:1}.paint{fill:var(--accent)}
+.lines *{fill:none;stroke:var(--line);stroke-width:2.6}.lines .rim{stroke:var(--rim);stroke-width:3}
+.five li{position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%)}
+.mag{display:grid;justify-items:center;gap:4px;border:0;background:none;padding:4px;cursor:grab;transition:transform var(--fast) var(--ease)}
+.mag:hover{transform:translateY(-2px)}.mag:active{cursor:grabbing;transform:scale(1.04)}
+.disc{display:grid;place-items:center;width:68px;height:68px;border-radius:50%;background:var(--disc);border:3px solid var(--disc-edge);color:var(--disc-ink);box-shadow:var(--lift);font:700 34px/1 var(--figure);font-variant-numeric:tabular-nums}
+.tag{background:var(--tag);color:var(--tag-ink);border-radius:4px;padding:2px 8px;font-size:13px;line-height:18px;font-weight:500;white-space:nowrap}
+.bench{display:flex;justify-content:space-between;gap:4px;margin-top:12px;padding:12px;border-radius:12px;background:var(--well)}
+.disc.two{font-size:26px}.small .disc{width:44px;height:44px;border-width:2px;font-size:22px}.small .disc.two{font-size:17px}
+.small .tag{background:none;color:var(--ink-2);padding:0;font-size:12px;line-height:16px}
+.none .disc{background:transparent;border-style:dashed;box-shadow:none;color:var(--muted)}
+.result{display:flex;flex-direction:column;background:var(--card);border-radius:12px;padding:24px;border:1px solid var(--rule)}
+.result h2{font:500 15px/20px var(--body);color:var(--ink-2)}
+.score{display:flex;align-items:baseline;gap:16px;margin-top:4px}
+.score b{font:700 88px/1 var(--figure);font-variant-numeric:tabular-nums}
+.nb{white-space:nowrap}.score span{font-size:18px;line-height:24px;color:var(--ink-2)}
+.say{margin-top:8px;font-size:17px;line-height:24px;max-width:46ch}
+.field{width:100%;height:auto;margin-top:20px;overflow:visible}
+.band{fill:var(--band)}.field .out{fill:var(--dot)}.field .in{fill:var(--accent)}.here{stroke:var(--ink);stroke-width:2}
+.axis text{font:400 12px var(--body);fill:var(--muted);font-variant-numeric:tabular-nums}
+.key{font-size:13px;line-height:18px;color:var(--muted);margin-top:8px}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:auto;padding-top:16px;border-top:1px solid var(--rule)}
+.sides dt{color:var(--ink-2);font-size:14px}.sides dd{margin:0;font-variant-numeric:tabular-nums}.sides dd b{font:600 28px/32px var(--figure)}.sides dd span{color:var(--ink-2);font-size:14px;margin-inline-start:8px}
+.sides dl{margin:0}
+.trust{display:flex;gap:16px;align-items:baseline;margin-top:24px;padding:16px 20px;background:var(--well);border-radius:12px}
+.trust strong{font-weight:600}.trust p{max-width:75ch;color:var(--ink-2)}.trust a{margin-inline-start:auto;color:var(--ink);white-space:nowrap}
+.list{margin-block:32px 64px}
+.list h2{font:600 18px/24px var(--body);margin-bottom:8px}
+table{width:100%;border-collapse:collapse;border-top:2px solid var(--rule-2);border-bottom:2px solid var(--rule-2)}
+thead th{font-weight:500;font-size:13px;color:var(--ink-2);text-align:start;padding:8px 12px}
+tbody td,tbody th{border-top:1px solid var(--rule);padding:0 12px;height:40px;text-align:start;font-weight:500}
+tbody tr{transition:background-color var(--fast) var(--ease)}tbody tr:hover{background:var(--well)}
+td.num,th.num{text-align:end;font-variant-numeric:tabular-nums;font-weight:400}td.strong{font-weight:600}td.nil{color:var(--muted)}tbody th{width:26%}.no{width:48px;white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.range{width:44%}.range>*{vertical-align:middle}.rng{display:inline-block;width:240px;height:32px}.rng .zero{stroke:var(--rule);stroke-width:1}.rng .bar{stroke:var(--accent);stroke-width:2.4;stroke-linecap:round;opacity:.55}.rng .pt{fill:var(--accent);r:3px}
+.ends,.unrated{color:var(--ink-2);font-size:13px;margin-inline-start:16px;font-weight:400;font-variant-numeric:tabular-nums}.unrated{margin:0}
+@media (max-width:1100px){.board{grid-template-columns:minmax(0,1fr)}.sides{margin-top:16px}}
+@media (max-width:720px){.wrap{padding-inline:16px}nav{overflow-x:auto;scrollbar-width:none}nav a{white-space:nowrap;padding-block:12px}.top .wrap{gap:16px}
+ .head{flex-wrap:wrap}.pick{margin:0;width:100%}.pick .btn{flex:1;height:44px;padding:0 8px}
+ .disc{width:52px;height:52px;font-size:26px}.disc.two{font-size:21px}.tag{font-size:12px;padding:0 4px}.bench{overflow-x:auto;justify-content:flex-start;gap:12px}.small .disc{width:44px;height:44px}
+ .result{padding:16px}.score b{font-size:72px}.score{gap:12px}.trust{flex-direction:column}.trust a{margin:0}
+ .axis text{font-size:22px}.rng{display:none}.ends{margin:0}.range{width:auto}thead th,tbody td,tbody th{padding-inline:4px}.no{width:32px}}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap"><a class="logo" href="#" aria-label="simNBA home">simNBA</a>
+<nav aria-label="Tools"><ul><li><a href="#" aria-current="page">Team builder</a></li><li><a href="#">Player swap</a></li><li><a href="#">System fit</a></li><li><a href="#">Era machine</a></li><li><a href="#">Simulator</a></li><li><a href="#">Trade lab</a></li></ul></nav></div></header>
+<main class="wrap">
+<div class="head"><h1>Oklahoma City, 2025-26</h1><div class="pick"><button type="button" class="btn">Change team</button><button type="button" class="btn">Clear floor</button><button type="button" class="btn go">Add player</button></div></div>
+<div class="board">
+<section aria-label="Lineup"><div class="floor">{{COURT}}<ol class="five">{{MAGS}}</ol></div><ol class="bench" aria-label="Bench">{{BENCH}}</ol></section>
+<section class="result" aria-label="Projection"><h2>Projected net rating, points per 100 possessions</h2>
+<p class="score"><b>+7.4</b><span>likely between 0.0 and +13.9</span></p>
+<p class="say">Level with the Spurs of <span class="nb">2011-12</span> and <span class="nb">2016-17</span>.</p>
+{{CHART}}
+<p class="key">Each dot is one real team season since 2007-08, 570 in all. Green dots fall inside this team’s range.</p>
+<div class="sides"><dl><dt>Offence, points scored</dt><dd><b>115.3</b><span>110.0 to 120.4</span></dd></dl><dl><dt>Defence, points allowed</dt><dd><b>108.0</b><span>102.9 to 113.1</span></dd></dl></div></section>
+</div>
+<aside class="trust"><p><strong>This is an estimate.</strong> The range counts game luck and how far the model has missed real teams before. Built from play-by-play and rotation data.</p><a href="#">How it was tested</a></aside>
+<section class="list"><h2>Players</h2><table><thead><tr><th class="no">Pos.</th><th>Player</th><th class="num">Minutes</th><th class="num">Impact</th><th>Likely range per 100 possessions</th></tr></thead><tbody>{{ROWS}}</tbody></table></section>
+</main></body></html>

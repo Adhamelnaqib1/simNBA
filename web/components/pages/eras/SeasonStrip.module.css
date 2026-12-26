@@ -1,0 +1,144 @@
+/* Layout only. Every colour comes from the tokens; a tick's size is the only thing that says which season is which. */
+
+.strip {
+  position: relative;
+  /* Room for two label rows of 18px, which the labels below the track take up. */
+  padding-block: 28px 36px;
+}
+
+/* The league eras sit in one 20px band above the track; the chosen seasons' labels hang below it. */
+.layer {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.above {
+  top: 0;
+  height: 20px;
+}
+
+.below {
+  bottom: 0;
+  height: 36px;
+}
+
+/* An era is a quiet segment. The card-coloured edges make the thin gap between two eras. */
+.era {
+  position: absolute;
+  top: 0;
+  height: 20px;
+  border-inline: 1px solid var(--card);
+  box-sizing: border-box;
+}
+
+.eraA {
+  background: var(--well);
+}
+
+.eraB {
+  background: var(--rule);
+}
+
+.label {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  font-size: var(--size-min);
+  line-height: 18px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  /* The box is as wide as the label estimate, so centring the text centres it under its mark. */
+  text-align: center;
+}
+
+.track {
+  position: relative;
+  display: flex;
+  height: var(--control-h);
+  align-items: center;
+  border-radius: var(--radius-control);
+}
+
+.option {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tick {
+  display: block;
+  flex: none;
+  width: 2px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--rule-2);
+  transition: transform var(--fast) var(--ease);
+}
+
+/* A season the player played is a taller tick. */
+.played {
+  height: 16px;
+  background: var(--ink-2);
+}
+
+/* The season played: a green ring. */
+.from {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--card);
+  border: 2px solid var(--accent);
+}
+
+/* The target: a solid green dot. */
+.to {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.option:hover .tick {
+  transform: scaleY(1.25);
+}
+
+.line {
+  position: absolute;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tick {
+    transition: none;
+  }
+}
+
+/* Forced colours replace the tokens, so the ticks, ring, dot and line keep their shape in system colours. */
+@media (forced-colors: active) {
+  .tick,
+  .played,
+  .from,
+  .to,
+  .line {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .from {
+    background: Canvas;
+    border: 2px solid CanvasText;
+  }
+
+  .to {
+    background: Highlight;
+  }
+}
