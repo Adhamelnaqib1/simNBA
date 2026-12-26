@@ -6,16 +6,19 @@ builds the documents. It never imports ``app_export`` (that would be a circular 
 Pace of 2026-27 is the box-score estimate (``exposure.team_game_poss`` with the possession
 coefficient saved in ``outputs/phase2/systems_summary.json``). The box estimate is higher than
 the stint pace used for past seasons: on 2025-26 the mean difference is 0.65 possessions a game
-(box minus stint, largest 2.89 for Charlotte). That gap is one game, 0022500620, where the
-stints hold 128 excluded records and 16 possessions against 101 in the box score. The gap is
-kept, not corrected: no correction is fitted, and the page does not claim the two are equal.
+(box minus stint, largest 2.89 for Charlotte). For Charlotte one game explains 1.03 of the 2.89:
+0022500620, where the stints hold 128 excluded records and 16 possessions against 101 in the box
+score. Without that game Charlotte's gap is still 1.88 a game, and that part is not explained by
+excluded stints. The gap is kept, not corrected: no correction is fitted, and the page does not
+claim the two are equal.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from typing import Any
+from datetime import date
+from typing import Any, cast
 
 import duckdb
 import numpy as np
@@ -73,6 +76,40 @@ CONFERENCE_BY_FRANCHISE: dict[int, str] = {
     1610612762: "West",  # Utah Jazz
     1610612763: "West",  # Memphis Grizzlies
 }
+
+
+def season_pairs(con: duckdb.DuckDBPyConnection, season: str) -> list[tuple[int, int]]:
+    """One (team, team) pair per played regular-season game of ``season``, from the game log.
+
+    A game with other than two team rows is an error. Used to check the conference map against
+    a real season's schedule pattern.
+    """
+    rows = con.execute(
+        "SELECT game_id, CAST(team_id AS BIGINT) FROM raw_leaguegamelog__t "
+        f"WHERE season = ? AND season_id = ? AND {PLAYED_PREDICATE}",
+        [season, season_id(season)],
+    ).fetchall()
+    by_game: dict[str, list[int]] = {}
+    for game_id, team_id in rows:
+        by_game.setdefault(str(game_id), []).append(int(team_id))
+    pairs: list[tuple[int, int]] = []
+    for game_id, teams in by_game.items():
+        if len(teams) != 2:
+            raise ValueError(f"{season}: game {game_id} has {len(teams)} team rows, expected 2")
+        pairs.append((teams[0], teams[1]))
+    return pairs
+
+
+def last_played_date(con: duckdb.DuckDBPyConnection) -> date:
+    """The date of the last played 2026-27 game: the rosters cannot be read before it."""
+    row = con.execute(
+        "SELECT MAX(CAST(game_date AS DATE)) FROM raw_leaguegamelog__t "
+        f"WHERE season = ? AND {PLAYED_PREDICATE}",
+        [CURRENT_SEASON],
+    ).fetchone()
+    if row is None or row[0] is None:
+        raise ValueError(f"no played {CURRENT_SEASON} game in the game log")
+    return cast(date, row[0])
 
 
 def conference_of(team_id: int) -> str:

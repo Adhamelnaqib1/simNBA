@@ -5,8 +5,10 @@ Every test uses small synthetic data: no database, no network, nothing from data
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
+import duckdb
 import pandas as pd
 import pytest
 
@@ -45,28 +47,45 @@ def test_unknown_franchise_is_an_error() -> None:
         sea.conference_of(1234)
 
 
-def _pattern_games(cross: int, same_12: int, same_34: int) -> list[tuple[int, int]]:
-    """Games between four teams: 1-2 and 3-4 inside a conference, the rest across."""
+CONF6 = {1: "East", 2: "East", 3: "East", 4: "West", 5: "West", 6: "West"}
+
+
+def _pattern_games(cross: int, same: int) -> list[tuple[int, int]]:
+    """Games among six teams, three East (1 to 3) and three West (4 to 6): every pair inside a
+    conference meets ``same`` times and every pair across meets ``cross`` times."""
     games: list[tuple[int, int]] = []
-    games += [(1, 2)] * same_12 + [(3, 4)] * same_34
-    for a in EAST:
-        for b in WEST:
+    for group in ((1, 2, 3), (4, 5, 6)):
+        for i, a in enumerate(group):
+            for b in group[i + 1 :]:
+                games += [(a, b)] * same
+    for a in (1, 2, 3):
+        for b in (4, 5, 6):
             games += [(a, b)] * cross
     return games
 
 
 def test_conference_pattern_passes_when_each_pair_meets_its_rule() -> None:
-    sea.check_conference_pattern(_pattern_games(cross=2, same_12=3, same_34=4), CONF)
+    sea.check_conference_pattern(_pattern_games(cross=2, same=3), CONF6)
+    sea.check_conference_pattern(_pattern_games(cross=2, same=4), CONF6)
 
 
 def test_conference_pattern_refuses_a_cross_conference_pair_with_three_games() -> None:
-    with pytest.raises(ValueError, match="1 and 3"):
-        sea.check_conference_pattern(_pattern_games(cross=2, same_12=3, same_34=4) + [(1, 3)], CONF)
+    with pytest.raises(ValueError, match="teams 1 and 4 meet 3 times across"):
+        sea.check_conference_pattern(_pattern_games(cross=2, same=3) + [(1, 4)], CONF6)
 
 
 def test_conference_pattern_refuses_a_same_conference_pair_with_two_games() -> None:
-    with pytest.raises(ValueError, match="1 and 2"):
-        sea.check_conference_pattern(_pattern_games(cross=2, same_12=2, same_34=4), CONF)
+    games = _pattern_games(cross=2, same=3)
+    games.remove((2, 3))  # teams 2 and 3 now meet twice inside the East
+    with pytest.raises(ValueError, match="teams 2 and 3 meet 2 times in one conference"):
+        sea.check_conference_pattern(games, CONF6)
+
+
+def test_conference_map_names_milwaukee_east_and_dallas_west() -> None:
+    assert sea.conference_of(1610612749) == "East"  # Milwaukee Bucks
+    assert sea.conference_of(1610612742) == "West"  # Dallas Mavericks
+    assert sea.conference_of(1610612738) == "East"  # Boston Celtics
+    assert sea.conference_of(1610612747) == "West"  # Los Angeles Lakers
 
 
 # ---------------------------------------------------------------- minutes
@@ -304,3 +323,90 @@ def test_newest_roster_row_replaces_the_older_one_for_names_and_positions() -> N
     by_id = {int(r.player_id): r for r in merged.itertuples(index=False)}
     assert by_id[1].name == "New One" and by_id[1].pos == "C"
     assert by_id[2].name == "Old Two" and by_id[2].pos == "F"
+
+
+# ---------------------------------------------------------------- readers on a small database
+
+
+def _season_db() -> duckdb.DuckDBPyConnection:
+    """An in-memory database with the tables the 2026-27 readers and season_pairs read."""
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__p (season VARCHAR, season_id VARCHAR, "
+        'player_id BIGINT, team_id BIGINT, game_id VARCHAR, "min" DOUBLE)'
+    )
+    # Player 1 was traded: 10 minutes for team 10 and 20 for team 20. Player 2 played 0 minutes.
+    # Player 3 has minutes only in 2025-26, which the 2026-27 total must not count.
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__p VALUES "
+        "('2026-27', '22026', 1, 10, '0022600001', 10.0), "
+        "('2026-27', '22026', 1, 20, '0022600002', 20.0), "
+        "('2026-27', '22026', 2, 10, '0022600001', 0.0), "
+        "('2026-27', '22026', 3, 10, '0022600001', 5.0), "
+        "('2025-26', '22025', 3, 10, '0022500001', 99.0)"
+    )
+    con.execute(
+        "CREATE TABLE raw_scheduleleaguev2__seasongames (game_id VARCHAR, season VARCHAR, "
+        "game_date_est VARCHAR, home_team__team_id BIGINT, away_team__team_id BIGINT, "
+        "is_neutral BOOLEAN)"
+    )
+    con.execute(
+        "INSERT INTO raw_scheduleleaguev2__seasongames VALUES "
+        "('0012600001', '2026-27', '2026-10-03T00:00:00Z', 1, 2, false), "  # preseason
+        "('0022600001', '2026-27', '2026-10-20T00:00:00Z', 1, 2, false), "
+        "('0022600002', '2026-27', '2026-10-20T00:00:00Z', 3, 1, true), "  # neutral, same day
+        "('0062600001', '2026-27', '2026-12-11T00:00:00Z', 2, 3, false), "  # knockout
+        "('0022500001', '2025-26', '2025-10-20T00:00:00Z', 4, 5, false)"
+    )
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t (season VARCHAR, season_id VARCHAR, "
+        'team_id BIGINT, game_id VARCHAR, "min" DOUBLE, wl VARCHAR)'
+    )
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t VALUES "
+        "('2024-25', '22024', 1, '0022400001', 240.0, 'W'), "
+        "('2024-25', '22024', 2, '0022400001', 240.0, 'L'), "
+        "('2024-25', '12024', 1, '0012400001', 240.0, 'W'), "  # preseason, not a season game
+        "('2024-25', '12024', 2, '0012400001', 240.0, 'L'), "
+        "('2024-25', '22024', 3, '0022400002', 240.0, 'W'), "
+        "('2024-25', '22024', 2, '0022400002', 240.0, 'L'), "
+        "('2024-25', '22024', 2, '0022400003', NULL, NULL)"  # not played: no minutes, no result
+    )
+    return con
+
+
+def test_current_minutes_add_a_traded_players_minutes_over_every_team() -> None:
+    con = _season_db()
+    minutes = sea.current_minutes(con)
+    # Player 1: 10 + 20 over two teams. Player 2 has 0 minutes; player 3 has none this season.
+    assert minutes == {1: 30.0, 3: 5.0}
+
+
+def test_current_schedule_takes_regular_season_games_with_their_named_home_side() -> None:
+    con = _season_db()
+    games = sea.current_schedule(con).sort_values("game_id").reset_index(drop=True)
+    assert games["game_id"].tolist() == ["0022600001", "0022600002"]
+    assert games["home_team_id"].tolist() == [1, 3]  # home as the schedule names it
+    assert games["away_team_id"].tolist() == [2, 1]
+    assert [d.date() for d in games["game_date"]] == [date(2026, 10, 20), date(2026, 10, 20)]
+
+
+def test_season_pairs_are_the_played_regular_season_games_of_one_season() -> None:
+    con = _season_db()
+    pairs = sorted(tuple(sorted(p)) for p in sea.season_pairs(con, "2024-25"))
+    assert pairs == [(1, 2), (2, 3)]  # the preseason game and the unplayed game are left out
+
+
+def test_last_played_date_is_the_latest_played_2026_27_game() -> None:
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t (season VARCHAR, team_id BIGINT, "
+        'game_id VARCHAR, game_date VARCHAR, "min" DOUBLE, wl VARCHAR)'
+    )
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t VALUES "
+        "('2026-27', 1, '0022600001', '2026-12-24T00:00:00Z', 240.0, 'W'), "
+        "('2026-27', 1, '0022600009', '2026-12-25T00:00:00Z', 240.0, 'L'), "
+        "('2026-27', 1, '0022600010', '2026-12-30T00:00:00Z', NULL, NULL)"  # not played yet
+    )
+    assert sea.last_played_date(con) == date(2026, 12, 25)
