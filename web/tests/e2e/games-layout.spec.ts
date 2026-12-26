@@ -396,6 +396,15 @@ test.describe("simulator page, two team editors", () => {
     await expect(resultHeading(page, "Halvard win chance")).toBeInViewport();
   });
 
+  test("the idle panel's Play, pressed with the keyboard, moves focus to the new result, not the page", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    const panel = page.getByRole("region", { name: "Simulated games" });
+    await panel.getByRole("button", { name: PLAY_NAME }).focus();
+    await page.keyboard.press("Enter");
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: /win chance$/ })).toBeFocused();
+  });
+
   test("the two sides are named apart: Home and Away, their team editors, and their players", async ({ page }) => {
     await page.goto(SIMULATOR);
     await expect(page.getByRole("group", { name: "Home", exact: true })).toContainText("Halvard, 2025-26");

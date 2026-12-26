@@ -307,7 +307,7 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
             idle={
               <div className={styles.idle}>
                 <p>{IDLE_TEXT}</p>
-                <Button variant="main" onPress={() => playNow(state)}>
+                <Button variant="main" onPress={() => playNow(state, true)}>
                   {`Play ${count(sim.sims)} games`}
                 </Button>
               </div>
