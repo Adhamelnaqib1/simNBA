@@ -617,6 +617,41 @@ describe("the simulator's season files", () => {
     expect(seen[0]?.away.units).toEqual(unitsOf(2));
   });
 
+  it("gives a side with no season sampled fives from the newest season, and a 2025-26 side its real ones", async () => {
+    // teams.json is the 2026-27 season here, which has no units: its side is sampled. The 2025-26
+    // side is the units season, so it has its real units, and the held-out verdict decides use.
+    const newest = { ...TEAMS, season: "2026-27" };
+    const seen: SimInput[] = [];
+    const engine = createGamesEngine(fixtureData({ files: { "teams.json": newest } }), recordingRun(seen));
+    const answer = valueOf(
+      await engine.simulate(
+        simState({
+          home: sideOf(1, rosterOf(1)),
+          away: { team: 2, season: "2025-26", slots: await seasonRoster("2025-26", 2) },
+        }),
+        new AbortController().signal,
+      ),
+    );
+    expect(seen[0]?.home.units).toBeNull();
+    expect(seen[0]?.away.units).toEqual(unitsOf(2));
+    expect(answer.lineups).toEqual({ home: "sampled", away: "sampled" });
+  });
+
+  it("uses the real units of the 2025-26 side when the held-out check says sampled is worse", async () => {
+    const newest = { ...TEAMS, season: "2026-27" };
+    const sim = { ...SIM, lineupCheck: { ...SIM.lineupCheck, verdict: "sampled_worse" as const } };
+    const answer = valueOf(
+      await simulate(
+        simState({
+          home: sideOf(1, rosterOf(1)),
+          away: { team: 2, season: "2025-26", slots: await seasonRoster("2025-26", 2) },
+        }),
+        { files: { "teams.json": newest, "sim.json": sim } },
+      ),
+    );
+    expect(answer.lineups).toEqual({ home: "sampled", away: "real" });
+  });
+
   it("runs two sides of one franchise from different seasons, with the name's season kept", async () => {
     const seen: SimInput[] = [];
     const answer = valueOf(
