@@ -9,7 +9,6 @@ import { expectNoSidewaysScroll } from "./helpers";
 // The season simulator's test page shows sample numbers: 2025-26 and 2012-13, four fixture teams each.
 const SEASON = "/parts/season/";
 const PLAY_NAME = "Play 2,000 seasons";
-const RESULT_HEADING = "Northfield Kestrels in 2025-26";
 const SAMPLE_BUILT_NAME = /^(Northfield Kestrels|Bayport Lanterns|Cold River Foxes|Halvard Tides) in 2025-26$/;
 const WIDTHS = [320, 390, 1100, 1360] as const;
 
