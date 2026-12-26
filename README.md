@@ -21,7 +21,7 @@ exists. **Losses are reported next to wins**, including for the idea the project
 |---|---|
 | Data layer, roles, styles, player impact, projection, simulator, era translation | Done |
 | League-average era regression | Done |
-| Web app | In progress, not on the main branch |
+| Web app | Done, live at [simnba.vercel.app](https://simnba.vercel.app). Source in `web/`, see [`web/README.md`](web/README.md) |
 
 ## Results
 
@@ -34,15 +34,24 @@ exists. **Losses are reported next to wins**, including for the idea the project
 | Style effects on player stats (penalised Poisson regression) | 622 player-seasons after a team or coach change | Beats carrying last season over, but **loses to the same model without style**. Style is excluded downstream |
 | Usage against efficiency (spline regression) | 445 players | **Ties** carrying efficiency over |
 | Player impact (regularised adjusted plus-minus, RAPM) | 36,179 stints | Beats the league average and last season's team ratings |
-| Team net rating from the roster | 60 team-seasons, actual minutes | Error 4.42, against 5.53 for last season's rating. **95% intervals cover only 62%** |
-| Possession simulator (Monte Carlo) | 2,454 games, actual lineups | Brier score 0.2239, against 0.2340 for a rating-only model and 0.2247 for a normal approximation. **Ties** the normal approximation (see note) |
+| Team net rating from the roster | 60 team-seasons, actual minutes | Error 4.41, against 5.53 for last season's rating. **95% intervals cover only 60%** |
+| Possession simulator (Monte Carlo) | 2,451 games, actual lineups | Brier score 0.2239, against 0.2348 for a rating-only model and 0.2255 for a normal approximation. **Ties** the normal approximation (see note) |
 | Era translation by rank (quantile mapping) | 6,444 season pairs, 261 players | Against a pace adjustment: beats 4 stats, ties 5, **loses 2** |
 | Era translation by league averages (ridge regression) | Same pairs | Against a pace adjustment: beats 7 stats, ties 4. Only 12 of its 33 baseline comparisons hold up under stricter checks |
 | Three-point skill (beta-binomial regression) | 5,781 season pairs, 240 players | Beats the raw percentage; **ties** the version without free-throw data |
 
-**Note on the simulator.** With errors clustered by home team, it beats the rating-only model (2.8
-standard errors). Clustered by both teams, the same comparison is a tie (1.9). Treat that advantage as
-unproven.
+**Note on the simulator.** With errors clustered by home team, it beats the rating-only model (2.9
+standard errors). Clustered by both teams, the lead is 2.0 standard errors, right at the cut-off of
+1.96, and it was 1.9 before the older seasons were added. Treat that advantage as unproven.
+
+**Note on the older seasons.** Play-by-play from 1996-97 to 2006-07 was added later. It changed no
+verdict in the table. Team net rating and win chances barely moved, but the error in team offence and
+defence ratings went up (3.43 to 3.55 and 3.47 to 3.58 points per 100 possessions). The player impact
+model now covers 2,652 players in its training seasons, against 1,893 before.
+
+**Note on the web app.** The site uses team ratings pulled toward the average, so its scores differ
+from the table. There, team net rating (error 4.49 against 5.53) and win chances (Brier score 0.2263
+against 0.2348 for the rating-only model) are both **ties** with the simple baselines.
 
 ## How it works
 
@@ -77,7 +86,8 @@ Rules the models follow:
 |---|---|
 | Game logs | 1979-80 |
 | Season dashboards, shot zones | 1996-97 |
-| Play-by-play, rotations, lineups | 2007-08 |
+| Play-by-play, rotations | 1996-97 |
+| Lineups | 2007-08 |
 | Play types | 2012-13 |
 | Player tracking | 2013-14 |
 
@@ -91,10 +101,12 @@ src/simnba/       pipeline and models
 tests/            unit, recovery and real-data tests
 data/reference/   small hand-kept tables
 docs/plans/       plan and decision log for each phase
+web/              the web app
 ```
 
-Data, fitted models, outputs and generated reports are **not** in the repository. A fresh clone has to
-fetch the data and run the pipeline.
+Raw data, fitted models, outputs and generated reports are **not** in the repository, so a fresh clone
+has to fetch the data and run the pipeline. The exception is `web/public/data/`: the figures the web
+app shows are committed, so the site builds without running the pipeline.
 
 ## Install
 
@@ -127,12 +139,12 @@ steps 1 to 3 for each one first. `--allow-multi-season` lets the fetch commands 
 |---|---|---|---|
 | 1 | `uv run python -m simnba.fetch --season 2023-24` | Raw API cache | Not recorded |
 | 2 | `uv run python -m simnba.bref_coaches --season 2023-24` | Coach history | Not recorded |
-| 3 | `uv run python -m simnba.store --season 2023-24` | Parquet and DuckDB | 20 min for 2007-08 to 2025-26 |
+| 3 | `uv run python -m simnba.store --season 2023-24` | Parquet and DuckDB | 20 min for 2007-08 to 2025-26, not timed from 1996-97 |
 | 4 | `uv run python -m simnba.report_phase1 --season 2023-24` | Data report | Not recorded |
 | 5 | `uv run python -m simnba.phase2` | Roles and styles | 1 to 2.5 hours |
-| 6 | `uv run python -m simnba.phase3` | Style effects, usage curve, player impact | 15 min with cached stints |
+| 6 | `uv run python -m simnba.phase3` | Style effects, usage curve, player impact | 30 min with cached stints |
 | 7 | Style gate, below | Whether later steps may use style | 81 s |
-| 8 | `uv run python -m simnba.phase4` | Benchmarks, projection, simulator | 6 to 11 min |
+| 8 | `uv run python -m simnba.phase4` | Benchmarks, projection, simulator | 25 min |
 | 9 | `uv run python -m simnba.phase5` | Eras, translation, three-point skill | 40 s |
 | 10 | Era regression, below | Second translation method | 18 s to train, 48 s for sensitivity |
 
@@ -162,7 +174,12 @@ uv run python -m simnba.era_regression_run --stage sensitivity
 uv run pytest -q
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
+
+npm --prefix web ci
+npm --prefix web test
 ```
+
+The other web checks are in [`web/README.md`](web/README.md).
 
 - **Real-data tests** use `data/simnba.duckdb`. To use another file, set `SIMNBA_DUCKDB`:
 
@@ -183,10 +200,13 @@ uv run mypy src
 - The projection and simulator tests use the minutes and lineups that were really played. They test the
   player ratings and are not forecasts.
 - Players the impact model has never seen count as zero, which hurts projections with many newcomers.
-- Player impact is one value across all seasons since 2007-08. Ageing is not modelled there.
+- Player impact is one value across all seasons since 1996-97. Ageing is not modelled there.
 - A translated season is "the same season in another league", not a prediction of a career.
 - Role and style names are interpretations of averages, each with a stated confidence.
-- The held-out players for era translation have been scored more than once, so those results are not a
-  completely fresh test.
+- The held-out seasons and the held-out players for era translation have been scored more than once,
+  the seasons again after the older play-by-play was added, so those results are not a completely
+  fresh test.
+- Games whose lineups cannot be rebuilt from the data are left out. In 1996-97 that is 54
+  of 1,189 games, about 1 in 22, and 44 of them involve Sacramento or Golden State.
 
 simNBA is an independent project and is not affiliated with the NBA or Basketball-Reference.
