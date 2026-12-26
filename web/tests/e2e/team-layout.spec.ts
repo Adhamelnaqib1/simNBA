@@ -1565,3 +1565,161 @@ test.describe("range text fits its table", () => {
     }
   });
 });
+
+test.describe("team builder, the address, the words and the editors", () => {
+  const PAIR = "/parts/team/pair/";
+  /** The player both pair editors can hold: Quincy Aldous is on Halvard's roster, not Bayport's. */
+  const ALDOUS = 133;
+  /** Picks a player in the open player picker, by searching for his name. */
+  async function pickPlayer(page: Page, name: string): Promise<void> {
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("searchbox").fill(name);
+    await dialog.getByRole("option", { name: new RegExp(name) }).click();
+  }
+
+  test("the address keeps 2012-13 after a pick, an edit, Reset and Undo", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Kestrels/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: /, 2012-13$/ })).toBeVisible();
+    await expect(page).toHaveURL(/y=2012-13/);
+    await buttonNamed(page, "Add player").click();
+    await pickPlayer(page, "Keanu Abara");
+    await expect(page.getByText("Keanu Abara joins the bench", { exact: false }).first()).toBeVisible();
+    await expect(page).toHaveURL(/y=2012-13/);
+    await buttonNamed(page, "Reset team").click();
+    await expect(page).toHaveURL(/y=2012-13/);
+    await buttonNamed(page, "Undo").click();
+    await expect(page).toHaveURL(/y=2012-13/);
+  });
+
+  test("a player added to a 2012-13 team has the minutes that team gave him that season", async ({ page }) => {
+    // Keanu Abara had 32.73 minutes in 2012-13 and 33.2 in the 2025-26 file: the season's figure is the one.
+    await page.goto(`${TEAM}?t=1&y=2012-13`);
+    await waitForRating(page);
+    await buttonNamed(page, "Add player").click();
+    await pickPlayer(page, "Keanu Abara");
+    await expect(page.getByText("Keanu Abara joins the bench with 32.7 minutes.", { exact: true }).first()).toBeVisible();
+  });
+
+  test("a link to a team that did not play that year opens the first visit's team and says so", async ({ page }) => {
+    await page.goto(`${TEAM}?case=missingTeam&t=2&y=2012-13`);
+    await expect(page.getByText(/^Bayport Lanterns did not play in 2012-13, so Halvard Tides is shown instead\.$/)).toBeVisible();
+    await expect(page.getByText(/undefined|null|Error/)).toHaveCount(0);
+    await expect(titleHeading(page)).toBeVisible();
+  });
+
+  test("the rating sentence names the season the team is shown in, and no other", async ({ page }) => {
+    await page.goto(`${TEAM}?t=1&y=2012-13`);
+    await waitForRating(page);
+    await expect(page.getByText(/^In 2012-13 this team was really /)).toBeVisible();
+    await expect(page.getByText(/^In 2025-26 this team was really /)).toHaveCount(0);
+  });
+
+  test("the picker's status line is there while the teams load, and says the count when they are in", async ({ page }) => {
+    await page.goto(`${TEAM}?case=seasonLate`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    // The one line is there when the dialog opens, and it is the same line when its text changes.
+    await expect(dialog.getByRole("status")).toHaveCount(1);
+    await expect(dialog.getByRole("status")).toHaveText(/teams in 2025-26\.$/);
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await expect(dialog.getByRole("status")).toHaveCount(1);
+    await expect(dialog.getByRole("status")).toHaveText(/teams in 2012-13\.$/);
+  });
+
+  test("another year of the same team drops the old rating at once, and its numbers stay off the page", async ({ page }) => {
+    await page.goto(`${TEAM}?case=slow&t=1&y=2025-26`);
+    await waitForRating(page);
+    const title = page.getByRole("heading", { level: 1 });
+    const hero = page.getByRole("region", { name: "Projected rating" });
+    const oldTitle = await title.textContent();
+    const oldHero = await hero.textContent();
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Kestrels/ }).click();
+    await expect(title).not.toHaveText(oldTitle ?? "");
+    // The same team id, another season: the 2025-26 rating must not be kept under the 2012-13 title.
+    const label = page.getByText("Projected net rating, points per 100 possessions");
+    await expect(label).toHaveCount(0, { timeout: 400 });
+    expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
+    await waitForRating(page);
+    expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
+  });
+
+  test("after Retry the focus is on the season", async ({ page }) => {
+    await page.goto(`${TEAM}?case=seasonFails`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(dialog.getByLabel("Season")).toBeFocused();
+  });
+
+  test("each dialog says which editor it is for", async ({ page }) => {
+    await page.goto(PAIR);
+    await page.getByRole("button", { name: "Change team", exact: true }).first().click();
+    await expect(page.getByRole("heading", { name: "Choose a team, home", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Change team", exact: true }).nth(1).click();
+    await expect(page.getByRole("heading", { name: "Choose a team, away", exact: true })).toBeVisible();
+  });
+
+  test("a magnet dragged from one editor onto the other's court changes neither", async ({ page }) => {
+    await page.goto(PAIR);
+    const home = page.getByRole("region", { name: "Home team" });
+    const away = page.getByRole("region", { name: "Away team" });
+    await expect(home).toBeVisible();
+    const homeBefore = await home.textContent();
+    const awayBefore = await away.textContent();
+    const magnet = home.locator(`[data-player="${ALDOUS}"]`);
+    const target = away.locator('[data-zone="floor"]').first();
+    const from = await centreOf(magnet, "the magnet");
+    const to = await centreOf(target, "the away court");
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 3, from.y);
+    await page.mouse.move(to.x, to.y, { steps: 14 });
+    await page.mouse.up();
+    await expect(home.locator(`[data-player="${ALDOUS}"]`)).toHaveCount(1);
+    await expect(away.locator(`[data-player="${ALDOUS}"]`)).toHaveCount(0);
+    expect(await home.textContent()).toBe(homeBefore);
+    expect(await away.textContent()).toBe(awayBefore);
+    await expect(home.getByRole("button", { name: "Undo", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(away.getByRole("button", { name: "Undo", exact: true })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("the same player can stand in both editors, and focus after a pick stays in its own editor", async ({ page }) => {
+    await page.goto(PAIR);
+    const away = page.getByRole("region", { name: "Away team" });
+    // Free a place on the away floor: the magnet on its first occupied place goes to the bench.
+    const occupied = away.locator('[data-zone="floor"][data-index]').filter({ has: page.locator("[data-player]") }).first();
+    const freed = await occupied.getAttribute("data-index");
+    const leaving = occupied.locator("[data-player]");
+    const benchTray = away.locator('[data-tray="bench"]');
+    await leaving.scrollIntoViewIfNeeded();
+    await benchTray.scrollIntoViewIfNeeded();
+    const from = await centreOf(leaving, "the floor magnet");
+    const to = await centreOf(benchTray, "the bench");
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 3, from.y);
+    await page.mouse.move(to.x, to.y, { steps: 14 });
+    await page.mouse.up();
+    await expect(away.locator(`[data-zone="floor"][data-index="${freed}"] [data-player]`)).toHaveCount(0);
+    await away.locator(`[data-zone="floor"][data-index="${freed}"]`).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await pickPlayer(page, "Quincy Aldous");
+    const added = away.locator(`[data-player="${ALDOUS}"]`);
+    await expect(added).toHaveCount(1);
+    await expect(added).toBeFocused();
+    await expect(page.getByRole("region", { name: "Home team" }).locator(`[data-player="${ALDOUS}"]`)).toHaveCount(1);
+  });
+});
+

@@ -11,7 +11,7 @@ import type { PageSource } from "@/lib/results/source";
 import type { SeasonTeam } from "@/lib/data/types";
 import { decodeTeam, encodeTeam, type TeamState } from "@/lib/state/url";
 import { useLinkState } from "@/lib/state/useLinkState";
-import { type EditorView, viewOf } from "@/components/pages/team/rosterState";
+import { type EditorView, answerPrefix, viewOf } from "@/components/pages/team/rosterState";
 import { Button } from "@/components/ui/Button";
 import { TeamEditor, type TeamEditorHandle } from "@/components/pages/team/TeamEditor";
 import { TeamFigures } from "@/components/pages/team/TeamFigures";
@@ -166,7 +166,7 @@ function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProp
                 nameOf={(id) => nameOf(index, id)}
                 idle={<p>Choose a team to see the numbers.</p>}
                 minHeight={0}
-                canKeep={(key) => key.startsWith(`${current.state.team}|`)}
+                canKeep={(key) => key.startsWith(answerPrefix(current.state))}
               >
                 {(value) =>
                   current.team === undefined ? null : (

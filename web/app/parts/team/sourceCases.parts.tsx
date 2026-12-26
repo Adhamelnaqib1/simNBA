@@ -43,6 +43,15 @@ export function failSeasonOnce(source: PageSource, season: string): PageSource {
   return { ...source, data: { ...source.data, loadSeason } };
 }
 
+/** One season's file has no team with this id, as a season the team did not play in would have. */
+export function withoutTeamIn(source: PageSource, season: string, teamId: number): PageSource {
+  const loadSeason = async (name: string) => {
+    const file = await source.data.loadSeason(name);
+    return name === season ? { ...file, teams: file.teams.filter((t) => t.id !== teamId) } : file;
+  };
+  return { ...source, data: { ...source.data, loadSeason } };
+}
+
 /** Every request for one season's file waits `ms`, so an answer for that season can arrive after the reader has moved on. */
 export function delaySeason(source: PageSource, season: string, ms: number): PageSource {
   const loadSeason = async (name: string) => {

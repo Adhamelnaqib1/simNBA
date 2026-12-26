@@ -22,10 +22,13 @@ import {
   type RosterState,
   ZONES,
   addStep,
+  answerPrefix,
   moveStep,
   removeStep,
+  sameRoster,
   viewOf,
 } from "@/components/pages/team/rosterState";
+import { dialogHeading } from "@/components/pages/team/teamWords";
 import { PlayersSection } from "@/components/pages/team/PlayersSection";
 import { type DragState, dragEnd, dragTick } from "@/components/pages/team/minutesDrag";
 import {
@@ -82,7 +85,11 @@ export interface TeamEditorProps {
    * the whole state from outside remounts the editor with a new `key` and a new opening.
    */
   readonly opening: Opening;
-  /** Called after each change the reader makes, not for the first draw. The page keeps what it needs. */
+  /**
+   * Called when the roster changes (the team, the season, the minutes or a place), never for the
+   * first draw and never for a dialog opening or a season's teams loading. Must be stable between
+   * renders: a new function each time would be called again.
+   */
   readonly onChange?: (view: EditorView) => void;
   /** Drawn beside the court: the page's own result. Without it the editor is the court alone. */
   readonly result?: (result: ResultView) => ReactNode;
@@ -91,10 +98,10 @@ export interface TeamEditorProps {
 }
 
 /** The answer to show: the ready one, or the last one still on screen while a new one is worked out,
- * but only when that one was for this same team. Another team's numbers are never kept on screen. */
-function answerValue(state: AnswerState<TeamAnswer>, team: number): TeamAnswer | null {
+ * but only when that one was for this same team and season. Other numbers are never kept on screen. */
+function answerValue(state: AnswerState<TeamAnswer>, prefix: string): TeamAnswer | null {
   if (state.status === "ready") return state.value;
-  if (state.status === "working" && state.previous !== null && state.previous.key.startsWith(`${team}|`)) {
+  if (state.status === "working" && state.previous !== null && state.previous.key.startsWith(prefix)) {
     return state.previous.value;
   }
   return null;
@@ -120,6 +127,10 @@ interface Log {
  * useId, never fixed, and the pure rules are in rosterState.ts.
  *
  * The minutes of an added player come from the editor's season first (ownMinutes); see that function.
+ *
+ * A page seeds its first state with `opening`: openingOfView(view) rebuilds an editor from the last
+ * view it reported. Two editors that swap places by React key keep their own undo history, since the
+ * history lives in each editor. `loadTeams` and `onChange` must be stable between renders.
  *
  * An editor needs at least 450px of width. A page that shows two editors side by side stacks them
  * below that, so no range table is drawn in a narrower box.
@@ -148,8 +159,8 @@ export function TeamEditor({
   const dragPlayer = useRef<number | null>(null);
   // Whether a drag is open, so Undo is on while it is: its ticks are not in the history yet.
   const [dragging, setDragging] = useState(false);
-  // Only a change the reader made is reported; the first draw is not.
-  const edited = useRef(false);
+  // The roster last reported to the page. A change of it is reported; the first draw is not.
+  const reported = useRef<RosterState>(opening.roster);
   const [picking, setPicking] = useState<{ readonly spot: number | null } | null>(null);
   const [choosingTeam, setChoosingTeam] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -177,7 +188,6 @@ export function TeamEditor({
   function publish(next: Log): void {
     latest.current = next;
     setLog(next);
-    edited.current = true;
   }
 
   /** Sets the board to the roster and says the board's message aloud. */
@@ -298,18 +308,23 @@ export function TeamEditor({
     serial: board.serial,
   };
 
-  // Reported once per change the reader made, after the state has settled.
+  // Reported once per change of the roster, after the state has settled. Opening a dialog or loading
+  // a season's teams does not change the roster, so it is not reported.
   useEffect(() => {
-    if (edited.current && onChange !== undefined) onChange(viewOf(current, teamsOfSeason));
+    if (sameRoster(reported.current, current)) return;
+    reported.current = current;
+    if (onChange !== undefined) onChange(viewOf(current, teamsOfSeason));
   }, [current, teamsOfSeason, onChange]);
 
   const answer = useAnswer(
     (signal) => source.engine.team(view.state, signal),
-    `${current.team}|${encodeTeam(view.state)}`,
+    `${answerPrefix(current)}${encodeTeam(view.state)}`,
   );
-  const shown = answerValue(answer, current.team);
-  const pickHeading =
-    picking !== null && picking.spot !== null ? "Put a player on this place" : "Add a player to the bench";
+  const shown = answerValue(answer, answerPrefix(current));
+  const pickHeading = dialogHeading(
+    picking !== null && picking.spot !== null ? "Put a player on this place" : "Add a player to the bench",
+    name,
+  );
   const onTeam = new Set(current.slots.map((s) => s.playerId));
   const undoOff = log.past.length === 0 && !dragging;
   const resetOff = view.untouched;
@@ -396,7 +411,7 @@ export function TeamEditor({
         }}
       />
       <TeamYearPicker
-        heading="Choose a team"
+        heading={dialogHeading("Choose a team", name)}
         seasons={seasons}
         current={{ season: current.season, team: current.team }}
         load={loadPicker}
