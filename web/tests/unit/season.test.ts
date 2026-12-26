@@ -360,11 +360,15 @@ describe("the season worker's run and client", () => {
 const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
 
 /** Loaders over the fixture files, through a fake network, as engineGames.test.ts does. */
-function fixtureData(requests: string[] = []): DataLoaders {
+function fixtureData(requests: string[] = [], replaced: Readonly<Record<string, unknown>> = {}): DataLoaders {
   const io: DataIo = {
     fetch: async (url: string): Promise<Response> => {
       const file = url.startsWith(DATA_BASE) ? url.slice(DATA_BASE.length) : url;
       requests.push(file);
+      const body = replaced[file];
+      if (body !== undefined) {
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      }
       const path = `${FIXTURE_DIR}${file}`;
       if (!existsSync(path)) return new Response(null, { status: 404 });
       return new Response(new Uint8Array(readFileSync(path)), { status: 200 });
@@ -401,8 +405,12 @@ function builtState(overrides: Partial<SeasonState> = {}): SeasonState {
 /** The pure model, as the worker runs it, for the engine's tests. */
 const inline = (input: SeasonInput): Promise<SeasonOutput> => Promise.resolve(simulateSeason(input));
 
-async function seasonOutcome(state: SeasonState, requests: string[] = []): Promise<Outcome<SeasonAnswer>> {
-  return createSeasonEngine(fixtureData(requests), inline).season(state, new AbortController().signal);
+async function seasonOutcome(
+  state: SeasonState,
+  requests: string[] = [],
+  replaced: Readonly<Record<string, unknown>> = {},
+): Promise<Outcome<SeasonAnswer>> {
+  return createSeasonEngine(fixtureData(requests, replaced), inline).season(state, new AbortController().signal);
 }
 
 function answerOf(outcome: Outcome<SeasonAnswer>): SeasonAnswer {
@@ -542,10 +550,16 @@ describe("the season answer's summary, from hand-written wins", () => {
   // The built team is 2012-13 team 3 (West, pace 98.14), replacing 2025-26 team 2 (East, pace
   // 100.27). Its wins over the 2,000 seasons are 5 in 50 seasons, 7 in 1,900 and 9 in 50, so the
   // 2.5 and 97.5 percentiles are 6.95 and 7.05 and the mean is 7. Its place is 1 in 600 seasons,
-  // 2 in 400 and 5 in 1,000. Other teams win 3, 2 and 4 in every season.
+  // 2 in 400, 8 in 200, 9 in 200 and 5 in 600. Other teams win 3, 2 and 4 in every season.
   const SIMS = 2000;
   const builtWins = (s: number): number => (s < 50 ? 5 : s >= 1950 ? 9 : 7);
-  const builtPlace = (s: number): number => (s < 600 ? 1 : s < 1000 ? 2 : 5);
+  const builtPlace = (s: number): number => {
+    if (s < 600) return 1;
+    if (s < 1000) return 2;
+    if (s < 1200) return 8;
+    if (s < 1400) return 9;
+    return 5;
+  };
   const fixedWins = [3, 0, 2, 4];
 
   function handWritten(recorded: SeasonInput[]): (input: SeasonInput, signal: AbortSignal) => Promise<SeasonOutput> {
@@ -592,9 +606,11 @@ describe("the season answer's summary, from hand-written wins", () => {
 
   it("gives the built team's average place, and the shares first and in the top eight", async () => {
     const { answer } = await summary();
-    expect(answer.place.average).toBeCloseTo(3.2, 12);
+    // Mean of 600 ones, 400 twos, 200 eights, 200 nines and 600 fives over 2,000 seasons.
+    expect(answer.place.average).toBeCloseTo(3.9, 12);
     expect(answer.place.first).toBeCloseTo(0.3, 12);
-    expect(answer.place.topEight).toBe(1);
+    // Places 1, 2, 5 and 8 make the top eight (1,800 seasons); 9 does not. A limit of 7 or 10 differs.
+    expect(answer.place.topEight).toBeCloseTo(0.9, 12);
   });
 
   it("gives every team its own mean, the built row its replaced team's conference and record", async () => {
@@ -655,10 +671,14 @@ describe("the season answer", () => {
     ]);
   });
 
-  it("counts the replaced team's games for the built team", async () => {
-    const answer = answerOf(await seasonOutcome(builtState()));
-    const games = SEASON_2025.games.filter(([h, a]) => h === 1 || a === 1).length;
-    expect(answer.games).toBe(games);
+  it("counts the replaced team's games for the built team, not another team's", async () => {
+    // Two extra games for position 1 (the replaced team) make it play 8 games, against 7, 7 and 6.
+    const games: [number, number][] = [...SEASON_2025.games, [1, 0], [1, 2]];
+    const answer = answerOf(
+      await seasonOutcome(builtState(), [], { "seasons/2025-26.json": { ...SEASON_2025, games } }),
+    );
+    expect(answer.games).toBe(8);
+    expect(answer.games).toBe(games.filter(([h, a]) => h === 1 || a === 1).length);
   });
 
   it("gives the tiers of the simulator entry of meta.json, the seed of the state and the simulated seasons", async () => {

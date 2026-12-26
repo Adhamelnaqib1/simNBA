@@ -3,7 +3,7 @@
  * worker: every way a run can end ends the worker exactly once, and the abort listener is removed
  * as soon as the run has settled.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { type WorkerPort, runInWorker } from "@/lib/model/runInWorker";
 
@@ -92,20 +92,32 @@ describe("runInWorker", () => {
   it("removes the abort listener once the answer has come back", async () => {
     const port = new FakePort();
     const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, "addEventListener");
+    const removed = vi.spyOn(controller.signal, "removeEventListener");
     const run = runInWorker<Ask, string>(() => port, { n: 3 }, controller.signal);
     port.onmessage?.({ data: { answer: "three" } } as MessageEvent);
     await run;
     controller.abort();
+    // The listener the run added is the one it removed: removing another would leave it attached.
+    const listener = added.mock.calls.find(([type]) => type === "abort")?.[1];
+    expect(listener).toBeDefined();
+    expect(removed).toHaveBeenCalledWith("abort", listener);
     expect(port.terminations).toBe(1);
   });
 
   it("removes the abort listener once the worker has failed", async () => {
     const port = new FakePort();
     const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, "addEventListener");
+    const removed = vi.spyOn(controller.signal, "removeEventListener");
     const run = runInWorker<Ask, string>(() => port, { n: 3 }, controller.signal);
     port.onerror?.({ message: "boom" } as ErrorEvent);
     await run.catch(() => undefined);
     controller.abort();
+    // The listener the run added is the one it removed: removing another would leave it attached.
+    const listener = added.mock.calls.find(([type]) => type === "abort")?.[1];
+    expect(listener).toBeDefined();
+    expect(removed).toHaveBeenCalledWith("abort", listener);
     expect(port.terminations).toBe(1);
   });
 

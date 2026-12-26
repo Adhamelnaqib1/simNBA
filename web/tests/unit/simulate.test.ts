@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import simGolden from "../golden/simulate.json";
 import usageGolden from "../golden/usage_adjust.json";
@@ -707,20 +707,32 @@ describe("worker client", () => {
   it("removes its abort listener once the run ends", async () => {
     const port = new FakePort();
     const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, "addEventListener");
+    const removed = vi.spyOn(controller.signal, "removeEventListener");
     const run = runInWorker(() => port, twoTeams(0, 0, 10), controller.signal);
     port.onmessage?.({ data: { answer: { homeWins: { point: 0.5, lo: 0, hi: 1 } } } } as MessageEvent);
     await run.catch(() => undefined);
     controller.abort();
+    // The listener the run added is the one it removed: removing another would leave it attached.
+    const listener = added.mock.calls.find(([type]) => type === "abort")?.[1];
+    expect(listener).toBeDefined();
+    expect(removed).toHaveBeenCalledWith("abort", listener);
     expect(port.terminations).toBe(1);
   });
 
   it("removes its abort listener when the worker fails", async () => {
     const port = new FakePort();
     const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, "addEventListener");
+    const removed = vi.spyOn(controller.signal, "removeEventListener");
     const run = runInWorker(() => port, twoTeams(0, 0, 10), controller.signal);
     port.onerror?.({ message: "boom" } as ErrorEvent);
     await run.catch(() => undefined);
     controller.abort();
+    // The listener the run added is the one it removed: removing another would leave it attached.
+    const listener = added.mock.calls.find(([type]) => type === "abort")?.[1];
+    expect(listener).toBeDefined();
+    expect(removed).toHaveBeenCalledWith("abort", listener);
     expect(port.terminations).toBe(1);
   });
 
