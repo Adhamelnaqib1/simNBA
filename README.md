@@ -206,7 +206,7 @@ The other web checks are in [`web/README.md`](web/README.md).
 - The held-out seasons and the held-out players for era translation have been scored more than once,
   the seasons again after the older play-by-play was added, so those results are not a completely
   fresh test.
-- Games whose lineups cannot be rebuilt from the data are left out. In 1996-97 that is 54 of 1,189 games, about 1 in 22, and 44 of
-  them involve Sacramento or Golden State.
+- Games whose lineups cannot be rebuilt from the data are left out. In 1996-97 that is 54
+  of 1,189 games, about 1 in 22, and 44 of them involve Sacramento or Golden State.
 
 simNBA is an independent project and is not affiliated with the NBA or Basketball-Reference.
