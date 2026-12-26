@@ -73,3 +73,4 @@ Decision: T7 may edit tests/fixtures/sampleEngine.ts (sample refused a player on
 Note: simBoard.ts was removed with git rm on the T7 branch, its rules now live in TeamEditor; boardsFit.ts is left unused (cleanup later). Both go into the phase report
 Finding: that session is feat/simnba-recent-ratings ("pick the season of a player"). By its ledger its 914-request fetch is approved but waits for its T12 and T20, and its site tasks wait for team-years in main. No file is changed on both branches so far; the main database is unchanged since 2026-12-23
 Decision: keep simNBA-worktrees/ty and its data/ (raw 2026-27 logs, rosters, schedule) after this plan; that session reads them
+Task T8: rulings done (556f863, 218ca29; site 1,353 passed, 14 skipped; e2e season 68, shell and parts 64 passed). Review running (reviewer)
