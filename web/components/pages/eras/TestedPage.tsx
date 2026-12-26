@@ -37,7 +37,7 @@ const COVERAGE_WORDS: Record<keyof Meta["coverage"], string> = {
   margin: "Final margin",
   change: "Change in net between seasons, whole teams",
   changeWithSeason: "Change in net with a season's drift",
-  netBefore: "First published version: narrower ranges, no pull toward the average",
+  netBefore: "Team net rating without the error allowance and the pull toward the average",
 };
 
 const COVERAGE_ORDER: (keyof Meta["coverage"])[] = [
@@ -234,7 +234,7 @@ function TestGroup({
 }
 
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
-function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lineup: string }) {
+export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lineup: string }) {
   const counts = tallies(meta.tests);
   const groups: ToolGroup[] = groupByTool(meta.tests);
   // The range sentence looks at the net rating alone: the other measures would always trigger it.
@@ -326,6 +326,10 @@ function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lineup: st
         <p>
           The team tools&apos; wider ranges and the pull toward the average were added after the first
           team test came out too narrow.
+        </p>
+        <p>
+          The test seasons 2024-25 and 2025-26 were scored again after the seasons 1996-97 to
+          2006-07 were added, so they are not a completely fresh test.
         </p>
       </section>
 
