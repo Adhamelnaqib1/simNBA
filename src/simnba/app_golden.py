@@ -1036,7 +1036,6 @@ SEASON_SIGMA = 12.0
 SEASON_MISS = 2.2
 SEASON_SEED = SEED
 SEASON_SIMS = 20_000
-SEASON_BATCHES = 20  # batch means give the Monte Carlo error of each stored number
 SEASON_DRAWS = 100
 SEASON_PACE: tuple[float, ...] = (98.0, 100.0, 101.5, 99.0)
 SEASON_CONF: tuple[int, ...] = (0, 0, 1, 1)
@@ -1059,25 +1058,6 @@ def _season_schedule() -> list[tuple[int, int]]:
     return [(h, a) for _ in range(2) for h in range(teams) for a in range(teams) if h != a]
 
 
-def _batch_errors(wins: FloatArray) -> dict[str, FloatArray]:
-    """Monte Carlo standard errors of the mean and of the 2.5 and 97.5 percentiles.
-
-    The seasons are cut into consecutive batches; the spread of the batch values over sqrt(batches)
-    is the standard error of the whole run. Batches are used rather than a formula because a
-    percentile of a discrete win count has no simple error.
-    """
-    parts = np.array_split(wins, SEASON_BATCHES, axis=0)
-    means = np.stack([part.mean(axis=0) for part in parts])
-    lows = np.stack([np.percentile(part, 2.5, axis=0) for part in parts])
-    highs = np.stack([np.percentile(part, 97.5, axis=0) for part in parts])
-    root = math.sqrt(SEASON_BATCHES)
-    return {
-        "mean": means.std(axis=0, ddof=1) / root,
-        "lo": lows.std(axis=0, ddof=1) / root,
-        "hi": highs.std(axis=0, ddof=1) / root,
-    }
-
-
 def build_season() -> dict[str, Any]:
     """Per-game win chances and a small league's season wins, from seeded synthetic nets."""
     rng = _rng(SEASON_SECTION)
@@ -1090,7 +1070,13 @@ def build_season() -> dict[str, Any]:
         net, SEASON_MISS, pace, games, SEASON_HCA, SEASON_SIGMA, SEASON_SIMS, SEASON_SEED
     )
     mean, lo, hi = wins_summary(wins)
-    errors = _batch_errors(wins.astype(np.float64))
+    # Seasons are independent, so the standard error of a mean is the spread over root n. A
+    # percentile of integer wins is not smooth, so the range ends are stored as the share of
+    # seasons at or below the low end and at or above the high end; the TypeScript test compares
+    # those shares with a two-proportion standard error.
+    mean_se = wins.std(axis=0, ddof=1) / math.sqrt(SEASON_SIMS)
+    lo_share = (wins <= lo).mean(axis=0)
+    hi_share = (wins >= hi).mean(axis=0)
     cases = []
     for net_home, net_away, possessions in SEASON_GAME_CASES:
         chance = game_win_prob([net_home], [net_away], [possessions], SEASON_HCA, SEASON_SIGMA)
@@ -1120,9 +1106,9 @@ def build_season() -> dict[str, Any]:
             "mean": mean.tolist(),
             "lo": lo.tolist(),
             "hi": hi.tolist(),
-            "meanSe": errors["mean"].tolist(),
-            "loSe": errors["lo"].tolist(),
-            "hiSe": errors["hi"].tolist(),
+            "meanSe": mean_se.tolist(),
+            "loShare": lo_share.tolist(),
+            "hiShare": hi_share.tolist(),
         },
     }
 

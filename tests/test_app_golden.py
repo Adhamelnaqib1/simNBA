@@ -503,9 +503,9 @@ def test_season_game_chances_are_the_normal_margin_model() -> None:
         assert fresh[0] == pytest.approx(case["expected"], rel=1e-12, abs=1e-15)
 
 
-def test_season_stored_errors_are_batch_means_of_a_fresh_run() -> None:
+def test_season_stored_numbers_equal_a_fresh_run() -> None:
     fresh = golden.build_season()
     saved = _committed("season.json")
-    for key in ("mean", "lo", "hi", "meanSe", "loSe", "hiSe"):
+    for key in ("mean", "lo", "hi", "meanSe", "loShare", "hiShare"):
         assert saved["expected"][key] == pytest.approx(fresh["expected"][key], rel=1e-12)
     assert all(se > 0 for se in saved["expected"]["meanSe"])
