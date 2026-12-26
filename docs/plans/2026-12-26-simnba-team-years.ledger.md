@@ -74,3 +74,4 @@ Note: simBoard.ts was removed with git rm on the T7 branch, its rules now live i
 Finding: that session is feat/simnba-recent-ratings ("pick the season of a player"). By its ledger its 914-request fetch is approved but waits for its T12 and T20, and its site tasks wait for team-years in main. No file is changed on both branches so far; the main database is unchanged since 2026-12-23
 Decision: keep simNBA-worktrees/ty and its data/ (raw 2026-27 logs, rosters, schedule) after this plan; that session reads them
 Task T8: rulings done (556f863, 218ca29; site 1,353 passed, 14 skipped; e2e season 68, shell and parts 64 passed). Review running (reviewer)
+Task T7: rulings done (32159ab, 7a02951, d9ef32c; site 1,320 passed, 13 skipped; e2e games, team, parts 509 passed). Review running (reviewer)
