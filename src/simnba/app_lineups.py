@@ -10,7 +10,7 @@ draws, level, home term, points distribution, usage adjustment, pace and seed as
 the lineup table changed. The actual-lineup probabilities must reproduce Phase 4's saved ``sim``
 column, or the comparison is not against the tested simulator and the run raises.
 
-Data tiers used: play-by-play (stints, 2007-08+) for lineups and possessions; RAPM draws and the
+Data tiers used: play-by-play (stints, 1996-97+) for lineups and possessions; RAPM draws and the
 usage curve come from the box and play-by-play tiers.
 """
 
@@ -39,6 +39,7 @@ from simnba.app_range import (
 )
 from simnba.config import (
     DUCKDB_PATH,
+    PBP_BACKFILL_FIRST_SEASON,
     PROCESSED_DIR,
     ROOT,
     TRAIN_LAST,
@@ -77,7 +78,7 @@ N_LINEUPS = 20_000  # five-man draws per team-season-side
 N_SIMS = 2_000  # the Phase 4 simulation count
 B_DRAWS = 100  # the Phase 4 RAPM bootstrap count
 SEED = 42  # the Phase 4 seed
-STINT_FIRST = "2007-08"  # lineups exist from the play-by-play tier (Phase 4 uses the same start)
+STINT_FIRST = PBP_BACKFILL_FIRST_SEASON  # lineups exist from the play-by-play tier
 USAGE_FIRST = "1996-97"
 TIERS = ["pbp", "rotation", "box"]
 Z_CUTOFF = 1.96

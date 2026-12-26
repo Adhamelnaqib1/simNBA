@@ -147,7 +147,7 @@ export interface Slot {
   minutes: number;
 }
 
-/** field.json: every real team season since 2007-08. */
+/** field.json: every real team season since 1996-97. */
 export interface FieldFile {
   seasons: FieldPoint[];
 }
@@ -266,7 +266,7 @@ export interface EraModel {
   qHi: number;
 }
 
-/** eras/players.json: everyone the era machine knows, also players from before 2007-08. */
+/** eras/players.json: everyone the era machine knows, also players who have no rating. */
 export interface EraPlayersFile {
   players: EraPlayer[];
 }

@@ -22,6 +22,7 @@ import pytest
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings, read_stints
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.projection import oncourt_shares, project_teams, team_ratings
 from simnba.stats_util import clustered_se
 
@@ -1737,7 +1738,8 @@ def test_real_field_names_and_player_positions_are_the_source_ones(real_export: 
     try:
         logs = con.execute(
             "SELECT DISTINCT season, team_id, team_abbreviation, team_name "
-            "FROM raw_leaguegamelog__t WHERE season BETWEEN '2007-08' AND '2025-26'"
+            "FROM raw_leaguegamelog__t WHERE season BETWEEN ? AND '2025-26'",
+            [PBP_BACKFILL_FIRST_SEASON],
         ).fetchall()
         rosters = con.execute(
             "SELECT player_id, season, position FROM raw_commonteamroster__commonteamroster "
@@ -1931,7 +1933,7 @@ def test_real_lineup_style_and_missing_usage_are_the_saved_values(real_export: P
     assert sim["verdict"] == check["verdict"]
     assert sim["difference"] == pytest.approx(float(check["difference"]), rel=1e-12)
     assert sim["z"] == pytest.approx(float(check["z_two_team"]), rel=1e-12)
-    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2454
+    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2451
     assert sim["verdict"] == (
         "sampled_worse" if float(check["z_two_team"]) >= NORMAL_95 else "sampled_ok"
     )

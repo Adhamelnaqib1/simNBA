@@ -37,6 +37,7 @@ from scipy.special import ndtr
 from simnba.app_model import AppRatings, fit_app_rapm, read_stints, season_range
 from simnba.config import (
     HELDOUT_SEASONS,
+    PBP_BACKFILL_FIRST_SEASON,
     PROCESSED_DIR,
     ROOT,
     SEED,
@@ -72,7 +73,7 @@ PAIR_COLUMNS = [
     "scale",
 ]
 HELDOUT_LOG = "heldout_log.jsonl"  # one line per held-out run, appended before the stage starts
-FIRST_SEASON = "2007-08"
+FIRST_SEASON = PBP_BACKFILL_FIRST_SEASON  # the play-by-play tier's first season
 LAST_LEARNING = "2023-24"
 ORIGIN_FIRST = "2010-11"
 ORIGIN_LAST = "2022-23"
