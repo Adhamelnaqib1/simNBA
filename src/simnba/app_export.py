@@ -66,9 +66,12 @@ def as_int(value: Any) -> int:
 CONTRACT_VERSION = 3
 # The season the site projects and the held-out check is named for (user decision 2026-12-16).
 LATEST_SEASON = "2025-26"
-# One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.0005 points,
-# which is below the 0.005 tolerance of the brief. At this step the Int16 range is +-32 points.
-DRAW_SCALE = 2.0**-10
+# One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.004 points,
+# which is below ROUNDING_LIMIT (0.005). The next coarser step would give 0.0078, above it, so
+# 2^-7 is the coarsest step allowed. draws.bin holds 2,858 players since 1996-97, and a coarser
+# step compresses better, which keeps the first visit of a page under 1.5 MB gzipped. At this
+# step the Int16 range is +-256 points.
+DRAW_SCALE = 2.0**-7
 INT16_MAX = 32767
 # A team plays five players for 48 minutes: 240 minutes a game, in tenths for exact sums.
 TEAM_MINUTES = 240.0
