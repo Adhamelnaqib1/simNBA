@@ -1,0 +1,1084 @@
+{
+  "seasons": [
+    {
+      "season": "1996-97",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 5.6,
+      "ortg": 112.85,
+      "drtg": 107.25
+    },
+    {
+      "season": "1996-97",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -3.27,
+      "ortg": 105.19,
+      "drtg": 108.46
+    },
+    {
+      "season": "1996-97",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 0.51,
+      "ortg": 115.63,
+      "drtg": 115.12
+    },
+    {
+      "season": "1996-97",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -6.64,
+      "ortg": 109.18,
+      "drtg": 115.82
+    },
+    {
+      "season": "1997-98",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -7.35,
+      "ortg": 109.7,
+      "drtg": 117.05
+    },
+    {
+      "season": "1997-98",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 3.74,
+      "ortg": 112.93,
+      "drtg": 109.19
+    },
+    {
+      "season": "1997-98",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 6.28,
+      "ortg": 114.18,
+      "drtg": 107.9
+    },
+    {
+      "season": "1997-98",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 2.06,
+      "ortg": 107.26,
+      "drtg": 105.2
+    },
+    {
+      "season": "1998-99",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 1.24,
+      "ortg": 112.03,
+      "drtg": 110.79
+    },
+    {
+      "season": "1998-99",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 1.33,
+      "ortg": 110.69,
+      "drtg": 109.36
+    },
+    {
+      "season": "1998-99",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 7.44,
+      "ortg": 116.75,
+      "drtg": 109.31
+    },
+    {
+      "season": "1998-99",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -7.87,
+      "ortg": 108.11,
+      "drtg": 115.98
+    },
+    {
+      "season": "1999-00",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 4.33,
+      "ortg": 116.69,
+      "drtg": 112.36
+    },
+    {
+      "season": "1999-00",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -4.56,
+      "ortg": 104.04,
+      "drtg": 108.6
+    },
+    {
+      "season": "1999-00",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 2.38,
+      "ortg": 113.45,
+      "drtg": 111.07
+    },
+    {
+      "season": "1999-00",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 11.69,
+      "ortg": 117.22,
+      "drtg": 105.53
+    },
+    {
+      "season": "2000-01",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 5.22,
+      "ortg": 113.71,
+      "drtg": 108.49
+    },
+    {
+      "season": "2000-01",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 5.59,
+      "ortg": 116.29,
+      "drtg": 110.7
+    },
+    {
+      "season": "2000-01",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 6.71,
+      "ortg": 115.12,
+      "drtg": 108.41
+    },
+    {
+      "season": "2000-01",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -1.2,
+      "ortg": 105.36,
+      "drtg": 106.56
+    },
+    {
+      "season": "2001-02",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 1.67,
+      "ortg": 108.57,
+      "drtg": 106.9
+    },
+    {
+      "season": "2001-02",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -0.56,
+      "ortg": 115.8,
+      "drtg": 116.36
+    },
+    {
+      "season": "2001-02",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 5.23,
+      "ortg": 112.09,
+      "drtg": 106.86
+    },
+    {
+      "season": "2001-02",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 2.27,
+      "ortg": 110.53,
+      "drtg": 108.26
+    },
+    {
+      "season": "2002-03",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 4.56,
+      "ortg": 116.82,
+      "drtg": 112.26
+    },
+    {
+      "season": "2002-03",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 3.56,
+      "ortg": 112.96,
+      "drtg": 109.4
+    },
+    {
+      "season": "2002-03",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -4.97,
+      "ortg": 102.95,
+      "drtg": 107.92
+    },
+    {
+      "season": "2002-03",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -5.95,
+      "ortg": 106.53,
+      "drtg": 112.48
+    },
+    {
+      "season": "2003-04",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 3.6,
+      "ortg": 111.39,
+      "drtg": 107.79
+    },
+    {
+      "season": "2003-04",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -7.82,
+      "ortg": 109.45,
+      "drtg": 117.27
+    },
+    {
+      "season": "2003-04",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -0.17,
+      "ortg": 107.16,
+      "drtg": 107.33
+    },
+    {
+      "season": "2003-04",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 1.89,
+      "ortg": 110.09,
+      "drtg": 108.2
+    },
+    {
+      "season": "2004-05",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -3.84,
+      "ortg": 109.29,
+      "drtg": 113.13
+    },
+    {
+      "season": "2004-05",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 14.05,
+      "ortg": 117.93,
+      "drtg": 103.88
+    },
+    {
+      "season": "2004-05",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -0.24,
+      "ortg": 110.93,
+      "drtg": 111.17
+    },
+    {
+      "season": "2004-05",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 0.41,
+      "ortg": 110.66,
+      "drtg": 110.25
+    },
+    {
+      "season": "2005-06",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -5.38,
+      "ortg": 109.64,
+      "drtg": 115.02
+    },
+    {
+      "season": "2005-06",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -1.35,
+      "ortg": 109.14,
+      "drtg": 110.49
+    },
+    {
+      "season": "2005-06",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -0.43,
+      "ortg": 111.0,
+      "drtg": 111.43
+    },
+    {
+      "season": "2005-06",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -4.68,
+      "ortg": 110.32,
+      "drtg": 115.0
+    },
+    {
+      "season": "2006-07",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -0.73,
+      "ortg": 110.97,
+      "drtg": 111.7
+    },
+    {
+      "season": "2006-07",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 3.8,
+      "ortg": 110.79,
+      "drtg": 106.99
+    },
+    {
+      "season": "2006-07",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 0.88,
+      "ortg": 107.68,
+      "drtg": 106.8
+    },
+    {
+      "season": "2006-07",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 3.62,
+      "ortg": 111.77,
+      "drtg": 108.15
+    },
+    {
+      "season": "2007-08",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -5.2,
+      "ortg": 106.75,
+      "drtg": 111.95
+    },
+    {
+      "season": "2007-08",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 9.14,
+      "ortg": 113.1,
+      "drtg": 103.96
+    },
+    {
+      "season": "2007-08",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 6.63,
+      "ortg": 117.76,
+      "drtg": 111.13
+    },
+    {
+      "season": "2007-08",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -4.69,
+      "ortg": 110.58,
+      "drtg": 115.27
+    },
+    {
+      "season": "2008-09",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 2.7,
+      "ortg": 111.28,
+      "drtg": 108.58
+    },
+    {
+      "season": "2008-09",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 13.08,
+      "ortg": 119.78,
+      "drtg": 106.7
+    },
+    {
+      "season": "2008-09",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -3.78,
+      "ortg": 110.61,
+      "drtg": 114.39
+    },
+    {
+      "season": "2008-09",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -3.87,
+      "ortg": 106.72,
+      "drtg": 110.59
+    },
+    {
+      "season": "2009-10",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -8.06,
+      "ortg": 112.55,
+      "drtg": 120.61
+    },
+    {
+      "season": "2009-10",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -3.38,
+      "ortg": 107.43,
+      "drtg": 110.81
+    },
+    {
+      "season": "2009-10",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 2.31,
+      "ortg": 113.63,
+      "drtg": 111.32
+    },
+    {
+      "season": "2009-10",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -6.44,
+      "ortg": 106.19,
+      "drtg": 112.63
+    },
+    {
+      "season": "2010-11",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -1.35,
+      "ortg": 111.43,
+      "drtg": 112.78
+    },
+    {
+      "season": "2010-11",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 0.48,
+      "ortg": 115.53,
+      "drtg": 115.05
+    },
+    {
+      "season": "2010-11",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 0.39,
+      "ortg": 112.63,
+      "drtg": 112.24
+    },
+    {
+      "season": "2010-11",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -3.85,
+      "ortg": 106.61,
+      "drtg": 110.46
+    },
+    {
+      "season": "2011-12",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 2.48,
+      "ortg": 111.88,
+      "drtg": 109.4
+    },
+    {
+      "season": "2011-12",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 3.69,
+      "ortg": 111.39,
+      "drtg": 107.7
+    },
+    {
+      "season": "2011-12",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -2.47,
+      "ortg": 117.14,
+      "drtg": 119.61
+    },
+    {
+      "season": "2011-12",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -3.16,
+      "ortg": 109.44,
+      "drtg": 112.6
+    },
+    {
+      "season": "2012-13",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -5.99,
+      "ortg": 110.06,
+      "drtg": 116.05
+    },
+    {
+      "season": "2012-13",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 1.43,
+      "ortg": 112.74,
+      "drtg": 111.31
+    },
+    {
+      "season": "2012-13",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -1.39,
+      "ortg": 110.11,
+      "drtg": 111.5
+    },
+    {
+      "season": "2012-13",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -6.7,
+      "ortg": 107.0,
+      "drtg": 113.7
+    },
+    {
+      "season": "2013-14",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -5.0,
+      "ortg": 108.14,
+      "drtg": 113.14
+    },
+    {
+      "season": "2013-14",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -3.86,
+      "ortg": 111.52,
+      "drtg": 115.38
+    },
+    {
+      "season": "2013-14",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -4.16,
+      "ortg": 110.93,
+      "drtg": 115.09
+    },
+    {
+      "season": "2013-14",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -6.13,
+      "ortg": 107.31,
+      "drtg": 113.44
+    },
+    {
+      "season": "2014-15",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -1.68,
+      "ortg": 110.1,
+      "drtg": 111.78
+    },
+    {
+      "season": "2014-15",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -3.46,
+      "ortg": 111.29,
+      "drtg": 114.75
+    },
+    {
+      "season": "2014-15",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -9.37,
+      "ortg": 102.92,
+      "drtg": 112.29
+    },
+    {
+      "season": "2014-15",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -10.81,
+      "ortg": 105.02,
+      "drtg": 115.83
+    },
+    {
+      "season": "2015-16",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -3.87,
+      "ortg": 103.11,
+      "drtg": 106.98
+    },
+    {
+      "season": "2015-16",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -13.26,
+      "ortg": 104.3,
+      "drtg": 117.56
+    },
+    {
+      "season": "2015-16",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -5.62,
+      "ortg": 105.84,
+      "drtg": 111.46
+    },
+    {
+      "season": "2015-16",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 5.06,
+      "ortg": 108.86,
+      "drtg": 103.8
+    },
+    {
+      "season": "2016-17",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -4.0,
+      "ortg": 109.65,
+      "drtg": 113.65
+    },
+    {
+      "season": "2016-17",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -4.5,
+      "ortg": 110.26,
+      "drtg": 114.76
+    },
+    {
+      "season": "2016-17",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -1.48,
+      "ortg": 109.55,
+      "drtg": 111.03
+    },
+    {
+      "season": "2016-17",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -2.91,
+      "ortg": 109.46,
+      "drtg": 112.37
+    },
+    {
+      "season": "2017-18",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 6.15,
+      "ortg": 118.6,
+      "drtg": 112.45
+    },
+    {
+      "season": "2017-18",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 3.25,
+      "ortg": 111.78,
+      "drtg": 108.53
+    },
+    {
+      "season": "2017-18",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -8.88,
+      "ortg": 107.98,
+      "drtg": 116.86
+    },
+    {
+      "season": "2017-18",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -0.8,
+      "ortg": 106.55,
+      "drtg": 107.35
+    },
+    {
+      "season": "2018-19",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 1.32,
+      "ortg": 110.61,
+      "drtg": 109.29
+    },
+    {
+      "season": "2018-19",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 17.28,
+      "ortg": 118.82,
+      "drtg": 101.54
+    },
+    {
+      "season": "2018-19",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -1.4,
+      "ortg": 112.45,
+      "drtg": 113.85
+    },
+    {
+      "season": "2018-19",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -1.9,
+      "ortg": 106.52,
+      "drtg": 108.42
+    },
+    {
+      "season": "2019-20",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -4.79,
+      "ortg": 112.73,
+      "drtg": 117.52
+    },
+    {
+      "season": "2019-20",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 2.64,
+      "ortg": 107.32,
+      "drtg": 104.68
+    },
+    {
+      "season": "2019-20",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -2.2,
+      "ortg": 114.89,
+      "drtg": 117.09
+    },
+    {
+      "season": "2019-20",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 7.52,
+      "ortg": 109.66,
+      "drtg": 102.14
+    },
+    {
+      "season": "2020-21",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 6.6,
+      "ortg": 116.81,
+      "drtg": 110.21
+    },
+    {
+      "season": "2020-21",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 4.67,
+      "ortg": 115.5,
+      "drtg": 110.83
+    },
+    {
+      "season": "2020-21",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 0.31,
+      "ortg": 109.5,
+      "drtg": 109.19
+    },
+    {
+      "season": "2020-21",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 0.15,
+      "ortg": 116.89,
+      "drtg": 116.74
+    },
+    {
+      "season": "2021-22",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -4.8,
+      "ortg": 102.45,
+      "drtg": 107.25
+    },
+    {
+      "season": "2021-22",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 8.58,
+      "ortg": 118.11,
+      "drtg": 109.53
+    },
+    {
+      "season": "2021-22",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -5.46,
+      "ortg": 105.56,
+      "drtg": 111.02
+    },
+    {
+      "season": "2021-22",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -0.04,
+      "ortg": 110.57,
+      "drtg": 110.61
+    },
+    {
+      "season": "2022-23",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -0.68,
+      "ortg": 109.08,
+      "drtg": 109.76
+    },
+    {
+      "season": "2022-23",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -3.16,
+      "ortg": 109.18,
+      "drtg": 112.34
+    },
+    {
+      "season": "2022-23",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -2.09,
+      "ortg": 107.75,
+      "drtg": 109.84
+    },
+    {
+      "season": "2022-23",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -5.8,
+      "ortg": 110.42,
+      "drtg": 116.22
+    },
+    {
+      "season": "2023-24",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 1.93,
+      "ortg": 112.49,
+      "drtg": 110.56
+    },
+    {
+      "season": "2023-24",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 0.52,
+      "ortg": 113.14,
+      "drtg": 112.62
+    },
+    {
+      "season": "2023-24",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 2.32,
+      "ortg": 115.35,
+      "drtg": 113.03
+    },
+    {
+      "season": "2023-24",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 1.8,
+      "ortg": 118.18,
+      "drtg": 116.38
+    },
+    {
+      "season": "2024-25",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": 1.5,
+      "ortg": 110.84,
+      "drtg": 109.34
+    },
+    {
+      "season": "2024-25",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": 1.46,
+      "ortg": 114.53,
+      "drtg": 113.07
+    },
+    {
+      "season": "2024-25",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": 5.53,
+      "ortg": 110.62,
+      "drtg": 105.09
+    },
+    {
+      "season": "2024-25",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": -8.72,
+      "ortg": 103.67,
+      "drtg": 112.39
+    },
+    {
+      "season": "2025-26",
+      "teamId": 1,
+      "abbr": "NFK",
+      "name": "Northfield Kestrels",
+      "net": -0.13,
+      "ortg": 114.08,
+      "drtg": 114.21
+    },
+    {
+      "season": "2025-26",
+      "teamId": 2,
+      "abbr": "BAY",
+      "name": "Bayport Lanterns",
+      "net": -9.3,
+      "ortg": 105.85,
+      "drtg": 115.15
+    },
+    {
+      "season": "2025-26",
+      "teamId": 3,
+      "abbr": "CRF",
+      "name": "Cold River Foxes",
+      "net": -3.69,
+      "ortg": 108.86,
+      "drtg": 112.55
+    },
+    {
+      "season": "2025-26",
+      "teamId": 4,
+      "abbr": "HAL",
+      "name": "Halvard Tides",
+      "net": 4.88,
+      "ortg": 112.67,
+      "drtg": 107.79
+    }
+  ]
+}

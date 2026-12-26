@@ -1,0 +1,79 @@
+# simNBA web app
+
+Six tools and a testing page: Team builder, Player swap, System fit, Era machine, Simulator, Trade
+lab, and How it was tested. It is a static site. The browser loads data files and computes every
+answer itself, so there is no server and no account.
+
+## Run it
+
+Tested with Node 26. The data files are not in git; make them first (next section).
+
+```bash
+npm --prefix web ci
+```
+
+```bash
+npm --prefix web run dev
+```
+
+## Make the data files
+
+Run from the repository root. Both commands read saved models and outputs (Phases 2 to 6), write to
+`web/public/data/`, and make no live request. `--main` is the folder with
+`models/`, `outputs/` and `data/`; `--app` the one with `models/app/` and `outputs/app/`.
+
+```bash
+uv run python -m simnba.app_export --db data/simnba.duckdb --main . --app . --out web/public/data
+```
+
+```bash
+uv run python -m simnba.app_export_eras --db data/simnba.duckdb --main . --app . --out web/public/data
+```
+
+The saved models behind them come from `simnba.app_model` (player ratings to 2025-26),
+`simnba.app_range` (likely ranges, pull toward the average) and `simnba.app_lineups` (sampled
+fives). Running those three again fits or scores again; the last two use the held-out seasons, so
+do it only for a planned change of the model. The shape of every file is `lib/data/types.ts`, and
+the loader refuses files of another contract version.
+
+## Checks
+
+| What | Command (from the repository root) |
+|---|---|
+| Types, lint, unit tests | `npm --prefix web run typecheck`, `npm --prefix web run lint`, `npm --prefix web test` |
+| Unit tests on the real files too | `SIMNBA_SITE_DATA=$PWD/web/public/data npm --prefix web test` |
+| Site build, checked for sample numbers | `npm --prefix web run build` |
+| Browser tests on real data | `npm --prefix web run build`, then `npm --prefix web run e2e -- --project=real --project=real-phone` |
+| Browser tests on the test pages | `npm --prefix web run build:e2e`, then `npm --prefix web run e2e -- --project=desktop --project=phone` |
+
+Both builds write `web/out`. Run `npm --prefix web run build` last before you publish: the other
+build contains test pages with made-up numbers. The browser tests use the installed Chrome;
+`SIMNBA_E2E_BROWSER` names another Chromium.
+
+`tests/golden/` holds answers of the Python functions on made-up input. The TypeScript in
+`lib/model/` must give the same numbers. `uv run python -m simnba.app_golden --out web/tests`
+writes them again.
+
+## Publish
+
+Publish the folder `web/out`. A host that builds from git has no data files, so build on this
+computer and upload the folder. Two things to check on the host:
+
+- It compresses JSON (gzip or Brotli). The Simulator page is about 3 MB without it. Vercel and
+  Cloudflare do this by default. The `.bin` files may stay uncompressed.
+- It keeps the trailing slash of the addresses (`/simulator/`).
+
+The site then publishes figures derived from stats.nba.com data.
+
+## Where things are
+
+| Folder | What |
+|---|---|
+| `app/` | One route per tool. `app/parts/` are test pages and exist only in `build:e2e` |
+| `components/board`, `components/charts`, `components/ui` | Magnet board, range marks and charts, pickers and buttons |
+| `components/pages` | The pages of the tools |
+| `lib/model` | The formulas, ported from Python |
+| `lib/engine` | Answers of each tool, built from `lib/model` and the data files |
+| `lib/data`, `lib/state` | File loading and checks; state in the address, minutes, undo |
+
+New pages use the tokens in `app/tokens.css`: no colour or font outside them.

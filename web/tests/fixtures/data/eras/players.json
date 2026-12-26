@@ -1,0 +1,364 @@
+{
+  "players": [
+    {
+      "id": 1001,
+      "name": "Marlo Quill",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1002,
+      "name": "Dane Delacroix",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1003,
+      "name": "Ines Vinter",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1004,
+      "name": "Ruben Rasmussen",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1005,
+      "name": "Tessa Penhale",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1006,
+      "name": "Oskar Kaur",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1007,
+      "name": "Lena Ostrowski",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1008,
+      "name": "Caspian Adebayo",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1009,
+      "name": "Ada Quill",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1010,
+      "name": "Felix Delacroix",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1011,
+      "name": "Marlo Vinter",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1012,
+      "name": "Dane Rasmussen",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1013,
+      "name": "Ines Penhale",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1014,
+      "name": "Ruben Kaur",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1015,
+      "name": "Tessa Ostrowski",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1016,
+      "name": "Oskar Adebayo",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1017,
+      "name": "Lena Quill",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1018,
+      "name": "Caspian Delacroix",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1019,
+      "name": "Ada Vinter",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1020,
+      "name": "Felix Rasmussen",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1021,
+      "name": "Marlo Penhale",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1022,
+      "name": "Dane Kaur",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1023,
+      "name": "Ines Ostrowski",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1024,
+      "name": "Ruben Adebayo",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1025,
+      "name": "Tessa Quill",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1026,
+      "name": "Oskar Delacroix",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1027,
+      "name": "Lena Vinter",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1028,
+      "name": "Caspian Rasmussen",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1029,
+      "name": "Ada Penhale",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1030,
+      "name": "Felix Kaur",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1031,
+      "name": "Marlo Ostrowski",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1032,
+      "name": "Dane Adebayo",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1033,
+      "name": "Ines Quill",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1034,
+      "name": "Ruben Delacroix",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1035,
+      "name": "Tessa Vinter",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1036,
+      "name": "Oskar Rasmussen",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1037,
+      "name": "Lena Penhale",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1038,
+      "name": "Caspian Kaur",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1039,
+      "name": "Ada Ostrowski",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "id": 1040,
+      "name": "Felix Adebayo",
+      "seasons": [
+        0,
+        1,
+        2
+      ]
+    }
+  ]
+}

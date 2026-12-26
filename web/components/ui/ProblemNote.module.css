@@ -1,0 +1,7 @@
+.note {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  color: var(--ink);
+  max-width: 70ch;
+}

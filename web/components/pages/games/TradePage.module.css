@@ -1,0 +1,197 @@
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* The page's sections sit one section gap apart: the boards, the results and the note. */
+.page {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.boards {
+  display: grid;
+  gap: var(--space-6);
+  align-items: start;
+}
+
+/* The hint, then the summary: one line high in both cases, so the boards keep their place. */
+.status {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  margin: 0;
+  min-height: 1lh;
+  line-height: 1.5;
+  color: var(--ink);
+  font-size: var(--size-small);
+}
+
+/* On a wide screen the first team, the lane and the second team sit side by side. Each team is its
+   own column, so a team's minutes can open without moving the other team's buttons out of line:
+   the two teams have the same rows above their buttons. A phone stacks each team as its own block. */
+@media (min-width: 1100px) {
+  .boards {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 0.8fr) minmax(0, 1fr);
+  }
+
+  .first {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .second {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  /* The line keeps its height with the summary in it, so the teams do not move; the summary is out of sight. */
+  .status[data-lane="yes"] {
+    visibility: hidden;
+  }
+
+  .lane {
+    grid-column: 2;
+    grid-row: 2;
+    --board-tray-min: 160px;
+  }
+}
+
+.team {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-width: 0;
+  border-top: 4px solid var(--accent);
+  padding-top: var(--space-3);
+}
+
+.second {
+  border-top-color: var(--other);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.name {
+  font-family: var(--body);
+  font-size: var(--size-section);
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.change {
+  margin-left: auto;
+}
+
+.quietRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The reason a button is off, on its own line under the buttons. */
+.reason {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.lane {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+/* Below 1100px only the summary line stays in view, at the top of the boards. The trays scroll away. */
+@media (max-width: 1099px) {
+  .status[data-lane="yes"] {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--paper);
+  }
+}
+
+.results {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+@media (min-width: 720px) {
+  .results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.minutes {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.minutesHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.minutesTitle {
+  font-family: var(--body);
+  font-size: var(--size-lead);
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.minutesList {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@media (min-width: 720px) {
+  .minutesList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 44rem;
+  }
+}
+
+.teamName {
+  font-family: var(--body);
+  font-size: var(--size-section);
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 var(--space-3);
+}
+
+/* The change in net rating sits clear of the first bar, so the bar reads as its own figure. */
+.verdict {
+  margin-bottom: var(--space-5);
+}
+
+.quiet {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+/* The site's link: ink, underlined, with a hit area of a control's height. Browser blue is never used. */
+/* A hit area of at least 24 px that takes no room: the padding is given back by an equal negative margin. */
+.link {
+  display: inline-block;
+  padding-block: var(--space-1);
+  margin-block: calc(var(--space-1) * -1);
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-underline-offset: 0.2em;
+}

@@ -1,0 +1,144 @@
+/* Layout only. Colours, sizes and spacing come from the tokens. */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.verdict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 68ch;
+  margin-bottom: var(--space-5);
+}
+
+/* The verdict is the largest text on the page after the title, so it is said at the lead size. */
+.lead {
+  font-size: var(--size-lead);
+  font-weight: 600;
+}
+
+.line {
+  color: var(--ink-2);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.choices:last-child {
+  margin-bottom: 0;
+}
+
+.choices > button {
+  flex: 1 1 0;
+  min-width: 160px;
+  height: auto;
+  min-height: 56px;
+  padding-block: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: start;
+}
+
+.caption {
+  line-height: 20px;
+  font-size: var(--size-small);
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.value {
+  line-height: 24px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The range column is 40% here and its words are long ("no change to no change"), so the track may
+   get as narrow as a tenth of the window; else the table scrolls sideways from 721 to 1180px. */
+.result {
+  --track-share: 10vw;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.title {
+  font-size: var(--size-section);
+  font-weight: 600;
+}
+
+.note {
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
+
+/* Both tables share one fixed layout, so the "no change" line sits at the same place in each. */
+.result table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.result :is(th, td):first-child {
+  width: 40%;
+}
+
+.result :is(th, td):nth-child(2) {
+  width: 20%;
+}
+
+/* On a phone the word "change" must fit its column, and a wrapped "no change" keeps clear space
+   from the range beside it, even at 320 pixels. */
+@media (max-width: 720px) {
+  .result :is(th, td):first-child {
+    width: 38%;
+  }
+
+  .result :is(th, td):nth-child(2) {
+    width: 24%;
+    padding-inline-end: var(--space-2);
+  }
+}
+
+/* The reference line is drawn only where the tracks are, so the note names it only there. */
+.lineNote {
+  display: none;
+}
+
+@media (min-width: 721px) {
+  .lineNote {
+    display: inline;
+  }
+}
+
+/* A word under a stat that says the range covers no change. Never colour alone. */
+.reading {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}
+
+@media (max-width: 720px) {
+  .choices > button {
+    flex-basis: 100%;
+  }
+}
+
+/* One quiet line under the two choices: the picker lists only players with fit data. */
+.pickNote {
+  margin: var(--space-2) 0 0;
+  font-size: var(--size-small);
+  color: var(--ink-2);
+}
+
+/* The line keeps its place until it is true, so the result does not move when the fit data comes. */
+.waiting {
+  visibility: hidden;
+}
