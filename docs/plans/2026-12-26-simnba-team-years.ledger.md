@@ -17,3 +17,5 @@ For T6 and T7 (from the T3 review): known years come from loadSeasonIndex; pages
 Decision: commit trailers of implementers name the model that wrote the commit (Haiku 5.5) — their own session instructions say so — cost if wrong: none
 Task T1: complete (branch feat/simnba-team-years-t1, commit e35c15d, review approved | 3 parked)
 Parked (Minor): T1 test of LAST_COMPLETE_SEASON uses the constant instead of the text; report_phase1's skip text misleads for the running season; a rerun for 2026-27 needs --refresh, or the cached rosters and logs go stale (T9 writes this into web/README.md)
+Task T3: complete (branch feat/simnba-team-years-t3, commits 6dc15aa..7852f75, approved in review round 2 | 2 parked)
+Parked (Minor): T3 the unknown-year sentence does not say home or away; the sample season answer fits only replaced teams 1 and 3
