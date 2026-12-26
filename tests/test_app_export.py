@@ -1075,12 +1075,12 @@ def _coverage_range_doc() -> dict[str, Any]:
     }
 
 
-def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> None:
+def test_netbefore_says_it_has_no_allowance_and_no_pull() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
     assert block["netBefore"]["what"] == (
         "Team net rating without the error allowance and without the pull toward the average, "
-        "as first published, given who really played"
+        "given who really played"
     )
     assert block["netBefore"]["held"] == 37
 
