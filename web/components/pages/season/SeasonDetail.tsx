@@ -25,6 +25,8 @@ export interface SeasonDetailProps {
   readonly playing: string;
   /** The season the built team is from. */
   readonly builtSeason: string;
+  /** True while the built team is its season's real roster, not an edited one. */
+  readonly real: boolean;
   /** The season the rosters were read for. */
   readonly currentSeason: string;
   readonly test: SeasonIndex["test"];
@@ -43,6 +45,7 @@ export function SeasonDetail({
   opponentsUnrated,
   playing,
   builtSeason,
+  real,
   currentSeason,
   test,
   ratingsLine,
@@ -56,7 +59,7 @@ export function SeasonDetail({
       <div className={styles.quietBlock}>
         {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
         {opponents === null ? null : <p className={styles.quiet}>{opponents}</p>}
-        {minutesLines(playing, builtSeason, currentSeason, answer.games).map((line) => (
+        {minutesLines(playing, builtSeason, currentSeason, answer.games, real).map((line) => (
           <p key={line} className={styles.quiet}>
             {line}
           </p>

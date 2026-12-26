@@ -178,21 +178,36 @@ describe("season words", () => {
   });
 
   it("says the minutes are only those so far in a season in progress, and the real minutes otherwise", () => {
-    expect(minutesLines("2026-27", "2026-27", "2026-27", 82)).toEqual([
+    expect(minutesLines("2026-27", "2026-27", "2026-27", 82, true)).toEqual([
       "For 2026-27 the minutes are only those so far. All 82 games are played from the first one, and results so far do not count.",
     ]);
-    expect(minutesLines("2012-13", "2012-13", "2026-27", 82)).toEqual([
+    expect(minutesLines("2012-13", "2012-13", "2026-27", 82, true)).toEqual([
       "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above.",
     ]);
-    expect(minutesLines("2012-13", "2026-27", "2026-27", 82)).toEqual([
+    expect(minutesLines("2012-13", "2026-27", "2026-27", 82, true)).toEqual([
       "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above. Your team's minutes are only those so far in 2026-27.",
     ]);
   });
 
+  it("does not say a built team's minutes are only those so far once the team is edited", () => {
+    expect(minutesLines("2012-13", "2026-27", "2026-27", 82, false)).toEqual([
+      "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above.",
+    ]);
+  });
+
   it("says what the page's roster and minutes are, one rating for all his years, and nothing about today's league", () => {
-    expect(seasonNote("2026-27", "2026-27", "2026-12-26")).toBe("Rosters of 26 December 2026, minutes so far this season.");
-    expect(seasonNote("2012-13", "2026-27", "2026-12-26")).toBe(
+    expect(seasonNote("2026-27", "2026-27", "2026-12-26", true)).toBe("Rosters of 26 December 2026, minutes so far this season.");
+    expect(seasonNote("2012-13", "2026-27", "2026-12-26", true)).toBe(
       "The roster and minutes are those of 2012-13; one rating per player for all his years.",
+    );
+  });
+
+  it("does not say the roster is a real one once the built team is edited, and names where it started", () => {
+    expect(seasonNote("2012-13", "2026-27", "2026-12-26", false)).toBe(
+      "Started from the 2012-13 roster; one rating per player for all his years.",
+    );
+    expect(seasonNote("2026-27", "2026-27", "2026-12-26", false)).toBe(
+      "Started from the rosters of 26 December 2026; one rating per player for all his years.",
     );
   });
 
@@ -303,6 +318,19 @@ describe("the next seed and the rating sentence", () => {
       { ...team(3, "C", "Three"), roster: [{ playerId: 3, minutes: 9 }] },
     ];
     expect(otherUnrated(teams, 3, players)).toBe(2);
+  });
+
+  it("counts only the other teams' unrated players who have minutes, as the engine does", () => {
+    const players = new Map([
+      [2, { o: null }],
+      [3, { o: null }],
+    ]);
+    const teams = [
+      { ...team(1, "A", "One"), roster: [{ playerId: 9, minutes: 0 }] },
+      { ...team(2, "B", "Two"), roster: [{ playerId: 2, minutes: 0 }, { playerId: 3, minutes: 6 }] },
+      { ...team(3, "C", "Three"), roster: [{ playerId: 8, minutes: 9 }] },
+    ];
+    expect(otherUnrated(teams, 3, players)).toBe(1);
   });
 });
 

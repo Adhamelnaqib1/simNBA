@@ -282,7 +282,7 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
   // The built team as the standings and the chart name it: its city and its season.
   const builtStanding = builtTeam === undefined ? UNNAMED_TEAM : standingName(city, builtSeason);
   const title = builtTeam === undefined ? PAGE_TITLE : teamTitle(city, builtSeason, state.view.real);
-  const note = seasonNote(builtSeason, files.teams.season, files.teams.asOf);
+  const note = seasonNote(builtSeason, files.teams.season, files.teams.asOf, state.view.real);
   const ratingsLine = ratingsSentence(files.meta.ratings.testedThrough, files.meta.ratings.trainSeasons[1], index.seasons);
   const loading = state.year.status === "loading" ? state.year.season : null;
   const failed = state.year.status === "failed" ? state.year.season : null;
@@ -391,6 +391,7 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                 opponentsUnrated={otherUnrated(state.file.teams, state.replaces, playersById)}
                 playing={state.playing}
                 builtSeason={builtSeason}
+                real={state.view.real}
                 currentSeason={files.teams.season}
                 test={index.test}
                 ratingsLine={ratingsLine}

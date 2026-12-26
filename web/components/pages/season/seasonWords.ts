@@ -91,23 +91,30 @@ export function unratedLine(names: readonly string[]): string | null {
  * still played from the first one. The built team's minutes and the season played are each named,
  * so a built team from one year and a season played in another read correctly.
  */
-export function minutesLines(playing: string, builtSeason: string, current: string, games: number): string[] {
+export function minutesLines(playing: string, builtSeason: string, current: string, games: number, real: boolean): string[] {
   if (playing === current) {
     return [
       `For ${playing} the minutes are only those so far. All ${count(games)} games are played from the first one, and results so far do not count.`,
     ];
   }
   const other = "Every other team plays with the minutes its players really had in the season it plays. Your team plays with the minutes shown above.";
-  return [builtSeason === current ? `${other} Your team's minutes are only those so far in ${builtSeason}.` : other];
+  // An edited team's minutes are its own, so only a real roster of the season so far is said to be partial.
+  return [builtSeason === current && real ? `${other} Your team's minutes are only those so far in ${builtSeason}.` : other];
 }
 
 /**
- * The line under the page's title. The season in progress says when its rosters were read; any other
- * season says only what is true of this page: whose roster and minutes they are, and the one rating.
+ * The line under the page's title. An edited team says where its roster started. A real roster of the
+ * season in progress says when its rosters were read; any other real roster says whose roster and
+ * minutes they are, and the one rating.
  */
-export function seasonNote(builtSeason: string, current: string, asOf: string): string {
+export function seasonNote(builtSeason: string, current: string, asOf: string, real: boolean): string {
+  const rating = "one rating per player for all his years.";
+  if (!real) {
+    const start = builtSeason === current ? `the rosters of ${asOfWords(asOf)}` : `the ${builtSeason} roster`;
+    return `Started from ${start}; ${rating}`;
+  }
   if (builtSeason === current) return `Rosters of ${asOfWords(asOf)}, minutes so far this season.`;
-  return `The roster and minutes are those of ${builtSeason}; one rating per player for all his years.`;
+  return `The roster and minutes are those of ${builtSeason}; ${rating}`;
 }
 
 /** The seed in words: the same choices always give the same seasons. */
