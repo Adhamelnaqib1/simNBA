@@ -2340,7 +2340,7 @@ def test_net_row_and_net_before_row_read_their_own_saved_cells() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": coverage}, summary)
     assert block["net"]["held"] == 51  # the after cell; before_no_miss holds 40
-    assert block["netBefore"]["held"] == 37  # as first published; before_no_miss holds 40
+    assert block["netBefore"]["held"] == 37  # the netBefore cell; before_no_miss holds 40
 
 
 def test_field_row_takes_offence_and_defence_from_their_own_columns() -> None:
