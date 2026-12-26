@@ -143,3 +143,26 @@ describe("the state a page opens with", () => {
     expect(opening).toBeUndefined();
   });
 });
+
+describe("a franchise that moved keeps its id", () => {
+  it("opens the 2007-08 team with the name it had that year, from the one id it shares with today's team", async () => {
+    const OKC_ID = 1610612760;
+    const files = filesWith([{ ...team(OKC_ID, []), city: "Oklahoma City", name: "Thunder" }]);
+    const seattle: SeasonTeam = {
+      ...team(OKC_ID, [{ playerId: 7, minutes: 30 }]),
+      city: "Seattle",
+      name: "SuperSonics",
+      conf: "West",
+      record: { w: 31, l: 51 },
+    };
+    const loadTeams = async (season: string): Promise<readonly SeasonTeam[]> => {
+      if (season !== "2007-08") throw new Error(`no ${season}`);
+      return [seattle];
+    };
+    const opening = await loadOpening(files, { team: OKC_ID, season: "2007-08", slots: [], floor: [] }, loadTeams);
+    expect(opening?.roster.season).toBe("2007-08");
+    expect(opening?.roster.team).toBe(OKC_ID);
+    expect(opening?.teams.find((t) => t.id === OKC_ID)?.name).toBe("SuperSonics");
+    expect(opening?.dropped).toEqual([]);
+  });
+});

@@ -5,7 +5,7 @@ import { type Browser, type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
 import { tierWords } from "../../../components/ui/words";
-import { loadTeamFiles, openingState } from "../../../components/pages/team/teamFiles";
+import { loadOpening, loadTeamFiles } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
 import type { Meta, PlayersFile, TeamsFile, Tier } from "../../../lib/data/types";
 import { encodeSwap, encodeTrade } from "../../../lib/state/url";
@@ -25,10 +25,13 @@ test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 async function expectedOpeningNet(): Promise<string> {
   const loaders = realLoaders();
   const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
-  const start = openingState(files, { team: null, season: null, slots: [], floor: [] });
-  if (start === undefined) throw new Error("the real export has no team to open");
+  const opening = await loadOpening(files, { team: null, season: null, slots: [], floor: [] }, async (season) => [
+    ...(await loaders.loadSeason(season)).teams,
+  ]);
+  if (opening === undefined) throw new Error("the real export has no team to open");
+  const start = opening.roster;
   const answer = await realEngine().team(
-    { team: start.team, season: null, slots: [...start.slots], floor: floorIds(start) },
+    { team: start.team, season: start.season, slots: [...start.slots], floor: floorIds(start) },
     new AbortController().signal,
   );
   if (!answer.ok) throw new Error(`the engine gave a problem: ${JSON.stringify(answer.problem)}`);
