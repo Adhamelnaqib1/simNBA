@@ -57,12 +57,30 @@ def test_tiers_order() -> None:
         ("hustle", "2013-14", False),
         ("gamelogs", "1979-80", True),
         ("gamelogs", "2025-26", True),
-        ("gamelogs", "2026-27", False),
         ("pbp", "2026-27", False),
     ],
 )
 def test_tier_available(tier: config.Tier, season: str, expected: bool) -> None:
     assert config.tier_available(tier, season) is expected
+
+
+@pytest.mark.parametrize("tier", config.TIERS)
+def test_current_season_has_only_the_site_tiers(tier: config.Tier) -> None:
+    # The running season is fetched for the site's rosters and schedule only.
+    expected = tier in ("gamelogs", "schedule", "rosters")
+    assert config.tier_available(tier, "2026-27") is expected
+
+
+@pytest.mark.parametrize("tier", config.TIERS)
+def test_season_after_current_has_no_tiers(tier: config.Tier) -> None:
+    assert config.tier_available(tier, "2027-28") is False
+
+
+@pytest.mark.parametrize("tier", config.TIERS)
+def test_last_complete_season_is_unchanged_by_current_season(tier: config.Tier) -> None:
+    first_year = config.season_start_year(config.FIRST_SEASON[tier])
+    expected = first_year <= config.season_start_year(config.LAST_COMPLETE_SEASON)
+    assert config.tier_available(tier, config.LAST_COMPLETE_SEASON) is expected
 
 
 def test_season_start_year_rejects_trailing_newline() -> None:
