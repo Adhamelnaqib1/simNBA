@@ -140,7 +140,9 @@ export function Tray({ zone, emptyText, showLabel = false }: Props) {
               if (listEl !== null) pressMore(listEl);
             }}
           >
-            ›
+            <svg viewBox="0 0 12 12" width="12" height="12" focusable="false" aria-hidden="true">
+              <path d="M4 2l4 4-4 4" />
+            </svg>
           </Button>
         ) : null}
       </div>

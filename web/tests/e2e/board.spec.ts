@@ -1973,7 +1973,8 @@ test.describe("a tray that scrolls has a button beside its players", () => {
     await full.scrollIntoViewIfNeeded();
     const button = moreButton(full);
     await expect(button).toBeVisible();
-    await expect(button).toHaveText("›");
+    // The same chevron as the top nav's edge, drawn as an svg, not a text character.
+    await expect(button.locator("svg path")).toHaveAttribute("d", "M4 2l4 4-4 4");
     const box = await button.boundingBox();
     const list = await full.locator("[data-tray='bench']").boundingBox();
     if (box === null || list === null) throw new Error("no box");
