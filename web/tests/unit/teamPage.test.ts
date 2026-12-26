@@ -16,7 +16,9 @@ import {
   startingPlacement,
   topFive,
   untouched,
+  viewOf,
 } from "@/components/pages/team/rosterState";
+import { asOfWords, teamNote, teamTitle } from "@/components/pages/team/teamWords";
 import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
 import type { FieldFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
 
@@ -58,6 +60,7 @@ const SLOTS: Slot[] = [
 function start(slots: Slot[] = SLOTS, floorIds: number[] = []): RosterState {
   return {
     team: 1,
+    season: "2025-26",
     slots,
     placement: startingPlacement(slots, posOf, floorIds),
     note: { message: "", deltas: {} },
@@ -255,10 +258,10 @@ describe("the team's real roster", () => {
         { season: "2025-26", teamId: 1, abbr: "OKC", name: "Thunder", net: 10.14, ortg: 118, drtg: 108 },
       ],
     };
-    expect(realNetSentence(field, teams, OKC)).toBe(
+    expect(realNetSentence(field, "2025-26", OKC)).toBe(
       "In 2025-26 this team was really +10.1.",
     );
-    expect(realNetSentence({ seasons: [] }, teams, OKC)).toBe(null);
+    expect(realNetSentence({ seasons: [] }, "2025-26", OKC)).toBe(null);
   });
 
   it("picks the newest season's best net rating among the teams it knows", () => {
@@ -271,6 +274,74 @@ describe("the team's real roster", () => {
       ],
     };
     expect(firstVisitTeam(field, teams)).toBe(2);
+  });
+});
+
+describe("the season a state is from", () => {
+  it("is kept by every change to the roster", () => {
+    const base = start();
+    expect(addStep(base, 9, 12, null, "Player 9")).toMatchObject({ ok: true, state: { season: "2025-26" } });
+    expect(removeStep(base, 4, "Isaiah Hartenstein").season).toBe("2025-26");
+    expect(setMinutesStep(base, 1, 46, "Alex Caruso").season).toBe("2025-26");
+    const floor = base.placement[FLOOR.id] ?? [];
+    const from = floor.indexOf(1);
+    const to = from === 0 ? 1 : 0;
+    expect(moveStep(base, { playerId: 1, from: { zone: FLOOR.id, index: from }, to: { zone: FLOOR.id, index: to } }, names)).toMatchObject({ ok: true, state: { season: "2025-26" } });
+  });
+
+  it("names the real net rating of the season it is given, and of no other", () => {
+    const field: FieldFile = {
+      seasons: [
+        { season: "2012-13", teamId: 1, abbr: "OKC", name: "Thunder", net: -2.04, ortg: 0, drtg: 0 },
+      ],
+    };
+    const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
+    expect(realNetSentence(field, "2012-13", OKC)).toBe("In 2012-13 this team was really \u22122.0.");
+    expect(realNetSentence(field, "2025-26", OKC)).toBe(null);
+  });
+});
+
+describe("the state the editor reports", () => {
+  const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
+
+  it("says the team and whether its roster is the real one", () => {
+    const view = viewOf(start(), [OKC]);
+    expect(view.team).toBe(OKC);
+    expect(view.real).toBe(true);
+    expect(view.untouched).toBe(true);
+    expect(view.state).toEqual({ team: 1, season: "2025-26", slots: SLOTS, floor: expect.any(Array) });
+    expect([...view.state.floor].sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("is not the real roster once a minute changes, and the team is undefined when the season has none", () => {
+    const edited = setMinutesStep(start(), 1, 46, "Alex Caruso");
+    expect(viewOf(edited, [OKC]).real).toBe(false);
+    expect(viewOf(start(), []).team).toBe(undefined);
+    expect(viewOf(start(), []).real).toBe(false);
+  });
+});
+
+describe("the words of the title and the note", () => {
+  it("names the team and the season, and says when a roster is edited", () => {
+    expect(teamTitle("Miami", "2012-13", true)).toBe("Miami, 2012-13");
+    expect(teamTitle("Miami", "2012-13", false)).toBe("Miami 2012-13, your version");
+  });
+
+  it("says the date of the rosters of the season in progress, with no time zone shift", () => {
+    expect(teamNote({ season: "2026-27", current: "2026-27", newestFull: "2025-26", asOf: "2026-12-26" })).toBe(
+      "Rosters of 26 December 2026, minutes so far this season.",
+    );
+    expect(asOfWords("2026-01-01")).toBe("1 January 2026");
+  });
+
+  it("speaks of the newest full season as before, and of older seasons against today's league", () => {
+    const pages = { current: "2026-27", newestFull: "2025-26", asOf: "2026-12-26" };
+    expect(teamNote({ ...pages, season: "2025-26" })).toBe(
+      "How good this group should be from here, not how it did in 2025-26.",
+    );
+    expect(teamNote({ ...pages, season: "2012-13" })).toBe(
+      "How good this group should be against today's league, with one rating per player for all his years.",
+    );
   });
 });
 

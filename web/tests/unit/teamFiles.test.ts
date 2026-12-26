@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
+import { loadOpening, ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
 import type { FieldFile, Meta, Player, PlayersFile, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { TeamState } from "@/lib/state/url";
 
 function team(id: number, roster: Slot[]): Team {
   return { id, abbr: `T${id}`, city: `City ${id}`, name: `Team ${id}`, pace: 100, roster };
@@ -69,5 +70,76 @@ describe("the picker lines tell two players of one name apart", () => {
     expect(pickerPlayers([lone], new Set())[0]?.detail).toBe(
       "no position, last played 2025-26",
     );
+  });
+});
+
+describe("a player's minutes in the season a team is from", () => {
+  it("are the minutes in that season's rosters when he is on one of them", () => {
+    const files = filesWith([team(1, [{ playerId: 7, minutes: 24.5 }])]);
+    expect(ownMinutes(files, 7, [team(9, [{ playerId: 7, minutes: 30 }])])).toBe(30);
+  });
+
+  it("come from teams.json when the season's rosters do not hold him", () => {
+    const files = filesWith([team(1, [{ playerId: 7, minutes: 24.5 }])]);
+    expect(ownMinutes(files, 7, [team(9, [{ playerId: 8, minutes: 30 }])])).toBe(24.5);
+  });
+});
+
+describe("the state a page opens with", () => {
+  const TEAM_2012: Team = team(1, [{ playerId: 7, minutes: 30 }, { playerId: 8, minutes: 18 }]);
+  const OTHER_2012: Team = team(2, [{ playerId: 9, minutes: 24 }]);
+  const FIRST_2025: Team = team(5, [{ playerId: 7, minutes: 12 }]);
+  const seasons: Record<string, readonly Team[]> = {
+    "2012-13": [TEAM_2012, OTHER_2012],
+    "2025-26": [FIRST_2025],
+  };
+  const loadTeams = async (season: string): Promise<readonly Team[]> => {
+    const list = seasons[season];
+    if (list === undefined) throw new Error(`no ${season}`);
+    return list;
+  };
+  const withField = (): TeamFiles => ({
+    ...filesWith([team(5, []), team(1, []), team(2, [])]),
+    field: {
+      seasons: [
+        { season: "2025-26", teamId: 5, abbr: "T5", name: "Team 5", net: 6, ortg: 0, drtg: 0 },
+      ],
+    } as FieldFile,
+  });
+  const link = (team: number | null, season: string | null, floor: number[] = []): TeamState => ({
+    team,
+    season,
+    slots: [],
+    floor,
+  });
+
+  it("is the linked team in the linked season, with that season's roster", async () => {
+    const opening = await loadOpening(withField(), link(1, "2012-13"), loadTeams);
+    expect(opening?.roster.season).toBe("2012-13");
+    expect(opening?.roster.team).toBe(1);
+    expect(opening?.roster.slots).toEqual(TEAM_2012.roster);
+    expect(opening?.teams).toEqual(seasons["2012-13"]);
+    expect(opening?.dropped).toEqual([]);
+  });
+
+  it("is the first visit's team, with one sentence, when the linked team did not play that year", async () => {
+    const opening = await loadOpening(withField(), link(2, "2025-26"), loadTeams);
+    expect(opening?.roster.season).toBe("2025-26");
+    expect(opening?.roster.team).toBe(5);
+    expect(opening?.dropped).toHaveLength(1);
+    expect(opening?.dropped[0]).toContain("did not play in 2025-26");
+  });
+
+  it("is the first visit's team of the newest full season when the link names no team", async () => {
+    const opening = await loadOpening(withField(), link(null, null), loadTeams);
+    expect(opening?.roster.season).toBe("2025-26");
+    expect(opening?.roster.team).toBe(5);
+    expect(opening?.dropped).toEqual([]);
+  });
+
+  it("is undefined when the team is not in the season and there is no team to fall back to", async () => {
+    const empty = { ...withField(), field: { seasons: [] } as FieldFile, teams: { ...withField().teams, teams: [] } };
+    const opening = await loadOpening(empty, link(7, "2012-13"), loadTeams);
+    expect(opening).toBeUndefined();
   });
 });

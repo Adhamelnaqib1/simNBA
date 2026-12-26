@@ -12,6 +12,7 @@ import type {
   Player,
   PlayersFile,
   Position,
+  SeasonTeam,
   Slot,
   Team,
   TeamsFile,
@@ -20,7 +21,7 @@ import type { PageSource } from "@/lib/results/source";
 import type { KnownIds } from "@/lib/state/url";
 import {
   type RosterState,
-  firstVisitTeam,
+  firstVisitPick,
   startingPlacement,
 } from "@/components/pages/team/rosterState";
 import type { TeamState } from "@/lib/state/url";
@@ -57,13 +58,16 @@ export function indexFiles(files: TeamFiles): FileIndex {
   };
 }
 
-/** What the link is checked against: the ids the team page uses. Seasons and era players are not needed. */
-export function knownIds(files: TeamFiles): KnownIds {
+/**
+ * What the link is checked against: the ids the team page uses, and the years it has files for.
+ * Era players are not needed here.
+ */
+export function knownIds(files: TeamFiles, seasons: readonly string[]): KnownIds {
   return {
     players: new Set(files.players.players.map((p) => p.id)),
     eraPlayers: new Set<number>(),
     teams: new Set(files.teams.teams.map((t) => t.id)),
-    seasons: new Set<string>(),
+    seasons: new Set(seasons),
   };
 }
 
@@ -80,27 +84,47 @@ export function rosterOf(team: Team): Slot[] {
   return team.roster.map((slot) => ({ playerId: slot.playerId, minutes: slot.minutes }));
 }
 
-/** The team a page opens with: the one the link names, else the first visit's team, else the first team. */
+/** The team the swap page opens with: the one the link names, else the first visit's team, else the first team. */
 export function openingTeam(files: TeamFiles, teamId: number | null): Team | undefined {
   const index = indexFiles(files);
   const linked = teamId === null ? undefined : index.teamById.get(teamId);
   if (linked !== undefined) return linked;
-  const best = firstVisitTeam(files.field, files.teams);
-  return (best === null ? undefined : index.teamById.get(best)) ?? files.teams.teams[0];
+  const best = firstVisit(files)?.teamId;
+  return (best === undefined ? undefined : index.teamById.get(best)) ?? files.teams.teams[0];
+}
+
+/** The team and season the first visit opens: the best team of the newest full season in field.json, else the first team of teams.json. */
+export function firstVisit(files: TeamFiles): { season: string; teamId: number } | undefined {
+  const pick = firstVisitPick(files.field, files.teams);
+  if (pick !== null) return pick;
+  const first = files.teams.teams[0];
+  return first === undefined ? undefined : { season: files.teams.season, teamId: first.id };
 }
 
 /**
- * The minutes a player had in the file: the shares on every team list they are on, added up.
- * Each list holds a share of the same season, so the shares add up. Capped at 48 (a game) and kept to whole tenths.
+ * The minutes a player had. The team's season comes first: when his name is on a roster of that
+ * season (`seasonTeams`), the shares on those rosters add up. Otherwise the shares on the rosters
+ * of teams.json, the current season. Either way, the shares of one season add up, capped at 48 (a
+ * game) and kept to whole tenths. A player on neither list has 0 minutes, and the page says so.
  */
-export function ownMinutes(files: TeamFiles, playerId: number): number {
+export function ownMinutes(files: TeamFiles, playerId: number, seasonTeams: readonly Team[] = []): number {
+  const inSeason = minutesOn(seasonTeams, playerId);
+  if (inSeason !== null) return inSeason;
+  return minutesOn(files.teams.teams, playerId) ?? 0;
+}
+
+/** The shares of one player on these rosters, added up in whole tenths; null when no roster holds him. */
+function minutesOn(teams: readonly Team[], playerId: number): number | null {
   let tenths = 0;
-  for (const team of files.teams.teams) {
+  let found = false;
+  for (const team of teams) {
     for (const slot of team.roster) {
-      if (slot.playerId === playerId) tenths += Math.round(slot.minutes * 10);
+      if (slot.playerId !== playerId) continue;
+      found = true;
+      tenths += Math.round(slot.minutes * 10);
     }
   }
-  return Math.min(tenths, 480) / 10;
+  return found ? Math.min(tenths, 480) / 10 : null;
 }
 
 export function boardPlayers(players: readonly Player[]): BoardPlayer[] {
@@ -122,21 +146,67 @@ export function teamOptions(teams: readonly Team[]): TeamPickerTeam[] {
   return teams.map((t) => ({ id: t.id, city: t.city, name: t.name, abbr: t.abbr }));
 }
 
-/** The state of a team with these players and floor, placed by the starting rule. */
-export function teamStateFor(files: TeamFiles, team: Team, slots: readonly Slot[], floor: readonly number[]): RosterState {
+/** The state of a team of a season with these players and floor, placed by the starting rule. */
+export function teamStateFor(
+  files: TeamFiles,
+  season: string,
+  team: Team,
+  slots: readonly Slot[],
+  floor: readonly number[],
+): RosterState {
   const index = indexFiles(files);
   return {
     team: team.id,
+    season,
     slots,
     placement: startingPlacement(slots, (id) => positionOf(index, id), floor),
     note: { message: "", deltas: {} },
   };
 }
 
-/** The state a page opens with: the link's team and roster, or the default team's real roster. */
-export function openingState(files: TeamFiles, start: TeamState): RosterState | undefined {
-  const team = openingTeam(files, start.team);
+/** What the page opens with: the state, the teams of its season, and the sentences for what the link left out. */
+export interface Opening {
+  readonly roster: RosterState;
+  /** The teams of the state's season, as its season file holds them. */
+  readonly teams: readonly SeasonTeam[];
+  /** One plain sentence per thing the link could not show as written. */
+  readonly dropped: readonly string[];
+}
+
+/**
+ * The state a page opens with. A linked team is looked up in its own season: its roster, and the
+ * floor the link names, come from that season. When the season has no such team, the first visit's
+ * team opens instead, with a sentence saying so. With no team in the link, the first visit's team
+ * opens. The link's players are only used for the team they were written for.
+ * Undefined when no team can be shown at all.
+ */
+export async function loadOpening(
+  files: TeamFiles,
+  start: TeamState,
+  loadSeasonTeams: (season: string) => Promise<readonly SeasonTeam[]>,
+): Promise<Opening | undefined> {
+  const dropped: string[] = [];
+  if (start.team !== null) {
+    const season = start.season ?? files.teams.season;
+    const teams = await loadSeasonTeams(season);
+    const team = teams.find((t) => t.id === start.team);
+    if (team !== undefined) {
+      const linked = start.slots.length > 0;
+      const roster = teamStateFor(files, season, team, linked ? start.slots : rosterOf(team), linked ? start.floor : []);
+      return { roster, teams, dropped };
+    }
+    dropped.push(`${linkedName(files, start.team)} did not play in ${season}, so the first visit's team is shown instead.`);
+  }
+  const first = firstVisit(files);
+  if (first === undefined) return undefined;
+  const teams = await loadSeasonTeams(first.season);
+  const team = teams.find((t) => t.id === first.teamId) ?? teams[0];
   if (team === undefined) return undefined;
-  const linked = start.slots.length > 0;
-  return teamStateFor(files, team, linked ? start.slots : rosterOf(team), linked ? start.floor : []);
+  return { roster: teamStateFor(files, first.season, team, rosterOf(team), []), teams, dropped };
+}
+
+/** The name a link's team is known by in teams.json, or a plain "The team in the link" when it is not there. */
+function linkedName(files: TeamFiles, teamId: number | null): string {
+  const known = files.teams.teams.find((t) => t.id === teamId);
+  return known === undefined ? "The team in the link" : `${known.city} ${known.name}`;
 }

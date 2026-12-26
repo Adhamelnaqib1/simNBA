@@ -7,8 +7,9 @@ import { applyMove } from "@/components/board/moves";
 import { FIVE_SPOTS, placePhrase } from "@/components/board/spots";
 import type { Move, Placement, Zone } from "@/components/board/types";
 import { plain, signed } from "@/components/ui/format";
-import type { FieldFile, FieldPoint, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, FieldPoint, Position, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 import { addSlot, removeSlot, setMinutes } from "@/lib/state/minutes";
+import type { TeamState } from "@/lib/state/url";
 
 export const FLOOR: Zone = { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 };
 export const BENCH: Zone = { id: "bench", kind: "tray", label: "Bench", phrase: "the bench" };
@@ -28,6 +29,8 @@ export interface Note {
 /** The whole state of the team: the team, its minutes, and where everyone stands on the board. */
 export interface RosterState {
   readonly team: number;
+  /** The season the team is from. Its roster and minutes are that season's. */
+  readonly season: string;
   readonly slots: readonly Slot[];
   readonly placement: Placement;
   readonly note: Note;
@@ -209,6 +212,7 @@ export function addStep(
     ok: true,
     state: {
       team: state.team,
+      season: state.season,
       slots: change.slots,
       placement: { [FLOOR.id]: floor, [BENCH.id]: bench },
       note: { message, deltas: changesOf(state.slots, change.slots) },
@@ -221,6 +225,7 @@ export function removeStep(state: RosterState, playerId: number, name: string): 
   const change = removeSlot(state.slots, playerId);
   return {
     team: state.team,
+    season: state.season,
     slots: change.slots,
     placement: {
       [FLOOR.id]: (state.placement[FLOOR.id] ?? []).map((id) => (id === playerId ? null : id)),
@@ -261,8 +266,11 @@ export function untouched(state: RosterState, team: Team): boolean {
   return floor.length === realFloor.size && floor.every((id) => realFloor.has(id));
 }
 
-/** The team the first visit opens: the best net rating of the newest season that is in teams.json. */
-export function firstVisitTeam(field: FieldFile, teams: TeamsFile): number | null {
+/**
+ * The team the first visit opens and its season: the best net rating of the newest season in
+ * field.json that holds a team of teams.json. Null when field.json has no such season.
+ */
+export function firstVisitPick(field: FieldFile, teams: TeamsFile): { season: string; teamId: number } | null {
   const known = new Set(teams.teams.map((t) => t.id));
   const seasons = field.seasons.filter((s) => known.has(s.teamId));
   let newest = "";
@@ -271,14 +279,41 @@ export function firstVisitTeam(field: FieldFile, teams: TeamsFile): number | nul
   for (const point of seasons) {
     if (point.season === newest && (best === null || point.net > best.net)) best = point;
   }
-  return best?.teamId ?? null;
+  return best === null ? null : { season: best.season, teamId: best.teamId };
 }
 
-/** One sentence on what the team really did, or null when the season is not in field.json. */
-export function realNetSentence(field: FieldFile, teams: TeamsFile, team: Team): string | null {
-  const point = field.seasons.find((s) => s.season === teams.season && s.teamId === team.id);
+/** The team the first visit opens: the best net rating of the newest season that is in teams.json. */
+export function firstVisitTeam(field: FieldFile, teams: TeamsFile): number | null {
+  return firstVisitPick(field, teams)?.teamId ?? null;
+}
+
+/** One sentence on what the team really did in a season, or null when field.json has no such season. */
+export function realNetSentence(field: FieldFile, season: string, team: Team): string | null {
+  const point = field.seasons.find((s) => s.season === season && s.teamId === team.id);
   if (point === undefined) return null;
-  return `In ${teams.season} this team was really ${signed(point.net, 1)}.`;
+  return `In ${season} this team was really ${signed(point.net, 1)}.`;
+}
+
+/** The editor's whole state as the address and the page see it: the team, its season, minutes and floor. */
+export interface EditorView {
+  readonly state: TeamState;
+  /** The team of the state's season, or undefined when that season has no such team. */
+  readonly team: SeasonTeam | undefined;
+  /** True when the roster is that season's real one. */
+  readonly real: boolean;
+  /** True when nothing has changed since the team was opened. */
+  readonly untouched: boolean;
+}
+
+/** The view of a roster, given the teams of its season. */
+export function viewOf(roster: RosterState, teams: readonly SeasonTeam[]): EditorView {
+  const team = teams.find((t) => t.id === roster.team);
+  return {
+    state: { team: roster.team, season: roster.season, slots: [...roster.slots], floor: floorIds(roster) },
+    team,
+    real: team !== undefined && isRealRoster(roster.slots, team),
+    untouched: team !== undefined && untouched(roster, team),
+  };
 }
 
 /** The sentence about the five on the floor, or null when there are not five to describe. */
