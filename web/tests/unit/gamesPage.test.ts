@@ -1048,6 +1048,28 @@ describe("opening the simulator's sides", () => {
     expect(open.away.dropped).toEqual([]);
   });
 
+  it("starts both loads before either finishes when both teams are named", async () => {
+    const asked: string[] = [];
+    const finish: Array<() => void> = [];
+    const gated = (season: string): Promise<readonly SeasonTeam[]> =>
+      new Promise((resolve) => {
+        asked.push(season);
+        finish.push(() => resolve(seasonTeams(season)));
+      });
+    const opening = openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2012-13", slots: [] }, away: { team: 1, season: "2025-26", slots: [] }, seed: 42 },
+      defaultsOf(),
+      gated,
+    );
+    // Both seasons are asked for at once: neither side waits for the other to finish.
+    expect(asked).toEqual(["2012-13", "2025-26"]);
+    for (const done of finish) done();
+    const open = await opening;
+    expect(open.home.roster.team).toBe(4);
+    expect(open.away.roster.team).toBe(1);
+  });
+
   it("says the players of a link were left out when its team is missing in the year", async () => {
     const without4In2012 = async (season: string) =>
       season === "2012-13" ? (await seasonTeams(season)).filter((t) => t.id !== 4) : seasonTeams(season);

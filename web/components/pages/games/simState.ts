@@ -145,8 +145,9 @@ function avoiding(own: SimDefaults["home"], other: SimDefaults["home"], otherTea
 
 /**
  * Opens both sides of a link: each side's team, season and minutes, or its default. A side the link
- * does not name never takes the other side's franchise. The side the link names opens first, so the
- * unnamed one can avoid its team. Two named sides may be one franchise, since the link asked for it.
+ * does not name never takes the other side's franchise. Both sides load at once unless exactly one is
+ * named: then the unnamed side waits for the named one, so it can avoid its team. Two named sides may
+ * be one franchise, since the link asked for it.
  */
 export async function openSimulator(
   files: TeamFiles,
@@ -154,13 +155,21 @@ export async function openSimulator(
   defaults: SimDefaults,
   loadTeams: SeasonLoader,
 ): Promise<SimOpenings> {
-  if (link.home.team === null && link.away.team !== null) {
+  const homeNamed = link.home.team !== null;
+  const awayNamed = link.away.team !== null;
+  if (homeNamed === awayNamed) {
+    const [home, away] = await Promise.all([
+      openSide(files, link.home, defaults.home, loadTeams),
+      openSide(files, link.away, defaults.away, loadTeams),
+    ]);
+    return { home, away };
+  }
+  if (!homeNamed) {
     const away = await openSide(files, link.away, defaults.away, loadTeams);
     const home = await openSide(files, link.home, avoiding(defaults.home, defaults.away, away.roster.team), loadTeams);
     return { home, away };
   }
   const home = await openSide(files, link.home, defaults.home, loadTeams);
-  const awayDefault = link.away.team === null ? avoiding(defaults.away, defaults.home, home.roster.team) : defaults.away;
-  const away = await openSide(files, link.away, awayDefault, loadTeams);
+  const away = await openSide(files, link.away, avoiding(defaults.away, defaults.home, home.roster.team), loadTeams);
   return { home, away };
 }
