@@ -86,3 +86,4 @@ Task T8: review round 2 (2f6d8b7): changes required, 0 Critical, 2 Important (th
 Task T8: second failed review, so a fresh implementer takes over (section 1 ladder) with the open findings, m1 and m2
 Task T8: fix round 2 done by a fresh implementer (c958bdb, 47d7a94, 0742e9e; site 1,365 passed, 14 skipped; e2e season, shell, parts 166 passed, 44 skipped by design; five planted faults and m2 caught). Re-review running
 Decision: the sample check expects 3 unrated opponents, not 1 — the fixture has one unrated player on each team and the built team replaces one — cost if wrong: none, the singular wording has a unit test
+Note: a usage limit stopped T7's implementer and T8's reviewer on 2026-12-26; both resumed at 20:25. Both worktrees were clean (T7 at f48f478, T8 at 0742e9e); the orchestrator read T7's changes under web/components and web/lib since d9ef32c before resuming
