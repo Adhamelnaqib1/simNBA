@@ -237,6 +237,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
     <>
       <PageHead
         title={title}
+        note={`How good this group should be from here, not how it did in ${files.teams.season}.`}
         main={
           view.out === null ? null : (
             // aria-disabled, not disabled: a disabled button drops focus, and the visitor is still on it.
@@ -331,7 +332,9 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       </Columns>
       {value === null ? null : (
         <div className={teamStyles.testNote}>
-          <TestNote tiers={value.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]} />
+          <TestNote tiers={value.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]}>
+            The range covers how sure the ratings are and how far past projections missed.
+          </TestNote>
         </div>
       )}
       <PlayerPicker

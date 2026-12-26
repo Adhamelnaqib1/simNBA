@@ -11,6 +11,7 @@ import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpe
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
 import { fiveLines, simulatorTestSentence } from "@/components/pages/games/words";
+import { tradePickerPlayers } from "@/components/pages/games/tradeState";
 import {
   minutesAfterMove,
   simLayout,
@@ -1075,5 +1076,21 @@ describe("the simulator's test sentence", () => {
     expect(simulatorTestSentence([])).toBe(null);
     expect(simulatorTestSentence([row("ties")])).toBe(null);
     expect(simulatorTestSentence([{ pages: ["team"], verdict: "ties" }, row("ties")])).toBe(null);
+  });
+});
+
+describe("the trade lab's player picker", () => {
+  it("reads two players of one name differently when one has no position", () => {
+    const base = (players as PlayersFile).players[0];
+    if (base === undefined) throw new Error("the fixture has no players");
+    const withPos = { ...base, id: 900, name: "Tony Mitchell", pos: "F" as const, draw: base.draw };
+    const noPos = { ...base, id: 901, name: "Tony Mitchell", pos: null, draw: base.draw };
+    const rows = tradePickerPlayers(
+      [{ playerId: 900 }, { playerId: 901 }],
+      [900, 901],
+      [withPos, noPos],
+      () => "Tony Mitchell",
+    );
+    expect(rows.map((r) => r.detail)).toEqual(["F", "no position listed"]);
   });
 });

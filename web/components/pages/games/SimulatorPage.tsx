@@ -107,7 +107,7 @@ function Result({ answer, homeName, awayName, nameOf, stale, testSentence, onNew
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   return (
     <div className={stale ? `${styles.result} ${styles.stale}` : styles.result}>
-      <h2 className={styles.winner} tabIndex={-1}>{`${homeName} wins`}</h2>
+      <h2 className={styles.winner} tabIndex={-1}>{`${homeName} win chance`}</h2>
       <p className={styles.share}>{homeAwayShares(homeWins.point).home}</p>
       <p>{`Usually between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
       <p>{`${awayName} wins ${homeAwayShares(homeWins.point).away}.`}</p>
