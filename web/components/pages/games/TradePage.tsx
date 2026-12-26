@@ -382,10 +382,10 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
           <div className={styles.lane}>
             {/* Hidden, not removed, until both teams are chosen: the zones stay on the board. */}
             <div hidden={!bothChosen}>
-              <Tray zone={toB} emptyText={`Tap or drag a ${aName} player here.`} showLabel />
+              <Tray zone={toB} emptyText={`Tap or drag a player from ${aName} here.`} showLabel />
             </div>
             <div hidden={!bothChosen}>
-              <Tray zone={toA} emptyText={`Tap or drag a ${bName} player here.`} showLabel />
+              <Tray zone={toA} emptyText={`Tap or drag a player from ${bName} here.`} showLabel />
             </div>
           </div>
           {teamSection(teamB)}

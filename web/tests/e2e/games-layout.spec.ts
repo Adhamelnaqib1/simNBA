@@ -535,8 +535,8 @@ test.describe("trade lab", () => {
     await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
     await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
     await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
-    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Tap or drag a Halvard player here.")).toBeVisible();
-    await expect(page.getByRole("list", { name: "To Halvard" }).getByText("Tap or drag a Northfield player here.")).toBeVisible();
+    await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Tap or drag a player from Halvard here.")).toBeVisible();
+    await expect(page.getByRole("list", { name: "To Halvard" }).getByText("Tap or drag a player from Northfield here.")).toBeVisible();
   });
 
   test("the minutes sliders open for one team after the trade", async ({ page }) => {

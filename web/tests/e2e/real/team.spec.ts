@@ -4,9 +4,20 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
+import { tierWords } from "../../../components/ui/words";
 import { loadTeamFiles, openingState } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
-import { REAL_DATA_SKIP, expectCleanText, realEngine, realLoaders, signed, watchPage } from "./realData";
+import type { Meta, PlayersFile, TeamsFile, Tier } from "../../../lib/data/types";
+import { encodeSwap, encodeTrade } from "../../../lib/state/url";
+import {
+  REAL_DATA_SKIP,
+  expectCleanText,
+  realEngine,
+  realFile,
+  realLoaders,
+  signed,
+  watchPage,
+} from "./realData";
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 
@@ -147,22 +158,104 @@ test("a star swapped for a player from outside the roster lowers the net rating,
   expect(watch.problems()).toEqual([]);
 });
 
-/** Every page of the site. Each page's own test checks its estimate line once it has an answer. */
-const PAGES: readonly { route: string; name: string }[] = [
-  { route: "/", name: "Team builder" },
-  { route: "/swap/", name: "Player swap" },
-  { route: "/trade/", name: "Trade lab" },
-  { route: "/simulator/", name: "Simulator" },
-  { route: "/fit/", name: "System fit" },
-  { route: "/eras/", name: "Era machine" },
-  { route: "/tested/", name: "How it was tested" },
+/** The id of a team in the real export, by its abbreviation. */
+function teamIdOf(abbr: string): number {
+  const teams = JSON.parse(realFile("teams.json")) as TeamsFile;
+  const team = teams.teams.find((t) => t.abbr === abbr);
+  if (team === undefined) throw new Error(`no team ${abbr} in the real export`);
+  return team.id;
+}
+
+/** The id of a player in the real export, by his full name. */
+function playerIdOf(name: string): number {
+  const players = JSON.parse(realFile("players.json")) as PlayersFile;
+  const player = players.players.find((p) => p.name === name);
+  if (player === undefined) throw new Error(`no player ${name} in the real export`);
+  return player.id;
+}
+
+/** The testing page's summary line: how many comparisons each verdict has, from meta.json. */
+function testedSummary(meta: Meta): string {
+  const count = (verdict: string) => meta.tests.filter((test) => test.verdict === verdict).length;
+  return `${count("beats")} wins, ${count("ties")} ties, ${count("loses")} losses.`;
+}
+
+/** A page of the site, and what its opening checks wait for. */
+interface SitePage {
+  route: string;
+  name: string;
+  /** A link with a state that gives the page its answer, for a page whose first visit has none. */
+  link?: () => string;
+  /** Presses Play, which the simulator needs before it has an answer. */
+  play?: boolean;
+  /** The text that shows the page has its answer, written from meta.json. */
+  answer: (meta: Meta) => string;
+  /** The data tiers its "Built from" line names, from meta.json. */
+  tiers: (meta: Meta) => readonly Tier[];
+}
+
+const ESTIMATE = "This is an estimate.";
+
+/** Every page of the site. Each page's own test checks its answer and its "Built from" line. */
+const PAGES: readonly SitePage[] = [
+  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => m.provenance.projection.tiers },
+  {
+    route: "/swap/",
+    name: "Player swap",
+    link: () =>
+      `/swap/?${encodeSwap({
+        team: teamIdOf("OKC"),
+        slots: [],
+        out: playerIdOf("Shai Gilgeous-Alexander"),
+        in: playerIdOf("Eric Piatkowski"),
+      })}`,
+    answer: () => ESTIMATE,
+    tiers: (m) => m.provenance.projection.tiers,
+  },
+  {
+    route: "/trade/",
+    name: "Trade lab",
+    link: () =>
+      `/trade/?${encodeTrade({
+        a: teamIdOf("ATL"),
+        b: teamIdOf("WAS"),
+        aOut: [playerIdOf("Jalen Johnson")],
+        bOut: [playerIdOf("Bub Carrington")],
+        minutes: [],
+      })}`,
+    answer: () => ESTIMATE,
+    tiers: (m) => m.provenance.projection.tiers,
+  },
+  {
+    route: "/simulator/",
+    name: "Simulator",
+    play: true,
+    answer: () => ESTIMATE,
+    tiers: (m) => m.provenance.simulator.tiers,
+  },
+  { route: "/fit/", name: "System fit", answer: () => ESTIMATE, tiers: (m) => m.provenance.fit.tiers },
+  { route: "/eras/", name: "Era machine", answer: () => ESTIMATE, tiers: (m) => m.provenance.era.tiers },
+  {
+    route: "/tested/",
+    name: "How it was tested",
+    answer: testedSummary,
+    tiers: (m) => m.ratings.tiers,
+  },
 ];
 
 for (const target of PAGES) {
   test(`${target.name} opens cleanly on real data, and passes axe`, async ({ page }) => {
+    const meta = JSON.parse(realFile("meta.json")) as Meta;
     const watch = watchPage(page);
-    await page.goto(target.route);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 5000 });
+    await page.goto(target.link?.() ?? target.route);
+    if (target.play === true) await page.getByRole("button", PLAY).click();
+    await expect(page.getByText(target.answer(meta), { exact: false }).first()).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(
+      page.getByText(`Built from ${tierWords(target.tiers(meta))}.`, { exact: false }).first(),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expectNoSidewaysScroll(page);
     await expectCleanText(page);
     const results = await new AxeBuilder({ page }).analyze();
@@ -173,24 +266,38 @@ for (const target of PAGES) {
   });
 }
 
-/** Bytes a first visit moves over the network, gzipped the way a host would send them. */
+const PLAY = { name: "Play 2,000 games", exact: true } as const;
+
+/**
+ * Bytes a first visit moves over the network, gzipped the way a host would send them. A page with
+ * a run (the simulator) is measured after Play, so the files the run loads count too. A body that
+ * cannot be read fails the test: counting it as 0 bytes would hide the problem.
+ */
 async function firstVisitBytes(
   browser: Browser,
-  route: string,
+  target: SitePage,
+  meta: Meta,
 ): Promise<{ total: number; files: number }> {
   const context = await browser.newContext();
   const page = await context.newPage();
   const sizes: Promise<number>[] = [];
   page.on("response", (response) => {
-    sizes.push(
-      response
-        .body()
-        .then((body) => gzipSync(body).length)
-        .catch(() => 0),
-    );
+    sizes.push(response.body().then((body) => gzipSync(body).length));
   });
-  await page.goto(route);
+  await page.goto(target.route);
   await page.waitForLoadState("networkidle");
+  // A page with an answer on its first visit is counted once the answer stands, with all its files.
+  if (target.link === undefined && target.play !== true) {
+    await expect(page.getByText(target.answer(meta), { exact: false }).first()).toBeVisible({ timeout: 5000 });
+    await page.waitForLoadState("networkidle");
+  }
+  if (target.play === true) {
+    await page.getByRole("button", PLAY).click();
+    await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
+      timeout: 5000,
+    });
+    await page.waitForLoadState("networkidle");
+  }
   const all = await Promise.all(sizes);
   await context.close();
   return { total: all.reduce((sum, size) => sum + size, 0), files: all.length };
@@ -199,9 +306,10 @@ async function firstVisitBytes(
 test("the first visit of every page moves under 1.5 MB gzipped, and the table is printed", async ({
   browser,
 }) => {
+  const meta = JSON.parse(realFile("meta.json")) as Meta;
   const rows: string[] = [];
   for (const target of PAGES) {
-    const { total, files } = await firstVisitBytes(browser, target.route);
+    const { total, files } = await firstVisitBytes(browser, target, meta);
     rows.push(`${target.name.padEnd(22)} ${String(total).padStart(9)} bytes gzip  ${files} files`);
     expect(total, `${target.name} first visit`).toBeLessThan(1.5 * 1024 * 1024);
   }

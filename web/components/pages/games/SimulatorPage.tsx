@@ -276,7 +276,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
               ))}
             </div>
           </MagnetTable>
-          <p className={styles.quiet}>{courtsSentence(loaded.teams.season)}</p>
+          <p className={`${styles.quiet} ${styles.opening}`}>{courtsSentence(loaded.teams.season)}</p>
           {/* Always mounted, so a screen reader hears the sentence when it appears; empty it takes no room. */}
           <p role="status" className={styles.note}>{note}</p>
           {picking === null ? null : (

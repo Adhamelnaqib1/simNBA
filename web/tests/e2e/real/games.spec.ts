@@ -7,19 +7,21 @@ import { REAL_DATA_SKIP, expectCleanText, realEngine, realFile, signed, watchPag
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 
-const TEAMS = JSON.parse(realFile("teams.json")) as TeamsFile;
-const PLAYERS = JSON.parse(realFile("players.json")) as PlayersFile;
+// The export is read inside the functions, not at module load: with no export, the specs must
+// still load and list, and then skip (REAL_DATA_SKIP), instead of failing the whole run.
 
 /** The id of a team in the 2025-26 export, by its abbreviation. */
 function teamId(abbr: string): number {
-  const team = TEAMS.teams.find((t) => t.abbr === abbr);
+  const teams = JSON.parse(realFile("teams.json")) as TeamsFile;
+  const team = teams.teams.find((t) => t.abbr === abbr);
   if (team === undefined) throw new Error(`no team ${abbr} in the real export`);
   return team.id;
 }
 
 /** The id of a player in the real export, by his full name. */
 function playerId(name: string): number {
-  const player = PLAYERS.players.find((p) => p.name === name);
+  const players = JSON.parse(realFile("players.json")) as PlayersFile;
+  const player = players.players.find((p) => p.name === name);
   if (player === undefined) throw new Error(`no player ${name} in the real export`);
   return player.id;
 }
@@ -39,26 +41,28 @@ async function expectedChange(state: TradeState, side: "a" | "b"): Promise<strin
   return signed(answer.value[side].change.net.point);
 }
 
-/** Chooses a team in the trade lab's team chooser, by its full name. A chosen team's button is renamed, so the first "Choose team" left is the next empty side. */
-async function chooseTeam(page: Page, side: number, name: RegExp): Promise<void> {
-  // A first visit opens with two teams, so the buttons say "Change team" as well as "Choose team".
+/**
+ * Chooses a team for one side of the trade lab, by its full name. A first visit opens with two
+ * teams, so the button may say "Change team"; the wait is for that side to show the chosen name.
+ */
+async function chooseTeam(page: Page, side: number, name: RegExp, shown: string): Promise<void> {
   await page.getByRole("button", { name: /^(Choose|Change) team$/ }).nth(side).click();
   await page.getByRole("option", { name }).click();
-  await page.waitForTimeout(500);
+  await expect(page.getByRole("heading", { level: 2, name: shown, exact: true })).toBeVisible();
 }
 
 /** Sends one player from a team's own list, through its "Send a player" dialog. */
 async function sendPlayer(page: Page, index: number, name: RegExp): Promise<void> {
   await page.getByRole("button", { name: "Send a player" }).nth(index).click();
   await page.getByRole("option", { name }).click();
-  await page.waitForTimeout(1200);
+  await expect(page.getByRole("option", { name })).toBeHidden();
 }
 
 test("the trade lab on a first visit opens with the two first-visit teams and a bare address", async ({
   page,
 }) => {
   const field = JSON.parse(realFile("field.json")) as FieldFile;
-  const defaults = firstVisitTeams(field, TEAMS);
+  const defaults = firstVisitTeams(field, JSON.parse(realFile("teams.json")) as TeamsFile);
   expect(defaults).not.toBeNull();
   const watch = watchPage(page);
   await page.goto("/trade/");
@@ -85,8 +89,8 @@ test("a one-for-one trade shows each team's change, which is the engine's own", 
   };
   const watch = watchPage(page);
   await page.goto("/trade/");
-  await chooseTeam(page, 0, /^Atlanta Hawks/);
-  await chooseTeam(page, 1, /^Washington Wizards/);
+  await chooseTeam(page, 0, /^Atlanta Hawks/, "Atlanta");
+  await chooseTeam(page, 1, /^Washington Wizards/, "Washington");
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 1, /^Bub Carrington/);
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).toBe(
@@ -109,8 +113,8 @@ test("a two-for-one trade shows the engine's change, and the pair note names the
     minutes: [],
   };
   await page.goto("/trade/");
-  await chooseTeam(page, 0, /^Atlanta Hawks/);
-  await chooseTeam(page, 1, /^Washington Wizards/);
+  await chooseTeam(page, 0, /^Atlanta Hawks/, "Atlanta");
+  await chooseTeam(page, 1, /^Washington Wizards/, "Washington");
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 0, /^Dyson Daniels/);
   await sendPlayer(page, 1, /^Bub Carrington/);
@@ -128,8 +132,8 @@ test("the trade link opened in a new page repeats both teams' changes", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(page.url()).origin,
   });
-  await chooseTeam(page, 0, /^Atlanta Hawks/);
-  await chooseTeam(page, 1, /^Washington Wizards/);
+  await chooseTeam(page, 0, /^Atlanta Hawks/, "Atlanta");
+  await chooseTeam(page, 1, /^Washington Wizards/, "Washington");
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 1, /^Bub Carrington/);
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).not.toBe("");
@@ -159,9 +163,9 @@ async function finishedResult(page: Page): Promise<string> {
   return sharesOf(result).length === 2 ? result : "";
 }
 
-/** The two win shares, as whole percents, from the "wins" lines (the range in the text is not a share). */
+/** The two win shares, as whole percents, from the "win chance" and "wins" lines (the range in the text is not a share). */
 function sharesOf(result: string): number[] {
-  return [...result.matchAll(/wins\s+(\d+)%/g)].map((match) => Number(match[1]));
+  return [...result.matchAll(/(?:win chance|wins)\s+(\d+)%/g)].map((match) => Number(match[1]));
 }
 
 const PLAY = { name: "Play 2,000 games", exact: true } as const;
@@ -221,10 +225,28 @@ test("the simulator's link repeats the same result, and New games changes it", a
 });
 
 test("leaving the simulator during a run gives no error", async ({ page }) => {
+  // units.json is held until the page has been left, so a run is still waiting on it when the
+  // navigation happens. Whatever the late answer does, the page we went to must show no error.
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const held = { asked: false };
+  await page.route(/\/data\/units\.json/, async (route) => {
+    held.asked = true;
+    await released;
+    await route.continue();
+  });
   const watch = watchPage(page);
   await page.goto("/simulator/");
   await page.getByRole("button", PLAY).click();
-  await page.goto("/");
+  await expect.poll(() => held.asked, { timeout: 5000 }).toBe(true);
+  await page
+    .getByRole("navigation", { name: "Tools" })
+    .getByRole("link", { name: "Team builder", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 5000 });
+  release();
   await expect(page.getByRole("button", { name: "Undo", exact: true }).first()).toBeVisible({
     timeout: 5000,
   });
