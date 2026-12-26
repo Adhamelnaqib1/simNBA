@@ -100,3 +100,4 @@ Decision: picking the team and year already on the board changes nothing in the 
 Task T7: review round 2 (1d7afb9): changes required, 0 Critical, 1 Important (I3: the idle panel's Play loses keyboard focus, there since d9ef32c), 4 Minor. C1, I1, I2 and all minors of round 1 fixed; 13 planted faults caught; real data checked for Seattle/Oklahoma City and New Jersey/Brooklyn in both orders; e2e 890 passed
 Task T7: second failed review, so a fresh implementer (section 1 ladder) fixes I3 and two minors (parallel loading when both teams are named, one MAX_SEED)
 Parked: picking the team already on the board closes the dialog without a word (edits kept); a franchise named twice and missing in one year opens twice (no such case in the data)
+Task T7: fix round 2 done by a fresh implementer (e849e9d, b9994e4, 98d1410; site 1,329 passed, 13 skipped; e2e games, team, parts 526 passed, 3 skipped, 1 Chrome start stall that passes alone). Last scoped re-review running
