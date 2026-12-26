@@ -7,7 +7,7 @@ import {
   fitExample,
   opensWithExample,
 } from "@/components/pages/eras/example";
-import type { FieldFile, Slot, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Player, Slot, TeamsFile } from "@/lib/data/types";
 import type { Decoded, EraState } from "@/lib/state/url";
 
 import {
@@ -24,6 +24,7 @@ import {
   ESTIMATE_MARK,
   TOP_END_MARK,
   marksFor,
+  pickerDetails,
   rowMarks,
   chosenLabels,
   nextTarget,
@@ -39,6 +40,7 @@ import {
   fitLead,
   fitValue,
   fitVerdict,
+  fitPickerDetail,
   fitPickerPlayers,
   keepsFitAnswer,
   rangeReading,
@@ -97,8 +99,11 @@ function test(overrides: Partial<TestResult>): TestResult {
 
 describe("era heading", () => {
   it("names the target season, the one the numbers are moved to", () => {
-    expect(headTitle("Marlo Quill", "2023-24", "1995-96")).toBe("Marlo Quill in 1995-96");
-    expect(headTitle(null, null, null)).toBe("Move a player to another season");
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96", false)).toBe("Marlo Quill in 1995-96");
+    expect(headTitle(null, null, null, false)).toBe("Move a player to another season");
+    expect(headTitle("Marlo Quill", "2023-24", "1995-96", true)).toBe(
+      "Move a player to another season",
+    );
   });
 
   it("says which season moved to which league once everything is chosen", () => {
@@ -160,6 +165,47 @@ describe("a group of results is titled by the tools its rows show", () => {
       test({ key: "b", pages: [] }),
     ]);
     expect(groups.map(groupTitle)).toEqual(["Era machine", "Shown only here"]);
+  });
+});
+
+describe("the Era machine picker tells two players of one name and span apart", () => {
+  // Two real players in the era data: George Johnson, 6 and 5 seasons; Tony Mitchell, 1 each.
+  const index = { seasons: ["1980-81", "1981-82", "1982-83", "1983-84", "1984-85", "1985-86"] };
+  const players = [
+    { id: 77149, name: "George Johnson", seasons: [0, 1, 2, 4, 5] },
+    { id: 77148, name: "George Johnson", seasons: [0, 1, 2, 3, 4, 5] },
+    { id: 9, name: "Ann Lee", seasons: [0, 1] },
+    { id: 4, name: "Tony Mitchell", seasons: [2] },
+    { id: 5, name: "Tony Mitchell", seasons: [2] },
+  ];
+
+  it("adds the number of seasons when a name and span are shared with different counts", () => {
+    const details = pickerDetails(players, index.seasons);
+    expect(details.get(77148)).toBe("1980-81 to 1985-86, 6 seasons");
+    expect(details.get(77149)).toBe("1980-81 to 1985-86, 5 seasons");
+  });
+
+  it("says first or second of two, in file order, when the counts are equal too", () => {
+    const details = pickerDetails(players, index.seasons);
+    expect(details.get(4)).toBe("1982-83, first of two");
+    expect(details.get(5)).toBe("1982-83, second of two");
+  });
+
+  it("shows the span alone for a name that is not shared", () => {
+    expect(pickerDetails(players, index.seasons).get(9)).toBe("1980-81 to 1981-82");
+  });
+});
+
+describe("the system fit picker tells two players of one name apart", () => {
+  // Mike James is in the real player file twice: both guards, last played in different seasons.
+  const player = (id: number, lastSeason: string): Player =>
+    ({ id, name: "Mike James", pos: "G", lastSeason, teams: [], draw: id }) as unknown as Player;
+
+  it("gives each a line with its last season, so the two rows read differently", () => {
+    const first = fitPickerDetail(player(1, "2013-14"), true);
+    const second = fitPickerDetail(player(2, "2020-21"), true);
+    expect(first).toBe("G, last played 2013-14");
+    expect(second).toBe("G, last played 2020-21");
   });
 });
 
@@ -365,6 +411,10 @@ describe("the 3-point percentage row says both numbers are estimates", () => {
   it("marks the rate row always, and before the top-end mark when both apply", () => {
     expect(rowMarks("fg3_pct", [], false)).toEqual([ESTIMATE_MARK]);
     expect(rowMarks("fg3_pct", [], true)).toEqual([ESTIMATE_MARK, TOP_END_MARK]);
+  });
+
+  it("says the top end is above every regular player's rate that season, not every real season", () => {
+    expect(TOP_END_MARK).toBe("The top end is above every regular player's rate that season");
   });
 
   it("leaves the count rows unmarked when nothing else applies", () => {

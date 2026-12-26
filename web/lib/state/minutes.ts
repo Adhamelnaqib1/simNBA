@@ -58,7 +58,7 @@ export function teamTenths(minutes: readonly number[], limit: boolean): number[]
   const exact = minutes.map((m) => {
     assertFinite(m);
     const clamped = limit ? Math.min(48, Math.max(0, m)) : m;
-    // Six decimals first, so a figure like 27.7 (276.99999…) reads as 277 and not 276.
+    // Six decimals first, so 4.3 - 1.6 (26.999999999999996 times ten) reads as 27 and not 26.
     return Number((clamped * 10).toFixed(6));
   });
   const target = Math.round(sum(exact));

@@ -107,7 +107,7 @@ export interface EraAnswer extends Sourced {
     /** What the player really did, as recorded; null when the season did not record it. */
     readonly then: number | null;
     readonly translated: Estimate | null;
-    /** The upper end is above every real season of the target year. False without a value. */
+    /** The upper end is above every regular player's rate in the target season. False without a value. */
     readonly aboveReal: boolean;
   }[];
 }

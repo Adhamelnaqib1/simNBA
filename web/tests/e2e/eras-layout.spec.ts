@@ -129,6 +129,13 @@ for (const target of PAGES) {
   }
 }
 
+test("the Era machine's last season is said on the page, before any choice is made", async ({ page }) => {
+  await page.goto(ERAS);
+  await expect(
+    page.getByText("The Era machine's seasons end at 2023-24. The other tools use seasons to 2025-26."),
+  ).toBeVisible();
+});
+
 test("the era page shows the loading, failed and retry states", async ({ page }) => {
   await page.goto(`${ERAS}?case=slow`);
   await page.getByRole("button", { name: /^Player/ }).click();

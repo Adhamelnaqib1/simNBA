@@ -90,7 +90,7 @@ describe("LinkChannel", () => {
     expect(page.replaced).toEqual(["/parts/frame/?t=3"]);
   });
 
-  test("a waiting state goes to the page the channel was made on, even if the page has moved since", () => {
+  test("a waiting state is dropped when the page has moved", () => {
     page.go("/parts/answers/");
     channel.schedule("t=1");
     vi.advanceTimersByTime(150);

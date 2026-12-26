@@ -16,6 +16,9 @@ const check = (
 
 const DRAWN =
   "This site draws each five from the minutes, because a team you build has no real lineups.";
+// An unchanged team uses its real lineups, so the worse verdict says so in its first sentence.
+const DRAWN_WORSE =
+  "A team you build has no real lineups, so its fives are drawn from the minutes; an unchanged team uses its real ones.";
 
 describe("the testing page's lineup sentence", () => {
   it("says the sampled fives did as well as real lineups, within chance, with the file's numbers", () => {
@@ -34,7 +37,13 @@ describe("the testing page's lineup sentence", () => {
     expect(
       lineupSentence(check({ verdict: "sampled_worse", difference: 0.0123 })),
     ).toBe(
-      `${DRAWN} On 2,454 test games that did worse than real lineups: its error was 0.0123 higher, which is more than chance.`,
+      `${DRAWN_WORSE} On 2,454 test games that did worse than real lineups: its error was 0.0123 higher, which is more than chance.`,
+    );
+  });
+
+  it("says the same to four digits when the difference rounds to 0.0000", () => {
+    expect(lineupSentence(check({ difference: 0.00002 }))).toContain(
+      "its error was the same to four digits, which is within chance.",
     );
   });
 

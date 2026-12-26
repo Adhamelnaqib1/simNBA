@@ -13,6 +13,7 @@ import {
   eraCaption,
   headNote,
   headTitle,
+  pickerDetails,
   playerSpan,
   seasonHelp,
   seasonsEndSentence,
@@ -97,13 +98,15 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     update({ ...state, from: state.to, to: state.from });
   }
 
+  const endSentence = seasonsEndSentence(index, files.meta.latestSeason);
+  const details = pickerDetails(players.players, index.seasons);
   const pickerPlayers: PickerPlayer[] = players.players.map((p) => ({
     id: p.id,
     name: p.name,
-    detail: playerSpan(p, index),
+    detail: details.get(p.id) ?? playerSpan(p, index),
   }));
   const playedSeasons = (player?.seasons ?? []).map((i) => seasons[i] ?? "").reverse();
-  const help = [seasonHelp(seasons), seasonsEndSentence(index, files.meta.latestSeason)]
+  const help = [seasonHelp(seasons), endSentence]
     .filter((line): line is string => line !== null && line !== "")
     .join(" ");
   const droppedItems: DroppedItem[] = dropped.map((d) => ({
@@ -118,7 +121,12 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     <>
       <div className={styles.stack}>
       <PageHead
-        title={headTitle(player === undefined ? null : name, state.from, state.to)}
+        title={headTitle(
+          player === undefined ? null : name,
+          state.from,
+          state.to,
+          answer.status === "problem",
+        )}
         note={headNote(complete ? state.from : null, complete ? state.to : null)}
       >
         <ShareButton />
@@ -158,6 +166,7 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
             onTarget={(i) => update({ ...state, to: seasons[i] ?? null })}
           />
         )}
+        {endSentence === null ? null : <p className={styles.note}>{endSentence}</p>}
       </Panel>
       <Panel label="Era result">
         <Answer

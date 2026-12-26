@@ -7,6 +7,7 @@ import { TestNote } from "@/components/ui/TestNote";
 import {
   fitDomain,
   fitLead,
+  fitPickerDetail,
   fitPickerPlayers,
   fitValue,
   fitVerdict,
@@ -19,7 +20,7 @@ import { statName } from "@/components/pages/eras/eraLogic";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
 import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
-import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
+import { sharedNames } from "@/components/ui/playerDetail";
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { TeamPicker, type TeamPickerTeam } from "@/components/ui/TeamPicker";
 import type { FieldFile, FitFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
@@ -171,7 +172,7 @@ function FitTool({
   const pickerPlayers: PickerPlayer[] = fitPickerPlayers(files.players.players, listed).map((p) => ({
     id: p.id,
     name: p.name,
-    detail: playerDetail(p, shared.has(p.name)),
+    detail: fitPickerDetail(p, shared.has(p.name)),
   }));
   const pickerTeams: TeamPickerTeam[] = files.teams.teams.map((t) => ({
     id: t.id,

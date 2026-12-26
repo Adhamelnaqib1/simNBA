@@ -49,3 +49,10 @@
     flex-basis: 100%;
   }
 }
+
+.note {
+  margin-top: var(--space-3);
+  max-width: 68ch;
+  color: var(--ink-2);
+  font-size: var(--size-small);
+}
