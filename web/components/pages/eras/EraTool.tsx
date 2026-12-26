@@ -98,6 +98,7 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     update({ ...state, from: state.to, to: state.from });
   }
 
+  const endSentence = seasonsEndSentence(index, files.meta.latestSeason);
   const details = pickerDetails(players.players, index.seasons);
   const pickerPlayers: PickerPlayer[] = players.players.map((p) => ({
     id: p.id,
@@ -105,7 +106,7 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
     detail: details.get(p.id) ?? playerSpan(p, index),
   }));
   const playedSeasons = (player?.seasons ?? []).map((i) => seasons[i] ?? "").reverse();
-  const help = [seasonHelp(seasons), seasonsEndSentence(index, files.meta.latestSeason)]
+  const help = [seasonHelp(seasons), endSentence]
     .filter((line): line is string => line !== null && line !== "")
     .join(" ");
   const droppedItems: DroppedItem[] = dropped.map((d) => ({
@@ -165,6 +166,7 @@ export function EraTool({ source, files, initial, dropped, write }: EraToolProps
             onTarget={(i) => update({ ...state, to: seasons[i] ?? null })}
           />
         )}
+        {endSentence === null ? null : <p className={styles.note}>{endSentence}</p>}
       </Panel>
       <Panel label="Era result">
         <Answer
