@@ -42,3 +42,7 @@ Task T5: review round 1 (7be1e51): changes required, no wrong number found (Type
 Decision: T5 may add web/lib/model/seasonRun.ts and edit results.test.ts, simulateClient.ts and rng.ts (comment) — outside its file list, no wave-mate owns them — cost if wrong: none
 Task T6: built (e253e64..4e6d71f), blocked on two test files outside its list; site 1,243 passed, 14 skipped, e2e 465 passed with a temporary patch
 Decision: T6 may edit minutesDrag.test.ts, e2e/real/team.spec.ts and the shared RangeTable/RangeMark — the range text is cut off in a half-width editor, which T7 needs — cost if wrong: other pages with range tables could shift; their e2e specs are run and screenshots compared
+Task T4: review round 1 (890b4a8): changes required; every exported value checked by independent SQL is right, all 30 conferences right; 2 Important (five planted faults pass all tests; the conference check never runs on data), 3 Minor. Fix round 1 sent. For T9: web/README.md export command, types.ts comments on Player.teams
+Task T5: fix round 1 done (0c64343..f35e1b9; site 1,297 passed, 14 skipped; 17 planted faults caught; also fixed: a late reply after an abort ended the worker twice). Re-review running
+Task T6: rulings done (1a271d2, a39c3c9, e8dfed5; e2e 1,212 passed, 2 failed at a 340 px table on a wide window)
+Decision: the 340 px probe is dropped, two editors stand side by side only at 450 px or more each and stack below — 340 px was the orchestrator's own number and conflicts with existing checks for phones — cost if wrong: none on the pages planned
