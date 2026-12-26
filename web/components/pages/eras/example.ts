@@ -46,6 +46,11 @@ export function fitExample(
  * the page as the link has it.
  */
 export function opensWithExample<S>(decoded: Decoded<S>, search: string, example: S | null): Decoded<S> {
-  if (example === null || [...new URLSearchParams(search).keys()].length > 0) return decoded;
+  if (example === null || !addressIsBare(search)) return decoded;
   return { state: example, dropped: [] };
+}
+
+/** Whether the address holds no part at all, a broken one included. */
+export function addressIsBare(search: string): boolean {
+  return [...new URLSearchParams(search).keys()].length === 0;
 }
