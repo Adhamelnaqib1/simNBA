@@ -203,6 +203,14 @@ describe("season words", () => {
     for (const line of lines) expectPlain(line);
   });
 
+  it("says only the other teams' minutes are those so far for a team of another year, edited or not", () => {
+    for (const real of [true, false]) {
+      expect(minutesLines("2026-27", "2012-13", "2026-27", 82, real)).toEqual([
+        "For 2026-27 the other teams' minutes are only those so far. All 82 games are played from the first one, and results so far do not count. Your team plays with the minutes shown above.",
+      ]);
+    }
+  });
+
   it("says what the page's roster and minutes are, one rating for all his years, and nothing about today's league", () => {
     expect(seasonNote("2026-27", "2026-27", "2026-12-26", true)).toBe("Rosters of 26 December 2026, minutes so far this season.");
     expect(seasonNote("2012-13", "2026-27", "2026-12-26", true)).toBe(
