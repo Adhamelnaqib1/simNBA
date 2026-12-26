@@ -9,15 +9,19 @@ import {
   decodeFit,
   decodeSim,
   decodeSwap,
+  decodeSeason,
   decodeTeam,
   decodeTrade,
   encodeEra,
   encodeFit,
+  encodeSeason,
   encodeSim,
   encodeSwap,
   encodeTeam,
   encodeTrade,
+  LINK_SEASON,
   type KnownIds,
+  type SeasonState,
   type SimState,
 } from "@/lib/state/url";
 
@@ -32,7 +36,7 @@ const slot = (playerId: number, minutes: number): Slot => ({ playerId, minutes }
 
 describe("every tool round-trips its state", () => {
   it("round-trips an empty team state", () => {
-    const state = { team: null, slots: [], floor: [] };
+    const state = { team: null, season: null, slots: [], floor: [] };
     expect(decodeTeam(encodeTeam(state), KNOWN)).toEqual({ state, dropped: [] });
     expect(decodeTeam("", KNOWN)).toEqual({ state, dropped: [] });
   });
@@ -40,6 +44,7 @@ describe("every tool round-trips its state", () => {
   it("round-trips a team with edited minutes and five on the floor", () => {
     const state = {
       team: 2,
+      season: "2023-24",
       slots: [slot(101, 34.5), slot(110, 0), slot(142, 48), slot(103, 20), slot(104, 12)],
       floor: [101, 110, 142, 103, 104],
     };
@@ -64,14 +69,14 @@ describe("every tool round-trips its state", () => {
 
   it("round-trips the simulator, both sides and the seed", () => {
     const state: SimState = {
-      home: { team: 1, slots: [slot(101, 30), slot(102, 18)] },
-      away: { team: 2, slots: [] },
+      home: { team: 1, season: "2010-11", slots: [slot(101, 30), slot(102, 18)] },
+      away: { team: 2, season: "2023-24", slots: [] },
       seed: 7,
     };
     expect(decodeSim(encodeSim(state), KNOWN)).toEqual({ state, dropped: [] });
     const blank: SimState = {
-      home: { team: null, slots: [] },
-      away: { team: null, slots: [] },
+      home: { team: null, season: null, slots: [] },
+      away: { team: null, season: null, slots: [] },
       seed: 42,
     };
     expect(decodeSim(encodeSim(blank), KNOWN)).toEqual({ state: blank, dropped: [] });
@@ -111,6 +116,7 @@ describe("real ids round-trip on every page", () => {
   it("keeps the team and its minutes", () => {
     const state = {
       team: REAL_TEAM_ID,
+      season: "2023-24",
       slots: [slot(p1, 34.5), slot(p2, 12)],
       floor: [p1, p2],
     };
@@ -134,8 +140,8 @@ describe("real ids round-trip on every page", () => {
 
   it("keeps the simulator's two teams and their players", () => {
     const state: SimState = {
-      home: { team: REAL_TEAM_ID, slots: [slot(p1, 30)] },
-      away: { team: REAL_TEAM_ID_2, slots: [slot(p2, 25)] },
+      home: { team: REAL_TEAM_ID, season: "2023-24", slots: [slot(p1, 30)] },
+      away: { team: REAL_TEAM_ID_2, season: "2023-24", slots: [slot(p2, 25)] },
       seed: 42,
     };
     expect(decodeSim(encodeSim(state), REAL_KNOWN)).toEqual({ state, dropped: [] });
@@ -164,13 +170,13 @@ describe("real ids round-trip on every page", () => {
 
 describe("minutes are whole tenths and keep the team total", () => {
   it("writes each minute as tenths of a minute", () => {
-    const text = encodeTeam({ team: 1, slots: [slot(101, 34.5), slot(102, 12.3)], floor: [] });
+    const text = encodeTeam({ team: 1, slots: [slot(101, 34.5), slot(102, 12.3)], floor: [], season: null });
     expect(text).toBe("t=1&s=101:345,102:123");
   });
 
   it("spreads the rounding by largest remainder so the tenths add to the rounded total", () => {
     const slots = [slot(101, 10.25), slot(102, 10.25), slot(103, 19.5)];
-    const text = encodeTeam({ team: 1, slots, floor: [] });
+    const text = encodeTeam({ team: 1, slots, floor: [], season: null });
     expect(text).toBe("t=1&s=101:103,102:102,103:195");
     const total = decodeTeam(text, KNOWN).state.slots.reduce((sum, s) => sum + s.minutes, 0);
     expect(total).toBeCloseTo(40, 9);
@@ -184,7 +190,7 @@ describe("minutes are whole tenths and keep the team total", () => {
       const weights = chosen.map(() => 0.8 + 0.4 * rand());
       const sum = weights.reduce((a, b) => a + b, 0);
       const original = chosen.map((playerId, i) => slot(playerId, (240 * (weights[i] ?? 1)) / sum));
-      const decoded = decodeTeam(encodeTeam({ team: 1, slots: original, floor: [] }), KNOWN);
+      const decoded = decodeTeam(encodeTeam({ team: 1, slots: original, floor: [], season: null }), KNOWN);
       expectRoundTripKeeps240(decoded.state.slots, original);
     }
   });
@@ -192,7 +198,7 @@ describe("minutes are whole tenths and keep the team total", () => {
   it("keeps the 240 minutes of the uneven fixture team", () => {
     const team = fixtureTeams().teams.find((t) => t.id === 4);
     if (team === undefined) throw new Error("fixture team 4 is missing");
-    const decoded = decodeTeam(encodeTeam({ team: 4, slots: team.roster, floor: [] }), KNOWN);
+    const decoded = decodeTeam(encodeTeam({ team: 4, slots: team.roster, floor: [], season: null }), KNOWN);
     expectRoundTripKeeps240(decoded.state.slots, team.roster);
   });
 });
@@ -505,6 +511,7 @@ describe("decoders never throw and always give a valid state", () => {
       const query = randomQuery(rand);
       const team = decodeTeam(query, KNOWN);
       expect(team.state.team === null || KNOWN.teams.has(team.state.team)).toBe(true);
+      expect(team.state.season === null || team.state.season === LINK_SEASON || KNOWN.seasons.has(team.state.season)).toBe(true);
       assertValidTeamSlots(team.state.slots);
       expect(team.state.floor.length).toBeLessThanOrEqual(5);
 
@@ -526,16 +533,178 @@ describe("decoders never throw and always give a valid state", () => {
       expect(Number.isInteger(sim.state.seed)).toBe(true);
       expect(sim.state.seed).toBeGreaterThanOrEqual(0);
 
+      const season = decodeSeason(query, KNOWN);
+      expect(season.state.team === null || KNOWN.teams.has(season.state.team)).toBe(true);
+      expect(season.state.replaces === null || KNOWN.teams.has(season.state.replaces)).toBe(true);
+      expect(season.state.in === null || KNOWN.seasons.has(season.state.in)).toBe(true);
+      assertValidTeamSlots(season.state.slots);
+      expect(season.state.floor.length).toBeLessThanOrEqual(5);
+
       const trade = decodeTrade(query, KNOWN);
       const outs = [...trade.state.aOut, ...trade.state.bOut];
       expect(new Set(outs).size).toBe(outs.length);
       assertValidTeamSlots(trade.state.minutes);
-      for (const decoded of [team, swap, fit, era, sim, trade]) {
+      for (const decoded of [team, swap, fit, era, sim, season, trade]) {
         expect(decoded.dropped.length).toBeLessThanOrEqual(5);
         for (const part of decoded.dropped) {
           expect(part.text.length).toBeGreaterThan(0);
         }
       }
     }
+  });
+});
+
+describe("the year of a team", () => {
+  const teamYear = { team: 2, season: "2023-24", slots: [slot(101, 30)], floor: [] };
+
+  it("is written right after the team key", () => {
+    expect(encodeTeam(teamYear)).toBe("t=2&y=2023-24&s=101:300");
+  });
+
+  it("is not written when no team is set, and decodes to no year", () => {
+    const text = encodeTeam({ team: null, season: "2023-24", slots: [], floor: [] });
+    expect(text).toBe("");
+    expect(decodeTeam(text, KNOWN).state.season).toBeNull();
+    expect(decodeTeam("y=2023-24", KNOWN)).toEqual({
+      state: { team: null, season: null, slots: [], floor: [] },
+      dropped: [],
+    });
+  });
+
+  it("is not written when the season is null", () => {
+    expect(encodeTeam({ ...teamYear, season: null })).toBe("t=2&s=101:300");
+  });
+
+  it("round-trips every year in the data", () => {
+    for (const season of KNOWN.seasons) {
+      const state = { ...teamYear, season };
+      expect(decodeTeam(encodeTeam(state), KNOWN)).toEqual({ state, dropped: [] });
+    }
+  });
+
+  it("decodes a link with a team and no year to 2025-26, the only season older links could mean", () => {
+    expect(LINK_SEASON).toBe("2025-26");
+    const { state, dropped } = decodeTeam("t=2&s=101:300", KNOWN);
+    expect(state.season).toBe("2025-26");
+    expect(dropped).toEqual([]);
+  });
+
+  it("treats an empty year as no year", () => {
+    expect(decodeTeam("t=2&y=", KNOWN).state.season).toBe("2025-26");
+  });
+
+  it("drops a year the data does not have, says so in one sentence, and uses 2025-26", () => {
+    const { state, dropped } = decodeTeam("t=2&y=1990-91&s=101:300", KNOWN);
+    expect(state.season).toBe("2025-26");
+    expect(state.slots).toEqual([slot(101, 30)]);
+    expect(dropped).toEqual([
+      { text: "The year in the link is not in the data, so 2025-26 was used.", playerId: null },
+    ]);
+  });
+
+  it("drops a year cut short in the middle of the link", () => {
+    const { state, dropped } = decodeTeam("t=2&y=2023-", KNOWN);
+    expect(state.season).toBe("2025-26");
+    expect(dropped).toHaveLength(1);
+  });
+
+  it("ignores a year given with no team, and reports nothing", () => {
+    expect(decodeTeam("y=1990-91", KNOWN).dropped).toEqual([]);
+  });
+});
+
+describe("the year of each side of the simulator", () => {
+  it("writes each year right after its team, and keeps both sides apart", () => {
+    const state: SimState = {
+      home: { team: 1, season: "2010-11", slots: [slot(101, 30)] },
+      away: { team: 2, season: "2023-24", slots: [slot(102, 25)] },
+      seed: 42,
+    };
+    expect(encodeSim(state)).toBe("h=1&hy=2010-11&hs=101:300&a=2&ay=2023-24&as=102:250&seed=42");
+    expect(decodeSim(encodeSim(state), KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("gives each side a year of 2025-26 when its link has none", () => {
+    const { state, dropped } = decodeSim("h=1&a=2", KNOWN);
+    expect(state.home.season).toBe("2025-26");
+    expect(state.away.season).toBe("2025-26");
+    expect(dropped).toEqual([]);
+  });
+
+  it("drops a year the data does not have on one side and keeps the other", () => {
+    const { state, dropped } = decodeSim("h=1&hy=1990-91&a=2&ay=2010-11", KNOWN);
+    expect(state.home.season).toBe("2025-26");
+    expect(state.away.season).toBe("2010-11");
+    expect(dropped).toEqual([
+      { text: "The year in the link is not in the data, so 2025-26 was used.", playerId: null },
+    ]);
+  });
+
+  it("keeps the same player on both sides when the two teams are from different years", () => {
+    const text = "h=1&hy=2010-11&hs=101:300&a=2&ay=2023-24&as=101:250";
+    const { state, dropped } = decodeSim(text, KNOWN);
+    expect(state.home.slots).toEqual([slot(101, 30)]);
+    expect(state.away.slots).toEqual([slot(101, 25)]);
+    expect(dropped).toEqual([]);
+  });
+});
+
+describe("the season simulator's link", () => {
+  const state: SeasonState = {
+    team: 1,
+    season: "2010-11",
+    slots: [slot(101, 30), slot(102, 18)],
+    floor: [101],
+    in: "2023-24",
+    replaces: 2,
+    seed: 42,
+  };
+
+  it("writes t, y, s, f, in, r and seed", () => {
+    expect(encodeSeason(state)).toBe("t=1&y=2010-11&s=101:300,102:180&f=101&in=2023-24&r=2&seed=42");
+  });
+
+  it("round-trips a full state", () => {
+    expect(decodeSeason(encodeSeason(state), KNOWN)).toEqual({ state, dropped: [] });
+  });
+
+  it("round-trips a blank state with the default seed", () => {
+    const blank: SeasonState = {
+      team: null,
+      season: null,
+      slots: [],
+      floor: [],
+      in: null,
+      replaces: null,
+      seed: 42,
+    };
+    expect(decodeSeason(encodeSeason(blank), KNOWN)).toEqual({ state: blank, dropped: [] });
+  });
+
+  it("decodes a team with no year to 2025-26", () => {
+    expect(decodeSeason("t=1&s=101:300", KNOWN).state.season).toBe("2025-26");
+  });
+
+  it("drops a season to play that the data does not have", () => {
+    const { state: decoded, dropped } = decodeSeason("t=1&in=1990-91", KNOWN);
+    expect(decoded.in).toBeNull();
+    expect(dropped).toEqual([
+      { text: "The season to play is not in the data, so it was left out.", playerId: null },
+    ]);
+  });
+
+  it("drops a team to replace that the data does not have, and keeps the rest", () => {
+    const { state: decoded, dropped } = decodeSeason("t=1&in=2023-24&r=77", KNOWN);
+    expect(decoded.replaces).toBeNull();
+    expect(decoded.in).toBe("2023-24");
+    expect(dropped).toEqual([
+      { text: "The team to replace is not in the data, so it was left out.", playerId: null },
+    ]);
+  });
+
+  it("drops a floor player who is not in the minutes, as on the team page", () => {
+    const { state: decoded, dropped } = decodeSeason("t=1&s=101:300&f=101,102", KNOWN);
+    expect(decoded.floor).toEqual([101]);
+    expect(dropped).toHaveLength(1);
   });
 });

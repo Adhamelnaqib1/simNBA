@@ -74,6 +74,10 @@ describe("fixture files load through their guards", () => {
     expect((await loaders.loadSim()).pi).toHaveLength(5);
     expect((await loaders.loadUnits()).teams).toHaveLength(4);
     expect((await loaders.loadFit()).stats.length).toBeGreaterThan(0);
+    expect((await loaders.loadSeasonIndex()).seasons).toEqual(["2025-26", "2012-13"]);
+    for (const season of ["2025-26", "2012-13"]) {
+      expect((await loaders.loadSeason(season)).season).toBe(season);
+    }
     const index = await loaders.loadEraIndex();
     expect(index.seasons).toEqual(["1995-96", "2010-11", "2023-24"]);
     for (const season of index.seasons) {
@@ -320,6 +324,7 @@ describe("a single load starts its requests together", () => {
     ["loadLeague", "league.json", (l) => l.loadLeague()],
     ["loadSim", "sim.json", (l) => l.loadSim()],
     ["loadEraIndex", "eras/index.json", (l) => l.loadEraIndex()],
+    ["loadSeasonIndex", "seasons/index.json", (l) => l.loadSeasonIndex()],
   ];
 
   it.each(loads)("%s asks for its file before meta.json has answered", async (_name, file, load) => {
@@ -652,6 +657,114 @@ const guardCases: GuardCase[] = [
       arr(r.ids)[0] = 1001.5;
     }),
     load: (l) => l.loadEraSeason("2010-11"),
+  },
+  // seasons/index.json and seasons/<season>.json
+  {
+    name: "the same season twice in the index",
+    file: "seasons/index.json",
+    override: edited("seasons/index.json", (r) => {
+      r.seasons = ["2025-26", "2025-26"];
+    }),
+    load: (l) => l.loadSeasonIndex(),
+  },
+  {
+    name: "a zero sigma in the season model",
+    file: "seasons/index.json",
+    override: edited("seasons/index.json", (r) => {
+      obj(r.model).sigma = 0;
+    }),
+    load: (l) => l.loadSeasonIndex(),
+  },
+  {
+    name: "a season file for another season",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      r.season = "2025-26";
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a game between positions outside the teams",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      arr(arr(r.games)[0])[1] = 4;
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a team that plays itself",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      arr(r.games)[0] = [1, 1];
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a duplicate team id in a season",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      obj(arr(r.teams)[1]).id = obj(arr(r.teams)[0]).id;
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a roster in a season that does not total 240 minutes",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      const slot = obj(arr(obj(arr(r.teams)[0]).roster)[0]);
+      slot.minutes = Number(slot.minutes) + 5;
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a player listed twice in one season roster",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      const roster = arr(obj(arr(r.teams)[0]).roster);
+      obj(roster[1]).playerId = obj(roster[0]).playerId;
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a player in a season roster who is not in players.json",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      obj(arr(obj(arr(r.teams)[0]).roster)[0]).playerId = 999999;
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a conference that is neither East nor West",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      obj(arr(r.teams)[0]).conf = "North";
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  {
+    name: "a negative record in a season",
+    file: "seasons/2012-13.json",
+    override: edited("seasons/2012-13.json", (r) => {
+      obj(arr(r.teams)[0]).record = { w: -1, l: 7 };
+    }),
+    load: (l) => l.loadSeason("2012-13"),
+  },
+  // teams.json asOf
+  {
+    name: "teams.json without the date its rosters were read",
+    file: "teams.json",
+    override: edited("teams.json", (r) => {
+      delete r.asOf;
+    }),
+    load: (l) => l.loadTeams(),
+  },
+  {
+    name: "a teams.json date that is not YYYY-MM-DD",
+    file: "teams.json",
+    override: edited("teams.json", (r) => {
+      r.asOf = "2025/10/20";
+    }),
+    load: (l) => l.loadTeams(),
   },
   // players.json and teams.json
   {
@@ -1585,6 +1698,8 @@ describe("every loader waits for a valid meta first", () => {
     ["loadEraIndex", (l) => l.loadEraIndex()],
     ["loadEraSeason", (l) => l.loadEraSeason("2010-11")],
     ["loadEraPlayers", (l) => l.loadEraPlayers()],
+    ["loadSeasonIndex", (l) => l.loadSeasonIndex()],
+    ["loadSeason", (l) => l.loadSeason("2012-13")],
     ["loadFit", (l) => l.loadFit()],
     ["loadDraws", (l) => l.loadDraws()],
   ];
@@ -1615,5 +1730,75 @@ describe("every loader waits for a valid meta first", () => {
     const error = await errorOf(createDataLoaders(io).loadTeams());
     expect(error.kind).toBe("version");
     expect(error.file).toBe("meta.json");
+  });
+});
+
+describe("the season files", () => {
+  it("has no season the index does not list: missing, and its file is never requested", async () => {
+    const requests: string[] = [];
+    const loaders = createDataLoaders(fixtureIo({}, requests));
+    const error = await errorOf(loaders.loadSeason("1990-91"));
+    expect(error.kind).toBe("missing");
+    expect(error.message).toBe("1990-91 is not in the season data.");
+    expect(requests).not.toContain("seasons/1990-91.json");
+  });
+
+  it("shares one fetch of the index and one fetch per season", async () => {
+    const requests: string[] = [];
+    const loaders = createDataLoaders(fixtureIo({}, requests));
+    await Promise.all([
+      loaders.loadSeasonIndex(),
+      loaders.loadSeasonIndex(),
+      loaders.loadSeason("2012-13"),
+      loaders.loadSeason("2012-13"),
+    ]);
+    expect(requests.filter((file) => file === "seasons/index.json")).toHaveLength(1);
+    expect(requests.filter((file) => file === "seasons/2012-13.json")).toHaveLength(1);
+  });
+
+  it("retries a season file whose first load failed", async () => {
+    const base = fixtureIo();
+    let failed = false;
+    const io: DataIo = {
+      fetch: (url) => {
+        if (url === "/data/seasons/2012-13.json" && !failed) {
+          failed = true;
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return base.fetch(url);
+      },
+    };
+    const loaders = createDataLoaders(io);
+    const error = await errorOf(loaders.loadSeason("2012-13"));
+    expect(error.kind).toBe("network");
+    expect(error.file).toBe("seasons/2012-13.json");
+    expect((await loaders.loadSeason("2012-13")).season).toBe("2012-13");
+  });
+
+  it("keeps a player's team in a past season apart from players.json, which is about the newest season", async () => {
+    const loaders = createDataLoaders(fixtureIo());
+    const past = await loaders.loadSeason("2012-13");
+    const pastTeams = past.teams.filter((t) => t.roster.some((s) => s.playerId === 107));
+    expect(pastTeams.map((t) => t.id)).toEqual([2]);
+    const newest = await loaders.loadSeason("2025-26");
+    const newestTeams = newest.teams.filter((t) => t.roster.some((s) => s.playerId === 107));
+    expect(newestTeams.map((t) => t.id)).toEqual([1, 3]);
+    const { players } = await loaders.loadPlayers();
+    expect(players.find((p) => p.id === 107)?.teams).toEqual([1, 3]);
+  });
+
+  it("keeps a team's record null while its season is not over", async () => {
+    const text = edited("seasons/2012-13.json", (r) => {
+      obj(arr(r.teams)[0]).record = null;
+    });
+    const loaders = createDataLoaders(fixtureIo({ "seasons/2012-13.json": text }));
+    const season = await loaders.loadSeason("2012-13");
+    expect(season.teams[0]?.record).toBeNull();
+    expect(season.teams[1]?.record).toEqual({ w: 3, l: 3 });
+  });
+
+  it("reads the date of the rosters from teams.json", async () => {
+    const loaders = createDataLoaders(fixtureIo());
+    expect((await loaders.loadTeams()).asOf).toBe("2025-10-20");
   });
 });

@@ -103,7 +103,7 @@ function TeamLink({ files, source }: { readonly files: TeamFiles; readonly sourc
 
 /** The state as the address holds it: the team, the roster, and who is on the floor. */
 function toTeamState(state: RosterState): TeamState {
-  return { team: state.team, slots: [...state.slots], floor: floorIds(state) };
+  return { team: state.team, season: null, slots: [...state.slots], floor: floorIds(state) };
 }
 
 /**

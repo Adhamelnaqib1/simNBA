@@ -13,6 +13,8 @@ import {
   loadLeague,
   loadMeta,
   loadPlayers,
+  loadSeason,
+  loadSeasonIndex,
   loadSim,
   loadTeams,
   loadUnits,
@@ -38,6 +40,8 @@ const liveData: DataLoaders = {
   loadEraPlayers,
   loadFit,
   loadDraws,
+  loadSeasonIndex,
+  loadSeason,
 };
 
 /** The site's own source: the real engine, over the same loaders the page's data comes from. */

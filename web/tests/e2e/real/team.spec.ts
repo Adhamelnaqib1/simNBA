@@ -25,10 +25,10 @@ test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 async function expectedOpeningNet(): Promise<string> {
   const loaders = realLoaders();
   const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
-  const start = openingState(files, { team: null, slots: [], floor: [] });
+  const start = openingState(files, { team: null, season: null, slots: [], floor: [] });
   if (start === undefined) throw new Error("the real export has no team to open");
   const answer = await realEngine().team(
-    { team: start.team, slots: [...start.slots], floor: floorIds(start) },
+    { team: start.team, season: null, slots: [...start.slots], floor: floorIds(start) },
     new AbortController().signal,
   );
   if (!answer.ok) throw new Error(`the engine gave a problem: ${JSON.stringify(answer.problem)}`);

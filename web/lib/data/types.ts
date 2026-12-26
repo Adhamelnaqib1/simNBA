@@ -5,12 +5,13 @@
  * change to `CONTRACT_VERSION`, the exporters, the golden generator and the fixtures together.
  * A missing value is `null` or an absent key. It is never 0 and never a league average.
  */
-export const CONTRACT_VERSION = 3;
+export const CONTRACT_VERSION = 4;
 
 export type Tier = "pbp" | "rotation" | "box" | "shot zones" | "tracking" | "play types";
 export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
 /** "beats", "ties" or "loses" against the named baseline: |z| < 1.96 is a tie. */
 export type Verdict = "beats" | "ties" | "loses";
+export type Conference = "East" | "West";
 
 export interface Provenance {
   tiers: Tier[];
@@ -130,6 +131,8 @@ export interface Player {
 /** teams.json */
 export interface TeamsFile {
   season: string;
+  /** ISO date (YYYY-MM-DD) the rosters were read. The site shows it; it is not a model input. */
+  asOf: string;
   teams: Team[];
 }
 export interface Team {
@@ -145,6 +148,40 @@ export interface Team {
 export interface Slot {
   playerId: number;
   minutes: number;
+}
+
+/** seasons/index.json: the seasons that have a season file, and the season model and its test. */
+export interface SeasonIndex {
+  /** Newest first, unique. */
+  seasons: string[];
+  /** The fitted home advantage, game noise and rating miss the season model uses. Fixed, not refitted. */
+  model: { hca: number; sigma: number; missSd: number; sims: number; seed: number };
+  /**
+   * The season model against its named baseline, on held-out seasons. `held` of `n` team seasons
+   * had their real wins inside the 95% range.
+   */
+  test: {
+    rmse: number;
+    baselineRmse: number;
+    z: number;
+    verdict: Verdict;
+    n: number;
+    held: number;
+    heldout: string;
+  };
+}
+
+/** seasons/<season>.json: one season's teams, conferences, records and schedule. */
+export interface SeasonFile {
+  season: string;
+  teams: SeasonTeam[];
+  /** Regular-season games as [home, away], each a position in `teams`. */
+  games: [home: number, away: number][];
+}
+export interface SeasonTeam extends Team {
+  conf: Conference;
+  /** Wins and losses; null while the season is not over. */
+  record: { w: number; l: number } | null;
 }
 
 /** field.json: every real team season since 2007-08. */

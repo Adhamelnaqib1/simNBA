@@ -4,10 +4,11 @@
  * Pages never calculate: they send their state to an `Engine` and draw the answer. A value that
  * is not known is null. It is never 0.
  */
-import type { EraStat, Tier } from "@/lib/data/types";
+import type { Conference, EraStat, Tier } from "@/lib/data/types";
 import type {
   EraState,
   FitState,
+  SeasonState,
   SimState,
   SwapState,
   TeamState,
@@ -133,6 +134,38 @@ export interface SimAnswer extends Sourced {
   readonly unrated: readonly number[];
 }
 
+/**
+ * A whole season: the built team and every other team of the season, played on the season's own
+ * schedule. Wins are over simulated seasons; the ranges are the spread of those, not a forecast.
+ */
+export interface SeasonAnswer extends Sourced {
+  /** Mean wins of the built team, with the middle 95% of simulated seasons. */
+  readonly wins: Estimate;
+  /** Regular-season games the team plays. */
+  readonly games: number;
+  /** Simulated seasons per win total, ascending. */
+  readonly winCounts: readonly { readonly wins: number; readonly seasons: number }[];
+  /**
+   * The built team's place in its conference, 1 to 15. `average` is the mean place; `first` and
+   * `topEight` are the shares of simulated seasons, from 0 to 1.
+   */
+  readonly place: { readonly average: number; readonly first: number; readonly topEight: number };
+  /** Every team of the season: its mean wins and its record once the season is over. */
+  readonly table: readonly {
+    readonly teamId: number;
+    readonly conf: Conference;
+    readonly wins: Estimate;
+    readonly record: { readonly w: number; readonly l: number } | null;
+    /** True for the team the user built. */
+    readonly built: boolean;
+  }[];
+  /** Simulated seasons. */
+  readonly seasons: number;
+  readonly seed: number;
+  /** Players in the built team without a rating. They count as 0, and the page says so. */
+  readonly unrated: readonly number[];
+}
+
 /** Answers the tools' questions. Every call rejects with an AbortError once `signal` aborts. */
 export interface Engine {
   team(state: TeamState, signal: AbortSignal): Promise<Outcome<TeamAnswer>>;
@@ -141,4 +174,5 @@ export interface Engine {
   fit(state: FitState, signal: AbortSignal): Promise<Outcome<FitAnswer>>;
   era(state: EraState, signal: AbortSignal): Promise<Outcome<EraAnswer>>;
   simulate(state: SimState, signal: AbortSignal): Promise<Outcome<SimAnswer>>;
+  season(state: SeasonState, signal: AbortSignal): Promise<Outcome<SeasonAnswer>>;
 }

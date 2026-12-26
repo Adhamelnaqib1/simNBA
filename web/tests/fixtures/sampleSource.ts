@@ -18,6 +18,9 @@ import fit from "./data/fit.json";
 import league from "./data/league.json";
 import meta from "./data/meta.json";
 import players from "./data/players.json";
+import seasonIndex from "./data/seasons/index.json";
+import season2012 from "./data/seasons/2012-13.json";
+import season2025 from "./data/seasons/2025-26.json";
 import sim from "./data/sim.json";
 import teams from "./data/teams.json";
 import units from "./data/units.json";
@@ -44,6 +47,9 @@ const FILES: ReadonlyMap<string, unknown> = new Map<string, unknown>([
   ["eras/1995-96.json", era1995],
   ["eras/2010-11.json", era2010],
   ["eras/2023-24.json", era2023],
+  ["seasons/index.json", seasonIndex],
+  ["seasons/2025-26.json", season2025],
+  ["seasons/2012-13.json", season2012],
 ]);
 
 function wait(ms: number): Promise<void> {

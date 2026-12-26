@@ -77,10 +77,10 @@ function sideFor(
   roster: readonly Slot[] | null,
   shared: readonly SharedPlayer[],
 ): SideState {
-  if (teamId === null || roster === null) return { team: null, slots: [] };
+  if (teamId === null || roster === null) return { team: null, season: null, slots: [] };
   const slots: Slot[] =
     linked.slots.length > 0 ? dropShared(linked.slots, shared, teamId) : roster.map((s) => ({ ...s }));
-  return { team: teamId, slots };
+  return { team: teamId, season: null, slots };
 }
 
 const SAME_TEAM_NOTE = "The link named one team on both sides, so the away side was left out.";
@@ -117,7 +117,7 @@ function pickTeams(decoded: SimState, defaults: FirstVisit | null): PickedTeams 
 
 /** A side's minutes from the link, only when the link's team is the team the side ends with. */
 function linkedSideFor(teamId: number | null, linked: SideState): SideState {
-  return linked.team === teamId ? linked : { team: null, slots: [] };
+  return linked.team === teamId ? linked : { team: null, season: null, slots: [] };
 }
 
 /**
@@ -239,14 +239,14 @@ export function withTeam(page: SimPage, side: SimSide, teamId: number, loaded: S
   const awayTeam = side === "away" ? teamId : page.state.away.team;
   const after = sidesOf(loaded, homeTeam, awayTeam);
   const rosters = { home: after.home, away: after.away };
-  const chosen = sideFor(teamId, { team: null, slots: [] }, rosters[side], after.shared);
+  const chosen = sideFor(teamId, { team: null, season: null, slots: [] }, rosters[side], after.shared);
   const otherTeam = other === "home" ? homeTeam : awayTeam;
   // A kept side that holds a player of the chosen side would stand on both sides, so it is laid out again.
   const clash = page.state[other].slots.some((s) => chosen.slots.some((c) => c.playerId === s.playerId));
   const sharingKept = !clash && JSON.stringify(before.shared) === JSON.stringify(after.shared);
   const kept = sharingKept
     ? page.state[other]
-    : sideFor(otherTeam, { team: null, slots: [] }, rosters[other], after.shared);
+    : sideFor(otherTeam, { team: null, season: null, slots: [] }, rosters[other], after.shared);
   const state: SimState = {
     home: side === "home" ? chosen : kept,
     away: side === "away" ? chosen : kept,

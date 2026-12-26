@@ -265,7 +265,7 @@ describe("wording", () => {
 const loaded: SimLoaded = { teams: teamsFile, players: players as PlayersFile };
 const halvard = teamsFile.teams.find((t) => t.abbr === "HAL")?.id ?? -1;
 const northfield = teamsFile.teams.find((t) => t.abbr === "NFK")?.id ?? -1;
-const blank: SimState = { home: { team: null, slots: [] }, away: { team: null, slots: [] }, seed: 42 };
+const blank: SimState = { home: { team: null, season: null, slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 };
 
 describe("startSim", () => {
   it("starts on the first-visit teams with their rosters and does not play yet", () => {
@@ -279,8 +279,8 @@ describe("startSim", () => {
 
   it("plays at once when a shared link names both teams", () => {
     const linked: SimState = {
-      home: { team: halvard, slots: [] },
-      away: { team: northfield, slots: [] },
+      home: { team: halvard, season: null, slots: [] },
+      away: { team: northfield, season: null, slots: [] },
       seed: 7,
     };
     const start = startSim(linked, loaded, null);
@@ -817,28 +817,28 @@ describe("a player on both teams of the simulator", () => {
   const rosterIds = (slots: readonly Slot[]): number[] => slots.map((s) => s.playerId);
 
   it("gives the player to the later team only, and leaves the earlier team's roster without the player", () => {
-    const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
+    const start = startSim({ ...blank, home: { team: 4, season: null, slots: [] }, away: { team: 1, season: null, slots: [] } }, sharedLoaded, null);
     expect(rosterIds(start.page.state.home.slots)).not.toContain(shared);
     expect(rosterIds(start.page.state.away.slots)).toContain(shared);
   });
 
   it("drops a link's shared player from the earlier team and says which team counts the player", () => {
     const linkedHome: Slot[] = [{ playerId: shared, minutes: 12 }, ...(teamsFile.teams.find((t) => t.id === 4)?.roster ?? []).slice(1)];
-    const start = startSim({ ...blank, home: { team: 4, slots: linkedHome }, away: { team: 1, slots: [{ playerId: shared, minutes: 12 }] } }, sharedLoaded, null);
+    const start = startSim({ ...blank, home: { team: 4, season: null, slots: linkedHome }, away: { team: 1, season: null, slots: [{ playerId: shared, minutes: 12 }] } }, sharedLoaded, null);
     expect(rosterIds(start.page.state.home.slots)).not.toContain(shared);
     expect(start.dropped.map((d) => d.text)).toContain(`${name} now counts for Northfield, so that part of the link was left out.`);
     expect(Math.round(start.page.state.home.slots.reduce((sum, s) => sum + s.minutes, 0) * 10) / 10).toBe(240);
   });
 
   it("gives the player back to the earlier team when a change of team ends the sharing", () => {
-    const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
+    const start = startSim({ ...blank, home: { team: 4, season: null, slots: [] }, away: { team: 1, season: null, slots: [] } }, sharedLoaded, null);
     const page = withTeam(start.page, "away", otherTeam, sharedLoaded);
     expect(rosterIds(page.state.home.slots)).toContain(shared);
     expect(page.placement["home-bench"]?.includes(shared) || page.placement["home-floor"]?.includes(shared)).toBe(true);
   });
 
   it("keeps the player with the later team when the sides are swapped", () => {
-    const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
+    const start = startSim({ ...blank, home: { team: 4, season: null, slots: [] }, away: { team: 1, season: null, slots: [] } }, sharedLoaded, null);
     const swapped = swapSides(start.page);
     expect(rosterIds(swapped.state.home.slots)).toContain(shared);
     expect(rosterIds(swapped.state.away.slots)).not.toContain(shared);
@@ -881,7 +881,7 @@ describe("a simulator link that lists one player on both sides", () => {
     [1, 4],
   ] as const) {
     it(`takes a shared player off the earlier team only, with one sentence, for teams ${home} and ${away}`, () => {
-      const start = open(sharedLoaded, { team: home, slots: bothRosters(home) }, { team: away, slots: bothRosters(away) });
+      const start = open(sharedLoaded, { team: home, season: null, slots: bothRosters(home) }, { team: away, season: null, slots: bothRosters(away) });
       const earlier = home === 4 ? start.home : start.away;
       const later = home === 4 ? start.away : start.home;
       expect(idsOf(earlier)).not.toContain(shared);
@@ -899,7 +899,7 @@ describe("a simulator link that lists one player on both sides", () => {
     const home = rosterIn(loaded, 4);
     const visitor = home[2]?.playerId ?? -1;
     const away = rosterIn(loaded, 1).map((s, i) => (i === 3 ? { ...s, playerId: visitor } : s));
-    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: away });
+    const start = open(loaded, { team: 4, season: null, slots: home }, { team: 1, season: null, slots: away });
     expect(idsOf(start.home)).toEqual(idsOf(home));
     expect(totalMinutes(start.home)).toBe(240);
     expect(idsOf(start.away)).toEqual(idsOf(away).filter((id) => id !== visitor));
@@ -909,7 +909,7 @@ describe("a simulator link that lists one player on both sides", () => {
 
   it("gives the away team its roster when every away player of the link is already at home", () => {
     const home = rosterIn(loaded, 4);
-    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: home });
+    const start = open(loaded, { team: 4, season: null, slots: home }, { team: 1, season: null, slots: home });
     expect(idsOf(start.home)).toEqual(idsOf(home));
     expect(start.away).toEqual(rosterIn(loaded, 1));
     expect(start.dropped).toEqual([{ text: PLACED, playerId: null }]);
@@ -918,7 +918,7 @@ describe("a simulator link that lists one player on both sides", () => {
   it("takes a home player of the link off the away team's own roster", () => {
     const visitor = rosterIn(loaded, 1)[0]?.playerId ?? -1;
     const home = rosterIn(loaded, 4).map((s, i) => (i === 0 ? { ...s, playerId: visitor } : s));
-    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: [] });
+    const start = open(loaded, { team: 4, season: null, slots: home }, { team: 1, season: null, slots: [] });
     expect(idsOf(start.home)).toContain(visitor);
     expect(idsOf(start.away)).not.toContain(visitor);
     expect(start.dropped).toEqual([{ text: PLACED, playerId: visitor }]);
@@ -936,7 +936,7 @@ describe("a simulator link that lists one player on both sides", () => {
         const expected = pairRosters(real.teams, real.players.players, home, away).shared;
         if (expected.length === 0) continue;
         pairs += 1;
-        const start = open(real, { team: home, slots: rosterIn(real, home) }, { team: away, slots: rosterIn(real, away) });
+        const start = open(real, { team: home, season: null, slots: rosterIn(real, home) }, { team: away, season: null, slots: rosterIn(real, away) });
         const label = `${home} against ${away}`;
         for (const { playerId, keptBy } of expected) {
           expect(idsOf(start.home).includes(playerId), label).toBe(keptBy === home);

@@ -20,6 +20,7 @@ import type {
   Outcome,
   Problem,
   Ratings,
+  SeasonAnswer,
   Side,
   SimAnswer,
   TeamAnswer,
@@ -28,6 +29,7 @@ import type {
 import type {
   EraState,
   FitState,
+  SeasonState,
   SimState,
   SwapState,
   TeamState,
@@ -63,11 +65,12 @@ export interface SampleOptions {
   fail?: boolean;
 }
 
-const TIERS: Record<"roster" | "trade" | "fit" | "era" | "sim", Tier[]> = {
+const TIERS: Record<"roster" | "trade" | "fit" | "era" | "sim" | "season", Tier[]> = {
   roster: ["pbp", "rotation", "box"],
   trade: ["pbp", "rotation", "box"],
   fit: ["pbp", "shot zones"],
   era: ["box"],
+  season: ["pbp", "rotation"],
   sim: ["pbp", "rotation"],
 };
 
@@ -463,6 +466,34 @@ function question<S, T>(
   };
 }
 
+/**
+ * One fixed season answer. The sample has no season model, so every question gets these numbers;
+ * the counts add to the simulated seasons and the table is the fixture's four teams.
+ */
+const SEASON_SAMPLE: SeasonAnswer = {
+  tiers: TIERS.season,
+  wins: { point: 5.5, lo: 3, hi: 8 },
+  games: 12,
+  winCounts: [
+    { wins: 3, seasons: 40 },
+    { wins: 4, seasons: 300 },
+    { wins: 5, seasons: 700 },
+    { wins: 6, seasons: 600 },
+    { wins: 7, seasons: 300 },
+    { wins: 8, seasons: 60 },
+  ],
+  place: { average: 2.4, first: 0.12, topEight: 0.63 },
+  table: [
+    { teamId: 1, conf: "East", wins: { point: 5.5, lo: 3, hi: 8 }, record: null, built: false },
+    { teamId: 2, conf: "East", wins: { point: 3.5, lo: 1, hi: 6 }, record: null, built: false },
+    { teamId: 3, conf: "West", wins: { point: 6.5, lo: 4, hi: 9 }, record: null, built: false },
+    { teamId: 4, conf: "West", wins: { point: 4.5, lo: 2, hi: 7 }, record: null, built: false },
+  ],
+  seasons: 2000,
+  seed: 42,
+  unrated: [],
+};
+
 /** The sample engine with the given delay or failure, for the loading and error states. */
 export function sampleEngineWith(options: SampleOptions): Engine {
   return {
@@ -486,6 +517,10 @@ export function sampleEngineWith(options: SampleOptions): Engine {
         problemOr(simulationProblem(s), () => simAnswer(s, key)),
       ),
     ),
+    season: question<SeasonState, SeasonAnswer>(options, "season", () => ({
+      ok: true,
+      value: SEASON_SAMPLE,
+    })),
   };
 }
 
