@@ -148,10 +148,10 @@ test("the trade link opened in a new page repeats both teams' changes", async ({
   await second.close();
 });
 
-/** The simulator's result, from its first "wins" line to its chart: shares, margin and seed. */
+/** The simulator's result, from its "win chance" line to its chart: shares, margin and seed. */
 async function simulatorResult(page: Page): Promise<string> {
   const text = await page.locator("body").innerText();
-  const start = text.search(/wins\s+\d+%/);
+  const start = text.search(/win chance\s+\d+%/);
   const end = start < 0 ? -1 : text.indexOf("Show as table", start);
   if (start < 0 || end < 0) throw new Error("the simulator shows no win shares yet");
   return text.slice(start, end);
