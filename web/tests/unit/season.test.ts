@@ -7,6 +7,9 @@ import { describe, expect, it } from "vitest";
 
 import seasonGolden from "../golden/season.json";
 import { gameWinChance, possessionCount, simulateSeason, type SeasonInput } from "@/lib/model/season";
+import { runSeasonRequest } from "@/lib/model/seasonRun";
+import { runSeasonInWorker } from "@/lib/model/seasonClient";
+import type { WorkerPort } from "@/lib/model/simulateClient";
 
 /** The golden league as the pure model takes it: nets flattened draw by draw. */
 function goldenInput(overrides: Partial<SeasonInput> = {}): SeasonInput {
@@ -259,5 +262,78 @@ describe("the season refusals", () => {
 
   it("refuses a seed outside the 32-bit range", () => {
     expect(() => simulateSeason(smallInput([[0, 0]], { seed: 2 ** 32 }))).toThrow(RangeError);
+  });
+});
+
+/** A worker stand-in that records what the client sent and how often it was ended. */
+class FakePort implements WorkerPort {
+  posted: unknown[] = [];
+  terminations = 0;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: ((event: MessageEvent) => void) | null = null;
+
+  postMessage(message: unknown): void {
+    this.posted.push(message);
+  }
+
+  terminate(): void {
+    this.terminations += 1;
+  }
+}
+
+describe("the season worker's run and client", () => {
+  it("answers a valid request with the wins and places of the model", () => {
+    const input = smallInput([[0, 0]], { sims: 50 });
+    const reply = runSeasonRequest({ input });
+    expect(reply).toEqual({ answer: simulateSeason(input) });
+  });
+
+  it("answers an invalid request with the error text, and does not throw", () => {
+    const reply = runSeasonRequest({ input: smallInput([[0, 0]], { sims: 0 }) });
+    expect(reply).toEqual({ error: "sims must be at least 1, got 0" });
+  });
+
+  it("resolves with the worker's answer and ends the worker", async () => {
+    const port = new FakePort();
+    const input = smallInput([[0, 0]], { sims: 5 });
+    const run = runSeasonInWorker(() => port, input, new AbortController().signal);
+    expect(port.posted).toEqual([{ input }]);
+    port.onmessage?.({ data: { answer: { wins: new Int32Array(10), place: new Uint8Array(5) } } } as MessageEvent);
+    await expect(run).resolves.toMatchObject({ wins: expect.any(Int32Array) });
+    expect(port.terminations).toBe(1);
+  });
+
+  it("rejects with the worker's error text and ends the worker", async () => {
+    const port = new FakePort();
+    const run = runSeasonInWorker(() => port, smallInput([[0, 0]]), new AbortController().signal);
+    port.onmessage?.({ data: { error: "sigma must be positive" } } as MessageEvent);
+    await expect(run).rejects.toThrow("sigma must be positive");
+    expect(port.terminations).toBe(1);
+  });
+
+  it("ends the worker and rejects with an AbortError when the signal aborts mid-run", async () => {
+    const port = new FakePort();
+    const controller = new AbortController();
+    const run = runSeasonInWorker(() => port, smallInput([[0, 0]]), controller.signal);
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: "AbortError" });
+    expect(port.terminations).toBe(1);
+  });
+
+  it("makes no worker for a signal that has already aborted", async () => {
+    let made = 0;
+    const controller = new AbortController();
+    controller.abort();
+    const run = runSeasonInWorker(
+      () => {
+        made += 1;
+        return new FakePort();
+      },
+      smallInput([[0, 0]]),
+      controller.signal,
+    );
+    await expect(run).rejects.toMatchObject({ name: "AbortError" });
+    expect(made).toBe(0);
   });
 });
