@@ -71,3 +71,5 @@ User (2026-12-26): the 2026-27 play-by-play is being fetched in a different sess
 Task T7: built (8aadde7..1a83eb5; site 1,318 passed; e2e 226 passed, 8 failed for two causes outside its files)
 Decision: T7 may edit tests/fixtures/sampleEngine.ts (sample refused a player on both sides, the real engine does not) and PlayersSection.tsx, TeamEditor.tsx (accessible names per editor) — cost if wrong: names only
 Note: simBoard.ts was removed with git rm on the T7 branch, its rules now live in TeamEditor; boardsFit.ts is left unused (cleanup later). Both go into the phase report
+Finding: that session is feat/simnba-recent-ratings ("pick the season of a player"). By its ledger its 914-request fetch is approved but waits for its T12 and T20, and its site tasks wait for team-years in main. No file is changed on both branches so far; the main database is unchanged since 2026-12-23
+Decision: keep simNBA-worktrees/ty and its data/ (raw 2026-27 logs, rosters, schedule) after this plan; that session reads them
