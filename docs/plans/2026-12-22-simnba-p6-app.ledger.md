@@ -403,3 +403,4 @@ Final gate on feat/simnba-p6, installed Chrome: typecheck, lint 0; unit 1,184 pa
 Task T16: complete
 Phase 6: reported to user on 2026-12-26; waiting for approval
 Merge: user approved the merge into main on 2026-12-26 ("yes merge into main"); local merge only, no push, no deploy
+Merged into local main (f833a73), not pushed. Gate on main: Python 2,180 passed, 3 skipped, ruff, format, mypy clean; site unit 1,184 passed, 6 skipped; installed Chrome 1,190 passed, 48 skipped, 0 failed; real data 62 passed
