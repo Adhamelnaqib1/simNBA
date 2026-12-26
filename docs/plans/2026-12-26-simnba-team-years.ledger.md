@@ -57,3 +57,4 @@ Decision: the first visit opens the 2026-27 roster of the team that was best in 
 Decision: T6 may edit ui.test.ts for the picker
 Task T4: complete (branch feat/simnba-team-years-t4, commits e13072b..5b90a5b, approved in review round 3, review clean)
 Wave 2: T4 (50855fd) and T5 (22966d5) merged into feat/simnba-team-years; gate on both, with real data: Python 2,336 passed, 3 skipped; site 1,297 passed, 14 skipped; ruff, format, mypy, typecheck, lint clean. T6 still in fix round 1; the gate runs again after its merge
+Task T6: fix round 1 done (6690b21, 6d6fee1, be00cdc; site 1,255 passed, 14 skipped; e2e 864 passed on five specs; seven planted faults caught). Re-review running
