@@ -64,6 +64,21 @@ test("system fit opens with its example and shows the numbers within 5 s, addres
   expect(watch.problems()).toEqual([]);
 });
 
+test("on a bare address with the fit file failing, system fit opens without an example", async ({
+  page,
+}) => {
+  await page.route("**/data/fit.json", async (route) => {
+    await route.fulfill({ status: 500, body: "" });
+  });
+  const watch = watchPage(page);
+  await page.goto("/fit/");
+  await expect(page.getByRole("heading", { level: 1, name: "System fit" })).toBeVisible();
+  await expect(page.getByText("Choose a player and a team to see the numbers.")).toBeVisible();
+  await expect(page.getByText("What team style would do to", { exact: false })).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  expect(watch.problems()).toEqual([]);
+});
+
 test("system fit opens with its verdict that team style made predictions worse", async ({
   page,
 }) => {
