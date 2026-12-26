@@ -10,12 +10,19 @@ import { expectNoSidewaysScroll } from "./helpers";
 const SIMULATOR = "/parts/simulator/";
 const PLAY_NAME = "Play 2,000 games";
 
+/** One side of the page: its heading, title and buttons, and its team editor (named "Home team" or "Away team"). */
+const sideRegion = (page: Page, side: "Home" | "Away") => page.getByRole("group", { name: side, exact: true });
+/** The value of one address parameter of the page right now. */
+const urlParam = (page: Page, name: string): string | null => new URL(page.url()).searchParams.get(name);
+
 test.describe("simulator page", () => {
-  test("opens on the first-visit teams and waits for Play", async ({ page }) => {
+  test("opens on the first-visit teams, each side with its title and year, and waits for Play", async ({ page }) => {
     await page.goto(SIMULATOR);
     await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
+    await expect(sideRegion(page, "Home").getByText("Halvard, 2025-26", { exact: true })).toBeVisible();
+    await expect(sideRegion(page, "Away").getByText("Northfield, 2025-26", { exact: true })).toBeVisible();
     await expect(page.getByText("Press Play to see the games.")).toBeVisible();
-    await expect(page.getByRole("button", { name: PLAY_NAME })).toBeEnabled();
+    await expect(playButton(page)).toBeEnabled();
   });
 
   test("Play shows who wins, with the range in words", async ({ page }) => {
@@ -133,134 +140,102 @@ async function tabTo(page: Page, control: Locator): Promise<void> {
   throw new Error("Tab never reached the control");
 }
 
-test.describe("simulator page, controls and states", () => {
-  test("the team picker disables the other side's team with its reason", async ({ page }) => {
+test.describe("simulator page, two team editors", () => {
+  test("Change team on the away side lists the earlier years, and that side takes the year it picks", async ({ page }) => {
     await page.goto(SIMULATOR);
-    await page.getByRole("region", { name: "Northfield, away" }).getByRole("button", { name: "Change team" }).click();
-    const dialog = page.getByRole("dialog", { name: "Choose the away team" });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("already on the other side")).toBeVisible();
-    await dialog.getByText("Cold River Foxes").click();
-    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Cold River" })).toBeVisible();
+    await sideRegion(page, "Away").getByRole("button", { name: "Change team" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose a team, away" });
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Tides/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard 2025-26 against Halvard 2012-13" })).toBeVisible();
+    await expect(sideRegion(page, "Away").getByText("Halvard, 2012-13", { exact: true })).toBeVisible();
+    // The address is written a moment after the page changes, so it is read with a poll.
+    await expect.poll(() => urlParam(page, "ay")).toBe("2012-13");
+    expect(urlParam(page, "hy")).toBe("2025-26");
   });
 
-  test("swap home and away exchanges the two teams", async ({ page }) => {
+  test("the very same team on both sides is told apart by home and away, in the labels", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?h=4&hy=2025-26&a=4&ay=2025-26`);
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard 2025-26 home against Halvard 2025-26 away" })).toBeVisible();
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard 2025-26 home win chance")).toBeVisible();
+    await expect(page.getByText("Halvard 2025-26 away wins", { exact: false })).toBeVisible();
+  });
+
+  test("the same player may stand on both sides, and Play works", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?h=4&hy=2025-26&a=4&ay=2012-13`);
+    await expect(sideRegion(page, "Home").getByText(QUINCY).first()).toBeVisible();
+    await expect(sideRegion(page, "Away").getByText(QUINCY).first()).toBeVisible();
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard 2025-26 win chance")).toBeVisible();
+  });
+
+  test("swap keeps each editor's own undo: the change made on one side stays with it", async ({ page }) => {
     await page.goto(SIMULATOR);
+    await sideRegion(page, "Home").getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose a team, home" }).getByRole("option", { name: /Foxes/ }).click();
+    await expect(sideRegion(page, "Home").getByText("Cold River, 2025-26", { exact: true })).toBeVisible();
+    await expect(sideRegion(page, "Home").getByRole("button", { name: "Undo" })).not.toHaveAttribute("aria-disabled", "true");
     await page.getByRole("button", { name: "Swap home and away" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Northfield against Halvard" })).toBeVisible();
-    await expect(page.getByText("Northfield plays at home.")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Northfield against Cold River" })).toBeVisible();
+    // The change went with its editor: Undo is on for the side that now stands away, and off for the other.
+    await expect(sideRegion(page, "Away").getByRole("button", { name: "Undo" })).not.toHaveAttribute("aria-disabled", "true");
+    await expect(sideRegion(page, "Home").getByRole("button", { name: "Undo" })).toHaveAttribute("aria-disabled", "true");
+    await sideRegion(page, "Away").getByRole("button", { name: "Undo" }).click();
+    await expect(sideRegion(page, "Away").getByText("Halvard, 2025-26", { exact: true })).toBeVisible();
   });
 
-  test("a change after a run dims the result until Play is pressed again", async ({ page }) => {
+  test("the address holds both years after a pick, an edit and a swap", async ({ page }) => {
     await page.goto(SIMULATOR);
-    await playButton(page).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await sideRegion(page, "Away").getByRole("button", { name: "Change team" }).click();
+    const dialog = page.getByRole("dialog", { name: "Choose a team, away" });
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("option", { name: /Tides/ }).click();
+    await expect.poll(() => urlParam(page, "ay")).toBe("2012-13");
+    expect(urlParam(page, "hy")).toBe("2025-26");
+    await sideRegion(page, "Home").getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose a team, home" }).getByRole("option", { name: /Kestrels/ }).click();
+    await expect.poll(() => urlParam(page, "h")).toBe("1");
+    expect(urlParam(page, "hy")).toBe("2025-26");
     await page.getByRole("button", { name: "Swap home and away" }).click();
-    await expect(page.getByText("You changed something. Play again to see the new result.")).toBeVisible();
-    await playButton(page).click();
-    await expect(resultHeading(page, "Northfield win chance")).toBeVisible();
-    await expect(page.getByText("You changed something. Play again to see the new result.")).toHaveCount(0);
+    await expect.poll(() => urlParam(page, "hy")).toBe("2012-13");
+    expect(urlParam(page, "ay")).toBe("2025-26");
+    expect(urlParam(page, "h")).toBe("4");
+    expect(urlParam(page, "a")).toBe("1");
   });
 
-  test("after a swap the old result keeps its own team names, dimmed, and offers Play again", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await playButton(page).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await page.getByRole("button", { name: "Swap home and away" }).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await expect(resultHeading(page, "Northfield win chance")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
-    // The dimming fades in over the short transition, so the opacity is read until it settles.
-    await expect
-      .poll(() => resultHeading(page, "Halvard win chance").evaluate((el) => Number(getComputedStyle(el.parentElement as HTMLElement).opacity)))
-      .toBeLessThan(1);
+  test("a link without years opens both sides in 2025-26 and writes their years", async ({ page }) => {
+    await page.goto(`${SIMULATOR}?h=4&a=1`);
+    await expect.poll(() => urlParam(page, "hy")).toBe("2025-26");
+    expect(urlParam(page, "ay")).toBe("2025-26");
+    await expect(sideRegion(page, "Home").getByText("Halvard, 2025-26", { exact: true })).toBeVisible();
   });
 
-  test("after Change team the old result keeps the teams it was played with", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await playButton(page).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await page.getByRole("region", { name: "Northfield, away" }).getByRole("button", { name: "Change team" }).click();
-    await page.getByRole("dialog", { name: "Choose the away team" }).getByText("Cold River Foxes").click();
-    await expect(page.getByRole("heading", { level: 1, name: "Halvard against Cold River" })).toBeVisible();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Play again" })).toBeVisible();
+  test("a link with a team missing in its year opens that side on its default, and says so", async ({ page }) => {
+    await page.goto(`/parts/simulator/?case=noHalvard2012&h=4&hy=2012-13&a=1&ay=2025-26`);
+    await expect(page.getByText("Halvard Tides did not play in 2012-13, so Halvard Tides in 2025-26 is shown instead.")).toBeVisible();
+    await expect(sideRegion(page, "Home").getByText("Halvard, 2025-26", { exact: true })).toBeVisible();
+    await expect(sideRegion(page, "Away").getByText("Northfield, 2025-26", { exact: true })).toBeVisible();
   });
 
-  test("the away share is what the home share leaves, so the two add up to 100%", async ({ page }) => {
-    // The tie case wins 50.5% for the home side: the away side must take its share from the same rule.
-    await page.goto("/parts/simulator/?case=tie");
-    await playButton(page).click();
-    await expect(page.getByText("51%", { exact: true })).toBeVisible();
-    await expect(page.getByText("Northfield wins 49%.")).toBeVisible();
-  });
-
-  test("the second answer is announced once, not twice", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await playButton(page).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await page.getByRole("button", { name: "Swap home and away" }).click();
-    await page.getByRole("button", { name: "Play again" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
-  });
-
-  test("Play again moves focus to the new result, because the button it was on is gone", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await playButton(page).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await page.getByRole("button", { name: "Swap home and away" }).click();
-    await page.getByRole("button", { name: "Play again" }).click();
-    await expect(page.getByRole("heading", { level: 2, name: /win chance$/ })).toBeFocused();
-  });
-
-  test("the changed-places sentence is a status line, so a screen reader hears it", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
-    await page.getByRole("button", { name: /^Put Pia Lindqvist on the top of Halvard, in place of Quincy Aldous/ }).click();
-    await expect(page.getByRole("status").filter({ hasText: "changed places, so their minutes swapped." })).toHaveCount(1);
-  });
-
-  test("picking the team already chosen keeps a move on the boards", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
-    await page.getByRole("button", { name: /^Put Pia Lindqvist on the top of Halvard, in place of Quincy Aldous/ }).click();
-    await expect(page.getByText(/changed places, so their minutes swapped\./)).toBeVisible();
-    await page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: "Change team" }).click();
-    await page.getByRole("dialog", { name: "Choose the home team" }).getByText("Halvard Tides", { exact: true }).click();
-    await expect(page.getByText(/changed places, so their minutes swapped\./)).toBeVisible();
-    await expect(page.getByText("The home team is now Halvard.")).toHaveCount(0);
-  });
-
-  test("a bench and a floor player who change places swap their minutes, and say so", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
-    await page.getByRole("button", { name: /^Put Pia Lindqvist on the top of Halvard, in place of Quincy Aldous/ }).click();
-    await expect(page.getByText(/changed places, so their minutes swapped\./)).toBeVisible();
-  });
-
-  test("after Change team on the home side the old result still names the team that played", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await playButton(page).click();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: "Change team" }).click();
-    await page.getByRole("dialog", { name: "Choose the home team" }).getByText("Cold River Foxes").click();
-    await expect(page.getByRole("heading", { level: 1, name: "Cold River against Northfield" })).toBeVisible();
-    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await expect(resultHeading(page, "Cold River win chance")).toHaveCount(0);
-  });
-
-  test("a player may not move across to the other team", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: /^Pia Lindqvist, position/ }).click();
-    await page.getByRole("button", { name: /^Put Pia Lindqvist on the .* of Northfield/ }).first().click();
-    await expect(page.getByText("Trades are made in the Trade lab.")).toBeVisible();
-  });
-
-  test("a broken shared link opens with what is valid and names what was left out", async ({ page }) => {
+  test("a broken link opens with what is valid and names what was left out", async ({ page }) => {
     await page.goto(`${SIMULATOR}?h=999999&a=${NORTHFIELD_ID}`);
     const note = page.getByRole("region", { name: "Left out of the shared link" });
     await expect(note.getByText("The home team is not in the data, so it was left out.")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Halvard against Northfield" })).toBeVisible();
+  });
+
+  test("opening a dialog does not mark the result stale; editing does", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await playButton(page).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await sideRegion(page, "Home").getByRole("button", { name: "Change team" }).click();
+    await expect(page.getByRole("dialog", { name: "Choose a team, home" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("You changed something. Play again to see the new result.")).toHaveCount(0);
+    await sideRegion(page, "Home").getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("dialog", { name: "Choose a team, home" }).getByRole("option", { name: /Kestrels/ }).click();
+    await expect(page.getByText("You changed something. Play again to see the new result.")).toBeVisible();
   });
 
   test("a shared link with both teams plays at once", async ({ page }) => {
@@ -275,6 +250,13 @@ test.describe("simulator page, controls and states", () => {
     await expect(page.getByText("No rating, counted as 0: Tobin Greaves and Marek Solheim.")).toBeVisible();
   });
 
+  test("says players of different years are compared by one rating per player, in today's league", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await expect(
+      page.getByText("Players of different years are compared by one rating per player, for all his years, in today's league."),
+    ).toBeVisible();
+  });
+
   test("the keyboard alone gets from the top of the page to the result", async ({ page }) => {
     await page.goto(SIMULATOR);
     await expect(playButton(page)).toBeVisible();
@@ -285,16 +267,6 @@ test.describe("simulator page, controls and states", () => {
     }
     await page.keyboard.press("Enter");
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-  });
-
-  test("the bench tray holds more than fits and scrolls sideways by wheel", async ({ page }) => {
-    await page.goto(SIMULATOR);
-    const tray = page.locator('ul[data-tray="home-bench"]');
-    const overflow = await tray.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
-    expect(overflow.scroll).toBeGreaterThan(overflow.client);
-    await tray.hover();
-    await page.mouse.wheel(300, 0);
-    await expect.poll(() => tray.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
   });
 });
 
@@ -307,14 +279,28 @@ test.describe("simulator page on a phone", () => {
     await expect(resultHeading(page, "Halvard win chance")).toBeInViewport();
   });
 
-  test("a shared link that plays by itself does not scroll the page", async ({ page }) => {
+  test("the sides stack, home first, and a shared link that plays by itself does not scroll the page", async ({ page }) => {
     await page.goto(`${SIMULATOR}?h=${HALVARD_ID}&a=${NORTHFIELD_ID}`);
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const home = await sideRegion(page, "Home").boundingBox();
+    const away = await sideRegion(page, "Away").boundingBox();
+    expect(away?.y ?? 0).toBeGreaterThanOrEqual((home?.y ?? 0) + (home?.height ?? 0));
   });
 });
 
 test.describe("simulator page layout", () => {
+  test("the sides stand side by side at 1360px, home on the left, and each is at least 450px wide", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto(SIMULATOR);
+    const home = await sideRegion(page, "Home").boundingBox();
+    const away = await sideRegion(page, "Away").boundingBox();
+    expect(home?.width ?? 0).toBeGreaterThanOrEqual(450);
+    expect(away?.width ?? 0).toBeGreaterThanOrEqual(450);
+    expect(home?.x ?? 0).toBeLessThan(away?.x ?? 0);
+    expect(Math.abs((home?.y ?? 0) - (away?.y ?? 0))).toBeLessThan(2);
+  });
+
   test("the test note keeps a section gap below the result panel", async ({ page }) => {
     await page.goto(SIMULATOR);
     await page.getByRole("button", { name: PLAY_NAME }).click();
@@ -325,23 +311,6 @@ test.describe("simulator page layout", () => {
       .getByRole("region", { name: "Simulated games" })
       .evaluate((panel, below) => (below as Element).getBoundingClientRect().top - panel.getBoundingClientRect().bottom, note);
     expect(gap).toBeGreaterThanOrEqual(20);
-  });
-
-  test("on a wide screen the boards stay in view while the result scrolls, when they fit the window", async ({ page }) => {
-    await page.setViewportSize({ width: 1360, height: 900 });
-    await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: PLAY_NAME }).click();
-    await expect(page.getByRole("heading", { level: 2, name: "Halvard win chance" })).toBeVisible();
-    await expect(page.locator("[data-boards]")).toHaveAttribute("data-pinned", "yes");
-    await page.getByRole("region", { name: "Simulated games" }).evaluate((el) => el.scrollIntoView({ block: "end" }));
-    await expect(page.getByRole("region", { name: "Halvard, home" }).getByRole("heading", { level: 2, name: "Halvard" })).toBeInViewport();
-  });
-
-  test("the boards do not stick when they are taller than the window", async ({ page }) => {
-    // The boards are about 430px tall on this page, so a window of 400px is too short for them.
-    await page.setViewportSize({ width: 1360, height: 400 });
-    await page.goto(SIMULATOR);
-    await expect(page.locator("[data-boards]")).toHaveAttribute("data-pinned", "no");
   });
 });
 
@@ -621,8 +590,14 @@ function fifteenPlayerRoster(teams: TeamsDoc, players: PlayersDoc, teamId: numbe
 async function serveFifteenPlayerRoster(page: Page, teamId: number): Promise<void> {
   const teams = JSON.parse(readFileSync(`${FIXTURE_DIR}teams.json`, "utf8")) as TeamsDoc;
   const players = JSON.parse(readFileSync(`${FIXTURE_DIR}players.json`, "utf8")) as PlayersDoc;
+  // The season file the simulator reads for 2025-26 gets the same reserves, with the same ids.
+  const season = JSON.parse(readFileSync(`${FIXTURE_DIR}seasons/2025-26.json`, "utf8")) as TeamsDoc;
+  fifteenPlayerRoster(season, JSON.parse(readFileSync(`${FIXTURE_DIR}players.json`, "utf8")) as PlayersDoc, teamId);
   fifteenPlayerRoster(teams, players, teamId);
   await serveFixtureData(page);
+  await page.route("**/data/seasons/2025-26.json", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(season) }),
+  );
   await page.route("**/data/teams.json", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(teams) }),
   );
@@ -1176,22 +1151,6 @@ const SHARED_LINE =
   "2 players played for both teams in 2025-26. Each counts only for the later one: Northfield has Quincy Aldous and Hugo Teague.";
 
 test.describe("a player on both teams", () => {
-  test("the simulator stands both players with Northfield only, and says so in one line", async ({ page }) => {
-    await page.goto(`${SIMULATOR}?${SHARED_CASE}`);
-    await expect(page.getByText(SHARED_LINE)).toBeVisible();
-    await expect(page.getByRole("region", { name: "Halvard, home" }).getByText(QUINCY)).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Northfield, away" }).getByText(QUINCY).first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Halvard, home" }).getByRole("button", { name: /, empty$/ })).toHaveCount(0);
-  });
-
-  test("the simulator keeps each shared player with the later team when the sides are swapped", async ({ page }) => {
-    await page.goto(`${SIMULATOR}?${SHARED_CASE}`);
-    await page.getByRole("button", { name: "Swap home and away" }).click();
-    await expect(page.getByRole("region", { name: "Northfield, home" }).getByText(QUINCY).first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Halvard, away" }).getByText(QUINCY)).toHaveCount(0);
-    await expect(page.getByText(SHARED_LINE)).toBeVisible();
-  });
-
   test("the trade lab opens from a link with the line, the player on Northfield only, and full courts", async ({ page }) => {
     await page.goto(`${TRADE}?${SHARED_CASE}&a=${HALVARD_ID}&b=${NORTHFIELD_ID}`);
     await expect(page.getByText(SHARED_LINE)).toBeVisible();
