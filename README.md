@@ -41,12 +41,17 @@ exists. **Losses are reported next to wins**, including for the idea the project
 | Three-point skill (beta-binomial regression) | 5,781 season pairs, 240 players | Beats the raw percentage; **ties** the version without free-throw data |
 
 **Note on the simulator.** With errors clustered by home team, it beats the rating-only model (2.9
-standard errors). Clustered by both teams, the lead is 2.0, right at the cut-off of 1.96, and it was
-1.9 before the older seasons were added. Treat that advantage as unproven.
+standard errors). Clustered by both teams, the lead is 2.0 standard errors, right at the cut-off of
+1.96, and it was 1.9 before the older seasons were added. Treat that advantage as unproven.
 
-**Note on the older seasons.** Play-by-play from 1996-97 to 2006-07 was added later. It did not make
-the tests on 2024-25 and 2025-26 clearly better or worse. The player impact model now covers 2,652
-players in its training seasons, against 1,893 before.
+**Note on the older seasons.** Play-by-play from 1996-97 to 2006-07 was added later. It changed no
+verdict in the table. Team net rating and win chances barely moved, but the error in team offence and
+defence ratings went up (3.43 to 3.55 and 3.47 to 3.58 points per 100 possessions). The player impact
+model now covers 2,652 players in its training seasons, against 1,893 before.
+
+**Note on the web app.** The site uses team ratings pulled toward the average, so its scores differ
+from the table. There, team net rating (error 4.49 against 5.53) and win chances (Brier score 0.2263
+against 0.2348 for the rating-only model) are both **ties** with the simple baselines.
 
 ## How it works
 
@@ -99,8 +104,9 @@ docs/plans/       plan and decision log for each phase
 web/              the web app
 ```
 
-Data, fitted models, outputs and generated reports are **not** in the repository. A fresh clone has to
-fetch the data and run the pipeline.
+Raw data, fitted models, outputs and generated reports are **not** in the repository, so a fresh clone
+has to fetch the data and run the pipeline. The exception is `web/public/data/`: the figures the web
+app shows are committed, so the site builds without running the pipeline.
 
 ## Install
 
@@ -133,7 +139,7 @@ steps 1 to 3 for each one first. `--allow-multi-season` lets the fetch commands 
 |---|---|---|---|
 | 1 | `uv run python -m simnba.fetch --season 2023-24` | Raw API cache | Not recorded |
 | 2 | `uv run python -m simnba.bref_coaches --season 2023-24` | Coach history | Not recorded |
-| 3 | `uv run python -m simnba.store --season 2023-24` | Parquet and DuckDB | 20 min for 2007-08 to 2025-26 |
+| 3 | `uv run python -m simnba.store --season 2023-24` | Parquet and DuckDB | 20 min for 2007-08 to 2025-26, not timed from 1996-97 |
 | 4 | `uv run python -m simnba.report_phase1 --season 2023-24` | Data report | Not recorded |
 | 5 | `uv run python -m simnba.phase2` | Roles and styles | 1 to 2.5 hours |
 | 6 | `uv run python -m simnba.phase3` | Style effects, usage curve, player impact | 30 min with cached stints |
@@ -197,7 +203,10 @@ The other web checks are in [`web/README.md`](web/README.md).
 - Player impact is one value across all seasons since 1996-97. Ageing is not modelled there.
 - A translated season is "the same season in another league", not a prediction of a career.
 - Role and style names are interpretations of averages, each with a stated confidence.
-- The held-out players for era translation have been scored more than once, so those results are not a
-  completely fresh test.
+- The held-out seasons and the held-out players for era translation have been scored more than once,
+  the seasons again after the older play-by-play was added, so those results are not a completely
+  fresh test.
+- Games without stints are left out. In 1996-97 that is 54 of 1,189 games, about 1 in 22, and 44 of
+  them involve Sacramento or Golden State.
 
 simNBA is an independent project and is not affiliated with the NBA or Basketball-Reference.
