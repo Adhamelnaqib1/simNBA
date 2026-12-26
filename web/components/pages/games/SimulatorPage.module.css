@@ -139,6 +139,11 @@
   margin: 0;
 }
 
+/* Before the first Play, the panel says what to do and offers the same Play as the top of the page. */
+.idle p {
+  margin: 0 0 var(--space-3);
+}
+
 /* The result's sentences breathe apart; the button sits clear of the text above it. */
 .result p {
   margin: 0 0 var(--space-3);

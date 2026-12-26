@@ -296,7 +296,14 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
             state={answer}
             nameOf={nameOfId}
             sideName={(side) => (side === "home" ? shownHome : shownAway)}
-            idle={IDLE_TEXT}
+            idle={
+              <div className={styles.idle}>
+                <p>{IDLE_TEXT}</p>
+                <Button variant="main" onPress={() => playNow(state)}>
+                  {`Play ${count(sim.sims)} games`}
+                </Button>
+              </div>
+            }
             minHeight={ANSWER_MIN_HEIGHT}
             canKeep={(k) => k.startsWith(`${subject}|`)}
           >

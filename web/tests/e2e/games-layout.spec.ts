@@ -27,7 +27,7 @@ test.describe("simulator page", () => {
 
   test("Play shows who wins, with the range in words", async ({ page }) => {
     await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: PLAY_NAME }).click();
+    await playButton(page).click();
     await expect(page.getByRole("heading", { level: 2, name: "Halvard win chance" })).toBeVisible();
     await expect(page.getByText(/if you play them all again\./)).toBeVisible();
     await expect(page.getByText("Seed 42: the same link gives the same games.")).toBeVisible();
@@ -35,7 +35,7 @@ test.describe("simulator page", () => {
 
   test("keeps the page free of sideways scroll", async ({ page }) => {
     await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: PLAY_NAME }).click();
+    await playButton(page).click();
     await expect(page.getByRole("heading", { level: 2, name: "Halvard win chance" })).toBeVisible();
     await expectNoSidewaysScroll(page);
   });
@@ -44,7 +44,7 @@ test.describe("simulator page", () => {
     test(`has no accessibility violations in ${scheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(SIMULATOR);
-      await page.getByRole("button", { name: PLAY_NAME }).click();
+      await playButton(page).click();
       await expect(page.getByRole("heading", { level: 2, name: "Halvard win chance" })).toBeVisible();
       const results = await new AxeBuilder({ page }).analyze();
       expect(results.violations).toEqual([]);
@@ -85,7 +85,8 @@ async function advanceUntil(page: Page, check: () => Promise<boolean>): Promise<
   throw new Error("the check never passed");
 }
 
-const playButton = (page: Page) => page.getByRole("button", { name: PLAY_NAME });
+// The top Play button comes first; the idle panel under the sides has one of its own with the same name.
+const playButton = (page: Page) => page.getByRole("button", { name: PLAY_NAME }).first();
 const resultHeading = (page: Page, text: string) => page.getByRole("heading", { level: 2, name: text });
 
 /** No mark on a before-after figure shares any area with its numbers. Each figure's grid runs name, mark, numbers in threes. */
@@ -300,6 +301,28 @@ test.describe("simulator page, two team editors", () => {
     await expect(page.getByRole("heading", { level: 2, name: /win chance$/ })).toBeFocused();
   });
 
+  test("the idle panel under the sides has its own Play, and Play from there shows the result", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    const panel = page.getByRole("region", { name: "Simulated games" });
+    await expect(panel.getByText("Press Play to see the games.")).toBeVisible();
+    await panel.getByRole("button", { name: PLAY_NAME }).click();
+    await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
+    await expect(resultHeading(page, "Halvard win chance")).toBeInViewport();
+  });
+
+  test("the two sides are named apart: Home and Away, their team editors, and their players", async ({ page }) => {
+    await page.goto(SIMULATOR);
+    await expect(page.getByRole("group", { name: "Home", exact: true })).toContainText("Halvard, 2025-26");
+    await expect(page.getByRole("group", { name: "Away", exact: true })).toContainText("Northfield, 2025-26");
+    await expect(page.getByRole("region", { name: "Home team", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Away team", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Players, home team", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Players, away team", exact: true })).toBeVisible();
+    // The visible heading stays "Players" on each side.
+    await expect(page.getByRole("region", { name: "Players, away team", exact: true }).getByRole("heading", { name: "Players", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Players, away team", exact: true }).getByRole("button", { name: "Change minutes" })).toBeVisible();
+  });
+
   test("a shared link with both teams plays at once", async ({ page }) => {
     await page.goto(`${SIMULATOR}?h=${HALVARD_ID}&a=${NORTHFIELD_ID}`);
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
@@ -365,7 +388,7 @@ test.describe("simulator page layout", () => {
 
   test("the test note keeps a section gap below the result panel", async ({ page }) => {
     await page.goto(SIMULATOR);
-    await page.getByRole("button", { name: PLAY_NAME }).click();
+    await playButton(page).click();
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
     const note = await page.getByText("This is an estimate.").elementHandle();
     // Both places are read in one step: on a phone the page is still scrolling to the result.
@@ -1196,7 +1219,7 @@ test.describe("simulator late answers", () => {
   // that arrives later is the old result: it names the teams that played, dimmed, never the new ones.
   test("an answer that arrives after the sides were swapped names the teams that played it", async ({ page }) => {
     await page.goto("/parts/simulator/?case=slow");
-    await page.getByRole("button", { name: PLAY_NAME }).click();
+    await playButton(page).click();
     await page.getByRole("button", { name: "Swap home and away" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Halvard win chance" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Northfield win chance" })).toHaveCount(0);
