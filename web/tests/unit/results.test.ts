@@ -6,7 +6,15 @@ import { describe, expect, it } from "vitest";
 
 import teamsFile from "../fixtures/data/teams.json";
 import { sampleEngine, sampleEngineWith } from "../fixtures/sampleEngine";
-import type { EraState, FitState, SimState, SwapState, TeamState, TradeState } from "@/lib/state/url";
+import type {
+  EraState,
+  FitState,
+  SeasonState,
+  SimState,
+  SwapState,
+  TeamState,
+  TradeState,
+} from "@/lib/state/url";
 import { abortError } from "@/lib/results/abort";
 import { liveSource } from "@/lib/results/source";
 import {
@@ -882,5 +890,66 @@ describe.runIf(process.env.SIMNBA_NORMAL_BUILD === "1")("a normal build", () => 
 
   it("still carries the marker in the sample engine, so the check above cannot pass by accident", () => {
     expect(readFileSync(SAMPLE_ENGINE, "utf8").includes(SAMPLE_MARKER)).toBe(true);
+  });
+});
+
+describe("the season sample answers like the real season answer will", () => {
+  const live = new AbortController().signal;
+  const state: SeasonState = {
+    team: 2,
+    season: "2025-26",
+    slots: [],
+    floor: [],
+    in: "2012-13",
+    replaces: 3,
+    seed: 9,
+  };
+
+  it("is incomplete until a team and a season to play are chosen", async () => {
+    expect(problemOf(await sampleEngine.season({ ...state, team: null }, live))).toEqual({
+      kind: "incomplete",
+    });
+    expect(problemOf(await sampleEngine.season({ ...state, in: null }, live))).toEqual({
+      kind: "incomplete",
+    });
+  });
+
+  it("echoes the seed it was asked with", async () => {
+    expect(valueOf(await sampleEngine.season(state, live)).seed).toBe(9);
+  });
+
+  it("builds exactly the replaced team's row", async () => {
+    const answer = valueOf(await sampleEngine.season(state, live));
+    expect(answer.table.filter((row) => row.built).map((row) => row.teamId)).toEqual([3]);
+  });
+
+  it("agrees with the season fixture: six games, two teams per conference, totals that add up", async () => {
+    const answer = valueOf(await sampleEngine.season(state, live));
+    expect(answer.games).toBe(6);
+    expect(answer.table).toHaveLength(4);
+    const means = answer.table.reduce((sum, row) => sum + row.wins.point, 0);
+    expect(means).toBeCloseTo(12, 9);
+    for (const conf of ["East", "West"] as const) {
+      expect(answer.table.filter((row) => row.conf === conf)).toHaveLength(2);
+    }
+    const counted = answer.winCounts.reduce((sum, row) => sum + row.seasons, 0);
+    expect(counted).toBe(answer.seasons);
+    for (const row of answer.winCounts) {
+      expect(row.wins).toBeGreaterThanOrEqual(0);
+      expect(row.wins).toBeLessThanOrEqual(answer.games);
+    }
+    for (const row of answer.table) {
+      expect(row.wins.lo).toBeGreaterThanOrEqual(0);
+      expect(row.wins.hi).toBeLessThanOrEqual(answer.games);
+    }
+    expect(answer.place.average).toBeGreaterThanOrEqual(1);
+    expect(answer.place.average).toBeLessThanOrEqual(2);
+    expect(answer.place.topEight).toBe(1);
+  });
+
+  it("the live season answer is not connected yet, so it rejects with a plain error", async () => {
+    await expect(liveSource.engine.season(state, live)).rejects.toThrow(
+      "The season engine is not connected yet.",
+    );
   });
 });
