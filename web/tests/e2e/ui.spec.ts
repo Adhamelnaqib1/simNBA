@@ -957,3 +957,77 @@ for (const [name, key] of [
     await expect(page.getByText("Picked: player 103")).toBeVisible();
   });
 }
+
+/**
+ * Scrolls the open player list so that the first row starting below its edge shows only its top
+ * quarter, and returns that row's key. The list keeps this scroll position. A row showing up to
+ * about 45% loses a click made the usual way (the row is scrolled into view, then pressed); rows
+ * showing 60% or more do not, so the quarter is well inside the failing range.
+ */
+async function halfHiddenRow(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>('[role="listbox"]');
+    if (list === null) throw new Error("no list is open");
+    const bottom = list.getBoundingClientRect().bottom;
+    const row = [...list.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (r) => r.getBoundingClientRect().top > bottom,
+    );
+    if (row === undefined) throw new Error("no row starts below the list's edge");
+    const box = row.getBoundingClientRect();
+    list.scrollTop += box.top - (bottom - box.height * 0.25);
+    return row.dataset.key ?? "";
+  });
+}
+
+test("a click on a row with a quarter in view at the bottom of a list picks it", async ({ page }) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const key = await halfHiddenRow(page);
+  // The click as a reader or a test makes it: the row is scrolled into view, then pressed.
+  await page.locator(`[role="option"][data-key="${key}"]`).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByText(`Picked: player ${key}`, { exact: true })).toBeVisible();
+});
+
+test("keyboard focus still scrolls a row that is below the visible part of a list into view", async ({
+  page,
+}) => {
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const list = page.getByRole("listbox");
+  await page.keyboard.press("ArrowDown");
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press("ArrowDown");
+  const focused = page.locator('[role="option"][data-focused]');
+  await expect(focused).toBeVisible();
+  const inside = await focused.evaluate((row, listEl) => {
+    const frame = (listEl as HTMLElement).getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    return box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1;
+  }, await list.elementHandle());
+  expect(inside).toBe(true);
+});
+
+test("a touch drag that starts on a row still scrolls the list", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "the drag is a touch gesture, checked on the phone project");
+  await page.goto(PAGE);
+  await openPicker(page, "Add a player");
+  const list = page.getByRole("listbox");
+  const start = await page.evaluate(() => {
+    const listEl = document.querySelector<HTMLElement>('[role="listbox"]');
+    const row = listEl?.querySelector<HTMLElement>('[role="option"]');
+    if (listEl === null || row === null || row === undefined) throw new Error("no list rows");
+    const box = row.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  const at = (type: "touchStart" | "touchMove" | "touchEnd", y: number) =>
+    session.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x: start.x, y }],
+    });
+  await at("touchStart", start.y);
+  for (let step = 1; step <= 10; step += 1) await at("touchMove", start.y - step * 20);
+  await at("touchEnd", start.y - 200);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+});
