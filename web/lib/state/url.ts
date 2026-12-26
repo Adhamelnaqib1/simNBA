@@ -460,8 +460,8 @@ export function decodeEra(text: string, known: KnownIds): Decoded<EraState> {
 }
 
 /**
- * A player listed twice on one side is dropped here. A player on both sides is kept on both: which
- * side that player leaves depends on the rosters, so the page settles it (`startSim`).
+ * A player listed twice on one side is dropped here. A player on both sides is kept on both: each side
+ * plays him with its own minutes, as the engine allows.
  */
 export function decodeSim(text: string, known: KnownIds): Decoded<SimState> {
   const parts = new Parts(text);

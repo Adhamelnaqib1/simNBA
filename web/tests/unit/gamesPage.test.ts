@@ -22,6 +22,7 @@ import { rankedFirstVisit } from "@/components/pages/games/firstVisit";
 import {
   type SimDefaults,
   isStale,
+  nextSeed,
   openSide,
   openSimulator,
   pairOf,
@@ -38,6 +39,7 @@ import { tradePickerPlayers } from "@/components/pages/games/tradeState";
 import {
   changeSentence,
   courtsSentence,
+  homeNote,
   pageNames,
   ratingYearsSentence,
   type SidePlace,
@@ -47,7 +49,14 @@ import {
   zeroMinutesSentence,
 } from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
-import { type KnownIds, type SimState, type TradeState, decodeTrade, encodeTrade } from "@/lib/state/url";
+import {
+  type KnownIds,
+  type SimState,
+  type TradeState,
+  decodeSim,
+  decodeTrade,
+  encodeTrade,
+} from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
 import { totalMinutes } from "@/lib/state/minutes";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
@@ -863,11 +872,26 @@ describe("side names", () => {
     ]);
   });
 
-  it("names the very same team twice with its year, and home or away", () => {
+  it("names the very same team twice with its year, and (home) or (away)", () => {
     expect(sideNames(place("Halvard", "Tides", 4, "2025-26"), place("Halvard", "Tides", 4, "2025-26"))).toEqual([
-      "Halvard 2025-26 home",
-      "Halvard 2025-26 away",
+      "Halvard 2025-26 (home)",
+      "Halvard 2025-26 (away)",
     ]);
+  });
+
+  it("gives each side its own city when one franchise id has two cities, in both orders", () => {
+    const seattle = place("Seattle", "Supersonics", 3, "2007-08");
+    const okc = place("Oklahoma City", "Thunder", 3, "2025-26");
+    expect(sideNames(seattle, okc)).toEqual(["Seattle 2007-08", "Oklahoma City 2025-26"]);
+    expect(sideNames(okc, seattle)).toEqual(["Oklahoma City 2025-26", "Seattle 2007-08"]);
+  });
+
+  it("says where the home side plays without repeating the home word", () => {
+    const halvard = place("Halvard", "Tides", 4, "2025-26");
+    expect(homeNote(halvard, halvard, "Halvard 2025-26 (home)")).toBe("Halvard 2025-26 plays at home.");
+    const seattle = place("Seattle", "Supersonics", 3, "2007-08");
+    const okc = place("Oklahoma City", "Thunder", 3, "2025-26");
+    expect(homeNote(seattle, okc, "Seattle 2007-08")).toBe("Seattle 2007-08 plays at home.");
   });
 
   it("names two franchises in two years with each year", () => {
@@ -942,16 +966,68 @@ describe("opening the simulator's sides", () => {
     expect(open.roster.team).toBe(4);
   });
 
-  it("opens a side with no team on its own default", async () => {
+  it("opens a side the link does not name on its own default", async () => {
     const defaults = defaultsOf();
     const open = await openSimulator(
       fixtureFiles(),
-      { home: { team: 1, season: "2025-26", slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
+      { home: { team: 4, season: "2025-26", slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
       defaults,
       seasonTeams,
     );
     expect(open.away.roster.team).toBe(defaults.away.teamId);
     expect(open.away.roster.season).toBe(defaults.away.season);
+  });
+
+  it("a=4 takes the other default at home, so the away side's franchise is never the home side's", async () => {
+    const defaults = defaultsOf();
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: null, season: null, slots: [] }, away: { team: 4, season: null, slots: [] }, seed: 42 },
+      defaults,
+      seasonTeams,
+    );
+    expect(open.home.roster.team).toBe(defaults.away.teamId);
+    expect(open.home.roster.season).toBe(defaults.away.season);
+    expect(open.away.roster.team).toBe(4);
+  });
+
+  it("h=1 takes the other default away, so the two sides differ", async () => {
+    const defaults = defaultsOf();
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 1, season: null, slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
+      defaults,
+      seasonTeams,
+    );
+    expect(open.away.roster.team).toBe(defaults.home.teamId);
+    expect(open.home.roster.team).toBe(1);
+  });
+
+  it("keeps a same-franchise pair the link names on both sides", async () => {
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2012-13", slots: [] }, away: { team: 4, season: "2025-26", slots: [] }, seed: 42 },
+      defaultsOf(),
+      seasonTeams,
+    );
+    expect(open.home.roster.team).toBe(4);
+    expect(open.away.roster.team).toBe(4);
+    expect(open.away.roster.season).toBe("2025-26");
+  });
+
+  it("opens a team named with no year in 2025-26, not in the fallback's season", async () => {
+    const twelve: SimDefaults = {
+      home: { season: "2012-13", teamId: 4 },
+      away: { season: "2012-13", teamId: 1 },
+    };
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: null, slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
+      twelve,
+      seasonTeams,
+    );
+    expect(open.home.roster.season).toBe("2025-26");
+    expect(open.away.roster.season).toBe("2012-13");
   });
 
   it("opens the side's default and says so when its team is missing in the year the link names", async () => {
@@ -984,6 +1060,27 @@ describe("opening the simulator's sides", () => {
     expect(open.dropped).toEqual([
       "Halvard Tides did not play in 2012-13, so Halvard Tides in 2025-26 is shown instead. The players in the link were left out.",
     ]);
+  });
+});
+
+describe("New games moves the seed on", () => {
+  const known: KnownIds = {
+    players: new Set<number>(),
+    eraPlayers: new Set<number>(),
+    teams: new Set([4]),
+    seasons: new Set<string>(),
+  };
+
+  it("adds one to the seed", () => {
+    expect(nextSeed(41)).toBe(42);
+  });
+
+  it("wraps from the largest seed the link holds to 0, which the link reads back", () => {
+    const last = 2 ** 31 - 1;
+    expect(nextSeed(last)).toBe(0);
+    const decoded = decodeSim(`h=4&seed=${nextSeed(last)}`, known);
+    expect(decoded.state.seed).toBe(0);
+    expect(decoded.dropped).toEqual([]);
   });
 });
 

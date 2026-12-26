@@ -49,6 +49,14 @@ export function sideOf(view: EditorView): SideState {
   return { team: view.state.team, season: view.state.season, slots: view.state.slots };
 }
 
+/** The largest seed the link can hold: the limit in lib/state/url.ts. New games wraps past it. */
+const LAST_SEED = 2 ** 31 - 1;
+
+/** The seed New games moves to: the next one, and back to 0 after the largest the link holds. */
+export function nextSeed(seed: number): number {
+  return seed >= LAST_SEED ? 0 : seed + 1;
+}
+
 /** The state the engine is asked: both sides and the seed. */
 export function simStateOf(pair: Pair, seed: number): SimState {
   return { home: sideOf(pair.home), away: sideOf(pair.away), seed };
@@ -133,16 +141,29 @@ export interface SimOpenings {
   readonly away: Opening;
 }
 
-/** Opens both sides of a link: each side's team, season and minutes, or its default. */
+/** A side the link does not name takes its default, unless that is the other side's team: then the other default. */
+function avoiding(own: SimDefaults["home"], other: SimDefaults["home"], otherTeam: number): SimDefaults["home"] {
+  return own.teamId === otherTeam ? other : own;
+}
+
+/**
+ * Opens both sides of a link: each side's team, season and minutes, or its default. A side the link
+ * does not name never takes the other side's franchise. The side the link names opens first, so the
+ * unnamed one can avoid its team. Two named sides may be one franchise, since the link asked for it.
+ */
 export async function openSimulator(
   files: TeamFiles,
   link: SimState,
   defaults: SimDefaults,
   loadTeams: SeasonLoader,
 ): Promise<SimOpenings> {
-  const [home, away] = await Promise.all([
-    openSide(files, link.home, defaults.home, loadTeams),
-    openSide(files, link.away, defaults.away, loadTeams),
-  ]);
+  if (link.home.team === null && link.away.team !== null) {
+    const away = await openSide(files, link.away, defaults.away, loadTeams);
+    const home = await openSide(files, link.home, avoiding(defaults.home, defaults.away, away.roster.team), loadTeams);
+    return { home, away };
+  }
+  const home = await openSide(files, link.home, defaults.home, loadTeams);
+  const awayDefault = link.away.team === null ? avoiding(defaults.away, defaults.home, home.roster.team) : defaults.away;
+  const away = await openSide(files, link.away, awayDefault, loadTeams);
   return { home, away };
 }

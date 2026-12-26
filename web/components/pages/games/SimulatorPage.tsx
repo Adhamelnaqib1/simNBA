@@ -12,6 +12,7 @@ import {
   type SimOpenings,
   type Views,
   isStale,
+  nextSeed,
   openSimulator,
   otherKey,
   pairOf,
@@ -21,6 +22,7 @@ import {
 } from "@/components/pages/games/simState";
 import {
   fiveLines,
+  homeNote,
   ratingYearsSentence,
   sideNames,
   type SidePlace,
@@ -49,8 +51,6 @@ import styles from "./SimulatorPage.module.css";
 const STALE_TEXT = "You changed something. Play again to see the new result.";
 const IDLE_TEXT = "Press Play to see the games.";
 const SWAPPED_TEXT = "Home and away swapped.";
-/** The seed the page moves to when the reader asks for other games. */
-const NEXT_SEED_STEP = 1;
 const ANSWER_MIN_HEIGHT = 360;
 
 /** The result as it was played: the sides it was played with, and the names those sides had then. */
@@ -79,6 +79,14 @@ function namesOf(pair: Pair): readonly [string, string] {
   const away = placeOf(pair.away);
   if (home === null || away === null) return ["Home", "Away"];
   return sideNames(home, away);
+}
+
+/** The title's line about the home side, named as the labels name it. */
+function homeNoteOf(pair: Pair, homeName: string): string {
+  const home = placeOf(pair.home);
+  const away = placeOf(pair.away);
+  if (home === null || away === null) return `${homeName} plays at home.`;
+  return homeNote(home, away, homeName);
 }
 
 /** Each side's title as the team builder names a team: "Miami, 2012-13", or "your version" once edited. */
@@ -232,9 +240,9 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
   }
 
   function newGames(): void {
-    const nextSeed = seed + NEXT_SEED_STEP;
-    setSeed(nextSeed);
-    playNow(simStateOf(pair, nextSeed));
+    const next = nextSeed(seed);
+    setSeed(next);
+    playNow(simStateOf(pair, next));
   }
 
   // The editor on the home side comes first on the page: a swap only changes this order, so each editor keeps its state.
@@ -252,7 +260,7 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
 
   return (
     <div className={styles.page}>
-      <PageHead title={`${homeName} against ${awayName}`} note={`${homeName} plays at home.`}>
+      <PageHead title={`${homeName} against ${awayName}`} note={homeNoteOf(pair, homeName)}>
         <div className={styles.actions}>
           <Button onPress={swap}>Swap home and away</Button>
           <ShareButton />
@@ -306,6 +314,7 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
             }
             minHeight={ANSWER_MIN_HEIGHT}
             canKeep={(k) => k.startsWith(`${subject}|`)}
+            announceFirst
           >
             {(value) => (
               <Result
