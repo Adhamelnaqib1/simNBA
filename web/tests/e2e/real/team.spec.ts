@@ -148,11 +148,11 @@ test("a star swapped for a player from outside the roster lowers the net rating,
 });
 
 /** Every page of the site. Each page's own test checks its estimate line once it has an answer. */
-const PAGES: readonly { route: string; name: string }[] = [
+const PAGES: readonly { route: string; name: string; play?: boolean }[] = [
   { route: "/", name: "Team builder" },
   { route: "/swap/", name: "Player swap" },
   { route: "/trade/", name: "Trade lab" },
-  { route: "/simulator/", name: "Simulator" },
+  { route: "/simulator/", name: "Simulator", play: true },
   { route: "/fit/", name: "System fit" },
   { route: "/eras/", name: "Era machine" },
   { route: "/tested/", name: "How it was tested" },
@@ -173,24 +173,32 @@ for (const target of PAGES) {
   });
 }
 
-/** Bytes a first visit moves over the network, gzipped the way a host would send them. */
+const PLAY = { name: "Play 2,000 games", exact: true } as const;
+
+/**
+ * Bytes a first visit moves over the network, gzipped the way a host would send them. A page with
+ * a run (the simulator) is measured after Play, so the files the run loads count too. A body that
+ * cannot be read fails the test: counting it as 0 bytes would hide the problem.
+ */
 async function firstVisitBytes(
   browser: Browser,
-  route: string,
+  target: { route: string; play?: boolean },
 ): Promise<{ total: number; files: number }> {
   const context = await browser.newContext();
   const page = await context.newPage();
   const sizes: Promise<number>[] = [];
   page.on("response", (response) => {
-    sizes.push(
-      response
-        .body()
-        .then((body) => gzipSync(body).length)
-        .catch(() => 0),
-    );
+    sizes.push(response.body().then((body) => gzipSync(body).length));
   });
-  await page.goto(route);
+  await page.goto(target.route);
   await page.waitForLoadState("networkidle");
+  if (target.play === true) {
+    await page.getByRole("button", PLAY).click();
+    await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
+      timeout: 5000,
+    });
+    await page.waitForLoadState("networkidle");
+  }
   const all = await Promise.all(sizes);
   await context.close();
   return { total: all.reduce((sum, size) => sum + size, 0), files: all.length };
@@ -201,7 +209,7 @@ test("the first visit of every page moves under 1.5 MB gzipped, and the table is
 }) => {
   const rows: string[] = [];
   for (const target of PAGES) {
-    const { total, files } = await firstVisitBytes(browser, target.route);
+    const { total, files } = await firstVisitBytes(browser, target);
     rows.push(`${target.name.padEnd(22)} ${String(total).padStart(9)} bytes gzip  ${files} files`);
     expect(total, `${target.name} first visit`).toBeLessThan(1.5 * 1024 * 1024);
   }
