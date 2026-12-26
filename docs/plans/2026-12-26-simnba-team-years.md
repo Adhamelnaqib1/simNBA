@@ -172,7 +172,48 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Tests:** the verification plan
 - **Model:** haiku. **Reviewer:** `reviewer`
 
+### T10 — Merge main (play-by-play and ratings from 1996-97)
+- **Files:** `src/simnba/app_export.py`, `src/simnba/config.py`, `tests/test_app_export.py`, `web/lib/data/types.ts`, `web/tests/unit/gamesPage.test.ts`, `web/public/data`
+- **Shared resources:** `web contract`
+- **Depends on:** T9
+- **Acceptance criteria:**
+  - [ ] Both sides' intent kept: 2026-27 rosters and season files from this branch, draw step 2^-7 and play-by-play from 1996-97 from main; old one-side-only simulator tests dropped because their code is gone
+  - [ ] No name or number of players typed where the data can say it
+- **Tests:** full Python and site unit suites
+- **Model:** haiku. **Reviewer:** `reviewer`
+
+### T11 — Refit and score the season model on the new ratings
+- **Files:** `models/app_season`, `outputs/app_season`
+- **Shared resources:** none
+- **Depends on:** T10
+- **Acceptance criteria:**
+  - [ ] Same specification S1, seasons, baseline and seed; no choice changed after seeing a score
+  - [ ] Old and new scores side by side; the second look at 2024-25 and 2025-26 is called that
+- **Tests:** `uv run pytest -q tests/test_season_sim.py`
+- **Model:** opus (orchestrator runs the command; statistical result). **Reviewer:** `reviewer`
+
+### T12 — Team seasons from 1996-97
+- **Files:** `src/simnba/app_seasons.py`, `tests/test_app_seasons.py`, `web/lib/data/load.ts`, `web/lib/engine/season.ts`, `web/components/pages/season`, `web/components/ui/TeamYearPicker.tsx`, `web/tests/unit`
+- **Shared resources:** none
+- **Depends on:** T10
+- **Acceptance criteria:**
+  - [ ] New Orleans is in the East in 2002-03 and 2003-04, and every season from 1996-97 passes a conference check on its own schedule (29 teams, 1998-99 with 50 games)
+  - [ ] Seasons with 29 teams and 14 or 15 a conference load, simulate and match Python; names of the year (Vancouver, Washington Bullets, first Charlotte Hornets)
+- **Tests:** `uv run pytest -q tests/test_app_seasons.py`, site unit tests
+- **Model:** haiku. **Reviewer:** `reviewer`
+
+### T13 — Final export and real checks
+- **Files:** `web/public/data`, `web/tests/e2e/real`, `web/README.md`
+- **Shared resources:** `web contract`
+- **Depends on:** T9, T11, T12
+- **Acceptance criteria:**
+  - [ ] One export with --app at the main checkout and the new season.json; Python comparison constants refreshed; Chicago 1996-97, a 29-team season and the 50-game season opened in a real browser
+  - [ ] Every page's first visit under 1.5 MB gzipped
+- **Tests:** the verification plan
+- **Model:** haiku. **Reviewer:** `reviewer`
+
 ## Dependency analysis
+- Added 2026-12-26 after main got the 1996-97 results: T10 before all else, because T11 and T12 read merged code; T11 (model files) and T12 (code) share nothing; T13 needs both. No live request, no new dependency.
 - T4 needs T1 (data), T2 (`season.json`) and T3 (types); T5 needs T2 (truth) and T3; T6 needs T3; T7 and T8 need T5 and T6; T9 needs all.
 - T1, T2, T3 are independent. T4, T5, T6 are independent: Python exporter, engine, team pages. T7 and T8 share no file: T8 owns the nav.
 
@@ -183,6 +224,9 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 | 2 | T4 Export the season files and the 2026-27 teams, T5 Season maths and engine in TypeScript, T6 Team and year picker, reusable team editor, Team builder | W1 |
 | 3 | T7 Simulator: two team builders, T8 Season simulator page | W2 |
 | 4 | T9 Real data, real-browser tests, docs | W3 |
+| 5 | T10 Merge main (play-by-play and ratings from 1996-97) | W4 |
+| 6 | T11 Refit and score the season model on the new ratings, T12 Team seasons from 1996-97 | W5 |
+| 7 | T13 Final export and real checks | W6 |
 
 ## Risks and open questions
 - One rating per player for all years: 2012-13 LeBron equals 2025-26 LeBron. The recent-ratings branch may change that; the season files carry only minutes, so a new rating needs no change here.
