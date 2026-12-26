@@ -12,9 +12,16 @@ describe("TestNote", () => {
     const markup = text(
       renderToStaticMarkup(createElement(TestNote, { tiers: ["pbp"], ratingFrom: "2007-08" })),
     );
-    expect(markup).toContain(
-      "One rating covers all of a player's seasons since 2007-08. Age is not counted.",
+    expect(markup).toMatch(
+      /One rating covers all of a player's seasons since <span class="[^"]+">2007-08<\/span>\. Age is not counted\./,
     );
+  });
+
+  it("keeps the season on one line, so it never breaks at its hyphen", () => {
+    const markup = text(
+      renderToStaticMarkup(createElement(TestNote, { tiers: ["pbp"], ratingFrom: "2007-08" })),
+    );
+    expect(markup).toMatch(/<span class="[^"]+">2007-08<\/span>/);
   });
 
   it("keeps the estimate sentence first and the tiers in the same paragraph", () => {

@@ -28,7 +28,8 @@ export function TestNote({ tiers, ratingFrom, children }: TestNoteProps) {
         {ratingFrom === undefined ? null : (
           <>
             {" "}
-            One rating covers all of a player&apos;s seasons since {ratingFrom}. Age is not counted.
+            One rating covers all of a player&apos;s seasons since{" "}
+            <span className={styles.season}>{ratingFrom}</span>. Age is not counted.
           </>
         )}
       </p>
