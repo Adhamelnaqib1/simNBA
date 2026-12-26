@@ -435,18 +435,40 @@ def score_block(frame: pd.DataFrame) -> dict[str, Any]:
     return {**overall, "by_season": by_season}
 
 
-def check_heldout_allowed(existing: Mapping[str, Any] | None, *, heldout: bool) -> None:
-    """Refuse a held-out run twice, and refuse a forward run that would erase a held-out block."""
-    done = existing is not None and existing.get("heldout") is not None
-    if heldout and done:
-        raise ValueError("the held-out run is already in season.json; it runs once")
-    if not heldout and done:
+IN_SAMPLE_NOTE = (
+    "In-sample: the miss, the shrink, hca and sigma were learned on the forward seasons, so only "
+    "the held-out block checks them. Minutes are the real ones of the season scored, so this "
+    "measures strength given who played, not a preseason forecast."
+)
+
+
+def check_heldout_allowed(
+    existing: Mapping[str, Any] | None,
+    log_lines: int,
+    *,
+    heldout: bool,
+    repeat: str | None,
+) -> None:
+    """Refuse a second held-out run, and a forward run that would erase a held-out block.
+
+    A held-out run has happened when the log holds a line (written before scoring, so a run that
+    crashed later counts) or season.json holds a held-out block. Repeating it needs
+    ``repeat``, a reason that is written into the log.
+    """
+    block = existing is not None and existing.get("heldout") is not None
+    if not heldout:
+        if repeat is not None:
+            raise ValueError("--repeat-heldout needs --heldout")
+        if block:
+            raise ValueError("season.json holds a held-out block; a forward run would erase it")
+        return
+    if repeat is not None and not repeat.strip():
+        raise ValueError("--repeat-heldout needs a non-empty reason")
+    if (block or log_lines > 0) and repeat is None:
         raise ValueError(
-            "season.json holds a held-out block; a run without --heldout would erase it"
+            "the held-out run already happened (see heldout_runs.jsonl); it runs once. "
+            'Pass --repeat-heldout "<reason>" to run it again.'
         )
-
-
-# ---------------------------------------------------------------- runner
 
 
 @dataclass(frozen=True)
@@ -457,10 +479,11 @@ class Parameters:
     sigma: float
     miss_sd: float
     train_seasons: list[str]
+    range_disclosure: str
 
 
 def load_parameters(main: Path, app: Path) -> Parameters:
-    """hca and sigma from the Phase 4 R2 fit, miss_sd.net from the app's range.json."""
+    """hca and sigma from the Phase 4 R2 fit, miss_sd.net and the disclosure from range.json."""
     sim = json.loads((main / SIM_JSON).read_text())
     hca = float(sim["r2"]["hca"])
     sigma = float(sim["r2"]["sigma"])
@@ -469,10 +492,16 @@ def load_parameters(main: Path, app: Path) -> Parameters:
     _check_sigma(sigma)
     if not math.isfinite(hca):
         raise ValueError(f"hca in {SIM_JSON} must be finite")
-    miss = float(json.loads((app / RANGE_JSON).read_text())["miss_sd"]["net"])
+    range_doc = json.loads((app / RANGE_JSON).read_text())
+    miss = float(range_doc["miss_sd"]["net"])
     if not (math.isfinite(miss) and miss >= 0):
         raise ValueError(f"miss_sd.net in {RANGE_JSON} must be finite and not negative")
-    return Parameters(hca=hca, sigma=sigma, miss_sd=miss, train_seasons=train)
+    disclosure = str(range_doc.get("disclosure", "")).strip()
+    if not disclosure:
+        raise ValueError(f"{RANGE_JSON} has no disclosure to carry")
+    return Parameters(
+        hca=hca, sigma=sigma, miss_sd=miss, train_seasons=train, range_disclosure=disclosure
+    )
 
 
 def load_rows(app: Path) -> pd.DataFrame:
@@ -505,6 +534,18 @@ class SeasonInput:
     baseline: FloatArray
 
 
+def _real_pace(processed: Path, season: str, team_ids: IntArray) -> FloatArray:
+    """The season's real possessions per game for each team (phase4.pace_map of its stints)."""
+    paces = pace_map({season: team_ratings(read_stints(processed, season))})
+    out: list[float] = []
+    for t in team_ids:
+        key = (season, int(t))
+        if key not in paces:
+            raise ValueError(f"{season}: no real pace for team {int(t)}")
+        out.append(paces[key])
+    return np.asarray(out, dtype=np.float64)
+
+
 def build_season_input(
     con: duckdb.DuckDBPyConnection,
     processed: Path,
@@ -515,8 +556,8 @@ def build_season_input(
 ) -> SeasonInput:
     """Schedule, real pace, real wins and the baseline of one season, checked against each other.
 
-    Pace is the season's real possessions per game (phase4.pace_map). The schedule and the results
-    must cover the same teams with the same number of games, or the season is refused.
+    The schedule and the results must cover the same teams with the same number of games, or the
+    season is refused. The baseline is last season's win share times this season's games.
     """
     rows = rows.sort_values("team_id", ignore_index=True)
     team_ids = rows["team_id"].to_numpy(dtype=np.int64)
@@ -534,39 +575,38 @@ def build_season_input(
         ]
     ).astype(np.int64)
     this = real_wins(con, season).set_index("team_id").reindex(team_ids)
-    last = real_wins(con, season_str(season_start_year(season) - 1)).set_index("team_id")
-    if this[["wins", "games"]].isna().any().any() or last.reindex(team_ids).isna().any().any():
+    last = real_wins(con, _prior(season)).set_index("team_id").reindex(team_ids)
+    if this[["wins", "games"]].isna().any().any() or last.isna().any().any():
         raise ValueError(f"{season}: results do not cover every team in the range rows")
     scheduled = np.bincount(games.ravel(), minlength=len(team_ids))
     if not np.array_equal(scheduled, this["games"].to_numpy(dtype=np.int64)):
         raise ValueError(f"{season}: scheduled games differ from the games played")
-    stints = read_stints(processed, season)
-    paces = pace_map({season: team_ratings(stints)})
-    pace_vec = []
-    for t in team_ids:
-        key = (season, int(t))
-        if key not in paces:
-            raise ValueError(f"{season}: no real pace for team {int(t)}")
-        pace_vec.append(paces[key])
-    last_won = last.reindex(team_ids)["wins"].to_numpy(dtype=np.float64)
-    last_played = last.reindex(team_ids)["games"].to_numpy(dtype=np.float64)
     draw = rows["draw_var_net"].to_numpy(dtype=np.float64)
+    played = this["games"].to_numpy(dtype=np.float64)
     return SeasonInput(
         season=season,
         stage=stage,
         team_ids=team_ids,
         proj_net=rows["proj_net"].to_numpy(dtype=np.float64),
         sd=np.sqrt(miss_sd**2 + draw),
-        pace=np.asarray(pace_vec, dtype=np.float64),
+        pace=_real_pace(processed, season, team_ids),
         games=games,
         real_wins=this["wins"].to_numpy(dtype=np.float64),
-        real_games=this["games"].to_numpy(dtype=np.float64),
-        baseline=carry_over_wins(last_won, last_played, this["games"].to_numpy(dtype=np.float64)),
+        real_games=played,
+        baseline=carry_over_wins(
+            last["wins"].to_numpy(dtype=np.float64),
+            last["games"].to_numpy(dtype=np.float64),
+            played,
+        ),
     )
 
 
 def simulate_season(item: SeasonInput, hca: float, sigma: float) -> pd.DataFrame:
-    """Simulate one season and return its team rows: the range, the real wins and the baseline."""
+    """Simulate one season and return its team rows: the range, the real wins and the baseline.
+
+    All teams share one rating draw per season; the per-team sd carries the miss and the draw
+    variance (see the module docstring).
+    """
     wins = simulate_seasons(
         item.proj_net[None, :], item.sd, item.pace, item.games, hca, sigma, SIMS, SEED
     )
@@ -601,11 +641,15 @@ def _json_safe(value: Any) -> Any:
 
 
 def _write_atomic(path: Path, write: Callable[[Path], object]) -> None:
-    """Write through a temporary name, then move into place, so no part file is left behind."""
+    """Write through a temporary name, then move into place. A failed write leaves no part file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    write(tmp)
-    os.replace(tmp, path)
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _load_existing(path: Path) -> dict[str, Any] | None:
@@ -615,13 +659,28 @@ def _load_existing(path: Path) -> dict[str, Any] | None:
     return loaded
 
 
+def _log_lines(path: Path) -> int:
+    """Lines already in the held-out log; the log is never rewritten."""
+    if not path.exists():
+        return 0
+    return sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
-    """Build the season inputs, optionally log the held-out run, simulate, score and write."""
+    """Build the season inputs, log a held-out run before it is scored, simulate, score, write.
+
+    Inputs are built before the held-out log line, so a refused or failing input (for example a
+    neutral game the schedule cannot place) does not use up the held-out run.
+    """
     out: Path = args.outputs_dir
     models: Path = args.models_dir
     params = load_parameters(args.main, args.app)
     existing = _load_existing(models / SEASON_FILE)
-    check_heldout_allowed(existing, heldout=args.heldout)
+    log_path = out / HELDOUT_RUNS
+    check_heldout_allowed(
+        existing, _log_lines(log_path), heldout=args.heldout, repeat=args.repeat_heldout
+    )
+    tree = _tree_state()
     rows = load_rows(args.app)
     forward, heldout = select_seasons(rows, heldout=args.heldout)
     processed = args.main / PROCESSED
@@ -642,14 +701,23 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     finally:
         con.close()
     if args.heldout:
-        record = heldout_record(
-            args, commit=git_commit(), tree=_tree_state(), now=datetime.now(UTC)
+        record = heldout_record(args, commit=git_commit(), tree=tree, now=datetime.now(UTC))
+        append_heldout_log(
+            log_path,
+            {**record, "hca": params.hca, "sigma": params.sigma, "reason": args.repeat_heldout},
         )
-        append_heldout_log(out / HELDOUT_RUNS, {**record, "hca": params.hca, "sigma": params.sigma})
     frames = [simulate_season(i, params.hca, params.sigma) for i in [*inputs, *held_inputs]]
     table = pd.concat(frames, ignore_index=True)
-    forward_block = score_block(table[table["stage"] == "forward"])
-    held_block = score_block(table[table["stage"] == "heldout"]) if args.heldout else None
+    disclosure = f"{IN_SAMPLE_NOTE} {params.range_disclosure}"
+    forward_block = {
+        **score_block(table[table["stage"] == "forward"]),
+        "disclosure": disclosure,
+    }
+    held_block = (
+        {**score_block(table[table["stage"] == "heldout"]), "disclosure": disclosure}
+        if args.heldout
+        else None
+    )
     doc = {
         "hca": params.hca,
         "sigma": params.sigma,
@@ -662,16 +730,17 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "heldout_seasons": heldout if args.heldout else None,
         "sources": {"sim": str(SIM_JSON), "range": str(RANGE_JSON), "rows": str(RANGE_ROWS)},
         "git_commit": git_commit(),
+        "tree": tree,
         "forward": forward_block,
         "heldout": held_block,
     }
+    _write_atomic(out / ROWS_FILE, lambda p: table.to_parquet(p, index=False))
     _write_atomic(
         models / SEASON_FILE,
         lambda p: p.write_text(
             json.dumps(_json_safe(doc), indent=2, sort_keys=True, allow_nan=False) + "\n"
         ),
     )
-    _write_atomic(out / ROWS_FILE, lambda p: table.to_parquet(p, index=False))
     return doc
 
 
@@ -679,15 +748,19 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--db", type=Path, required=True, help="DuckDB file, opened read only")
     p.add_argument("--main", type=Path, required=True, help="the main checkout (sim.json, stints)")
-    p.add_argument(
-        "--app", type=Path, required=True, help="the app worktree (range rows, range.json)"
-    )
+    p.add_argument("--app", type=Path, required=True, help="the app worktree (range rows, json)")
     p.add_argument("--models-dir", type=Path, default=ROOT / "models/app_season")
     p.add_argument("--outputs-dir", type=Path, default=ROOT / "outputs/app_season")
     p.add_argument(
         "--heldout",
         action="store_true",
         help="also score the held-out seasons; this runs once and is logged",
+    )
+    p.add_argument(
+        "--repeat-heldout",
+        metavar="REASON",
+        default=None,
+        help="run the held-out seasons again; REASON is written into the held-out log",
     )
     return p
 

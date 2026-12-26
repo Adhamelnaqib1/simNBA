@@ -4,6 +4,9 @@ Synthetic data only: an in-memory DuckDB with the game-log columns, and arrays b
 No files, no network, no sleeps.
 """
 
+import argparse
+import json
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -13,14 +16,17 @@ import pandas as pd
 import pytest
 
 from simnba import season_sim
-from simnba.config import HELDOUT_SEASONS, TRAIN_LAST
+from simnba.config import HELDOUT_SEASONS, TRAIN_LAST, season_id
 from simnba.phase4 import n_possessions
 from simnba.season_sim import (
+    _parser,
+    _write_atomic,
     carry_over_wins,
     check_heldout_allowed,
     game_win_prob,
     n_possessions_per_game,
     real_wins,
+    run,
     score_block,
     season_rows,
     season_schedule,
@@ -29,6 +35,7 @@ from simnba.season_sim import (
     wins_summary,
 )
 from simnba.simulator import normal_prob
+from simnba.stats_util import clustered_se
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -500,22 +507,284 @@ def test_selection_refuses_a_held_out_season_with_the_wrong_origin() -> None:
         select_seasons(rows, heldout=True)
 
 
-def test_held_out_block_is_refused_when_it_already_exists() -> None:
-    done = {"heldout": {"n": 60}}
+# ---------------------------------------------------------------- one-time held-out guard
+
+
+def test_held_out_refused_when_the_log_already_has_a_line() -> None:
+    with pytest.raises(ValueError, match="runs once"):
+        check_heldout_allowed(None, 1, heldout=True, repeat=None)
+
+
+def test_held_out_refused_when_season_json_holds_a_block() -> None:
+    with pytest.raises(ValueError, match="runs once"):
+        check_heldout_allowed({"heldout": {"n": 60}}, 0, heldout=True, repeat=None)
+
+
+def test_held_out_allowed_once_with_an_empty_log() -> None:
+    check_heldout_allowed(None, 0, heldout=True, repeat=None)
+    check_heldout_allowed({"heldout": None}, 0, heldout=True, repeat=None)
+
+
+def test_repeat_needs_a_reason_and_passes_with_one() -> None:
     with pytest.raises(ValueError):
-        check_heldout_allowed(done, heldout=True)
+        check_heldout_allowed(None, 1, heldout=True, repeat="   ")
+    check_heldout_allowed(None, 1, heldout=True, repeat="schedule fixed")
 
 
-def test_existing_held_out_block_is_not_erased_by_a_forward_run() -> None:
+def test_forward_run_refused_when_it_would_erase_a_held_out_block() -> None:
+    with pytest.raises(ValueError, match="erase"):
+        check_heldout_allowed({"heldout": {"n": 60}}, 1, heldout=False, repeat=None)
+
+
+def test_repeat_without_heldout_is_refused() -> None:
     with pytest.raises(ValueError):
-        check_heldout_allowed({"heldout": {"n": 60}}, heldout=False)
+        check_heldout_allowed(None, 0, heldout=False, repeat="why")
 
 
-def test_held_out_allowed_once_and_forward_allowed_on_a_new_file() -> None:
-    check_heldout_allowed(None, heldout=False)
-    check_heldout_allowed(None, heldout=True)
-    check_heldout_allowed({"heldout": None}, heldout=True)
-    check_heldout_allowed({"heldout": None}, heldout=False)
+def test_failed_write_leaves_no_part_file(tmp_path: Path) -> None:
+    target = tmp_path / "season.json"
+
+    def broken(part: Path) -> None:
+        part.write_text("partial")
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        _write_atomic(target, broken)
+    assert not target.exists()
+    assert not (tmp_path / "season.json.tmp").exists()
+
+
+def test_successful_write_replaces_the_file(tmp_path: Path) -> None:
+    target = tmp_path / "x.json"
+    _write_atomic(target, lambda part: part.write_text("ok"))
+    assert target.read_text() == "ok"
+    assert not (tmp_path / "x.json.tmp").exists()
+
+
+def test_real_wins_keeps_only_the_season_asked() -> None:
+    rows = [
+        *_game("2024-25", "0022400001", LAL, GSW, wl="W"),
+        *_game("2023-24", "0022300001", LAL, BOS, wl="L"),
+        *_game("2023-24", "0022300002", LAL, MIA, wl="L"),
+    ]
+    frame = real_wins(_log_db(rows), "2024-25").set_index("team_id")
+    assert frame.loc[LAL, "games"] == 1
+    assert frame.loc[LAL, "wins"] == 1
+
+
+# ---------------------------------------------------------------- shared draw and clustered SE
+
+
+def test_all_teams_share_one_rating_draw_per_season() -> None:
+    # Two draws that swap which team is strong. With one draw per season, each season has one
+    # strong and one weak team, so team 0 never ends in the middle. Drawn per team it would.
+    net = np.array([[20.0, -20.0], [-20.0, 20.0]])
+    games = np.array([[0, 1], [1, 0]] * 100, dtype=np.int64)
+    wins = simulate_seasons(net, 0.0, np.full(2, 100.0), games, 0.0, 1.0, 2000, 5)
+    team0 = wins[:, 0]
+    assert not ((team0 > 60) & (team0 < 140)).any()
+    assert (team0 > 100).any() and (team0 < 100).any()
+
+
+def test_se_is_clustered_by_team_when_teams_repeat() -> None:
+    rng = np.random.default_rng(4)
+    teams = np.tile(np.arange(30), 3)
+    offset = rng.normal(0, 5, 30)[teams]  # a team's baseline error persists across its seasons
+    real = np.round(rng.uniform(20, 60, 90))
+    frame = pd.DataFrame(
+        {
+            "season": np.repeat(["2019-20", "2020-21", "2021-22"], 30),
+            "team_id": teams,
+            "sim_mean": real + rng.normal(0, 0.5, 90),
+            "sim_lo": real - 5.0,
+            "sim_hi": real + 5.0,
+            "real_wins": real,
+            "baseline_wins": real + offset,
+        }
+    )
+    gain = offset**2 - (frame["sim_mean"].to_numpy() - real) ** 2
+    iid = gain.std(ddof=1) / np.sqrt(len(gain))
+    block = score_block(frame)
+    assert block["se"] == pytest.approx(clustered_se(gain, teams))
+    # Three seasons per team can inflate the SE by at most sqrt(3), about 1.73.
+    assert block["se"] > 1.5 * iid
+
+
+# ---------------------------------------------------------------- end to end on a synthetic league
+
+# (home, away, winner) for the six pairs of four teams, three games each.
+_PRIOR = [(1, 2, 1), (1, 3, 3), (1, 4, 4), (2, 3, 2), (2, 4, 2), (3, 4, 4)]
+_THIS = [(1, 2, 2), (1, 3, 1), (1, 4, 1), (2, 3, 3), (2, 4, 4), (3, 4, 3)]
+_PRIOR_WINS = [1.0, 2.0, 1.0, 2.0]  # teams 1 to 4 in _PRIOR
+_THIS_WINS = [2.0, 1.0, 2.0, 1.0]
+_PACE = [100.0, 104.0, 96.0, 110.0]
+
+
+def _league_db(path: Path) -> None:
+    seasons = {
+        "2011-12": _PRIOR,
+        "2012-13": _THIS,
+        "2023-24": _PRIOR,
+        "2024-25": _THIS,
+        "2025-26": _PRIOR,
+    }
+    con = duckdb.connect(str(path))
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t (season VARCHAR, season_id VARCHAR, game_id VARCHAR, "
+        'team_id BIGINT, matchup VARCHAR, wl VARCHAR, "min" BIGINT)'
+    )
+    con.execute(
+        "CREATE TABLE raw_scheduleleaguev2__seasongames (game_id VARCHAR, season VARCHAR, "
+        "home_team__team_id BIGINT, away_team__team_id BIGINT)"
+    )
+    for season, games in seasons.items():
+        for i, (home, away, winner) in enumerate(games):
+            gid = f"{season[:4]}{i:06d}"
+            sid = season_id(season)
+            con.execute(
+                "INSERT INTO raw_leaguegamelog__t VALUES (?, ?, ?, ?, ?, ?, 240), "
+                "(?, ?, ?, ?, ?, ?, 240)",
+                [
+                    season, sid, gid, home, f"T{home} vs. T{away}", "W" if winner == home else "L",
+                    season, sid, gid, away, f"T{away} @ T{home}", "W" if winner == away else "L",
+                ],
+            )  # fmt: skip
+            con.execute(
+                "INSERT INTO raw_scheduleleaguev2__seasongames VALUES (?, ?, ?, ?)",
+                [gid, season, home, away],
+            )
+    con.close()
+
+
+def _setup(tmp: Path) -> None:
+    _league_db(tmp / "league.duckdb")
+    (tmp / "main/models/phase4").mkdir(parents=True)
+    (tmp / "main/models/phase4/sim.json").write_text(
+        json.dumps(
+            {"r2": {"hca": 2.5, "sigma": 12.0}, "r1_r2_train_seasons": ["2011-12", "2012-13"]}
+        )
+    )
+    (tmp / "app/models/app").mkdir(parents=True)
+    (tmp / "app/models/app/range.json").write_text(
+        json.dumps(
+            {
+                "miss_sd": {"net": 2.0, "ortg": 9.0},
+                "disclosure": "Test disclosure: the shrink was learned on the same rows.",
+            }
+        )
+    )
+    (tmp / "app/outputs/app_range").mkdir(parents=True)
+    rows = []
+    for origin, season in [("2011-12", "2012-13"), ("2023-24", "2024-25"), ("2023-24", "2025-26")]:
+        for team, net, draw in [(1, 3.0, 1.0), (2, -1.0, 2.0), (3, 2.0, 0.5), (4, -4.0, 1.5)]:
+            rows.append(
+                {"origin": origin, "season": season, "team_id": team, "proj_net": net,
+                 "draw_var_net": draw}
+            )  # fmt: skip
+    rows.append({"origin": "2010-11", "season": "2012-13", "team_id": 1, "proj_net": 0.0,
+                 "draw_var_net": 1.0})  # fmt: skip
+    pd.DataFrame(rows).to_parquet(tmp / "app/outputs/app_range/rows.parquet", index=False)
+
+
+def _args(tmp: Path, *extra: str) -> argparse.Namespace:
+    return _parser().parse_args(
+        [
+            "--db", str(tmp / "league.duckdb"),
+            "--main", str(tmp / "main"),
+            "--app", str(tmp / "app"),
+            "--models-dir", str(tmp / "models/app_season"),
+            "--outputs-dir", str(tmp / "outputs/app_season"),
+            *extra,
+        ]
+    )  # fmt: skip
+
+
+@pytest.fixture
+def league(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    _setup(tmp_path)
+    monkeypatch.setattr(
+        season_sim,
+        "_real_pace",
+        lambda processed, season, team_ids: np.asarray(_PACE[: len(team_ids)]),
+    )
+    return tmp_path
+
+
+def test_forward_run_end_to_end(league: Path) -> None:
+    doc = run(_args(league))
+    season = json.loads((league / "models/app_season/season.json").read_text())
+    assert season == json.loads(json.dumps(doc, allow_nan=False))
+    assert season["miss_sd"]["net"] == 2.0  # the net miss, not the ortg one
+    assert season["heldout"] is None and season["heldout_seasons"] is None
+    assert season["forward_seasons"] == ["2012-13"]
+    assert "in-sample" in season["forward"]["disclosure"].lower()
+    assert "Test disclosure" in season["forward"]["disclosure"]
+    assert season["tree"] in {"clean", "changed", "unknown"}
+    table = pd.read_parquet(league / "outputs/app_season/rows.parquet")
+    assert table["season"].unique().tolist() == ["2012-13"]
+    assert table["stage"].unique().tolist() == ["forward"]
+    assert table["pace"].tolist() == _PACE  # the real pace, not 100
+    assert table["baseline_wins"].tolist() == _PRIOR_WINS  # last season's share, not this one's
+    assert table["real_wins"].tolist() == _THIS_WINS
+    draw = np.array([1.0, 2.0, 0.5, 1.5])
+    assert table["sd_net"].to_numpy() == pytest.approx(np.sqrt(2.0**2 + draw))
+    assert (table["sim_lo"] <= table["sim_mean"]).all() and (
+        table["sim_mean"] <= table["sim_hi"]
+    ).all()
+
+
+def test_rows_are_written_before_the_season_file(
+    league: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    real_write = season_sim._write_atomic
+
+    def recording(path: Path, write: Any) -> None:
+        order.append(path.name)
+        real_write(path, write)
+
+    monkeypatch.setattr(season_sim, "_write_atomic", recording)
+    run(_args(league))
+    assert order == ["rows.parquet", "season.json"]
+
+
+def test_held_out_run_is_logged_and_refused_the_second_time(league: Path) -> None:
+    run(_args(league, "--heldout"))
+    log = (league / "outputs/app_season/heldout_runs.jsonl").read_text().splitlines()
+    assert len(log) == 1
+    record = json.loads(log[0])
+    assert record["reason"] is None and "tree" in record
+    season = json.loads((league / "models/app_season/season.json").read_text())
+    assert season["heldout"]["n"] == 8
+    assert season["heldout_seasons"] == list(HELDOUT_SEASONS)
+    assert "Test disclosure" in season["heldout"]["disclosure"]
+    with pytest.raises(ValueError, match="runs once"):
+        run(_args(league, "--heldout"))
+    with pytest.raises(ValueError, match="erase"):
+        run(_args(league))
+
+
+def test_repeat_held_out_run_needs_a_reason_and_logs_it(league: Path) -> None:
+    run(_args(league, "--heldout"))
+    run(_args(league, "--heldout", "--repeat-heldout", "schedule fixed"))
+    lines = (league / "outputs/app_season/heldout_runs.jsonl").read_text().splitlines()
+    assert len(lines) == 2
+    assert json.loads(lines[1])["reason"] == "schedule fixed"
+
+
+def test_crash_after_the_log_line_still_uses_up_the_held_out_run(
+    league: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def crash(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("simulated crash")
+
+    monkeypatch.setattr(season_sim, "simulate_season", crash)
+    with pytest.raises(RuntimeError):
+        run(_args(league, "--heldout"))
+    assert len((league / "outputs/app_season/heldout_runs.jsonl").read_text().splitlines()) == 1
+    monkeypatch.undo()
+    with pytest.raises(ValueError, match="runs once"):
+        run(_args(league, "--heldout"))
 
 
 def test_module_uses_the_fixed_2000_seasons() -> None:
