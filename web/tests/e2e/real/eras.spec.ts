@@ -1,5 +1,6 @@
 import { type Page, expect, test } from "@playwright/test";
 
+import { fitLead, fitVerdict } from "../../../components/pages/eras/fitLogic";
 import type { Meta } from "../../../lib/data/types";
 
 import { REAL_DATA_SKIP, expectCleanText, realFile, watchPage } from "./realData";
@@ -15,22 +16,25 @@ async function fitNumbers(page: Page): Promise<string> {
   return text.slice(start, end);
 }
 
-/** Chooses a player or a team from one of the fit page's pickers, by its visible name. */
-async function pick(page: Page, field: "Player" | "Team", name: RegExp): Promise<void> {
+/**
+ * Chooses a player or a team from one of the fit page's pickers, by its visible name. A list that
+ * stays open after a click proves nothing, so the wait is for the picker to show the chosen name.
+ */
+async function pick(page: Page, field: "Player" | "Team", name: RegExp, shown: string): Promise<void> {
   await page.getByRole("button", { name: new RegExp(`^${field}`) }).click();
   await page.getByRole("option", { name }).click();
-  await page.waitForTimeout(800);
+  await expect(page.getByRole("button", { name: new RegExp(`^${field}`) }).filter({ hasText: shown })).toBeVisible();
 }
 
-test("system fit opens with its verdict that team style made predictions worse", async ({
-  page,
-}) => {
+test("system fit opens with the verdict its style test in meta.json gives", async ({ page }) => {
+  // The words come from the same row the page reads, so a new export changes the expectation too.
+  const meta = JSON.parse(realFile("meta.json")) as Meta;
   const watch = watchPage(page);
   await page.goto("/fit/");
-  await expect(page.getByText("made predictions worse than leaving it out", { exact: false })).toBeVisible({
+  await expect(page.getByText(fitLead(meta.styleTest), { exact: true })).toBeVisible({
     timeout: 5000,
   });
-  await expect(page.getByText("Worse by 0.107", { exact: false })).toBeVisible();
+  await expect(page.getByText(fitVerdict(meta.styleTest), { exact: true })).toBeVisible();
   await expectCleanText(page);
   expect(watch.problems()).toEqual([]);
 });
@@ -39,8 +43,8 @@ test("a player change in system fit changes the numbers, and the tiers line name
   page,
 }) => {
   await page.goto("/fit/");
-  await pick(page, "Player", /^LeBron James/);
-  await pick(page, "Team", /^Atlanta Hawks/);
+  await pick(page, "Player", /^LeBron James/, "LeBron James");
+  await pick(page, "Team", /^Atlanta Hawks/, "Atlanta");
   await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
     timeout: 5000,
   });
@@ -50,7 +54,7 @@ test("a player change in system fit changes the numbers, and the tiers line name
       exact: false,
     }),
   ).toBeVisible();
-  await pick(page, "Player", /^Chris Paul/);
+  await pick(page, "Player", /^Chris Paul/, "Chris Paul");
   await expect.poll(() => fitNumbers(page), { timeout: 5000 }).not.toBe(before);
   await expectCleanText(page);
 });
@@ -64,24 +68,27 @@ async function eraNumbers(page: Page): Promise<string> {
   return text.slice(start, end);
 }
 
-/** Chooses from an era machine picker; a list left open from an earlier choice is the last one. */
-async function pickEra(page: Page, field: RegExp, name: RegExp): Promise<void> {
+/**
+ * Chooses from an era machine picker; a list left open from an earlier choice is the last one.
+ * The wait is for the picker to show the chosen season, since its list stays open after a click.
+ */
+async function pickEra(page: Page, field: RegExp, name: RegExp, shown: string): Promise<void> {
   await page.getByRole("button", { name: field }).click();
   await page.getByRole("option", { name }).last().click();
-  await page.waitForTimeout(800);
+  await expect(page.getByRole("button", { name: field }).filter({ hasText: shown })).toBeVisible();
 }
 
 test("the era machine's numbers change when the season it moves to changes", async ({ page }) => {
   await page.goto("/eras/");
   await page.getByRole("button", { name: /^Player/ }).click();
   await page.getByRole("option", { name: /^Byron Scott/ }).click();
-  await pickEra(page, /^Season played/, /^1990-91/);
-  await pickEra(page, /^Move to/, /^1980-81/);
+  await pickEra(page, /^Season played/, /^1990-91/, "1990-91");
+  await pickEra(page, /^Move to/, /^1980-81/, "1980-81");
   await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible({
     timeout: 5000,
   });
   const first = await eraNumbers(page);
-  await pickEra(page, /^Move to/, /^1995-96/);
+  await pickEra(page, /^Move to/, /^1995-96/, "1995-96");
   await expect.poll(() => eraNumbers(page), { timeout: 5000 }).not.toBe(first);
   await expectCleanText(page);
 });
