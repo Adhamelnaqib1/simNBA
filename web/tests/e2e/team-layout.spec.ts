@@ -1340,3 +1340,26 @@ async function expectSiteLink(page: Page, link: Locator): Promise<void> {
     expect((await link.boundingBox())?.height ?? 0, `link height in ${scheme}`).toBeGreaterThanOrEqual(24);
   }
 }
+
+/** The estimate line's rating sentence: the season is read from the files, so only its shape is fixed. */
+const RATING_FROM = /One rating covers all of a player's seasons since \d{4}-\d{2}\. Age is not counted\./;
+const RANGE_SENTENCE = "The range covers how sure the ratings are and how far past projections missed.";
+
+test.describe("last wording, team pages", () => {
+  test("the team builder says how good the group should be, the range, and from which season the rating runs", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await expect(page.getByText(`How good this group should be from here, not how it did in ${teamsFile.season}.`)).toBeVisible();
+    await expect(page.getByText(RANGE_SENTENCE)).toBeVisible();
+    await expect(page.getByText(RATING_FROM).first()).toBeVisible();
+  });
+
+  test("the player swap says how good the group should be, the range, and from which season the rating runs", async ({ page }) => {
+    await page.goto(SWAP);
+    await waitForPanel(page);
+    await swapOneIn(page);
+    await expect(page.getByText(`How good this group should be from here, not how it did in ${teamsFile.season}.`)).toBeVisible();
+    await expect(page.getByText(RANGE_SENTENCE)).toBeVisible();
+    await expect(page.getByText(RATING_FROM).first()).toBeVisible();
+  });
+});

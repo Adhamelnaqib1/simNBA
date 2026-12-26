@@ -277,10 +277,10 @@ describe("the team's real roster", () => {
 describe("the five on the floor", () => {
   it("says the usage and what bringing it to 100% changes", () => {
     expect(fiveSentence({ total: 1.08, effect: -1.2 })).toBe(
-      "The five on the floor would use 108% of the ball together. Bringing that to 100% costs about 1.2 points per 100 possessions. This is not in the rating above.",
+      "The five on the floor would use 108% of the ball together. Bringing that to 100% costs about 1.2 points per 100 possessions. This is not in the rating above. Usage is from box scores.",
     );
     expect(fiveSentence({ total: 0.95, effect: 2.5 })).toBe(
-      "The five on the floor would use 95% of the ball together. Bringing that to 100% adds about 2.5 points per 100 possessions. This is not in the rating above.",
+      "The five on the floor would use 95% of the ball together. Bringing that to 100% adds about 2.5 points per 100 possessions. This is not in the rating above. Usage is from box scores.",
     );
   });
 
@@ -289,12 +289,12 @@ describe("the five on the floor", () => {
   });
 
   it("says only the usage when it rounds to 100%, with no second sentence", () => {
-    expect(fiveSentence({ total: 1.004, effect: -1.2 })).toBe("The five on the floor would use 100% of the ball together.");
+    expect(fiveSentence({ total: 1.004, effect: -1.2 })).toBe("The five on the floor would use 100% of the ball together. Usage is from box scores.");
   });
 
   it("says a change too small to show changes almost nothing", () => {
     expect(fiveSentence({ total: 1.08, effect: 0.01 })).toBe(
-      "The five on the floor would use 108% of the ball together. Bringing that to 100% changes almost nothing. This is not in the rating above.",
+      "The five on the floor would use 108% of the ball together. Bringing that to 100% changes almost nothing. This is not in the rating above. Usage is from box scores.",
     );
   });
 });
@@ -329,9 +329,9 @@ describe("the player swap", () => {
 
   it("names the unrated players who are in the swap", () => {
     expect(unratedSentence([])).toBe(null);
-    expect(unratedSentence(["Luguentz Dort"])).toBe("Luguentz Dort has no rating yet and counts as 0.");
+    expect(unratedSentence(["Luguentz Dort"])).toBe("Luguentz Dort has no rating and counts as 0.");
     expect(unratedSentence(["Luguentz Dort", "Ajay Mitchell"])).toBe(
-      "Luguentz Dort and Ajay Mitchell have no rating yet and count as 0.",
+      "Luguentz Dort and Ajay Mitchell have no rating and count as 0.",
     );
   });
 

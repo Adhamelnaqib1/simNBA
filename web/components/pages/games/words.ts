@@ -1,6 +1,8 @@
 import { plain } from "@/components/ui/format";
+import { cityName } from "@/components/ui/teamCity";
 import { joinWords } from "@/components/ui/words";
 import type { SharedPlayer } from "@/lib/state/pairRosters";
+import type { Verdict, ToolPage } from "@/lib/data/types";
 import type { Estimate } from "@/lib/results/types";
 
 /** How many unrated players are named by name before the rest are counted. */
@@ -41,6 +43,41 @@ export function changeSentence(change: Estimate): string {
   return `${headline(change.point)}, likely between ${endWords(change.lo)} and ${endWords(change.hi)}.`;
 }
 
+/** One line per side drawn from its minutes, or one line for both. Names ending in s take a bare apostrophe. */
+export function fiveLines(
+  home: { readonly name: string; readonly sampled: boolean },
+  away: { readonly name: string; readonly sampled: boolean },
+): string[] {
+  if (home.sampled && away.sampled) return ["Both teams' fives are drawn from their minutes."];
+  return [home, away]
+    .filter((side) => side.sampled)
+    .map((side) => `${side.name}${side.name.endsWith("s") ? "'" : "'s"} fives are drawn from its minutes.`);
+}
+
+/** How the simulator did against one simpler method, as the words that follow "it". */
+const OUTCOME: Record<Verdict, string> = {
+  beats: "beat",
+  ties: "did about as well as",
+  loses: "did worse than",
+};
+
+/**
+ * One sentence from the two meta.json test rows tagged for the simulator, or null unless there are
+ * exactly two. Rows are read in file order, so a mixed pair names the first, then the other.
+ */
+export function simulatorTestSentence(
+  tests: readonly { readonly pages: readonly ToolPage[]; readonly verdict: Verdict }[],
+): string | null {
+  const rows = tests.filter((t) => t.pages.includes("simulator"));
+  if (rows.length !== 2) return null;
+  const [first, second] = rows;
+  if (first === undefined || second === undefined) return null;
+  if (first.verdict === second.verdict) {
+    return `In tests it ${OUTCOME[first.verdict]} two simpler methods.`;
+  }
+  return `In tests it ${OUTCOME[first.verdict]} one simpler method and ${OUTCOME[second.verdict]} the other.`;
+}
+
 /**
  * The line naming players with no rating, who count as 0. Five names at most, then how many more.
  * Null when every player has a rating, so the page has no line to show.
@@ -50,7 +87,7 @@ export function unratedSentence(names: readonly string[]): string | null {
   const named = names.slice(0, NAMED_LIMIT);
   const more = names.length - named.length;
   const items = more > 0 ? [...named, `${more} more`] : [...named];
-  return closed(`No rating yet, counted as 0: ${joinWords(items)}`);
+  return closed(`No rating, counted as 0: ${joinWords(items)}`);
 }
 
 /**
@@ -69,21 +106,16 @@ export interface TeamPlace {
   readonly name: string;
 }
 
-/** Two spellings of one place: the Los Angeles teams are "LA" in some data and "Los Angeles" in others. */
-function placeKey(city: string): string {
-  return city === "LA" ? "Los Angeles" : city;
-}
-
 /**
  * The two teams' names on a page: their place alone, or place and name when both would show the same
  * place, so "LA Clippers against Los Angeles Lakers" never reads "LA against Los Angeles". An empty
  * string for a team not chosen yet.
  */
 export function pageNames(a: TeamPlace | null, b: TeamPlace | null): readonly [string, string] {
-  const same = a !== null && b !== null && placeKey(a.city) === placeKey(b.city);
+  const same = a !== null && b !== null && cityName(a) === cityName(b);
   const label = (team: TeamPlace | null): string => {
     if (team === null) return "";
-    return same ? `${team.city} ${team.name}` : team.city;
+    return same ? `${cityName(team)} ${team.name}` : cityName(team);
   };
   return [label(a), label(b)];
 }

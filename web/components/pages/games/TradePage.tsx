@@ -28,6 +28,7 @@ import {
   clearTrade,
   commitLayout,
   moveMinute,
+  tradePickerPlayers,
   resetMinutes,
   rostersOf,
   settleMinutes,
@@ -40,9 +41,9 @@ import { MinutesSlider } from "@/components/ui/MinutesSlider";
 import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { plain, signed } from "@/components/ui/format";
-import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import type { FieldFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { Estimate, TradeAnswer } from "@/lib/results/types";
@@ -188,7 +189,10 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
   // keys, and input with no press at all, end when the reader leaves the slider.
   const pressed = useRef(false);
 
-  const cityOf = (id: number | null): string => loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  const cityOf = (id: number | null): string => {
+    const team = loaded.teams.teams.find((t) => t.id === id);
+    return team === undefined ? "" : cityName(team);
+  };
   const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
   const [aLabel, bLabel] = pageNames(placeOf(trade.a), placeOf(trade.b));
   const aName = aLabel || "First team";
@@ -272,17 +276,7 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
     const bench = side === "a" ? aBench : bBench;
     const atHome = [...(layout[home.id] ?? []), ...(layout[bench.id] ?? [])];
     const roster = side === "a" ? rosters.a : rosters.b;
-    const shared = sharedNames(loaded.players.players);
-    return (roster ?? [])
-      .filter((s) => atHome.includes(s.playerId))
-      .map((s) => {
-        const player = loaded.players.players.find((p) => p.id === s.playerId);
-        return {
-          id: s.playerId,
-          name: nameOf(s.playerId),
-          detail: player === undefined ? "no position" : playerDetail(player, shared.has(player.name)),
-        };
-      });
+    return tradePickerPlayers(roster ?? [], atHome, loaded.players.players, nameOf);
   };
 
   /** The sliders for one team after the trade: the reset sits first, quiet, and the list follows. */
@@ -362,7 +356,10 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
 
   return (
     <div className={styles.page} ref={pageRef}>
-      <PageHead title={heading} note={NOTE_TEXT}>
+      <PageHead
+        title={heading}
+        note={`How good each team should be from here, not how it did in ${loaded.teams.season}. ${NOTE_TEXT}`}
+      >
         <div className={styles.actions}>
           <ShareButton />
           <Button onPress={undo} isDisabled={!canUndo(history)}>
@@ -446,7 +443,11 @@ function TradeBoard({ loaded, source, link, defaults }: BoardProps) {
       <p className={styles.quiet}>
         {SYSTEM_FIT_TEXT} <Link className={styles.link} href="/fit/">See System fit</Link>
       </p>
-      {result === null ? null : <TestNote tiers={result.a.tiers} ratingFrom={loaded.meta.ratings.trainSeasons[0]} />}
+      {result === null ? null : (
+        <TestNote tiers={result.a.tiers} ratingFrom={loaded.meta.ratings.trainSeasons[0]}>
+          The range covers how sure the ratings are and how far past projections missed.
+        </TestNote>
+      )}
     </div>
   );
 }

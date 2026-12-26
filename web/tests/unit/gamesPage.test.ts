@@ -10,6 +10,8 @@ import { firstVisitTeams } from "@/components/pages/games/firstVisit";
 import { openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
 import { orderByPosition } from "@/components/pages/games/lineup";
+import { fiveLines, simulatorTestSentence } from "@/components/pages/games/words";
+import { tradePickerPlayers } from "@/components/pages/games/tradeState";
 import {
   minutesAfterMove,
   simLayout,
@@ -203,16 +205,23 @@ describe("team names on a page", () => {
     expect(pageNames(halvard, { city: "Northfield", name: "Kestrels" })).toEqual(["Halvard", "Northfield"]);
   });
 
-  it("uses place and name when both teams would show the same place, LA and Los Angeles alike", () => {
-    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "Los Angeles Lakers"]);
+  it("uses the two Los Angeles teams' own names, which already differ", () => {
+    expect(pageNames(clippers, lakers)).toEqual(["LA Clippers", "LA Lakers"]);
     expect(pageNames({ city: "Los Angeles", name: "Clippers" }, { city: "LA", name: "Lakers" })).toEqual([
-      "Los Angeles Clippers",
+      "LA Clippers",
       "LA Lakers",
     ]);
   });
 
+  it("uses place and name when both teams would show the same place", () => {
+    expect(pageNames({ city: "Halvard", name: "Tides" }, { city: "Halvard", name: "Kestrels" })).toEqual([
+      "Halvard Tides",
+      "Halvard Kestrels",
+    ]);
+  });
+
   it("gives an empty name for a team not yet chosen, and the place of the one chosen", () => {
-    expect(pageNames(clippers, null)).toEqual(["LA", ""]);
+    expect(pageNames(clippers, null)).toEqual(["LA Clippers", ""]);
   });
 });
 
@@ -231,15 +240,15 @@ describe("wording", () => {
 
   it("names up to five players with no rating, then how many more", () => {
     expect(unratedSentence([])).toBeNull();
-    expect(unratedSentence(["A", "B"])).toBe("No rating yet, counted as 0: A and B.");
+    expect(unratedSentence(["A", "B"])).toBe("No rating, counted as 0: A and B.");
     expect(unratedSentence(["A", "B", "C", "D", "E", "F", "G"])).toBe(
-      "No rating yet, counted as 0: A, B, C, D, E and 2 more.",
+      "No rating, counted as 0: A, B, C, D, E and 2 more.",
     );
   });
 
   it("ends with one full stop when the last name ends with its own", () => {
     expect(unratedSentence(["Ron Holland", "Gary Payton Jr."])).toBe(
-      "No rating yet, counted as 0: Ron Holland and Gary Payton Jr.",
+      "No rating, counted as 0: Ron Holland and Gary Payton Jr.",
     );
   });
 
@@ -999,5 +1008,89 @@ describe("the trade lab opens with the first-visit teams when the address names 
 describe("the courts line on the simulator and the trade lab", () => {
   it("says the courts open with the five who played the most minutes in the data's season", () => {
     expect(courtsSentence("2025-26")).toBe("Each court opens with the five who played the most minutes in 2025-26.");
+  });
+});
+
+describe("which sides have fives drawn from minutes", () => {
+  it("says both at once when both sides are drawn from minutes", () => {
+    expect(fiveLines({ name: "Halvard", sampled: true }, { name: "Northfield", sampled: true })).toEqual([
+      "Both teams' fives are drawn from their minutes.",
+    ]);
+  });
+
+  it("gives one line for a side alone, with the possessive right for a name ending in s", () => {
+    expect(fiveLines({ name: "Halvard", sampled: true }, { name: "Northfield", sampled: false })).toEqual([
+      "Halvard's fives are drawn from its minutes.",
+    ]);
+    expect(fiveLines({ name: "Halvard", sampled: false }, { name: "LA Lakers", sampled: true })).toEqual([
+      "LA Lakers' fives are drawn from its minutes.",
+    ]);
+  });
+
+  it("says nothing when neither side is drawn from minutes", () => {
+    expect(fiveLines({ name: "Halvard", sampled: false }, { name: "Northfield", sampled: false })).toEqual([]);
+  });
+});
+
+describe("the simulator's test sentence", () => {
+  const row = (verdict: "beats" | "ties" | "loses") => ({ pages: ["simulator" as const], verdict });
+
+  it("says it did about as well as two simpler methods when both are ties", () => {
+    expect(simulatorTestSentence([row("ties"), row("ties")])).toBe(
+      "In tests it did about as well as two simpler methods.",
+    );
+  });
+
+  it("says it beat two simpler methods when both are beaten", () => {
+    expect(simulatorTestSentence([row("beats"), row("beats")])).toBe("In tests it beat two simpler methods.");
+  });
+
+  it("says it did worse than two simpler methods when both lose", () => {
+    expect(simulatorTestSentence([row("loses"), row("loses")])).toBe(
+      "In tests it did worse than two simpler methods.",
+    );
+  });
+
+  it("names each simpler method's outcome when the two differ, in row order", () => {
+    expect(simulatorTestSentence([row("beats"), row("ties")])).toBe(
+      "In tests it beat one simpler method and did about as well as the other.",
+    );
+    expect(simulatorTestSentence([row("beats"), row("loses")])).toBe(
+      "In tests it beat one simpler method and did worse than the other.",
+    );
+    expect(simulatorTestSentence([row("ties"), row("beats")])).toBe(
+      "In tests it did about as well as one simpler method and beat the other.",
+    );
+    expect(simulatorTestSentence([row("ties"), row("loses")])).toBe(
+      "In tests it did about as well as one simpler method and did worse than the other.",
+    );
+    expect(simulatorTestSentence([row("loses"), row("beats")])).toBe(
+      "In tests it did worse than one simpler method and beat the other.",
+    );
+    expect(simulatorTestSentence([row("loses"), row("ties")])).toBe(
+      "In tests it did worse than one simpler method and did about as well as the other.",
+    );
+  });
+
+  it("says nothing when the page has no two rows", () => {
+    expect(simulatorTestSentence([])).toBe(null);
+    expect(simulatorTestSentence([row("ties")])).toBe(null);
+    expect(simulatorTestSentence([{ pages: ["team"], verdict: "ties" }, row("ties")])).toBe(null);
+  });
+});
+
+describe("the trade lab's player picker", () => {
+  it("reads two players of one name differently when one has no position", () => {
+    const base = (players as PlayersFile).players[0];
+    if (base === undefined) throw new Error("the fixture has no players");
+    const withPos = { ...base, id: 900, name: "Tony Mitchell", pos: "F" as const, draw: base.draw };
+    const noPos = { ...base, id: 901, name: "Tony Mitchell", pos: null, draw: base.draw };
+    const rows = tradePickerPlayers(
+      [{ playerId: 900 }, { playerId: 901 }],
+      [900, 901],
+      [withPos, noPos],
+      () => "Tony Mitchell",
+    );
+    expect(rows.map((r) => r.detail)).toEqual(["F", "no position listed"]);
   });
 });

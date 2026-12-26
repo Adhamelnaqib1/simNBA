@@ -16,7 +16,15 @@ import {
   withPlacement,
   withTeam,
 } from "@/components/pages/games/simState";
-import { courtsSentence, pageNames, sharedSentence, type TeamPlace, unratedSentence } from "@/components/pages/games/words";
+import {
+  courtsSentence,
+  fiveLines,
+  pageNames,
+  sharedSentence,
+  simulatorTestSentence,
+  type TeamPlace,
+  unratedSentence,
+} from "@/components/pages/games/words";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
@@ -25,6 +33,7 @@ import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import type { FieldFile, Meta, PlayersFile, SimFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { SimAnswer } from "@/lib/results/types";
@@ -78,6 +87,8 @@ interface ResultProps {
   readonly awayName: string;
   readonly nameOf: (id: number) => string;
   readonly stale: boolean;
+  /** The one sentence on how the simulator tested, or null when the tests rows are not there. */
+  readonly testSentence: string | null;
   readonly onNewGames: () => void;
 }
 
@@ -91,12 +102,12 @@ function revealResult(panel: HTMLElement | null): void {
 }
 
 /** The right-hand result: who wins, how sure, the margins, and the quiet facts. */
-function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: ResultProps) {
+function Result({ answer, homeName, awayName, nameOf, stale, testSentence, onNewGames }: ResultProps) {
   const { homeWins, margin } = answer;
   const unrated = unratedSentence(answer.unrated.map(nameOf));
   return (
     <div className={stale ? `${styles.result} ${styles.stale}` : styles.result}>
-      <h2 className={styles.winner} tabIndex={-1}>{`${homeName} wins`}</h2>
+      <h2 className={styles.winner} tabIndex={-1}>{`${homeName} win chance`}</h2>
       <p className={styles.share}>{homeAwayShares(homeWins.point).home}</p>
       <p>{`Usually between ${sharePercent(homeWins.lo)} and ${sharePercent(homeWins.hi)} if you play them all again.`}</p>
       <p>{`${awayName} wins ${homeAwayShares(homeWins.point).away}.`}</p>
@@ -107,12 +118,13 @@ function Result({ answer, homeName, awayName, nameOf, stale, onNewGames }: Resul
         margin={margin}
         homeWins={homeWins}
       />
-      {answer.lineups.home === "sampled" ? (
-        <p className={styles.quiet}>{`${homeName}'s fives are drawn from its minutes.`}</p>
-      ) : null}
-      {answer.lineups.away === "sampled" ? (
-        <p className={styles.quiet}>{`${awayName}'s fives are drawn from its minutes.`}</p>
-      ) : null}
+      {fiveLines(
+        { name: homeName, sampled: answer.lineups.home === "sampled" },
+        { name: awayName, sampled: answer.lineups.away === "sampled" },
+      ).map((line) => (
+        <p key={line} className={styles.quiet}>{line}</p>
+      ))}
+      {testSentence === null ? null : <p className={styles.quiet}>{testSentence}</p>}
       {unrated === null ? null : <p className={styles.quiet}>{unrated}</p>}
       <p className={styles.quiet}>{`Seed ${answer.seed}: the same link gives the same games.`}</p>
       <Button onPress={onNewGames}>New games</Button>
@@ -138,8 +150,10 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
   const boardsRef = useRef<HTMLDivElement>(null);
   const pinnable = usePinnable(boardsRef);
 
-  const teamName = (id: number | null): string =>
-    loaded.teams.teams.find((t) => t.id === id)?.city ?? "";
+  const teamName = (id: number | null): string => {
+    const team = loaded.teams.teams.find((t) => t.id === id);
+    return team === undefined ? "" : cityName(team);
+  };
   const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
   // The result names the teams that played it, so a change of teams never renames an old result.
   const shown = played ?? page.state;
@@ -309,6 +323,7 @@ function SimulatorBoard({ loaded, source, link }: BoardProps) {
                   awayName={shownAway}
                   nameOf={nameOf}
                   stale={stale}
+                  testSentence={simulatorTestSentence(loaded.meta.tests)}
                   onNewGames={newGames}
                 />
               )}

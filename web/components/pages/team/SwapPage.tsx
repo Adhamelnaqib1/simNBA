@@ -41,6 +41,7 @@ import { LoadState } from "@/components/ui/LoadState";
 import { PlayerPicker } from "@/components/ui/PlayerPicker";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { cityName } from "@/components/ui/teamCity";
 import { replaceSlots } from "@/lib/state/minutes";
 import type { PageSource } from "@/lib/results/source";
 import type { ChangeAnswer } from "@/lib/results/types";
@@ -109,10 +110,10 @@ function swapOpening(
   const link = checkSwapLink(start.out, start.in, new Set(slots.map((s) => s.playerId)));
   const dropped: DroppedItem[] = [];
   if (start.out !== null && link.out === null) {
-    dropped.push(droppedPart(index, `${nameOf(index, start.out)} is not on the ${team.city} team, so that part of the link was left out.`, start.out));
+    dropped.push(droppedPart(index, `${nameOf(index, start.out)} is not on the ${cityName(team)} team, so that part of the link was left out.`, start.out));
   }
   if (start.in !== null && link.incoming === null) {
-    dropped.push(droppedPart(index, `${nameOf(index, start.in)} is already on the ${team.city} team, so that part of the link was left out.`, start.in));
+    dropped.push(droppedPart(index, `${nameOf(index, start.in)} is already on the ${cityName(team)} team, so that part of the link was left out.`, start.in));
   }
   return { view: { team: team.id, slots, out: link.out, incoming: link.incoming, message: "", kept: false }, dropped };
 }
@@ -230,12 +231,13 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
     });
   }
 
-  const title = team === undefined ? "Swap a player" : `Swap a player on ${team.city}`;
+  const title = team === undefined ? "Swap a player" : `Swap a player on ${cityName(team)}`;
 
   return (
     <>
       <PageHead
         title={title}
+        note={`How good this group should be from here, not how it did in ${files.teams.season}.`}
         main={
           view.out === null ? null : (
             // aria-disabled, not disabled: a disabled button drops focus, and the visitor is still on it.
@@ -330,7 +332,9 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
       </Columns>
       {value === null ? null : (
         <div className={teamStyles.testNote}>
-          <TestNote tiers={value.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]} />
+          <TestNote tiers={value.tiers} ratingFrom={files.meta.ratings.trainSeasons[0]}>
+            The range covers how sure the ratings are and how far past projections missed.
+          </TestNote>
         </div>
       )}
       <PlayerPicker

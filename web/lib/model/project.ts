@@ -301,8 +301,9 @@ export function changeBetween(
 }
 
 /**
- * A player's own net impact against an average player: offence plus defence, with C = 1 and the
- * net change miss. Null when the player is unrated. An unknown id is refused.
+ * A player's own net impact against the mean of all rated players, not weighted by minutes: offence
+ * plus defence, with C = 1 and the net change miss. Null when the player is unrated. An unknown id is
+ * refused.
  */
 export function playerImpact(playerId: number, table: RatingTable, league: League): Estimate | null {
   checkInputs(table, league);
