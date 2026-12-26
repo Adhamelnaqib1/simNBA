@@ -749,7 +749,6 @@ function rosterFrom(teams: TeamsFile, teamId: number): Slot[] {
   return (teams.teams.find((team) => team.id === teamId)?.roster ?? []).map((slot) => ({ ...slot }));
 }
 
-/** The home roster with its first player's minutes moved by `delta`. */
 /** teams.json with the named teams cut to their first five players at 48 minutes each. */
 function teamsWithFiveAt48(file: TeamsFile, teamIds: readonly number[]): TeamsFile {
   return {
@@ -762,6 +761,7 @@ function teamsWithFiveAt48(file: TeamsFile, teamIds: readonly number[]): TeamsFi
   };
 }
 
+/** The home roster with its first player's minutes moved by `delta`. */
 function homeShifted(delta: number): Slot[] {
   return rosterShifted(1, delta);
 }
