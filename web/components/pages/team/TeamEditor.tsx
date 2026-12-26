@@ -29,7 +29,7 @@ import {
   viewOf,
 } from "@/components/pages/team/rosterState";
 import { dialogHeading } from "@/components/pages/team/teamWords";
-import { PlayersSection } from "@/components/pages/team/PlayersSection";
+import { PlayersSection, playersName } from "@/components/pages/team/PlayersSection";
 import { type DragState, dragEnd, dragTick } from "@/components/pages/team/minutesDrag";
 import {
   type FileIndex,
@@ -388,6 +388,7 @@ export function TeamEditor({
     <section ref={rootRef} aria-label={name} className={styles.editor}>
       {result === undefined ? court : <Columns>{court}{result(resultView)}</Columns>}
       <PlayersSection
+        label={playersName(name)}
         roster={current}
         index={index}
         answer={shown}
