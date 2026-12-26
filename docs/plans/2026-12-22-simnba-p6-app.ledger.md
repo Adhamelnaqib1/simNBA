@@ -387,3 +387,4 @@ Task T26b: re-review approved (d47f31e; 0 critical, 0 important; minor parked: b
 Final gate, Python part (code unchanged since 660ae82, real data): 2,180 passed, 3 skipped (748+578+854), ruff, format, mypy clean, 5 min 8 s
 Task T30c: built (2bab96f..747d799); 1,169 unit; 6 old System fit browser tests expect the empty page (from T29) -> T29
 Decision: System fit waits for its data file only on a bare address (it needs it for the example); if the file fails the page opens empty as before — cost if wrong: none
+Task T30a: built (fa3aa91..b4f6626), 1,175 unit, 431 browser; merged into p6-int; orchestrator dropped 'yet' in PlayersSection too (one word)
