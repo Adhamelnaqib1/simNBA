@@ -6,7 +6,8 @@
 import { plain, signed } from "@/components/ui/format";
 import type { AnswerState } from "@/lib/results/useAnswer";
 import type { Estimate } from "@/lib/results/types";
-import type { Meta } from "@/lib/data/types";
+import { playerDetail } from "@/components/ui/playerDetail";
+import type { Meta, Player } from "@/lib/data/types";
 
 const CLEAR_Z = 1.96;
 
@@ -76,6 +77,14 @@ export function rangeReading(range: Estimate): string | null {
  * The players the system fit picker offers: only those the fit data has, since the fit is worked
  * out for them alone. Until that data has loaded, or when it failed, every player is offered.
  */
+/**
+ * The picker line for a player in the System fit picker. Same as the team page's: a shared name
+ * also gets the last season, so two players of one name read differently.
+ */
+export function fitPickerDetail(player: Player, nameIsShared: boolean): string {
+  return `${playerDetail(player, nameIsShared)}, last played ${player.lastSeason}`;
+}
+
 export function fitPickerPlayers<P extends { readonly id: number }>(
   players: readonly P[],
   fit: { readonly players: readonly { readonly playerId: number }[] } | null,

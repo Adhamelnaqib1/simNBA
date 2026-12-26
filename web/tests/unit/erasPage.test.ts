@@ -7,7 +7,7 @@ import {
   fitExample,
   opensWithExample,
 } from "@/components/pages/eras/example";
-import type { FieldFile, Slot, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Player, Slot, TeamsFile } from "@/lib/data/types";
 import type { Decoded, EraState } from "@/lib/state/url";
 
 import {
@@ -40,6 +40,7 @@ import {
   fitLead,
   fitValue,
   fitVerdict,
+  fitPickerDetail,
   fitPickerPlayers,
   keepsFitAnswer,
   rangeReading,
@@ -192,6 +193,19 @@ describe("the Era machine picker tells two players of one name and span apart", 
 
   it("shows the span alone for a name that is not shared", () => {
     expect(pickerDetails(players, index.seasons).get(9)).toBe("1980-81 to 1981-82");
+  });
+});
+
+describe("the system fit picker tells two players of one name apart", () => {
+  // Mike James is in the real player file twice: both guards, last played in different seasons.
+  const player = (id: number, lastSeason: string): Player =>
+    ({ id, name: "Mike James", pos: "G", lastSeason, teams: [], draw: id }) as unknown as Player;
+
+  it("gives each a line with its last season, so the two rows read differently", () => {
+    const first = fitPickerDetail(player(1, "2013-14"), true);
+    const second = fitPickerDetail(player(2, "2020-21"), true);
+    expect(first).toBe("G, last played 2013-14");
+    expect(second).toBe("G, last played 2020-21");
   });
 });
 
