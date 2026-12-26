@@ -82,3 +82,5 @@ Task T7: review round 1 (d9ef32c): changes required, 1 Critical (a moved franchi
 Decision: T7 also takes the shared chart table boxes (axe), the seed wrap on the Simulator, the url.ts comment and, if small, the announcement of a first answer — both reviews found them and no other task owns them — cost if wrong: other pages' layout specs, all run
 Task T8: fix round 1 done (20c7ce6, 2f6d8b7; site 1,362 passed, 14 skipped; e2e season 92, shell and parts 64 passed; eight planted faults caught). Re-review running
 Decision: T8's one-word export of MAX_SEED in lib/state/url.ts is accepted after the fact — outside its files, T7 edits a comment in the same file — cost if wrong: a trivial merge
+Task T8: review round 2 (2f6d8b7): changes required, 0 Critical, 2 Important (the note under the title is false for an edited team; five of ten planted faults pass), 4 Minor. Real data: Oklahoma City 2026-27 says 61 unrated players on the other teams, checked against the export (64 in the league, 3 its own); every other season has none
+Task T8: second failed review, so a fresh implementer takes over (section 1 ladder) with the open findings, m1 and m2
