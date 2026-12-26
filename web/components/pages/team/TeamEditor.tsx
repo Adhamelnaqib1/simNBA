@@ -66,7 +66,11 @@ export interface ResultView {
 }
 
 export interface TeamEditorProps {
-  /** Who this editor is, for screen readers: "Team", or "Home team" beside another editor. */
+  /**
+   * Who this editor is, for screen readers: "Team", or "Home team" beside another editor. A name that
+   * ends in " team" also names the side in the picker dialogs' headings: "Home team" gives "Choose a
+   * team, home". Any other name leaves the headings as they are.
+   */
   readonly name: string;
   /** The id of the page's Add player button, so focus can return to it. Each editor on a page has its own. */
   readonly addId: string;
@@ -87,8 +91,8 @@ export interface TeamEditorProps {
   readonly opening: Opening;
   /**
    * Called when the roster changes (the team, the season, the minutes or a place), never for the
-   * first draw and never for a dialog opening or a season's teams loading. Must be stable between
-   * renders: a new function each time would be called again.
+   * first draw and never for a dialog opening or a season's teams loading. A new function on a later
+   * render is not called again for the same roster, since the roster is what is compared.
    */
   readonly onChange?: (view: EditorView) => void;
   /** Drawn beside the court: the page's own result. Without it the editor is the court alone. */
@@ -130,7 +134,7 @@ interface Log {
  *
  * A page seeds its first state with `opening`: openingOfView(view) rebuilds an editor from the last
  * view it reported. Two editors that swap places by React key keep their own undo history, since the
- * history lives in each editor. `loadTeams` and `onChange` must be stable between renders.
+ * history lives in each editor. `loadTeams` must be stable between renders: a new one reloads the teams of the picker.
  *
  * An editor needs at least 450px of width. A page that shows two editors side by side stacks them
  * below that, so no range table is drawn in a narrower box.

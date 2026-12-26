@@ -190,7 +190,7 @@ describe("the state a page opens with", () => {
     expect(opening?.roster.season).toBe("2025-26");
   });
 
-  it("is the first visit's team of the newest full season when the link names no team", async () => {
+  it("is the first visit's team, the franchise that is best in the newest full season, in the season of teams.json, when the link names no team", async () => {
     const opening = await loadOpening(withField(), link(null, null), loadTeams);
     expect(opening?.roster.season).toBe("2025-26");
     expect(opening?.roster.team).toBe(5);
