@@ -42,16 +42,18 @@ async function expectedChange(state: TradeState, side: "a" | "b"): Promise<strin
 
 /** Chooses a team in the trade lab's team chooser, by its full name. A chosen team's button is renamed, so the first "Choose team" left is the next empty side. */
 async function chooseTeam(page: Page, name: RegExp): Promise<void> {
-  await page.getByRole("button", { name: "Choose team" }).first().click();
+  const empty = page.getByRole("button", { name: "Choose team" });
+  const before = await empty.count();
+  await empty.first().click();
   await page.getByRole("option", { name }).click();
-  await page.waitForTimeout(500);
+  await expect(empty).toHaveCount(before - 1);
 }
 
 /** Sends one player from a team's own list, through its "Send a player" dialog. */
 async function sendPlayer(page: Page, index: number, name: RegExp): Promise<void> {
   await page.getByRole("button", { name: "Send a player" }).nth(index).click();
   await page.getByRole("option", { name }).click();
-  await page.waitForTimeout(1200);
+  await expect(page.getByRole("option", { name })).toBeHidden();
 }
 
 test("a one-for-one trade shows each team's change, which is the engine's own", async ({
