@@ -33,3 +33,6 @@ Wave 2: dispatched T4, T5, T6 (worktrees simNBA-worktrees/ty-t4 to ty-t6)
 Task T4: stopped at the pace gate (needs-input, no code): box pace 2025-26 is 0.65 possessions a game above stint pace on average (gate 0.5), largest gap 2.89 (Charlotte)
 Decision: 2026-27 uses box-score pace all the same; the 0.5 gate was my own guess and is dropped after seeing the number; no correction is fitted — all 30 teams of that season share the method and a net rating of 5 moves by about 0.03 points a game (0.15 at the largest gap) — cost if wrong: a very small lean in games between a 2026-27 team and an older one
 Decision: the conference map comes from knowledge and is checked against 2018-19 game counts (exactly 2 games against each team of the other conference, 3 or 4 in the own one)
+Task T4: resumed with the pace ruling; 2026-27 database rebuilt with absolute view paths
+Task T5: built (cacfa91..7be1e51; site 1,279 passed, 14 skipped; golden 25 passed; 157 ms for 2,000 seasons). Review running (reviewer)
+Decision: the season golden compares tail shares at the range ends, not the ends themselves — win counts are whole numbers, so an end can jump by a win — cost if wrong: a weaker check of the range; the reviewer tests its power
