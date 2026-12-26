@@ -93,6 +93,44 @@ for (const path of SIDE_PAGES) {
   }
 }
 
+/** The top and line height of each side figure's range line, grouped by the row of figures it sits in. */
+async function sideRangeLinesByRow(page: Page): Promise<{ top: number; lineHeight: number }[][]> {
+  return page.evaluate(() => {
+    const rows: { top: number; lines: { top: number; lineHeight: number }[] }[] = [];
+    for (const figure of document.querySelectorAll('[data-size="side"]')) {
+      const range = figure.querySelector(":scope > p:last-of-type > span:last-child");
+      if (range === null) continue;
+      const top = figure.getBoundingClientRect().top;
+      const line = {
+        top: range.getBoundingClientRect().top,
+        lineHeight: parseFloat(getComputedStyle(range).lineHeight),
+      };
+      const row = rows.find((r) => Math.abs(r.top - top) < 1);
+      if (row === undefined) rows.push({ top, lines: [line] });
+      else row.lines.push(line);
+    }
+    return rows.map((row) => row.lines);
+  });
+}
+
+test("the range lines of two side figures at 508px start level and have the same line distance on /parts/ui/", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 508, height: 900 });
+  await page.goto("/parts/ui/");
+  await expect
+    .poll(() => page.locator('[data-size="side"]').count(), { timeout: 15_000 })
+    .toBeGreaterThanOrEqual(2);
+  const rows = (await sideRangeLinesByRow(page)).filter((row) => row.length >= 2);
+  expect(rows.length, "a row with two side figures at 508px").toBeGreaterThanOrEqual(1);
+  for (const row of rows) {
+    const tops = row.map((line) => line.top);
+    expect(Math.max(...tops) - Math.min(...tops), `range lines at ${tops.join(", ")}`).toBeLessThanOrEqual(1);
+    const distances = row.map((line) => line.lineHeight);
+    expect(new Set(distances).size, `line distances ${distances.join(", ")}`).toBe(1);
+  }
+});
+
 test("the player picker shows its note in one quiet line under the match count", async ({
   page,
 }) => {
