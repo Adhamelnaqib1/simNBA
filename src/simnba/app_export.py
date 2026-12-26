@@ -1,13 +1,16 @@
 """Export the team, rating, league, simulator and test-statement files the site reads.
 
-Writes ``players.json``, ``teams.json``, ``field.json``, ``league.json``, ``sim.json``,
-``units.json``, ``draws.bin`` and ``meta.json`` (contract version 3, web/lib/data/types.ts). Reads
+Writes ``players.json``, ``teams.json`` (2026-27 rosters), ``seasons/<season>.json`` and
+``seasons/index.json`` (2007-08 to 2026-27), ``field.json``, ``league.json``, ``sim.json``,
+``units.json``, ``draws.bin`` and ``meta.json`` (contract version 4, web/lib/data/types.ts). Reads
 saved outputs only, read only; the learned shrink is applied once here, through
-``app_range.scale_ratings``, and every number the site shows comes from a saved file.
+``app_range.scale_ratings``, and every number the site shows comes from a saved file. The
+2026-27 files and the season files are built in ``app_seasons``.
 
-Run: ``python -m simnba.app_export --db <duckdb> --main <folder> --app <folder> --out <dir>``
-where ``--main`` holds ``models/``, ``outputs/`` and ``data/`` and ``--app`` holds
-``models/app``, ``outputs/app`` and ``outputs/app_lineups``.
+Run: ``python -m simnba.app_export --db <duckdb> --main <folder> --app <folder> --out <dir>
+--current-db <duckdb> --season-model <season.json> --as-of <YYYY-MM-DD>`` where ``--main`` holds
+``models/``, ``outputs/`` and ``data/``, ``--app`` holds ``models/app``, ``outputs/app`` and
+``outputs/app_lineups``, and ``--current-db`` holds only the 2026-27 tables.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import json
 import os
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +40,27 @@ from simnba.app_range import (
     backtest_targets,
     scale_ratings,
 )
+from simnba.app_seasons import (
+    box_paces,
+    current_minutes,
+    current_roster_rows,
+    current_schedule,
+    current_season_file,
+    current_team_records,
+    game_dates,
+    keep_played,
+    newest_names,
+    ordered_games,
+    season_file,
+    season_index,
+    team_minutes,
+)
+from simnba.config import CURRENT_SEASON
+from simnba.era_data import load_possession_coef
 from simnba.era_regression import ENV as ERA_ENV
 from simnba.phase4 import NOMINAL_COVERAGE, pace_map, usage_inputs
 from simnba.projection import oncourt_shares, team_ratings
+from simnba.season_sim import real_wins, season_schedule
 from simnba.simulator import MAX_OVERTIMES, OVERTIME_MINUTES, REGULATION_MINUTES, lineup_table
 from simnba.stats_util import clustered_se
 from simnba.usage_curve import usage_frame
@@ -62,17 +84,15 @@ def as_int(value: Any) -> int:
 
 
 # Contract version: web/lib/data/types.ts CONTRACT_VERSION. The site refuses any other value.
-CONTRACT_VERSION = 3
+CONTRACT_VERSION = 4
 # The season the site projects and the held-out check is named for (user decision 2026-12-16).
 LATEST_SEASON = "2025-26"
+# The season of the rosters teams.json and the Player.teams lists are read from (version 4).
+ROSTER_SEASON = CURRENT_SEASON
 # One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.0005 points,
 # which is below the 0.005 tolerance of the brief. At this step the Int16 range is +-32 points.
 DRAW_SCALE = 2.0**-10
 INT16_MAX = 32767
-# A team plays five players for 48 minutes: 240 minutes a game, in tenths for exact sums.
-TEAM_MINUTES = 240.0
-REGULATION = 48.0
-TENTHS_PER_TEAM = 2400
 # The five player columns of a stint (simulator and units use the same order).
 FIVE_COLS = ("p1", "p2", "p3", "p4", "p5")
 # Two-sided 95% tie band of a verdict: |z| below this is a tie (the brief's rule).
@@ -136,32 +156,6 @@ def encode_draws(offence: FloatArray, defence: FloatArray, scale: float) -> byte
     return units.astype("<i2").tobytes()
 
 
-def team_minutes(share_o: FloatArray, share_d: FloatArray) -> FloatArray:
-    """Minutes per game for one team's players, in tenths, summing to 240.0 exactly.
-
-    A player's minutes are 48 times the mean of his offence and defence shares, because the shares
-    of one team sum to 5 players on court on each side. The raw values are rounded to tenths by
-    largest remainder, so the total is exactly 2400 tenths and the rounding is the least possible.
-    """
-    if share_o.shape != share_d.shape or share_o.ndim != 1:
-        raise ValueError("offence and defence shares must be one vector per team, of one length")
-    for side, shares in (("offence", share_o), ("defence", share_d)):
-        if abs(as_float(shares.sum()) - 5.0) > 1e-6:
-            raise ValueError(f"{side} shares of a team must sum to 5, got {shares.sum():.9f}")
-    tenths = REGULATION * 10.0 * (share_o + share_d) / 2.0
-    floors = np.floor(tenths)
-    short = as_int(round(TENTHS_PER_TEAM - floors.sum()))
-    # Largest remainder; ties go to the earlier row so the same inputs always give the same bytes.
-    order = np.argsort(-(tenths - floors), kind="stable")
-    floors[order[:short]] += 1.0
-    return floors / 10.0
-
-
-def keep_played(minutes: FloatArray) -> npt.NDArray[np.bool_]:
-    """Players with minutes above 0.0 after rounding; the rest are left out of the roster."""
-    return np.asarray(minutes > 0.0, dtype=bool)
-
-
 def verdict_for(z: float) -> str:
     """beats, ties or loses from a signed z where positive means the model is better."""
     if abs(z) < TIE_Z:
@@ -214,6 +208,7 @@ POSITIONS = ("G", "F", "C", "G-F", "F-G", "F-C", "C-F")  # the contract's Positi
 # The one NBA nickname of two words; every other nickname is the last word of the team name.
 TWO_WORD_NICKNAMES = ("Trail Blazers",)
 ROUNDING_LIMIT = 0.005  # the largest draw rounding error the brief allows (points)
+PHASE2_DIR = "outputs/phase2"  # holds systems_summary.json, the saved possession coefficient
 PHASE4_MODEL = "models/phase4/projection.json"
 SIM_MODEL = "models/phase4/sim.json"
 ERA_MODEL = "models/era_regression/era_regression.json"
@@ -395,16 +390,28 @@ def player_records(
     last_season: Mapping[int, str],
     usage: pd.DataFrame,
     teams: Mapping[int, Sequence[int]],
+    current: pd.DataFrame | None = None,
+    season_players: Mapping[int, Sequence[int]] | None = None,
 ) -> list[dict[str, Any]]:
-    """players.json rows: drawn players in draw-column order, then the other rated rows and the
-    2025-26 roster players without a rating, by id. ``drawn`` marks the players with possessions
-    on both sides; the others are unrated. Names and positions come from the roster; a rated
-    player with no roster row takes his name from the game logs. Usage is null where the player
-    has none (never 0). ``teams`` is ``latest_teams``; a player who is not in it did not play in
-    the latest season and has an empty list. A roster player with no minutes in any season is
-    left out and named in the printed summary: Thomas Sorber (1642850) in 2025-26.
+    """players.json rows: drawn players in draw-column order, then the other rated rows, then the
+    unrated roster players, by id. ``drawn`` marks the players with possessions on both sides;
+    the others are unrated.
+
+    ``roster`` is the latest roster up to 2025-26; the unrated 2025-26 roster players come next,
+    as before. ``current`` is the 2026-27 roster (player_id, name, pos): its names and positions
+    win over the older roster's, and its players without a rating and with a last season of
+    minutes are added after those rows, by id. ``teams`` is each player's team list for the
+    rosters of ``current`` (empty when he is on none). ``season_players`` is the 2025-26 team list
+    of each player (``latest_teams``): each of them must have a row, or the export is refused.
+    A roster player with no minutes in any season is left out and named in the printed summary.
+    Usage is null where the player has none (never 0).
     """
-    roster_by = {as_int(r.player_id): r for r in roster.itertuples(index=False)}
+    newest = (
+        newest_names(roster, current)
+        if current is not None
+        else roster[["player_id", "name", "pos"]]
+    )
+    roster_by = {as_int(r.player_id): r for r in newest.itertuples(index=False)}
     usage_by = {as_int(r.player_id): r for r in usage.itertuples(index=False)}
     rows: list[dict[str, Any]] = []
 
@@ -458,13 +465,89 @@ def player_records(
                 unplayed.append(pid)
                 continue
             rows.append(record(pid, None, None, None, None))
-    absent = sorted(set(teams) - {as_int(row["id"]) for row in rows})
-    if absent:
-        raise ValueError(f"players {absent} have games in {LATEST_SEASON}, not in players.json")
+    if current is not None:
+        added = {as_int(row["id"]) for row in rows}
+        for r in current.sort_values("player_id").itertuples(index=False):
+            pid = as_int(r.player_id)
+            if pid in added or pid in rated_ids:
+                continue
+            if pid not in last_season:
+                if pid not in unplayed:  # a 2025-26 roster player is already listed
+                    unplayed.append(pid)
+                continue
+            rows.append(record(pid, None, None, None, None))
+            added.add(pid)
+    if season_players is not None:
+        present = {as_int(row["id"]) for row in rows}
+        absent = sorted(set(season_players) - present)
+        if absent:
+            raise ValueError(f"players {absent} have games in {LATEST_SEASON}, not in players.json")
     if unplayed:
-        listed = ", ".join(f"{roster_by[pid].name} ({pid})" for pid in unplayed)
+        listed = ", ".join(f"{name_of(pid)} ({pid})" for pid in unplayed)
         print(f"roster players with no minutes left out of players.json: {listed}")
     return rows
+
+
+def current_teams_by_player(roster: pd.DataFrame) -> dict[int, list[int]]:
+    """Each rostered 2026-27 player's team list: his current team, the only one on his roster."""
+    return {
+        as_int(p): [as_int(t)] for p, t in zip(roster["player_id"], roster["team_id"], strict=True)
+    }
+
+
+def minutes_only_players(
+    minutes: Mapping[int, float], known: set[int], roster_ids: set[int]
+) -> list[int]:
+    """2026-27 players with minutes who are on no roster and have no row in players.json.
+
+    They are left out: no file refers to them. The run names them in its summary.
+    """
+    return sorted(p for p in minutes if p not in known and p not in roster_ids)
+
+
+def split_names(team_info: pd.DataFrame) -> pd.DataFrame:
+    """team_info with the city and nickname split from the full name (for the 2026-27 teams)."""
+    parts = [split_team_name(str(full)) for full in team_info["name"]]
+    return pd.DataFrame(
+        {
+            "team_id": team_info["team_id"].to_numpy(),
+            "abbr": team_info["abbr"].to_numpy(),
+            "city": [city for city, _ in parts],
+            "name": [nick for _, nick in parts],
+        }
+    )
+
+
+def checked_as_of(value: str) -> str:
+    """The roster date as YYYY-MM-DD; anything else, or an impossible date, is an error."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError(f"--as-of must be a date as YYYY-MM-DD, got {value!r}")
+    date.fromisoformat(value)
+    return value
+
+
+def past_season_doc(
+    con: duckdb.DuckDBPyConnection, processed: Path, season: str, known: set[int]
+) -> dict[str, Any]:
+    """seasons/<season>.json for one past season, from one season of stints at a time.
+
+    Teams are ``team_records`` of the season: its names, on-court shares and stint pace. Records
+    come from the game log and the games from the schedule, in date order.
+    """
+    stints = read_stints(processed, season)
+    shares = oncourt_shares(stints)
+    paces = pace_map({season: team_ratings(stints)})
+    info = team_names(con, season)
+    pace_by_team = {as_int(t): paces[(season, as_int(t))] for t in info["team_id"]}
+    teams = team_records(info, shares, pace_by_team, known)
+    records = {
+        as_int(r.team_id): (as_int(r.wins), as_int(r.games) - as_int(r.wins))
+        for r in real_wins(con, season).itertuples(index=False)
+    }
+    schedule = season_schedule(con, season).merge(game_dates(con, season), on="game_id", how="left")
+    if schedule["game_date"].isna().any():
+        raise ValueError(f"{season}: a scheduled game has no date in the game log")
+    return season_file(season, teams, records, ordered_games(schedule))
 
 
 def team_records(
@@ -1644,7 +1727,7 @@ def meta_from_saved(main: Path, app: Path, draws_info: dict[str, Any]) -> dict[s
 
 
 def run(args: argparse.Namespace) -> list[FileRow]:
-    """Build every file from the saved inputs and write it under ``args.out``."""
+    """Build every file from the saved inputs and the databases, and write it under ``args.out``."""
     main: Path = args.main
     app: Path = args.app
     require_input(Path(args.db))
@@ -1680,7 +1763,12 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     stints = read_stints(processed, LATEST_SEASON)
     shares = oncourt_shares(stints)
     scaled = scale_team_ratings(ratings, shares, factor)
+    require_input(Path(args.current_db))
+    as_of = checked_as_of(str(args.as_of))
+    season_doc = load_json(Path(args.season_model))
+    coef = load_possession_coef(main / PHASE2_DIR)
     con = duckdb.connect(str(args.db), read_only=True)
+    current = duckdb.connect(str(args.current_db), read_only=True)
     try:
         paces = pace_map({LATEST_SEASON: team_ratings(stints)})
         team_info = team_names(con, LATEST_SEASON)
@@ -1696,17 +1784,39 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         # JamesOn Curry (201191) and any player with no possessions on a side: no draw column.
         drawn = ((table["poss_o"] > 0) & (table["poss_d"] > 0)).to_numpy()
         rated = rated_frame(table, scaled, drawn)
+        # 2026-27: rosters, minutes and box-score pace from the current database only.
+        now_info = split_names(team_names(current, ROSTER_SEASON))
+        now_roster = current_roster_rows(current)
+        now_minutes = current_minutes(current)
+        now_paces = box_paces(current, ROSTER_SEASON, coef)
+        last_now = last | {pid: ROSTER_SEASON for pid in now_minutes}
         players = player_records(
-            rated, roster, names, last, usage, latest_teams(con, LATEST_SEASON)
+            rated,
+            roster,
+            names,
+            last_now,
+            usage,
+            current_teams_by_player(now_roster),
+            current=now_roster,
+            season_players=latest_teams(con, LATEST_SEASON),
         )
         known = {as_int(p["id"]) for p in players}
-        teams = team_records(team_info, shares, pace_by_team, known)
-        check_player_teams(players, teams, shares)
-        team_ids = {as_int(t["id"]) for t in teams}
-        field = field_seasons(con, processed, season_range(FIRST_FIELD_SEASON, LATEST_SEASON))
+        left_out = minutes_only_players(now_minutes, known, set(now_roster["player_id"].tolist()))
+        if left_out:
+            names_now = log_names(current, ROSTER_SEASON)
+            listed = ", ".join(f"{names_now.get(pid, '?')} ({pid})" for pid in left_out)
+            print(f"2026-27 minutes, no roster and no rating, left out of players.json: {listed}")
+        teams_now = current_team_records(now_info, now_roster, now_minutes, now_paces)
+        check_player_teams(players, teams_now, now_roster[["player_id", "team_id"]])
+        past = season_range(FIRST_FIELD_SEASON, LATEST_SEASON)
+        season_files = [past_season_doc(con, processed, s, known) for s in past]
+        current_file = current_season_file(teams_now, ordered_games(current_schedule(current)))
+        field = field_seasons(con, processed, past)
+        team_ids = {as_int(t) for t in team_info["team_id"]}
         units = units_payload(stints, LATEST_SEASON, known, team_ids)
     finally:
         con.close()
+        current.close()
     draw_data, draw_error = draws_bytes(scaled, drawn)
     print(f"largest draw rounding error {draw_error:.6f} points (scale {DRAW_SCALE})")
     league_pace = as_float(np.mean(list(pace_by_team.values())))
@@ -1722,13 +1832,28 @@ def run(args: argparse.Namespace) -> list[FileRow]:
             "scale": DRAW_SCALE,
         },
     )
+    held = season_doc["heldout_seasons"]
+    index = season_index(
+        season_doc,
+        [ROSTER_SEASON, *reversed(past)],
+        heldout_text(held) if held else "",
+    )
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     rows = write_outputs(
         out,
         [
             Output("players.json", {"players": players}, len(players)),
-            Output("teams.json", {"season": LATEST_SEASON, "teams": teams}, len(teams)),
+            Output(
+                "teams.json",
+                {"season": ROSTER_SEASON, "asOf": as_of, "teams": teams_now},
+                len(teams_now),
+            ),
+            Output("seasons/index.json", index, len(index["seasons"])),
+            *[
+                Output(f"seasons/{doc['season']}.json", doc, len(doc["games"]))
+                for doc in [*season_files, current_file]
+            ],
             Output("field.json", {"seasons": field}, len(field)),
             Output("league.json", league, 1),
             Output("sim.json", sim, 1),
@@ -1761,6 +1886,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out", type=Path, required=True, help="output folder, e.g. web/public/data"
     )
+    parser.add_argument(
+        "--current-db", type=Path, required=True, help="DuckDB with only the 2026-27 tables"
+    )
+    parser.add_argument(
+        "--season-model", type=Path, required=True, help="models/app_season/season.json"
+    )
+    parser.add_argument("--as-of", required=True, help="YYYY-MM-DD the 2026-27 rosters were read")
     run(parser.parse_args(argv))
     return 0
 
