@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "SIMNBA_SITE_DATA=$PWD/public/data npm test && npm run build"
+}

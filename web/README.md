@@ -6,7 +6,7 @@ answer itself, so there is no server and no account.
 
 ## Run it
 
-Tested with Node 26. The data files are not in git; make them first (next section).
+Tested with Node 26.
 
 ```bash
 npm --prefix web ci
@@ -17,6 +17,9 @@ npm --prefix web run dev
 ```
 
 ## Make the data files
+
+The files are in git, so this is only needed after a change of the models or the export. Commit the
+new files, or the live site keeps the old numbers.
 
 Run from the repository root. Both commands read saved models and outputs (Phases 2 to 6), write to
 `web/public/data/`, and make no live request. `--main` is the folder with
@@ -56,14 +59,12 @@ writes them again.
 
 ## Publish
 
-Publish the folder `web/out`. A host that builds from git has no data files, so build on this
-computer and upload the folder. Two things to check on the host:
+Vercel publishes `main` on every push, and gives every other branch its own preview address. It
+builds the folder `web` with the settings in `vercel.json`: unit tests, lint, build, and the check for
+sample numbers. If one fails, the last good version stays live. GitHub runs all checks on every push
+too (`.github/workflows/ci.yml`).
 
-- It compresses JSON (gzip or Brotli). The Simulator page is about 3 MB without it. Vercel and
-  Cloudflare do this by default. The `.bin` files may stay uncompressed.
-- It keeps the trailing slash of the addresses (`/simulator/`).
-
-The site then publishes figures derived from stats.nba.com data.
+The site publishes figures derived from stats.nba.com data.
 
 ## Where things are
 
