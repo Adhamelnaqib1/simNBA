@@ -580,7 +580,7 @@ test.describe("while an answer is worked out, and unrated players", () => {
     // The table's own wrapper carries the dim class (the class name ends in minutesTable).
     const wrapper = page.locator('[class*="_minutesTable"]');
     await buttonNamed(page, "Change team").click();
-    await page.getByRole("dialog").getByRole("option").nth(1).click();
+    await page.getByRole("listbox", { name: /^Teams of / }).getByRole("option").nth(1).click();
     // The answer takes 600 ms in this case, so the table is dimmed while the next check runs.
     await expect(wrapper).toHaveCSS("opacity", "0.55");
     await waitForRating(page);
@@ -1100,7 +1100,7 @@ test.describe("team builder, actions", () => {
     const impacts = () => page.getByRole("table", { name: "Players, most minutes first" }).locator("tbody td:last-child").allTextContents();
     const oldImpacts = await impacts();
     await buttonNamed(page, "Change team").click();
-    await page.getByRole("dialog").getByRole("option").nth(1).click();
+    await page.getByRole("listbox", { name: /^Teams of / }).getByRole("option").nth(1).click();
     await expect(title).not.toHaveText(oldTitle ?? "");
     // The old rating's label and its impacts are gone at once, while the new team's answer is worked out.
     const label = page.getByText("Projected net rating, points per 100 possessions");
@@ -1356,7 +1356,8 @@ test.describe("last wording, team pages", () => {
   test("the team builder says how good the group should be, the range, and from which season the rating runs", async ({ page }) => {
     await page.goto(TEAM);
     await waitForRating(page);
-    await expect(page.getByText(`How good this group should be from here, not how it did in ${teamsFile.season}.`)).toBeVisible();
+    // The fixture's rosters are the season in progress, so the note names the day they were read (its asOf).
+    await expect(page.getByText(`Rosters of 20 October 2025, minutes so far this season.`)).toBeVisible();
     await expect(page.getByText(RANGE_SENTENCE)).toBeVisible();
     await expect(page.getByText(RATING_FROM).first()).toBeVisible();
   });
@@ -1368,5 +1369,114 @@ test.describe("last wording, team pages", () => {
     await expect(page.getByText(`How good this group should be from here, not how it did in ${teamsFile.season}.`)).toBeVisible();
     await expect(page.getByText(RANGE_SENTENCE)).toBeVisible();
     await expect(page.getByText(RATING_FROM).first()).toBeVisible();
+  });
+});
+
+test.describe("team builder, a team of any year", () => {
+  const TEAM_LIST = (season: string) => new RegExp(`^Teams of ${season}$`);
+
+  test("opens the picker on the current season, with its teams and a visible Season label", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Season")).toHaveValue("2025-26");
+    await expect(dialog.getByRole("listbox", { name: TEAM_LIST("2025-26") })).toBeVisible();
+  });
+
+  test("keeps focus on the season select when the season changes, and lists that season's teams", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    const season = dialog.getByLabel("Season");
+    await expect(season).toBeFocused();
+    await season.selectOption("2012-13");
+    await expect(season).toBeFocused();
+    await expect(dialog.getByRole("listbox", { name: TEAM_LIST("2012-13") })).toBeVisible();
+  });
+
+  test("a season file that fails shows Retry, the team on the page stays, and Retry lists the teams", async ({ page }) => {
+    await page.goto(`${TEAM}?case=seasonFails`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await expect(dialog.getByText("The teams did not load")).toBeVisible();
+    await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(dialog.getByRole("listbox", { name: TEAM_LIST("2012-13") })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(titleHeading(page)).toBeVisible();
+  });
+
+  test("a late answer for a season left behind is ignored", async ({ page }) => {
+    await page.goto(`${TEAM}?case=seasonLate`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    const season = dialog.getByLabel("Season");
+    await season.selectOption("2012-13");
+    await season.selectOption("2025-26");
+    await expect(dialog.getByRole("listbox", { name: TEAM_LIST("2025-26") })).toBeVisible();
+    // The 2012-13 file arrives after 1.2 s; the list must still be 2025-26's.
+    await page.waitForTimeout(1500);
+    await expect(dialog.getByRole("listbox", { name: TEAM_LIST("2025-26") })).toBeVisible();
+    await expect(season).toHaveValue("2025-26");
+  });
+
+  test("picking a team of an older season puts its roster on the board and names that year", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await dialog.getByRole("listbox", { name: TEAM_LIST("2012-13") }).getByRole("option").first().click();
+    await expect(page.getByRole("heading", { level: 1, name: /, 2012-13$/ })).toBeVisible();
+    await expect(page.getByText(/^How good this group should be/)).toBeVisible();
+  });
+
+  test("the picker has no sideways scroll at 390 and 1360 px, and no accessibility violations", async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(TEAM);
+      await waitForRating(page);
+      await buttonNamed(page, "Change team").click();
+      await expect(page.getByRole("dialog").getByLabel("Season")).toBeVisible();
+      await expectNoSidewaysScroll(page);
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations).toEqual([]);
+      await page.keyboard.press("Escape");
+    }
+  });
+});
+
+test.describe("team builder, two editors on one page", () => {
+  const PAIR = "/parts/team/pair/";
+
+  test("two editors keep their own boards and history, and their ids do not repeat", async ({ page }) => {
+    await page.goto(PAIR);
+    const home = page.getByRole("region", { name: "Home team" });
+    const away = page.getByRole("region", { name: "Away team" });
+    await expect(home).toBeVisible();
+    await expect(away).toBeVisible();
+    // The page puts each editor's Change team button before its editor.
+    await page.getByRole("button", { name: "Change team", exact: true }).first().click();
+    await page.getByRole("dialog").getByRole("listbox").getByRole("option").nth(2).click();
+    await expect(home.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+    await expect(away.getByRole("button", { name: "Undo", exact: true })).toHaveAttribute("aria-disabled", "true");
+    const repeated = await page.evaluate(() => {
+      const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+      return ids.filter((id, index) => ids.indexOf(id) !== index);
+    });
+    expect(repeated).toEqual([]);
+  });
+
+  test("two editors have no sideways scroll at 390 and 1360 px", async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAIR);
+      await expect(page.getByRole("region", { name: "Away team" })).toBeVisible();
+      await expectNoSidewaysScroll(page);
+    }
   });
 });

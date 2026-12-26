@@ -6,14 +6,27 @@ import type { PageSource } from "@/lib/results/source";
 import { sampleTeams } from "./wholeTenths.parts";
 
 import { longRosterSource } from "./longRoster.parts";
-import { failFirstTeam, useCase, withTeamProblem } from "./sourceCases.parts";
+import { delaySeason, failFirstTeam, failSeasonOnce, useCase, withTeamProblem } from "./sourceCases.parts";
 
 // Made-up numbers from the fixture files: this page is a test page and is never linked to.
 // The case is read from ?case= once the page is on the client: quick (default), slow (the answer
 // waits), failed (the first answer fails, so Retry can be tested up to the result), loading (the data
 // files wait), firstFails (the first file request fails, so Retry can be tested), problem (the engine
-// names a problem), roster20 and roster33 (every team has that many players).
-const CASES = ["quick", "slow", "failed", "loading", "firstFails", "problem", "roster20", "roster33"] as const;
+// names a problem), roster20 and roster33 (every team has that many players), seasonFails (the first
+// file of 2012-13 fails, so the picker's Retry can be tested) and seasonLate (2012-13's file waits, so a
+// late answer can be checked).
+const CASES = [
+  "quick",
+  "slow",
+  "failed",
+  "loading",
+  "firstFails",
+  "problem",
+  "roster20",
+  "roster33",
+  "seasonFails",
+  "seasonLate",
+] as const;
 type Case = (typeof CASES)[number];
 
 const SOURCES: Record<Case, PageSource> = {
@@ -25,6 +38,8 @@ const SOURCES: Record<Case, PageSource> = {
   problem: withTeamProblem(sampleTeams()),
   roster20: longRosterSource(20),
   roster33: longRosterSource(33),
+  seasonFails: failSeasonOnce(sampleTeams(), "2012-13"),
+  seasonLate: delaySeason(sampleTeams(), "2012-13", 1200),
 };
 
 export function TeamSample() {

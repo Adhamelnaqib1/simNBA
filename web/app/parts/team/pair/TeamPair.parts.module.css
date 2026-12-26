@@ -1,0 +1,26 @@
+/* Test page only: the two editors side by side, one under the other on a narrow screen. */
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  align-items: start;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* The button keeps its own width, as it does in the team builder's head. */
+.change {
+  align-self: flex-start;
+}
+
+@media (min-width: 1100px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
