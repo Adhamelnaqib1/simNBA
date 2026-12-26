@@ -33,6 +33,7 @@ from scipy import optimize, special, stats
 from simnba.config import SEED
 from simnba.era_regression import ENV, NUISANCE, EraRegression, LeagueState
 from simnba.projection import project_teams
+from simnba.season_sim import game_win_prob, simulate_seasons, wins_summary
 from simnba.simulator import GRID_MARGIN, simulate_games, tilt, usage_adjustment
 from simnba.three_point import translate_interval
 from simnba.usage_curve import BASES, UsageCurve
@@ -48,6 +49,7 @@ GOLDEN_FILES: tuple[str, ...] = (
     "era.json",
     "three.json",
     "normal.json",
+    "season.json",
 )
 
 PROJ_FULL_GAME = 48.0
@@ -1025,6 +1027,106 @@ def build_normal() -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- season
+
+SEASON_SECTION = 6
+# Synthetic inputs, as the other sections: the season model's saved values are not used here.
+SEASON_HCA = 2.6
+SEASON_SIGMA = 12.0
+SEASON_MISS = 2.2
+SEASON_SEED = SEED
+SEASON_SIMS = 20_000
+SEASON_BATCHES = 20  # batch means give the Monte Carlo error of each stored number
+SEASON_DRAWS = 100
+SEASON_PACE: tuple[float, ...] = (98.0, 100.0, 101.5, 99.0)
+SEASON_CONF: tuple[int, ...] = (0, 0, 1, 1)
+SEASON_BASE: tuple[float, ...] = (-4.0, 1.0, 3.0, 0.0)  # team mean nets; draws add noise
+SEASON_DRAW_SD = 3.0
+# (net home, net away, possessions): the per-game chance the TypeScript must reproduce.
+SEASON_GAME_CASES: tuple[tuple[float, float, int], ...] = (
+    (0.0, 0.0, 100),
+    (5.0, -3.0, 98),
+    (-7.5, 4.25, 103),
+    (12.0, -12.0, 95),
+    (1.5, 1.4, 101),
+    (-20.0, -19.0, 100),
+)
+
+
+def _season_schedule() -> list[tuple[int, int]]:
+    """Every ordered pair of teams twice: each pair meets once at each home court."""
+    teams = len(SEASON_PACE)
+    return [(h, a) for _ in range(2) for h in range(teams) for a in range(teams) if h != a]
+
+
+def _batch_errors(wins: FloatArray) -> dict[str, FloatArray]:
+    """Monte Carlo standard errors of the mean and of the 2.5 and 97.5 percentiles.
+
+    The seasons are cut into consecutive batches; the spread of the batch values over sqrt(batches)
+    is the standard error of the whole run. Batches are used rather than a formula because a
+    percentile of a discrete win count has no simple error.
+    """
+    parts = np.array_split(wins, SEASON_BATCHES, axis=0)
+    means = np.stack([part.mean(axis=0) for part in parts])
+    lows = np.stack([np.percentile(part, 2.5, axis=0) for part in parts])
+    highs = np.stack([np.percentile(part, 97.5, axis=0) for part in parts])
+    root = math.sqrt(SEASON_BATCHES)
+    return {
+        "mean": means.std(axis=0, ddof=1) / root,
+        "lo": lows.std(axis=0, ddof=1) / root,
+        "hi": highs.std(axis=0, ddof=1) / root,
+    }
+
+
+def build_season() -> dict[str, Any]:
+    """Per-game win chances and a small league's season wins, from seeded synthetic nets."""
+    rng = _rng(SEASON_SECTION)
+    base = np.array(SEASON_BASE)
+    net = base + SEASON_DRAW_SD * rng.standard_normal((SEASON_DRAWS, len(base)))
+    pace = np.array(SEASON_PACE)
+    schedule = _season_schedule()
+    games = np.array(schedule, dtype=np.int64)
+    wins = simulate_seasons(
+        net, SEASON_MISS, pace, games, SEASON_HCA, SEASON_SIGMA, SEASON_SIMS, SEASON_SEED
+    )
+    mean, lo, hi = wins_summary(wins)
+    errors = _batch_errors(wins.astype(np.float64))
+    cases = []
+    for net_home, net_away, possessions in SEASON_GAME_CASES:
+        chance = game_win_prob([net_home], [net_away], [possessions], SEASON_HCA, SEASON_SIGMA)
+        cases.append(
+            {
+                "netHome": net_home,
+                "netAway": net_away,
+                "n": possessions,
+                "expected": float(chance[0]),
+            }
+        )
+    return {
+        "_about": _about("season.json", "season game chances and a small league's season wins"),
+        "hca": SEASON_HCA,
+        "sigma": SEASON_SIGMA,
+        "missSd": SEASON_MISS,
+        "seed": SEASON_SEED,
+        "sims": SEASON_SIMS,
+        "games": cases,
+        "league": {
+            "net": net.tolist(),
+            "pace": SEASON_PACE,
+            "schedule": [list(game) for game in schedule],
+            "conf": list(SEASON_CONF),
+        },
+        "expected": {
+            "mean": mean.tolist(),
+            "lo": lo.tolist(),
+            "hi": hi.tolist(),
+            "meanSe": errors["mean"].tolist(),
+            "loSe": errors["lo"].tolist(),
+            "hiSe": errors["hi"].tolist(),
+        },
+    }
+
+
 # ---------------------------------------------------------------- driver
 
 
@@ -1041,6 +1143,7 @@ def build_all(
         "era.json": build_era(),
         "three.json": build_three(),
         "normal.json": build_normal(),
+        "season.json": build_season(),
     }
 
 
