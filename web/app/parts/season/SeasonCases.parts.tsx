@@ -9,12 +9,15 @@ import type { PageSource } from "@/lib/results/source";
 import type { Outcome, SeasonAnswer } from "@/lib/results/types";
 import { sampleSource } from "@/tests/fixtures/sampleSource";
 
+import { thirtyTeamAnswer, thirtyTeamFile } from "./thirtyTeams.parts";
+
 // The season simulator's test page. Every number is a sample. The case is read from ?case= once the
 // page is on the client: quick (default), loading (the files wait), slow (answers wait), failed (the
 // first Play fails, so Retry can be tested), problem (the engine names a problem), firstFails (the
 // first file request fails), yearFails (the first file of 2012-13 fails, so the year's Retry can be
 // tested), yearLate (the file of 2012-13 waits, so a late answer can be checked) and missingTeam (2012-13
-// has no team 2, so a link that replaces team 2 in that season can be checked). A link to the page
+// has no team 2, so a link that replaces team 2 in that season can be checked) and thirty (2025-26 has
+// thirty teams, fifteen a conference, 82 games and long names, for the standings and the chart). A link to the page
 // with ?t=, ?y=, ?in=, ?r= and ?seed= is read as it is; the test pages' fixture data holds two seasons.
 // This file is a *.parts.tsx file, so it may import the sample wiring.
 
@@ -28,6 +31,7 @@ const CASES = [
   "yearFails",
   "yearLate",
   "missingTeam",
+  "thirty",
 ] as const;
 type Case = (typeof CASES)[number];
 
@@ -85,6 +89,19 @@ const problem = async (): Promise<Outcome<SeasonAnswer>> => ({
   problem: { kind: "too_few_players", count: 3 },
 });
 
+/** The season 2025-26 has thirty teams; every other file and answer is the sample's. */
+function thirtyTeams(source: PageSource): PageSource {
+  const loadSeason = async (name: string): Promise<SeasonFile> =>
+    name === "2025-26" ? thirtyTeamFile() : source.data.loadSeason(name);
+  return {
+    data: { ...source.data, loadSeason },
+    engine: {
+      ...source.engine,
+      season: async (state) => thirtyTeamAnswer(state),
+    },
+  };
+}
+
 const SOURCES: Record<Case, PageSource> = {
   quick,
   loading: sampleSource({ dataDelayMs: 1500 }),
@@ -95,6 +112,7 @@ const SOURCES: Record<Case, PageSource> = {
   yearFails: failSeasonOnce(quick, "2012-13"),
   yearLate: delaySeason(quick, "2012-13", 1200),
   missingTeam: withoutTeamIn(quick, "2012-13", 2),
+  thirty: thirtyTeams(quick),
 };
 
 function caseFromAddress(): Case {

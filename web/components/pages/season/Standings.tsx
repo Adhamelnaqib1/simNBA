@@ -18,7 +18,8 @@ export interface StandingsProps {
  */
 export function Standings({ tables }: StandingsProps) {
   return (
-    <div className={styles.tables}>
+    <div className={styles.frame}>
+      <div className={styles.tables}>
       {CONFERENCES.map((conf) => (
         <section key={conf} className={styles.conference} aria-label={`${ADJECTIVE[conf]} conference standings`}>
           <h3 className={styles.heading}>{conf}</h3>
@@ -54,6 +55,7 @@ export function Standings({ tables }: StandingsProps) {
           </table>
         </section>
       ))}
+      </div>
     </div>
   );
 }

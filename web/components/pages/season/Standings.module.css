@@ -1,9 +1,22 @@
 /* The standings tables. They fit a phone's width: the name wraps, the numbers stay on one line. */
 
+/* The page's width is the container: the two tables sit side by side only when each gets 450px (2 x 450 + the 20px gap). */
+.frame {
+  container-type: inline-size;
+  min-width: 0;
+}
+
 .tables {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   min-width: 0;
+}
+
+@container (min-width: 920px) {
+  .tables {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
 
 .conference {

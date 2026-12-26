@@ -4,12 +4,14 @@ import { loadSeasonStart } from "@/components/pages/season/seasonStart";
 import { standingsOf, winBars } from "@/components/pages/season/seasonTable";
 import { answerKey, defaultReplaces, isStale, replacesFor, subjectKey } from "@/components/pages/season/seasonRules";
 import {
+  resultTitle,
+  standingName,
+  testParagraph,
   gamesLine,
   minutesLines,
   realRecordLine,
   placeLines,
   seedLine,
-  testLines,
   unratedLine,
   usuallyBetween,
 } from "@/components/pages/season/seasonWords";
@@ -138,20 +140,17 @@ describe("season words", () => {
       held: 37,
       heldout: "2024-25 to 2025-26",
     };
-    const lines = testLines(test);
-    expect(lines).toEqual([
-      "In tests, the season model's average miss was 3.1 wins. Last season's win share missed by 3.4, so it did about as well as that baseline.",
-      "37 of 60 real win totals were inside the model's 95% range.",
-      "The seasons held out were 2024-25 to 2025-26.",
-      "This test used the real minutes of each season, so it checks strength against wins. It is not a forecast made before the season.",
-    ]);
-    for (const line of lines) expectPlain(line);
+    const paragraph = testParagraph(test);
+    expect(paragraph).toBe(
+      "Held-out seasons 2024-25 to 2025-26: the average miss was 3.1 wins, and last season's win share missed by 3.4, so it did about as well as that baseline. 37 of 60 real win totals were inside the model's 95% range. The test used real minutes, so it checks strength against wins, not a forecast made before the season.",
+    );
+    expectPlain(paragraph);
   });
 
   it("uses the verdict's words for beating or losing to the baseline", () => {
     const base: SeasonIndex["test"] = { rmse: 2.5, baselineRmse: 3.4, z: -2.6, verdict: "beats", n: 60, held: 50, heldout: "x" };
-    expect(testLines(base)[0]).toContain("so it did better than that baseline");
-    expect(testLines({ ...base, verdict: "loses" })[0]).toContain("so it did worse than that baseline");
+    expect(testParagraph(base)).toContain("so it did better than that baseline");
+    expect(testParagraph({ ...base, verdict: "loses" })).toContain("so it did worse than that baseline");
   });
 
   it("names unrated players as average, five by name and the rest counted", () => {
@@ -245,14 +244,35 @@ describe("standings", () => {
 });
 
 describe("win counts", () => {
-  it("gives every win total from 0 to the games, with zero where no season had that total", () => {
-    expect(winBars(answer())).toEqual([
-      { wins: 0, seasons: 0 },
-      { wins: 1, seasons: 100 },
+  it("gives the win totals from the lowest to the highest simulated, with one total of room each side", () => {
+    const bars = winBars(answer({ games: 8, winCounts: [{ wins: 3, seasons: 10 }, { wins: 5, seasons: 20 }] }));
+    expect(bars).toEqual([
       { wins: 2, seasons: 0 },
-      { wins: 3, seasons: 900 },
-      { wins: 4, seasons: 1000 },
+      { wins: 3, seasons: 10 },
+      { wins: 4, seasons: 0 },
+      { wins: 5, seasons: 20 },
+      { wins: 6, seasons: 0 },
     ]);
+  });
+
+  it("keeps the room inside 0 and the games", () => {
+    expect(winBars(answer()).map((bar) => bar.wins)).toEqual([0, 1, 2, 3, 4]);
+    expect(winBars(answer({ games: 8, winCounts: [{ wins: 0, seasons: 5 }] })).map((bar) => bar.wins)).toEqual([0, 1]);
+  });
+
+  it("has no bars when no season was simulated", () => {
+    expect(winBars(answer({ winCounts: [] }))).toEqual([]);
+  });
+});
+
+describe("the result's names", () => {
+  it("titles the result with the built team's season when it differs from the season played", () => {
+    expect(resultTitle("Miami", "2012-13", "2025-26")).toBe("Miami 2012-13 in the 2025-26 season");
+    expect(resultTitle("Miami", "2025-26", "2025-26")).toBe("Miami in the 2025-26 season");
+  });
+
+  it("names a standings row by the city and the built season", () => {
+    expect(standingName("Miami", "2012-13")).toBe("Miami 2012-13");
   });
 });
 

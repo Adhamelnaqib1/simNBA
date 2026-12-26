@@ -22,13 +22,6 @@ const OUTCOME: Record<SeasonIndex["test"]["verdict"], string> = {
 export const PLAYOFFS_LINE =
   "No playoffs are played. In years with a play-in, the top eight is not a playoff place.";
 
-/** Said on every result: a player's one rating covers all his years. */
-export const RATING_LINE =
-  "Each player has one rating for all his years, so a young or old version of a player is not told apart.";
-
-/** Said on every result: the tiers the ratings and the schedule come from. */
-export const DATA_LINE = "Ratings come from play-by-play since 2007-08. Schedules and records come from game logs.";
-
 /** Said when the season is played: the average wins and the range, in whole numbers. */
 export function usuallyBetween(wins: Estimate): string {
   return `Usually between ${plain(wins.lo, 0)} and ${plain(wins.hi, 0)} wins if the season is played again.`;
@@ -55,14 +48,12 @@ export function placeLines(conf: Conference, place: SeasonAnswer["place"]): stri
   ];
 }
 
-/** The season model's test against last season's win share, in four sentences. */
-export function testLines(test: SeasonIndex["test"]): string[] {
-  return [
-    `In tests, the season model's average miss was ${plain(test.rmse, 1)} wins. Last season's win share missed by ${plain(test.baselineRmse, 1)}, so it ${OUTCOME[test.verdict]} that baseline.`,
-    `${count(test.held)} of ${count(test.n)} real win totals were inside the model's 95% range.`,
-    `The seasons held out were ${test.heldout}.`,
-    "This test used the real minutes of each season, so it checks strength against wins. It is not a forecast made before the season.",
-  ];
+/**
+ * The season model's test against last season's win share, in one short paragraph: the miss, the
+ * baseline, the count inside the range, the seasons held out, and that it used real minutes.
+ */
+export function testParagraph(test: SeasonIndex["test"]): string {
+  return `Held-out seasons ${test.heldout}: the average miss was ${plain(test.rmse, 1)} wins, and last season's win share missed by ${plain(test.baselineRmse, 1)}, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals were inside the model's 95% range. The test used real minutes, so it checks strength against wins, not a forecast made before the season.`;
 }
 
 /** Players with no rating, named and counted as average. Null when everyone has a rating. */
@@ -107,6 +98,17 @@ export function seasonFallbackLine(wanted: string, season: string, first: string
 /** The chart's and table's caption: how many simulated seasons the numbers are from. */
 export function basisLine(seasons: number): string {
   return `From ${count(seasons)} simulated seasons.`;
+}
+
+/** The result's title: the built team's city, with its season when that is not the season played. */
+export function resultTitle(city: string, builtSeason: string, playing: string): string {
+  const label = builtSeason === playing ? city : standingName(city, builtSeason);
+  return `${label} in the ${playing} season`;
+}
+
+/** A team's name in the standings: its city and the season it is built from, so two years read apart. */
+export function standingName(city: string, builtSeason: string): string {
+  return `${city} ${builtSeason}`;
 }
 
 /** An average number of wins, one decimal. */

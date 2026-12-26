@@ -97,3 +97,20 @@
   align-self: flex-start;
   margin-top: var(--space-2);
 }
+
+/* The standings and notes under the editor, at full page width. */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.detail h2 {
+  margin: 0;
+}
+
+.detailBox {
+  margin-top: var(--space-6);
+  min-width: 0;
+}

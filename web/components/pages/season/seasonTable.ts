@@ -68,10 +68,20 @@ export function standingsOf(
   return { East: of("East"), West: of("West") };
 }
 
-/** The chart's bars: every win total from 0 to the season's games, with 0 where no simulated season had that many. */
+/** Win totals of room drawn either side of the lowest and highest simulated total. */
+const BAR_ROOM = 1;
+
+/**
+ * The chart's bars: every win total from the lowest to the highest simulated, with a little room on
+ * each side and never outside 0 to the games. A total no simulated season had is a bar of 0.
+ */
 export function winBars(answer: SeasonAnswer): WinBar[] {
+  const totals = answer.winCounts.filter((entry) => entry.seasons > 0).map((entry) => entry.wins);
+  if (totals.length === 0) return [];
+  const first = Math.max(0, Math.min(...totals) - BAR_ROOM);
+  const last = Math.min(answer.games, Math.max(...totals) + BAR_ROOM);
   const bars: WinBar[] = [];
-  for (let wins = 0; wins <= answer.games; wins += 1) {
+  for (let wins = first; wins <= last; wins += 1) {
     const found = answer.winCounts.find((entry) => entry.wins === wins);
     bars.push({ wins, seasons: found?.seasons ?? 0 });
   }

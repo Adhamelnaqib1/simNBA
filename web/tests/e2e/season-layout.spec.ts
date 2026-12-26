@@ -9,11 +9,11 @@ import { expectNoSidewaysScroll } from "./helpers";
 // The season simulator's test page shows sample numbers: 2025-26 and 2012-13, four fixture teams each.
 const SEASON = "/parts/season/";
 const PLAY_NAME = "Play 2,000 seasons";
-const SAMPLE_BUILT_NAME = /^(Northfield Kestrels|Bayport Lanterns|Cold River Foxes|Halvard Tides) in 2025-26$/;
+const SAMPLE_BUILT_NAME = /^(Northfield|Bayport|Cold River|Halvard) in the 2025-26 season$/;
 const WIDTHS = [320, 390, 1100, 1360] as const;
 
 const playButton = (page: Page) => page.getByRole("button", { name: PLAY_NAME });
-const resultHeading = (page: Page) => page.getByRole("heading", { level: 2 }).filter({ hasText: " in 2025-26" });
+const resultHeading = (page: Page) => page.getByRole("heading", { level: 2 }).filter({ hasText: " in the 2025-26 season" });
 
 /** Opens the page, plays the first season, and waits for its result. */
 async function playFirst(page: Page, path = SEASON): Promise<void> {
@@ -25,7 +25,7 @@ async function playFirst(page: Page, path = SEASON): Promise<void> {
 test.describe("season simulator page", () => {
   test("opens on the first visit's team and season, in words", async ({ page }) => {
     await page.goto(SEASON);
-    await expect(page.getByRole("heading", { level: 1, name: "Season simulator" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard, 2025-26" })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Plays in the season" })).toHaveValue("2025-26");
     await expect(page.getByRole("button", { name: "Takes the place of" })).toBeVisible();
     await expect(page.getByText("Press Play to see the seasons.")).toBeVisible();
@@ -66,11 +66,11 @@ test.describe("season simulator page", () => {
 
   test("the test and the rating notes are on the result", async ({ page }) => {
     await playFirst(page);
-    await expect(page.getByText(/^In tests, the season model's average miss was/)).toBeVisible();
-    await expect(page.getByText(/real win totals were inside the model's 95% range\.$/)).toBeVisible();
-    await expect(page.getByText("This test used the real minutes of each season, so it checks strength against wins. It is not a forecast made before the season.")).toBeVisible();
-    await expect(page.getByText("Each player has one rating for all his years, so a young or old version of a player is not told apart.")).toBeVisible();
-    await expect(page.getByText("Ratings come from play-by-play since 2007-08. Schedules and records come from game logs.")).toBeVisible();
+    await expect(page.getByText(/^Held-out seasons .+: the average miss was \d\.\d wins/)).toBeVisible();
+    await expect(page.getByText(/real win totals were inside the model's 95% range\. The test used real minutes/)).toBeVisible();
+    // Each thing the estimate box says is said once: the tiers, and the one rating from its first season.
+    await expect(page.getByText(/One rating covers all of a player's seasons since \d{4}-\d{2}\./)).toHaveCount(1);
+    await expect(page.getByText(/Built from play-by-play/)).toHaveCount(1);
   });
 
   test("a year chosen keeps the franchise when it played that year", async ({ page }) => {
@@ -186,6 +186,124 @@ test.describe("season simulator page", () => {
   }
 });
 
+const THIRTY = `${SEASON}?case=thirty`;
+const EAST_TABLE = "section[aria-label='Eastern conference standings']";
+const WEST_TABLE = "section[aria-label='Western conference standings']";
+
+/** Opens the thirty-team case and plays it: fifteen teams a conference, 82 games. */
+async function playThirty(page: Page): Promise<void> {
+  await page.goto(THIRTY);
+  await playButton(page).click();
+  await expect(page.getByRole("heading", { level: 2 }).filter({ hasText: " in the 2025-26 season" })).toBeVisible();
+}
+
+/**
+ * Presses Play from the page's script, so the page does not first scroll the button into view: the
+ * result is then far enough down that the reveal has to move the page.
+ */
+async function pressPlayByScript(page: Page): Promise<void> {
+  await playButton(page).evaluate((button: HTMLElement) => button.click());
+}
+
+/** Counts the standings cells whose text is wider than the cell: they would be cut off or spill over. */
+async function overflowingCells(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("section[aria-label$='conference standings'] th, section[aria-label$='conference standings'] td")]
+      .filter((cell) => cell.scrollWidth > cell.clientWidth + 0.5)
+      .map((cell) => cell.textContent ?? ""),
+  );
+}
+
+test.describe("season page with thirty teams", () => {
+  test("the standings sit under the editor, after the place in the conference", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await playThirty(page);
+    const place = await page.getByRole("heading", { level: 3, name: "Place in the conference" }).boundingBox();
+    const standings = await page.getByRole("heading", { level: 2, name: "Standings" }).boundingBox();
+    expect(place).not.toBeNull();
+    expect(standings).not.toBeNull();
+    expect(standings?.y ?? 0).toBeGreaterThan(place?.y ?? 0);
+  });
+
+  test("both conferences sit side by side on a wide page and stack on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await playThirty(page);
+    const eastWide = await page.locator(EAST_TABLE).boundingBox();
+    const westWide = await page.locator(WEST_TABLE).boundingBox();
+    expect(Math.abs((eastWide?.y ?? 0) - (westWide?.y ?? 1))).toBeLessThan(2);
+    expect(westWide?.x ?? 0).toBeGreaterThan(eastWide?.x ?? 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const eastPhone = await page.locator(EAST_TABLE).boundingBox();
+    const westPhone = await page.locator(WEST_TABLE).boundingBox();
+    expect(westPhone?.y ?? 0).toBeGreaterThanOrEqual((eastPhone?.y ?? 0) + (eastPhone?.height ?? 0) - 1);
+  });
+
+  test("each conference lists its fifteen teams, the long names whole and the built team marked in words", async ({ page }) => {
+    await playThirty(page);
+    await expect(page.locator(EAST_TABLE).getByRole("row")).toHaveCount(16);
+    await expect(page.locator(WEST_TABLE).getByRole("row")).toHaveCount(16);
+    await expect(page.getByRole("rowheader", { name: /Portland Trail Blazers/ })).toBeVisible();
+    await expect(page.getByRole("rowheader", { name: /Minnesota Timberwolves/ })).toBeVisible();
+    await expect(page.getByText("Your team, in place of Halvard Tides")).toBeVisible();
+  });
+
+  for (const width of WIDTHS) {
+    test(`no standings text is cut off or spills out of its cell at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await playThirty(page);
+      expect(await overflowingCells(page)).toEqual([]);
+      await expectNoSidewaysScroll(page);
+    });
+  }
+
+  test("the chart runs over the simulated win totals, with an axis named Wins and the average marked", async ({ page }) => {
+    await playThirty(page);
+    const figure = page.locator("figure").filter({ has: page.getByRole("switch", { name: "Show as table" }) });
+    await expect(figure.getByText("Wins", { exact: true })).toBeVisible();
+    await expect(figure.locator("span", { hasText: /^40$/ })).toBeVisible();
+    await expect(figure.locator("line")).toHaveCount(1);
+    await expect(figure.getByText(/The dashed line marks the average, \d+\.\d wins\./)).toBeVisible();
+  });
+});
+
+/** Records every scrollIntoView call's behaviour before the page's scripts run. */
+async function recordScrolls(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { scrolls: string[] }).scrolls = seen;
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(options?: ScrollIntoViewOptions | boolean) {
+      seen.push(typeof options === "object" && options?.behavior !== undefined ? options.behavior : "default");
+      return original.call(this, options);
+    };
+  });
+}
+
+test.describe("season page motion", () => {
+  test("a reader who asks for reduced motion gets the result without a smooth scroll", async ({ page }) => {
+    await recordScrolls(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 300 });
+    await page.goto(THIRTY);
+    await pressPlayByScript(page);
+    await expect(page.getByRole("heading", { level: 2 }).filter({ hasText: " in the 2025-26 season" })).toBeVisible();
+    const scrolls = await page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls);
+    expect(scrolls.length).toBeGreaterThan(0);
+    expect(scrolls.every((behavior) => behavior === "auto")).toBe(true);
+  });
+
+  test("without the request the same reveal scrolls smoothly, so the check above can fail", async ({ page }) => {
+    await recordScrolls(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 390, height: 300 });
+    await page.goto(THIRTY);
+    await pressPlayByScript(page);
+    await expect(page.getByRole("heading", { level: 2 }).filter({ hasText: " in the 2025-26 season" })).toBeVisible();
+    const scrolls = await page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls);
+    expect(scrolls).toContain("smooth");
+  });
+});
+
 const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
 
 /** Serves the fixture data files for the real route, which fetches them from /data/. Missing files answer 404. */
@@ -206,11 +324,22 @@ test.describe("season simulator on the site", () => {
   test("Play runs the live engine on the fixture data", async ({ page }) => {
     await serveFixtureData(page);
     await page.goto("/season/");
-    await expect(page.getByRole("heading", { level: 1, name: "Season simulator" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /, 2025-26$/ })).toBeVisible();
     await playButton(page).click();
     await expect(page.getByText(/^Usually between \d+ and \d+ wins if the season is played again\.$/)).toBeVisible({
       timeout: 60_000,
     });
     await expectNoSidewaysScroll(page);
+  });
+
+  test("the live page has no accessibility violations after Play", async ({ page }) => {
+    await serveFixtureData(page);
+    await page.goto("/season/");
+    await playButton(page).click();
+    await expect(page.getByText(/^Usually between \d+ and \d+ wins if the season is played again\.$/)).toBeVisible({
+      timeout: 60_000,
+    });
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations).toEqual([]);
   });
 });

@@ -12,13 +12,17 @@ import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { cityName } from "@/components/ui/teamCity";
 import { answerKey, isStale, replacesFor, subjectKey } from "@/components/pages/season/seasonRules";
+import { SeasonDetail } from "@/components/pages/season/SeasonDetail";
 import { SeasonResult } from "@/components/pages/season/SeasonResult";
 import { SeasonSetup } from "@/components/pages/season/SeasonSetup";
 import { type SeasonStart, loadSeasonStart, seasonKnownIds, seasonTeamsOf } from "@/components/pages/season/seasonStart";
 import { standingsOf, winBars } from "@/components/pages/season/seasonTable";
+import { resultTitle, standingName } from "@/components/pages/season/seasonWords";
+import { teamNote, teamTitle } from "@/components/pages/team/teamWords";
 import type { SeasonFile, SeasonIndex } from "@/lib/data/types";
+import type { SeasonAnswer } from "@/lib/results/types";
 import type { PageSource } from "@/lib/results/source";
-import { useAnswer } from "@/lib/results/useAnswer";
+import { type AnswerState, useAnswer } from "@/lib/results/useAnswer";
 import { type Dropped, type SeasonState, decodeSeason, encodeSeason } from "@/lib/state/url";
 import { useLinkState } from "@/lib/state/useLinkState";
 
@@ -31,6 +35,7 @@ const ANSWER_MIN_HEIGHT = 360;
 const NEXT_SEED_STEP = 1;
 /** The built team's name when it has no team in its own season: a plain phrase, never a made-up team. */
 const UNNAMED_TEAM = "Your team";
+const PAGE_TITLE = "Season simulator";
 
 /** The page's files, read before the address is looked at. */
 interface PageFiles {
@@ -77,6 +82,18 @@ function stateOf(page: Pick<PageState, "view" | "playing" | "replaces" | "seed">
 function fullName(file: SeasonFile, teamId: number): string {
   const team = file.teams.find((t) => t.id === teamId);
   return team === undefined ? "" : `${team.city} ${team.name}`;
+}
+
+/**
+ * The answer to show under the subject: the ready one, or the last good one of the same subject while
+ * a new one is worked out. Null when there is none, as the answer frame would show none.
+ */
+function shownOf(answer: AnswerState<SeasonAnswer>, subject: string): SeasonAnswer | null {
+  if (answer.status === "ready") return answer.value;
+  if (answer.status === "working" && answer.previous !== null && answer.previous.key.startsWith(`${subject}|`)) {
+    return answer.previous.value;
+  }
+  return null;
 }
 
 /** Reveals the result when a run starts from the page, so a far-down panel does not look unanswered. */
@@ -261,11 +278,20 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
   }
 
   const builtTeam = state.view.team;
-  const builtName = builtTeam === undefined ? UNNAMED_TEAM : `${builtTeam.city} ${builtTeam.name}`;
+  const builtSeason = state.view.state.season;
+  const city = builtTeam === undefined ? UNNAMED_TEAM : cityName(builtTeam);
+  // The built team as the standings and the chart name it: its city and its season.
+  const builtStanding = builtTeam === undefined ? UNNAMED_TEAM : standingName(city, builtSeason);
+  const title = builtTeam === undefined ? PAGE_TITLE : teamTitle(city, builtSeason, state.view.real);
+  const note = teamNote({
+    season: builtSeason,
+    current: files.teams.season,
+    newestFull: index.seasons.find((season) => season !== files.teams.season),
+    asOf: files.teams.asOf,
+  });
   const loading = state.year.status === "loading" ? state.year.season : null;
   const failed = state.year.status === "failed" ? state.year.season : null;
-  const title = "Season simulator";
-  const note = `Plays a whole regular season ${count(index.model.sims)} times with the team built here.`;
+  const shown = shownOf(answer, subject);
 
   return (
     <>
@@ -342,15 +368,12 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                       <div className={stale ? `${styles.resultBox} ${styles.stale}` : styles.resultBox}>
                         <SeasonResult
                           answer={value}
-                          builtName={builtName}
-                          playing={state.playing}
-                          builtSeason={state.view.state.season}
-                          currentSeason={files.teams.season}
+                          title={resultTitle(city, builtSeason, state.playing)}
+                          chartName={builtStanding}
                           replacedCity={replaced === undefined ? "" : cityName(replaced)}
                           conf={builtRow.conf}
-                          tables={standingsOf(value, state.file.teams, builtName)}
                           bars={winBars(value)}
-                          unratedNames={value.unrated.map((id) => nameOf(fileIndex, id))}
+                          record={builtRow.record}
                           test={index.test}
                           ratingFrom={files.meta.ratings.trainSeasons[0]}
                           onNewGames={newGames}
@@ -363,6 +386,21 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
             </div>
           </div>
         )}
+        below={() =>
+          shown === null ? null : (
+            <div className={stale ? `${styles.detailBox} ${styles.stale}` : styles.detailBox}>
+              <SeasonDetail
+                answer={shown}
+                tables={standingsOf(shown, state.file.teams, builtStanding)}
+                unratedNames={shown.unrated.map((id) => nameOf(fileIndex, id))}
+                playing={state.playing}
+                builtSeason={builtSeason}
+                currentSeason={files.teams.season}
+                test={index.test}
+              />
+            </div>
+          )
+        }
       />
     </>
   );
