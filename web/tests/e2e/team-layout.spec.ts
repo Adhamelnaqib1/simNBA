@@ -785,6 +785,13 @@ test.describe("bench tray, pointer", () => {
 
 test.describe("copy refused on a narrow screen", () => {
   test("at 320px the copy-refused sentence wraps inside the screen", async ({ page }) => {
+    // Installed Chrome allows the copy and the headless shell refuses it, so the refusal is set here.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: () => Promise.reject(new Error("refused")) },
+        configurable: true,
+      });
+    });
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(TEAM);
     await waitForRating(page);
