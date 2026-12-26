@@ -8,3 +8,10 @@ Decision: branch cut from fix/linux-checks (main plus the open Linux fix) — ma
 Decision: 2026-27 data stays in this worktree, apart from the shared tables that two other sessions read — cost if wrong: one more copy step later
 Decision: a link with a team and no year means 2025-26 — older links could mean nothing else — cost if wrong: none
 Decision: worktrees are made by hand — the built-in isolation would start from the session's own branch — cost if wrong: none
+Wave 1: dispatched T1, T2, T3 (implementer, Haiku, worktrees simNBA-worktrees/ty-t1 to ty-t3)
+Task T1: built (e35c15d, 102 relevant tests, full Python suite 2,167 passed, 51 skipped); routine review running
+Fetch: LeagueGameLog P and T, ScheduleLeagueV2, CommonTeamRoster, 2026-27, on 2026-12-26 — 33 requests, 0 cache hits, 0 failures (run with the T1 code after the orchestrator read the diff; the routine review came after)
+Check of 2026-27: 1,230 regular-season games in the schedule, 82 per team, none without teams; 457 played, 2026-10-20 to 2026-12-25; 526 roster players on 30 teams, 29 without a minute this season; 256 of 220,359 minutes belong to players on no roster now
+Task T3: review round 1 (226a53c): changes required, 0 Critical, 2 Important (sample answer breaks its own contract; four loader guards without a test), 6 Minor; fix round 1 sent
+For T6 and T7 (from the T3 review): known years come from loadSeasonIndex; pages must write the real season, never null, once a team is chosen; check the team id against the loaded season file; the same franchise may stand on both sides
+Decision: commit trailers of implementers name the model that wrote the commit (Haiku 5.5) — their own session instructions say so — cost if wrong: none
