@@ -2302,29 +2302,15 @@ test.describe("dropping still works with the button there", () => {
   });
 });
 
-/** How much larger than its set size the body text is drawn. */
-async function drawnScale(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const probe = document.createElement("div");
-    probe.style.width = "100px";
-    document.body.append(probe);
-    const drawn = probe.getBoundingClientRect().width;
-    probe.remove();
-    return drawn / 100;
-  });
-}
-
 test.describe("the page at 200 percent zoom", () => {
-  // Sizes are in px, so a bigger browser font changes nothing: zoom is how a reader doubles the text.
-  // 640 px at 200 percent leaves 320 px of layout, the narrowest the site supports.
+  // Zoom at 200 percent halves the layout width, media queries included, so a window of half the
+  // width lays out the same. 640 px leaves 320 px, the narrowest the site supports.
   for (const width of [640, 1360]) {
     test(`at ${width} px nothing overlaps, the page does not scroll sideways, and a name is cut only while the bench cuts or scrolls`, async ({
       page,
     }) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width: width / 2, height: 450 });
       await page.goto(PAGE);
-      await page.addStyleTag({ content: "html { zoom: 2; }" });
-      expect(await drawnScale(page), "the zoom took effect").toBeGreaterThan(1.9);
       await settle(page);
       const full = group(page, "Full bench");
       await full.scrollIntoViewIfNeeded();

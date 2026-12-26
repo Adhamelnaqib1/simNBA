@@ -84,6 +84,26 @@ test("on a bare address with the fit file failing, system fit opens without an e
   expect(new URL(page.url()).search).toBe("");
 });
 
+test("Back to a system fit link shows the link's own player and team, not the example", async ({
+  page,
+}) => {
+  await page.goto("/fit/");
+  await pick(page, "Player", /^LeBron James/, "LeBron James");
+  await pick(page, "Team", /^Boston Celtics/, "Boston");
+  const chosen = page.getByRole("heading", {
+    level: 2,
+    name: "What team style would do to LeBron James's numbers on Boston",
+  });
+  await expect(chosen).toBeVisible({ timeout: 5000 });
+  await expect(page).toHaveURL(/p=2544/);
+  await page.getByRole("navigation").getByRole("link", { name: "System fit" }).click();
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+  await expect(chosen).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/p=2544/);
+  await expect(chosen).toBeVisible({ timeout: 5000 });
+});
+
 test("system fit opens with the verdict its style test in meta.json gives", async ({ page }) => {
   // The words come from the same row the page reads, so a new export changes the expectation too.
   const meta = JSON.parse(realFile("meta.json")) as Meta;

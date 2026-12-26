@@ -16,7 +16,7 @@ import {
   latestValue,
   rangeReading,
 } from "@/components/pages/eras/fitLogic";
-import { addressIsBare, fitExample } from "@/components/pages/eras/example";
+import { addressIsBare, fitExample, opensWithExample } from "@/components/pages/eras/example";
 import { statName } from "@/components/pages/eras/eraLogic";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
@@ -138,7 +138,7 @@ function FitTool({
   readonly dropped: readonly Dropped[];
   readonly write: (state: FitState) => void;
 }) {
-  const [chosen, setState] = useState<FitState>(initial);
+  const [state, setState] = useState<FitState>(initial);
   const [open, setOpen] = useState<"player" | "team" | null>(null);
   // The fit data is read once this tool is on screen, so the first view never waits for it. A failed
   // load leaves fit null, so the picker keeps offering every player.
@@ -151,9 +151,6 @@ function FitTool({
   useEffect(() => {
     if (!fitLoaded) readFit();
   }, [fitLoaded, readFit]);
-  // The example stands until the reader chooses something; it is not written, so the address stays bare.
-  const [touched, setTouched] = useState(false);
-  const state = touched || files.example === null ? chosen : files.example;
   // What the open picker lists. It is set on opening only, so no row moves under the visitor's finger.
   const [listed, setListed] = useState<FitFile | null>(null);
   function openPlayerPicker(): void {
@@ -184,7 +181,6 @@ function FitTool({
   const [keptHeight, setKeptHeight] = useState(EMPTY_HEIGHT);
 
   function update(next: FitState): void {
-    setTouched(true);
     setKeptHeight(resultFrame.current?.offsetHeight ?? EMPTY_HEIGHT);
     setState(next);
     write(next);
@@ -271,7 +267,10 @@ function FitTool({
 
 function FitRoute({ source, files }: { readonly source: PageSource; readonly files: FitFiles }) {
   const known = useMemo(() => knownFor(files), [files]);
-  const link = useLinkState(decodeFit, encodeFit, known);
+  // Judged at every reading of the address, so Back to a link shows the link and not the example.
+  // The example is not written, so the address stays bare until the reader chooses something.
+  const decode = (text: string, keys: KnownIds) => opensWithExample(decodeFit(text, keys), text, files.example);
+  const link = useLinkState(decode, encodeFit, known);
   return (
     <FitTool
       key={link.epoch}
