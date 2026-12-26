@@ -14,6 +14,7 @@ const NAV_LINKS = [
   { name: "System fit", href: "/fit/" },
   { name: "Era machine", href: "/eras/" },
   { name: "Simulator", href: "/simulator/" },
+  { name: "Season simulator", href: "/season/" },
   { name: "Trade lab", href: "/trade/" },
   { name: "How it was tested", href: "/tested/" },
 ];
@@ -80,7 +81,7 @@ async function expectFocusedNavLinkInView(page: Page, nav: Locator): Promise<str
 }
 
 test.describe("app shell", () => {
-  test("nav has the seven links in order", async ({ page }) => {
+  test("nav has the eight links in order", async ({ page }) => {
     await page.goto("/");
     const links = page.getByRole("navigation", { name: "Tools" }).getByRole("link");
     await expect(links).toHaveCount(NAV_LINKS.length);
@@ -160,7 +161,7 @@ test.describe("keyboard focus in the nav", () => {
       await openRunningPage(page, width);
       const nav = page.getByRole("navigation", { name: "Tools" });
 
-      // Skip link and the wordmark come first; the seven nav links follow in order.
+      // Skip link and the wordmark come first; the eight nav links follow in order.
       await page.keyboard.press("Tab");
       await page.keyboard.press("Tab");
       const forward: string[] = [];
@@ -244,7 +245,7 @@ test.describe("nav scroll hint", () => {
   // The links grow wider while the nav and the page stay the same size, as when a font
   // or a letter-spacing rule arrives late. The hint must follow the content, not the box.
   test("a hint appears when the links grow wider and the nav does not", async ({ page }) => {
-    await openRunningPage(page, 1024);
+    await openRunningPage(page, 1100);
     await expectHints(page, []);
 
     await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
@@ -254,7 +255,7 @@ test.describe("nav scroll hint", () => {
   test("the hint goes when the links shrink back and the nav does not change", async ({
     page,
   }) => {
-    await openRunningPage(page, 1024);
+    await openRunningPage(page, 1100);
     const style = await page.addStyleTag({ content: "nav a { letter-spacing: 4px; }" });
     await expectHints(page, ["end"]);
 

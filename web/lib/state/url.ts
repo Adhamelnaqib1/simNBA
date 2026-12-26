@@ -19,6 +19,7 @@ export const DEFAULT_SEED = 42;
  */
 export const LINK_SEASON = "2025-26";
 const MAX_FLOOR = 5;
+/** The largest seed a link can carry; a seed past it is not a seed. */
 export const MAX_SEED = 2 ** 31 - 1;
 /** Team ids have 10 digits and player ids up to 7 in the real data (teams.json, players.json). */
 const ID_TEXT = /^\d{1,10}$/;

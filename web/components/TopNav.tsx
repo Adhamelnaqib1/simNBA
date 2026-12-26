@@ -15,10 +15,11 @@ const TOOLS: readonly NavItem[] = [
   { label: "System fit", href: "/fit/" },
   { label: "Era machine", href: "/eras/" },
   { label: "Simulator", href: "/simulator/" },
+  { label: "Season simulator", href: "/season/" },
   { label: "Trade lab", href: "/trade/" },
 ];
 
-// Set apart at the end of the list, so it is not one of the six tools.
+// Set apart at the end of the list, so it is not one of the seven tools.
 const TESTING: NavItem = { label: "How it was tested", href: "/tested/" };
 
 /** Which ends of the nav have links hidden past them. */
