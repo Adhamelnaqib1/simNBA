@@ -9,6 +9,7 @@ import * as ui from "@/components/ui";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
+import { shownFor } from "@/components/ui/TeamYearPicker";
 import { Button } from "@/components/ui/Button";
 import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
@@ -1220,5 +1221,19 @@ describe("Answer status line", () => {
     expect(kept).toContain('data-answer-body="true"');
     expect(kept).toContain('aria-busy="true"');
     expect(ready).not.toContain('aria-busy="true"');
+  });
+});
+
+describe("the team year picker's list", () => {
+  it("shows loading for a season whose answer has not come, and never another season's teams", () => {
+    const teams = [{ id: 1, city: "Miami", name: "Heat", abbr: "MIA" }];
+    expect(shownFor({ season: "2012-13", shown: { status: "ready", teams } }, "2012-13")).toEqual({
+      status: "ready",
+      teams,
+    });
+    expect(shownFor({ season: "2012-13", shown: { status: "ready", teams } }, "2025-26")).toEqual({
+      status: "loading",
+    });
+    expect(shownFor({ season: "2012-13", shown: { status: "error" } }, "2025-26")).toEqual({ status: "loading" });
   });
 });
