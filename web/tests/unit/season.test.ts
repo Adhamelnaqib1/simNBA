@@ -12,9 +12,8 @@ import { type DataIo, type DataLoaders, DATA_BASE, type Draws, createDataLoaders
 import type { Meta, PlayersFile, SeasonFile, SeasonIndex, Slot } from "@/lib/data/types";
 import { createSeasonEngine } from "@/lib/engine/season";
 import { type SeasonInput, type SeasonOutput, gameWinChance, possessionCount, simulateSeason } from "@/lib/model/season";
-import { runSeasonInWorker } from "@/lib/model/seasonClient";
+import { type WorkerPort, runInWorker } from "@/lib/model/runInWorker";
 import { runSeasonRequest } from "@/lib/model/seasonRun";
-import type { WorkerPort } from "@/lib/model/simulateClient";
 import type { Outcome, SeasonAnswer } from "@/lib/results/types";
 import type { SeasonState } from "@/lib/state/url";
 
@@ -76,11 +75,10 @@ function mean(values: readonly number[]): number {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
-/** Standard error of the mean of independent seasons: the sample spread over root n. */
-function meanSe(values: readonly number[]): number {
+/** Sample standard deviation of a list of wins. */
+function sampleSd(values: readonly number[]): number {
   const m = mean(values);
-  const variance = values.reduce((acc, v) => acc + (v - m) ** 2, 0) / (values.length - 1);
-  return Math.sqrt(variance / values.length);
+  return Math.sqrt(values.reduce((acc, v) => acc + (v - m) ** 2, 0) / (values.length - 1));
 }
 
 /** Teams' wins in one season, read from the flat array. */
@@ -107,40 +105,43 @@ describe("the per-game win chance", () => {
   });
 });
 
-describe("the season simulation against the golden run", () => {
-  const input = goldenInput();
-  const result = simulateSeason(input);
-  const teams = input.teams;
+/** Every check of one TypeScript run against the golden Python run, each failure named. */
+function goldenMismatches(output: SeasonOutput, teams: number): string[] {
   const expected = seasonGolden.expected;
-  const seasons = input.sims;
+  const sims = seasonGolden.sims;
+  const failures: string[] = [];
+  for (let t = 0; t < teams; t += 1) {
+    const values = column(output.wins, teams, t);
+    const m = mean(values);
+    const sd = sampleSd(values);
+    const meanTol = 4 * Math.hypot(sd / Math.sqrt(sims), expected.meanSe[t] ?? NaN);
+    if (!(Math.abs(m - (expected.mean[t] ?? NaN)) < meanTol)) failures.push(`mean of team ${t}`);
+    const sdTol = 4 * Math.hypot(sd / Math.sqrt(2 * (sims - 1)), expected.sdSe[t] ?? NaN);
+    if (!(Math.abs(sd - (expected.sd[t] ?? NaN)) < sdTol)) failures.push(`sd of team ${t}`);
+    // A tail share is a binomial proportion from two independent runs: its standard error adds
+    // the two runs' variances.
+    const shareSe = (p: number): number => Math.sqrt(p * (1 - p) * (2 / sims));
+    const lowP = expected.loShare[t] ?? NaN;
+    const highP = expected.hiShare[t] ?? NaN;
+    const low = values.filter((v) => v <= (expected.lo[t] ?? NaN)).length / sims;
+    const high = values.filter((v) => v >= (expected.hi[t] ?? NaN)).length / sims;
+    if (!(Math.abs(low - lowP) < 4 * shareSe(lowP))) failures.push(`low share of team ${t}`);
+    if (!(Math.abs(high - highP) < 4 * shareSe(highP))) failures.push(`high share of team ${t}`);
+  }
+  return failures;
+}
 
-  it("gives every team a mean within four combined standard errors of Python's", () => {
-    expected.mean.forEach((saved, t) => {
-      const values = column(result.wins, teams, t);
-      const se = Math.hypot(meanSe(values), expected.meanSe[t] ?? NaN);
-      expect(Math.abs(mean(values) - saved)).toBeLessThan(4 * se);
-    });
+describe("the season simulation against the golden run", () => {
+  it("matches the golden mean, sd and tail shares of every team within four standard errors", () => {
+    const input = goldenInput();
+    expect(goldenMismatches(simulateSeason(input), input.teams)).toEqual([]);
   });
 
-  it("puts the same share of seasons at or below each low end, within four standard errors", () => {
-    expected.lo.forEach((low, t) => {
-      const values = column(result.wins, teams, t);
-      const share = values.filter((v) => v <= low).length / seasons;
-      const p = expected.loShare[t] ?? NaN;
-      // Two independent runs: the binomial standard error of each share, added in variance.
-      const se = Math.sqrt(p * (1 - p) * (1 / seasons + 1 / seasonGolden.sims));
-      expect(Math.abs(share - p)).toBeLessThan(4 * se);
-    });
-  });
-
-  it("puts the same share of seasons at or above each high end, within four standard errors", () => {
-    expected.hi.forEach((high, t) => {
-      const values = column(result.wins, teams, t);
-      const share = values.filter((v) => v >= high).length / seasons;
-      const p = expected.hiShare[t] ?? NaN;
-      const se = Math.sqrt(p * (1 - p) * (1 / seasons + 1 / seasonGolden.sims));
-      expect(Math.abs(share - p)).toBeLessThan(4 * se);
-    });
+  it("matches the golden run within four standard errors for eight other seeds too", () => {
+    for (const seed of [7, 11, 13, 17, 19, 23, 29, 31]) {
+      const input = goldenInput({ seed });
+      expect(goldenMismatches(simulateSeason(input), input.teams), `seed ${seed}`).toEqual([]);
+    }
   });
 });
 
@@ -213,6 +214,15 @@ describe("the season simulation", () => {
     // The standard error of a half over 2,000 seasons is about 0.011; four of them is 0.045.
     expect(Math.abs(firsts / input.sims - 0.5)).toBeLessThan(0.045);
     expect(simulateSeason(input).place).toEqual(result.place);
+  });
+
+  it("places a clearly strongest team first and a clearly weakest team last in its conference", () => {
+    // Four teams in one conference, far apart in net and no miss: the order is never in doubt.
+    const input = smallInput([[60, 20, -20, -60]], { sims: 300, sigma: 1 });
+    const strongest = simulateSeason({ ...input, watch: 0 });
+    const weakest = simulateSeason({ ...input, watch: 3 });
+    expect(Array.from(strongest.place).every((p) => p === 1)).toBe(true);
+    expect(Array.from(weakest.place).every((p) => p === 4)).toBe(true);
   });
 
   it("does not let a team in the other conference change its place", () => {
@@ -304,7 +314,7 @@ describe("the season worker's run and client", () => {
   it("resolves with the worker's answer and ends the worker", async () => {
     const port = new FakePort();
     const input = smallInput([[0, 0]], { sims: 5 });
-    const run = runSeasonInWorker(() => port, input, new AbortController().signal);
+    const run = runInWorker<SeasonInput, SeasonOutput>(() => port, input, new AbortController().signal);
     expect(port.posted).toEqual([{ input }]);
     port.onmessage?.({ data: { answer: { wins: new Int32Array(10), place: new Uint8Array(5) } } } as MessageEvent);
     await expect(run).resolves.toMatchObject({ wins: expect.any(Int32Array) });
@@ -313,7 +323,7 @@ describe("the season worker's run and client", () => {
 
   it("rejects with the worker's error text and ends the worker", async () => {
     const port = new FakePort();
-    const run = runSeasonInWorker(() => port, smallInput([[0, 0]]), new AbortController().signal);
+    const run = runInWorker<SeasonInput, SeasonOutput>(() => port, smallInput([[0, 0]]), new AbortController().signal);
     port.onmessage?.({ data: { error: "sigma must be positive" } } as MessageEvent);
     await expect(run).rejects.toThrow("sigma must be positive");
     expect(port.terminations).toBe(1);
@@ -322,7 +332,7 @@ describe("the season worker's run and client", () => {
   it("ends the worker and rejects with an AbortError when the signal aborts mid-run", async () => {
     const port = new FakePort();
     const controller = new AbortController();
-    const run = runSeasonInWorker(() => port, smallInput([[0, 0]]), controller.signal);
+    const run = runInWorker<SeasonInput, SeasonOutput>(() => port, smallInput([[0, 0]]), controller.signal);
     controller.abort();
     await expect(run).rejects.toMatchObject({ name: "AbortError" });
     expect(port.terminations).toBe(1);
@@ -332,7 +342,7 @@ describe("the season worker's run and client", () => {
     let made = 0;
     const controller = new AbortController();
     controller.abort();
-    const run = runSeasonInWorker(
+    const run = runInWorker<SeasonInput, SeasonOutput>(
       () => {
         made += 1;
         return new FakePort();
@@ -525,6 +535,91 @@ describe("the season answer's refusals", () => {
     const engine = createSeasonEngine(fixtureData(requests), inline);
     await expect(engine.season(builtState(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(requests).toEqual([]);
+  });
+});
+
+describe("the season answer's summary, from hand-written wins", () => {
+  // The built team is 2012-13 team 3 (West, pace 98.14), replacing 2025-26 team 2 (East, pace
+  // 100.27). Its wins over the 2,000 seasons are 5 in 50 seasons, 7 in 1,900 and 9 in 50, so the
+  // 2.5 and 97.5 percentiles are 6.95 and 7.05 and the mean is 7. Its place is 1 in 600 seasons,
+  // 2 in 400 and 5 in 1,000. Other teams win 3, 2 and 4 in every season.
+  const SIMS = 2000;
+  const builtWins = (s: number): number => (s < 50 ? 5 : s >= 1950 ? 9 : 7);
+  const builtPlace = (s: number): number => (s < 600 ? 1 : s < 1000 ? 2 : 5);
+  const fixedWins = [3, 0, 2, 4];
+
+  function handWritten(recorded: SeasonInput[]): (input: SeasonInput, signal: AbortSignal) => Promise<SeasonOutput> {
+    return (input) => {
+      recorded.push(input);
+      const wins = new Int32Array(input.sims * input.teams);
+      const place = new Uint8Array(input.sims);
+      for (let s = 0; s < input.sims; s += 1) {
+        for (let t = 0; t < input.teams; t += 1) {
+          wins[s * input.teams + t] = t === input.watch ? builtWins(s) : (fixedWins[t] ?? 0);
+        }
+        place[s] = builtPlace(s);
+      }
+      return Promise.resolve({ wins, place });
+    };
+  }
+
+  /** The built team's state: 2012-13 team 3, with unrated 132 playing and unrated 119 at 0 minutes. */
+  function summaryState(): SeasonState {
+    const team = SEASON_2012.teams.find((entry) => entry.id === 3);
+    const slots = [...(team?.roster ?? []).map((slot) => ({ ...slot })), { playerId: 119, minutes: 0 }];
+    return { team: 3, season: "2012-13", slots, floor: [], in: "2025-26", replaces: 2, seed: 5 };
+  }
+
+  async function summary(): Promise<{ answer: SeasonAnswer; recorded: SeasonInput[] }> {
+    const recorded: SeasonInput[] = [];
+    const engine = createSeasonEngine(fixtureData(), handWritten(recorded));
+    const answer = answerOf(await engine.season(summaryState(), new AbortController().signal));
+    return { answer, recorded };
+  }
+
+  it("gives the built team's exact mean, 2.5 and 97.5 percentiles and win counts", async () => {
+    const { answer } = await summary();
+    expect(answer.wins.point).toBeCloseTo(7, 12);
+    expect(answer.wins.lo).toBeCloseTo(6.95, 9);
+    expect(answer.wins.hi).toBeCloseTo(7.05, 9);
+    expect(answer.winCounts).toEqual([
+      { wins: 5, seasons: 50 },
+      { wins: 7, seasons: 1900 },
+      { wins: 9, seasons: 50 },
+    ]);
+    expect(answer.seasons).toBe(SIMS);
+  });
+
+  it("gives the built team's average place, and the shares first and in the top eight", async () => {
+    const { answer } = await summary();
+    expect(answer.place.average).toBeCloseTo(3.2, 12);
+    expect(answer.place.first).toBeCloseTo(0.3, 12);
+    expect(answer.place.topEight).toBe(1);
+  });
+
+  it("gives every team its own mean, the built row its replaced team's conference and record", async () => {
+    const { answer } = await summary();
+    expect(answer.table.map((row) => row.wins.point)).toEqual([3, 7, 2, 4]);
+    expect(answer.table.map((row) => row.conf)).toEqual(["East", "East", "West", "West"]);
+    const built = answer.table[1];
+    expect(built).toMatchObject({ teamId: 3, built: true, conf: "East", record: { w: 2, l: 4 } });
+    expect(answer.table.filter((row) => row.built)).toHaveLength(1);
+  });
+
+  it("names only the unrated players with minutes", async () => {
+    const { answer } = await summary();
+    expect(answer.unrated).toEqual([132]);
+  });
+
+  it("sends the model the replaced team's place, its conference and the built team's pace", async () => {
+    const { recorded } = await summary();
+    const input = recorded[0];
+    if (input === undefined) throw new Error("the model was not run");
+    expect(input.watch).toBe(1);
+    expect(Array.from(input.conf)).toEqual([0, 0, 1, 1]);
+    expect(Array.from(input.pace)).toEqual([99.81, 98.14, 98.14, 100.49]);
+    expect(input.sims).toBe(SIMS);
+    expect(input.seed).toBe(5);
   });
 });
 

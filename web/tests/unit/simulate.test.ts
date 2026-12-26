@@ -7,10 +7,7 @@ import { createRng } from "@/lib/model/rng";
 import type { SimFile, UnitTable, UsageCurve } from "@/lib/data/types";
 import { runSimulation, usageAdjustmentFor } from "@/lib/model/simulateRun";
 import { usageOfFive } from "@/lib/model/usage";
-import {
-  runInWorker,
-  type WorkerPort,
-} from "@/lib/model/simulateClient";
+import { type WorkerPort, runInWorker } from "@/lib/model/runInWorker";
 import {
   fivesSource,
   percentile,
