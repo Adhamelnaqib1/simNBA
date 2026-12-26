@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pandas as pd
 import pytest
 from conftest import FIXTURE_DIR, load_fixture
 
@@ -32,7 +33,7 @@ def test_snake(raw: str, expected: str) -> None:
 
 
 def test_fixture_dir_is_populated() -> None:
-    assert len(ALL_FIXTURES) == 62
+    assert len(ALL_FIXTURES) == 63
 
 
 @pytest.mark.parametrize("name", ALL_FIXTURES)
@@ -120,6 +121,22 @@ def test_playbyplay_v3_empty_keeps_columns() -> None:
     df = frames(load_fixture("PlayByPlayV3__0029500001"))["PlayByPlay"]
     assert len(df) == 0
     assert {"game_id", "action_number", "x_legacy"} <= set(df.columns)
+
+
+def test_playbyplay_labels_are_trimmed_and_nothing_else_is() -> None:
+    # Real 2000-01 rows: 11 games have action labels padded to 40 characters.
+    envelope = load_fixture("PlayByPlayV3__0020000374")
+    raw_actions = envelope["response"]["game"]["actions"]
+    df = frames(envelope)["PlayByPlay"]
+
+    assert any(a["actionType"] != a["actionType"].strip() for a in raw_actions)
+    assert list(df["action_type"]) == [a["actionType"].strip() for a in raw_actions]
+    assert list(df["sub_type"]) == [a["subType"].strip() for a in raw_actions]
+    for key in raw_actions[0]:
+        if key in ("actionType", "subType"):
+            continue
+        for value, raw in zip(df[snake(key)], (a[key] for a in raw_actions), strict=True):
+            assert value == raw or (pd.isna(value) and raw is None), key
 
 
 def test_schedule_flattens_one_level_and_drops_lists() -> None:
