@@ -398,3 +398,7 @@ Finding (orchestrator; T29's picture run named it, and the orchestrator's own se
 Real browser projects on the joined branch: 60 passed, 0 failed
 Full browser suite on the joined branch (3e8b658, headless shell): 1,190 passed, 48 skipped, 0 failed, 7.3 min; unit 1,184 passed, 6 skipped. T29's two reported failures do not occur there
 Last scoped review (Sonnet, a095057..3e8b658): 1 critical (System fit shows the example over a link after Back), fixed by the orchestrator with a browser test, red on the old page, 18 of 18 green after; minor parked: bare /fit/ by the menu after a first load with a link opens empty; the "enough data" line waits after a failed read; ?m= alone gets the sentence about players
+Tasks T14, T14b, T26b, T26c, T29, T30a, T30b, T30c: complete, merged into feat/simnba-p6; worktrees and branches removed after a look inside (only build output and copies of the export)
+Final gate on feat/simnba-p6, installed Chrome: typecheck, lint 0; unit 1,184 passed, 6 skipped; normal build 79 of 79; real data 62 passed; all pages 1,188 passed, 48 skipped, 2 failed (one test, two sizes: it counted on the headless shell refusing a copy; the refusal is now forced; that spec file rerun in Chrome: 207 passed, 1 skipped). Python: 2,180 passed, 3 skipped. 42 of 42 page views: axe 0, no overflow, no errors
+Task T16: complete
+Phase 6: reported to user on 2026-12-26; waiting for approval
