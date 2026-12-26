@@ -266,6 +266,26 @@ for (const target of PAGES) {
   });
 }
 
+test("no table scrolls inside its box at any width", async ({ page }) => {
+  // A box that scrolls cannot be reached with the keyboard, and hides its last column.
+  const tooWide: string[] = [];
+  for (const route of ["/", "/fit/", "/eras/", "/tested/"]) {
+    await page.goto(route);
+    await expect(page.getByRole("table").first()).toBeVisible({ timeout: 5000 });
+    for (const width of [320, 390, 600, 740, 768, 900, 1024, 1180, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      const over = await page.evaluate(() =>
+        Math.max(0, ...[...document.querySelectorAll("table")].map((t) => {
+          const box = t.parentElement;
+          return box === null ? 0 : box.scrollWidth - box.clientWidth;
+        })),
+      );
+      if (over > 0) tooWide.push(`${route} at ${width}px by ${over}px`);
+    }
+  }
+  expect(tooWide).toEqual([]);
+});
+
 const PLAY = { name: "Play 2,000 games", exact: true } as const;
 
 /**

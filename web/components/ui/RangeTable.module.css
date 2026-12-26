@@ -79,3 +79,25 @@
     padding-inline-end: 0;
   }
 }
+
+/* On the smallest phones five columns fit only with tighter cells and smaller heads. */
+@media (max-width: 340px) {
+  .table th:not(:first-child, :last-child),
+  .table td:not(:first-child, :last-child) {
+    padding-inline: 2px;
+  }
+
+  .table th:first-child,
+  .table td:first-child {
+    padding-inline-end: 2px;
+  }
+
+  .table th:last-child,
+  .table td:last-child {
+    padding-inline-start: 2px;
+  }
+
+  .table thead th {
+    font-size: var(--size-min);
+  }
+}

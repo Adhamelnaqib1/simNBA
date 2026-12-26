@@ -60,7 +60,10 @@
   overflow-wrap: anywhere;
 }
 
+/* The range column is 40% here and its words are long ("no change to no change"), so the track may
+   get as narrow as a tenth of the window; else the table scrolls sideways from 721 to 1180px. */
 .result {
+  --track-share: 10vw;
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
