@@ -8,6 +8,7 @@ import { type DataLoaders, type Draws, MAX_MINUTES, TEAM_MINUTES } from "@/lib/d
 import type {
   League,
   Player,
+  SeasonFile,
   SimFile,
   Slot,
   Team,
@@ -140,14 +141,21 @@ function rosterProblem(slots: readonly Slot[], side: Side, table: RatingTable): 
 /** The simulator's share check needs a total of exactly the team's minutes, so a total off by more is named here. */
 const EXACT_TOTAL = 1e-8;
 
+/**
+ * A roster whose minutes total is not exactly the team's, as a problem; null when it is. Shared
+ * by every season the simulator plays, so the season simulator refuses the same rosters.
+ */
+export function exactTotalProblem(slots: readonly Slot[]): { kind: "minutes_total"; total: number } | null {
+  const total = slots.reduce((sum, slot) => sum + slot.minutes, 0);
+  return Math.abs(total - TEAM_MINUTES) > EXACT_TOTAL ? { kind: "minutes_total", total } : null;
+}
+
 /** A side's roster as the simulator takes it: the roster checks, then the exact total. */
 function simRosterProblem(slots: readonly Slot[], side: Side, table: RatingTable): Problem | null {
   const problem = rosterProblem(slots, side, table);
   if (problem !== null) return problem;
-  const total = slots.reduce((sum, slot) => sum + slot.minutes, 0);
-  return Math.abs(total - TEAM_MINUTES) > EXACT_TOTAL
-    ? { kind: "minutes_total", total, side }
-    : null;
+  const total = exactTotalProblem(slots);
+  return total === null ? null : { ...total, side };
 }
 
 /** One team's change: its roster before and after the trade, and what it projects to. */
@@ -205,16 +213,29 @@ interface SimInputs {
   readonly tiers: SimAnswer["tiers"];
   readonly table: RatingTable;
   readonly players: readonly Player[];
+  /** teams.json: the newest season, which a side with no season plays. */
   readonly teams: TeamsFile;
+  /** The season files of the seasons the two sides name, by season. */
+  readonly seasons: ReadonlyMap<string, SeasonFile>;
   readonly league: League;
   readonly sim: SimFile;
   readonly units: UnitsFile;
   readonly draws: Draws;
 }
 
+/** The distinct seasons the two sides name, in the order they are named. */
+function seasonsNamed(state: SimState): string[] {
+  const named = [state.home.season, state.away.season].filter((s): s is string => s !== null);
+  return [...new Set(named)];
+}
+
 /** The files a simulation needs. A failed file rejects the question; an abort ends the wait at once. */
-async function loadSimInputs(data: DataLoaders, signal: AbortSignal): Promise<SimInputs> {
-  const [meta, players, teams, league, sim, units, draws] = await untilAborted(
+async function loadSimInputs(
+  data: DataLoaders,
+  state: SimState,
+  signal: AbortSignal,
+): Promise<SimInputs> {
+  const [meta, players, teams, league, sim, units, draws, files] = await untilAborted(
     Promise.all([
       data.loadMeta(),
       data.loadPlayers(),
@@ -223,6 +244,7 @@ async function loadSimInputs(data: DataLoaders, signal: AbortSignal): Promise<Si
       data.loadSim(),
       data.loadUnits(),
       data.loadDraws(),
+      Promise.all(seasonsNamed(state).map((season) => data.loadSeason(season))),
     ]),
     signal,
   );
@@ -232,6 +254,7 @@ async function loadSimInputs(data: DataLoaders, signal: AbortSignal): Promise<Si
     table: ratingTableOf(players.players, draws),
     players: players.players,
     teams,
+    seasons: new Map(files.map((file) => [file.season, file])),
     league,
     sim,
     units,
@@ -240,17 +263,14 @@ async function loadSimInputs(data: DataLoaders, signal: AbortSignal): Promise<Si
 }
 
 /**
- * The first problem with the simulator's two rosters: home's roster, then away's, then a player on
- * both sides.
+ * The first problem with the simulator's two rosters: home's roster, then away's. A player on both
+ * sides is allowed: each side plays him with its own minutes.
  */
 function simulatorProblem(state: SimState, table: RatingTable): Problem | null {
-  const home = simRosterProblem(state.home.slots, "home", table);
-  if (home !== null) return home;
-  const away = simRosterProblem(state.away.slots, "away", table);
-  if (away !== null) return away;
-  const awayIds = new Set(state.away.slots.map((slot) => slot.playerId));
-  const shared = state.home.slots.find((slot) => awayIds.has(slot.playerId));
-  return shared === undefined ? null : { kind: "duplicate_player", playerId: shared.playerId };
+  return (
+    simRosterProblem(state.home.slots, "home", table) ??
+    simRosterProblem(state.away.slots, "away", table)
+  );
 }
 
 /** Whether a roster's minutes are the team's own list, to the tenth. */
@@ -264,23 +284,41 @@ function sameMinutes(slots: readonly Slot[], roster: readonly Slot[]): boolean {
   );
 }
 
+/** The season a side plays: its own, or the newest, which is teams.json, when it names none. */
+function seasonOf(side: SideState, inputs: SimInputs): string {
+  return side.season ?? inputs.teams.season;
+}
+
+/** The teams of a side's season: its season file, or teams.json for a side with no season. */
+function teamsOf(side: SideState, inputs: SimInputs): readonly Team[] {
+  if (side.season === null) return inputs.teams.teams;
+  return inputs.seasons.get(side.season)?.teams ?? [];
+}
+
 /**
- * One side of the simulator. Its pace is its team's; a side with no base team, or a team id that
- * is not in teams.json, has the league's pace. Its real units are used only when its minutes are
- * the team's own, otherwise the simulator samples the fives from the minutes.
+ * One side of the simulator. Its team and pace are the team of its own season; a side with no
+ * base team, or a team id that is not in that season, has the league's pace. Its real units are
+ * used only when its season is the units season and its minutes are the team's own, otherwise the
+ * simulator samples the fives from the minutes.
  */
 function simSide(side: SideState, inputs: SimInputs): SimSide {
-  const team = inputs.teams.teams.find((entry) => entry.id === side.team);
+  const team = teamsOf(side, inputs).find((entry) => entry.id === side.team);
   return {
     slots: side.slots,
     pace: team?.pace ?? inputs.league.pace,
-    units: team === undefined ? null : unitsFor(team, side.slots, inputs.units),
+    units:
+      team === undefined ? null : unitsFor(team, seasonOf(side, inputs), side.slots, inputs.units),
   };
 }
 
-/** The team's real units, when its roster is unedited and units.json has the team. */
-function unitsFor(team: Team, slots: readonly Slot[], units: UnitsFile): SimSide["units"] {
-  if (!sameMinutes(slots, team.roster)) return null;
+/** The team's real units, when its season is the units season, its roster is unedited and units.json has the team. */
+function unitsFor(
+  team: Team,
+  season: string,
+  slots: readonly Slot[],
+  units: UnitsFile,
+): SimSide["units"] {
+  if (season !== units.season || !sameMinutes(slots, team.roster)) return null;
   const entry = units.teams.find((unit) => unit.teamId === team.id);
   return entry === undefined ? null : { o: entry.o, d: entry.d, players: entry.players };
 }
@@ -338,7 +376,7 @@ async function simulate(
 ): Promise<Outcome<SimAnswer>> {
   checkNotAborted(signal);
   if (unchosenSide(state.home) || unchosenSide(state.away)) return incomplete();
-  const inputs = await loadSimInputs(data, signal);
+  const inputs = await loadSimInputs(data, state, signal);
   const problem = simulatorProblem(state, inputs.table);
   if (problem !== null) return { ok: false, problem };
   const output: SimOutput = await untilAborted(run(simInputOf(state, inputs), signal), signal);

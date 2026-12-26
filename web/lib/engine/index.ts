@@ -6,6 +6,7 @@
 import type { DataLoaders } from "@/lib/data/load";
 import { createErasEngine } from "@/lib/engine/eras";
 import { createGamesEngine } from "@/lib/engine/games";
+import { createSeasonEngine } from "@/lib/engine/season";
 import { createTeamEngine } from "@/lib/engine/team";
 import type { Engine } from "@/lib/results/types";
 
@@ -15,14 +16,6 @@ export function createEngine(data: DataLoaders): Engine {
     ...createTeamEngine(data),
     ...createErasEngine(data),
     ...createGamesEngine(data),
-    season: notConnected,
+    ...createSeasonEngine(data),
   };
-}
-
-/**
- * The season answer is not connected yet: asking for it fails with a plain error, so no page can
- * show a number that was not worked out from the season files.
- */
-function notConnected(): Promise<never> {
-  return Promise.reject(new Error("The season engine is not connected yet."));
 }

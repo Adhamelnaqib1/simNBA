@@ -947,9 +947,9 @@ describe("the season sample answers like the real season answer will", () => {
     expect(answer.place.topEight).toBe(1);
   });
 
-  it("the live season answer is not connected yet, so it rejects with a plain error", async () => {
-    await expect(liveSource.engine.season(state, live)).rejects.toThrow(
-      "The season engine is not connected yet.",
-    );
+  it("the live season answer is connected: an unfinished choice is incomplete, with no file asked for", async () => {
+    expect(problemOf(await liveSource.engine.season({ ...state, team: null }, live))).toEqual({
+      kind: "incomplete",
+    });
   });
 });

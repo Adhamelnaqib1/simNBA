@@ -20,6 +20,7 @@ import pytest
 from simnba import app_golden as golden
 from simnba.era_regression import _league_change
 from simnba.projection import project_teams
+from simnba.season_sim import game_win_prob, simulate_seasons
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_DIR = ROOT / "web" / "tests" / "golden"
@@ -475,3 +476,36 @@ def test_roster_builders_refuse_a_repeated_player() -> None:
         golden._share_vector([(205, 10.0), (203, 20.0), (205, 5.0)])
     with pytest.raises(ValueError):
         golden._apply_pair([(203, 48.0), (207, 10.0)], "swap:203:207")
+
+
+def test_season_wins_add_up_to_the_games_in_every_season() -> None:
+    season = _committed("season.json")
+    league = season["league"]
+    wins = simulate_seasons(
+        np.array(league["net"]),
+        season["missSd"],
+        np.array(league["pace"]),
+        np.array(league["schedule"]),
+        season["hca"],
+        season["sigma"],
+        200,
+        season["seed"],
+    )
+    assert (wins.sum(axis=1) == len(league["schedule"])).all()
+
+
+def test_season_game_chances_are_the_normal_margin_model() -> None:
+    season = _committed("season.json")
+    for case in season["games"]:
+        fresh = game_win_prob(
+            [case["netHome"]], [case["netAway"]], [case["n"]], season["hca"], season["sigma"]
+        )
+        assert fresh[0] == pytest.approx(case["expected"], rel=1e-12, abs=1e-15)
+
+
+def test_season_stored_numbers_equal_a_fresh_run() -> None:
+    fresh = golden.build_season()
+    saved = _committed("season.json")
+    for key in ("mean", "lo", "hi", "meanSe", "sd", "sdSe", "loShare", "hiShare"):
+        assert saved["expected"][key] == pytest.approx(fresh["expected"][key], rel=1e-12)
+    assert all(se > 0 for se in saved["expected"]["meanSe"])

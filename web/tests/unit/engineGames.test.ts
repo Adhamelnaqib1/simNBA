@@ -432,13 +432,20 @@ describe("the simulator answer", () => {
     });
   });
 
-  it("names a player on both sides as a duplicate", async () => {
-    // Team 1 with 111 replaced by 112 (who plays for team 2) at the same minutes: a valid roster.
+  it("runs a player who is on both sides, and keeps him on each side", async () => {
+    // Team 1 with 111 replaced by 112, who also plays for team 2 in the same season: both sides
+    // keep him, and each side's games use its own minutes.
     const home = rosterOf(1).map((slot) => (slot.playerId === 111 ? { ...slot, playerId: 112 } : slot));
-    expectProblem(await simulate(simState({ home: sideOf(1, home) })), {
-      kind: "duplicate_player",
-      playerId: 112,
-    });
+    const seen: SimInput[] = [];
+    const answer = valueOf(
+      await createGamesEngine(fixtureData(), recordingRun(seen)).simulate(
+        simState({ home: sideOf(1, home) }),
+        new AbortController().signal,
+      ),
+    );
+    expect(Number.isFinite(answer.margin.point)).toBe(true);
+    expect(seen[0]?.home.slots.some((slot) => slot.playerId === 112)).toBe(true);
+    expect(seen[0]?.away.slots.some((slot) => slot.playerId === 112)).toBe(true);
   });
 
   it("names an unknown player on a side", async () => {
@@ -568,6 +575,101 @@ describe("the simulator input", () => {
       new AbortController().signal,
     );
     expect(seen[0]?.away.pace).toBe(TEAMS.teams.find((team) => team.id === 3)?.pace);
+  });
+});
+
+describe("the simulator's season files", () => {
+  /** The 2012-13 roster of a team in its season file. */
+  async function seasonRoster(season: string, teamId: number): Promise<Slot[]> {
+    const file = await fixtureData().loadSeason(season);
+    return (file.teams.find((team) => team.id === teamId)?.roster ?? []).map((slot) => ({ ...slot }));
+  }
+
+  it("takes a side's pace from the season file it is from", async () => {
+    // The fixture's 2012-13 team 2 has its own pace in the file; this one is changed to show it.
+    const file = JSON.parse(readFileSync(`${FIXTURE_DIR}seasons/2012-13.json`, "utf8")) as {
+      teams: { id: number; pace: number }[];
+    };
+    for (const team of file.teams) if (team.id === 2) team.pace = 111.5;
+    const seen: SimInput[] = [];
+    const data = { files: { "seasons/2012-13.json": file } };
+    await createGamesEngine(fixtureData(data), recordingRun(seen)).simulate(
+      simState({
+        home: { team: 2, season: "2012-13", slots: await seasonRoster("2012-13", 2) },
+        away: sideOf(3, rosterOf(3)),
+      }),
+      new AbortController().signal,
+    );
+    expect(seen[0]?.home.pace).toBe(111.5);
+    expect(seen[0]?.away.pace).toBe(TEAMS.teams.find((team) => team.id === 3)?.pace);
+  });
+
+  it("gives real units to an unedited 2025-26 team, and sampled lineups to an unedited 2012-13 team", async () => {
+    const seen: SimInput[] = [];
+    await createGamesEngine(fixtureData(), recordingRun(seen)).simulate(
+      simState({
+        home: { team: 1, season: "2012-13", slots: await seasonRoster("2012-13", 1) },
+        away: { team: 2, season: "2025-26", slots: await seasonRoster("2025-26", 2) },
+      }),
+      new AbortController().signal,
+    );
+    expect(seen[0]?.home.units).toBeNull();
+    expect(seen[0]?.away.units).toEqual(unitsOf(2));
+  });
+
+  it("gives a side with no season sampled fives from the newest season, and a 2025-26 side its real ones", async () => {
+    // teams.json is the 2026-27 season here, which has no units: its side is sampled. The 2025-26
+    // side is the units season, so it has its real units, and the held-out verdict decides use.
+    const newest = { ...TEAMS, season: "2026-27" };
+    const seen: SimInput[] = [];
+    const engine = createGamesEngine(fixtureData({ files: { "teams.json": newest } }), recordingRun(seen));
+    const answer = valueOf(
+      await engine.simulate(
+        simState({
+          home: sideOf(1, rosterOf(1)),
+          away: { team: 2, season: "2025-26", slots: await seasonRoster("2025-26", 2) },
+        }),
+        new AbortController().signal,
+      ),
+    );
+    expect(seen[0]?.home.units).toBeNull();
+    expect(seen[0]?.away.units).toEqual(unitsOf(2));
+    expect(answer.lineups).toEqual({ home: "sampled", away: "sampled" });
+  });
+
+  it("uses the real units of the 2025-26 side when the held-out check says sampled is worse", async () => {
+    const newest = { ...TEAMS, season: "2026-27" };
+    const sim = { ...SIM, lineupCheck: { ...SIM.lineupCheck, verdict: "sampled_worse" as const } };
+    const answer = valueOf(
+      await simulate(
+        simState({
+          home: sideOf(1, rosterOf(1)),
+          away: { team: 2, season: "2025-26", slots: await seasonRoster("2025-26", 2) },
+        }),
+        { files: { "teams.json": newest, "sim.json": sim } },
+      ),
+    );
+    expect(answer.lineups).toEqual({ home: "sampled", away: "real" });
+  });
+
+  it("runs two sides of one franchise from different seasons, with the name's season kept", async () => {
+    const seen: SimInput[] = [];
+    const answer = valueOf(
+      await createGamesEngine(fixtureData(), recordingRun(seen)).simulate(
+        simState({
+          home: { team: 1, season: "2012-13", slots: await seasonRoster("2012-13", 1) },
+          away: { team: 1, season: "2025-26", slots: rosterOf(1) },
+        }),
+        new AbortController().signal,
+      ),
+    );
+    expect(Number.isFinite(answer.margin.point)).toBe(true);
+    expect(seen[0]?.home.slots.map((slot) => slot.playerId)).toEqual([101, 102, 103, 104, 105, 106, 108, 109, 110, 111]);
+  });
+
+  it("rejects a side whose season is not in the season data", async () => {
+    const state = simState({ home: { team: 1, season: "1999-00", slots: rosterOf(1) } });
+    await expect(simulate(state)).rejects.toThrow();
   });
 });
 
