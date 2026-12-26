@@ -123,3 +123,4 @@ Decision: teams of 1996-97 to 2006-07 come in with T12 — the user asked for "a
 Check: with New Orleans in the East before 2004-05, all pairs of the 11 seasons 1996-97 to 2006-07 fit the conference pattern (cross-conference 2 games, 1 or none in 1998-99; one pair with 5 games per 29-team season)
 Turn 2 given by session local_366997cb: T9's run, review, merge and export may go; the season refit and the full gate only when no simnba.drift_select process is left. ty-t1, t2, t3, t5 to t8 removed by that session with the user's yes; branches kept
 Correction: T12 needs the user's yes, because plan A left older teams to a plan of their own; asked on 2026-12-26, no answer yet. T10 and T11 do not depend on it
+Approved: 2026-12-26, user: "yes" to "Should I add the teams from 1996-97 to 2006-07 now, as part of this work?" T12 is in; still not approved: push, merge into main, deploy, live requests, dependencies
