@@ -115,6 +115,26 @@
   }
 }
 
+/* In a table narrower than a wide screen the track gives up its width first. The ends keep their
+   width, so the words are never cut. From 500px the track keeps at least 80px, so a 3-point range
+   is visibly wider than its dot; below 500px it is as wide as the words allow. */
+@container (max-width: 499px) {
+  .compact.fill .track {
+    min-width: 0;
+  }
+}
+
+@container (min-width: 500px) and (max-width: 720px) {
+  .compact.fill .track {
+    min-width: 80px;
+  }
+
+  /* Every row's ends are as wide as the widest range, so the tracks line up and the 80px fits. */
+  .compact.fill .ends {
+    width: 14ch;
+  }
+}
+
 @media (forced-colors: active) {
   .track::before,
   .reference {

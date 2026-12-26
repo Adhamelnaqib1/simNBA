@@ -20,6 +20,7 @@ const NO_DRAG: DragState = { from: null, last: null };
 function roster(): RosterState {
   return {
     team: 1,
+    season: "2025-26",
     slots: SLOTS,
     placement: startingPlacement(SLOTS, posOf, []),
     note: { message: "", deltas: {} },

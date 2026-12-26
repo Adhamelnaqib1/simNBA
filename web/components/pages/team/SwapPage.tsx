@@ -79,7 +79,7 @@ export function SwapPage({ source }: SwapPageProps) {
 
 /** Reads the address once the files are in, and lists what it left out. */
 function SwapLink({ files, source }: { readonly files: TeamFiles; readonly source: PageSource }) {
-  const known = useMemo(() => knownIds(files), [files]);
+  const known = useMemo(() => knownIds(files, [files.teams.season]), [files]);
   const index = useMemo(() => indexFiles(files), [files]);
   const link = useLinkState(decodeSwap, encodeSwap, known);
   const opened = useMemo(() => swapOpening(files, index, link.initial), [files, index, link.initial]);
@@ -320,7 +320,7 @@ function SwapBody({ files, source, opening, dropped, write }: BodyProps) {
                 Swap someone else or{" "}
                 <Link
                   className={styles.link}
-                  href={`/?${encodeTeam({ team: view.team, season: null, slots: [...view.slots], floor: [] })}`}
+                  href={`/?${encodeTeam({ team: view.team, season: files.teams.season, slots: [...view.slots], floor: [] })}`}
                 >
                   open the team in Team builder
                 </Link>
