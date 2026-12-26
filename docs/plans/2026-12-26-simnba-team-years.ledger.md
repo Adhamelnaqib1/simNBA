@@ -52,3 +52,6 @@ Task T6: 07ae719 (stacks below 450 px per editor, range track 80 px from 500 px 
 Task T4: fix round 1 done (47159a7, acdbfc4; 211 passed without real data, 243 with; all five planted faults caught by synthetic tests; export byte-identical). Re-review running
 Task T4: review round 2 (acdbfc4): changes required, 1 Important (real-data tests fix the date 2026-12-26 and break at the next refresh), 2 Minor; code and data right, export identical. Second failed review: a fresh implementer does the test-only fix
 Task T4: fix round 2 by a fresh implementer (5b90a5b, tests only; 212 passed without real data, 244 with, 244 on a refreshed copy). Last scoped check running
+Task T6: review round 1 (07ae719): changes required, 0 Critical, 7 Important (old rating kept when only the year changes; first visit opens 2025-26; five planted faults pass; onChange fires without a change; picker announcements; dialogs unnamed with two editors; state cannot be rebuilt by a page), 5 Minor. Real data: Miami 2012-13, Seattle and New Jersey 2007-08, Toronto 2026-27 open correctly
+Decision: the first visit opens the 2026-27 roster of the team that was best in the newest full season — the user asked for the 2027 teams, and Player swap already does so — cost if wrong: one line to change
+Decision: T6 may edit ui.test.ts for the picker
