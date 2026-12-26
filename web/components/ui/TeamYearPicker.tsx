@@ -130,7 +130,14 @@ function TeamYearBody({ seasons, current, load, onPick }: TeamYearBodyProps) {
         </select>
       </div>
       {shown.status === "loading" ? (
-        <LoadState state="loading" title="Loading the teams" text={`Getting the teams of ${season}.`} plain minHeight={240} />
+        <LoadState
+          state="loading"
+          title="Loading the teams"
+          text={`Getting the teams of ${season}.`}
+          plain
+          minHeight={240}
+          live={false}
+        />
       ) : null}
       {shown.status === "error" ? (
         <LoadState
@@ -140,6 +147,7 @@ function TeamYearBody({ seasons, current, load, onPick }: TeamYearBodyProps) {
           onRetry={retry}
           plain
           minHeight={240}
+          live={false}
         />
       ) : null}
       {shown.status === "ready" ? (

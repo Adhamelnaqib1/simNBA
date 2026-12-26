@@ -3,7 +3,7 @@
 // Test page only: two team editors on one page, to show they keep their own teams, history and ids.
 // Sample numbers from the fixture files, as on the team builder's test page.
 
-import { useId, useMemo, useRef } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 
 import { SampleBanner, WithData } from "@/components/pages/frame";
 import { Button } from "@/components/ui/Button";
@@ -54,6 +54,11 @@ export function TeamPair() {
     () => async (season: string) => [...(await SOURCE.data.loadSeason(season)).teams],
     [],
   );
+  // One count per editor, so a test can see what the page is told. Each onChange is stable: a setter in a useCallback.
+  const [homeChanges, setHomeChanges] = useState(0);
+  const [awayChanges, setAwayChanges] = useState(0);
+  const homeChanged = useCallback(() => setHomeChanges((n) => n + 1), []);
+  const awayChanged = useCallback(() => setAwayChanges((n) => n + 1), []);
   return (
     <>
       <SampleBanner />
@@ -63,6 +68,9 @@ export function TeamPair() {
             <div className={styles.editor}>
               <div className={styles.change}>
                 <Button onPress={() => left.current?.changeTeam()}>Change team</Button>
+                <p>
+                  Changes: <output aria-label="Home team changes">{homeChanges}</output>
+                </p>
               </div>
               <TeamEditor
                 name="Home team"
@@ -73,11 +81,15 @@ export function TeamPair() {
                 seasons={pair.seasons}
                 loadTeams={loadTeams}
                 opening={pair.left}
+                onChange={homeChanged}
               />
             </div>
             <div className={styles.editor}>
               <div className={styles.change}>
                 <Button onPress={() => right.current?.changeTeam()}>Change team</Button>
+                <p>
+                  Changes: <output aria-label="Away team changes">{awayChanges}</output>
+                </p>
               </div>
               <TeamEditor
                 name="Away team"
@@ -88,6 +100,7 @@ export function TeamPair() {
                 seasons={pair.seasons}
                 loadTeams={loadTeams}
                 opening={pair.right}
+                onChange={awayChanged}
               />
             </div>
           </div>

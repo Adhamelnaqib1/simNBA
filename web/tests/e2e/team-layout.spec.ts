@@ -1632,6 +1632,38 @@ test.describe("team builder, the address, the words and the editors", () => {
     await expect(dialog.getByRole("status")).toHaveText(/teams in 2012-13\.$/);
   });
 
+  test("while a season loads, and after it fails, the status line is the only live region in the dialog", async ({ page }) => {
+    // Both live regions would say the same words: the loading and error panels are not live themselves.
+    const liveRegions = (dialog: Locator) => dialog.locator('[role="status"], [role="alert"], [aria-live]');
+    await page.goto(`${TEAM}?case=seasonLate`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("listbox", { name: /^Teams of 2025-26$/ })).toBeVisible();
+    await dialog.getByRole("status").evaluate((el) => el.setAttribute("data-kept", "yes"));
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await expect(dialog.getByText("Loading the teams", { exact: true })).toBeVisible();
+    await expect(liveRegions(dialog)).toHaveCount(1);
+    await expect(liveRegions(dialog)).toHaveAttribute("data-kept", "yes");
+    await expect(dialog.getByRole("listbox", { name: /^Teams of 2012-13$/ })).toBeVisible();
+    await expect(liveRegions(dialog)).toHaveCount(1);
+    await expect(liveRegions(dialog)).toHaveAttribute("data-kept", "yes");
+  });
+
+  test("after a season fails, the status line is still the only live region in the dialog", async ({ page }) => {
+    const liveRegions = (dialog: Locator) => dialog.locator('[role="status"], [role="alert"], [aria-live]');
+    await page.goto(`${TEAM}?case=seasonFails`);
+    await waitForRating(page);
+    await buttonNamed(page, "Change team").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("listbox", { name: /^Teams of 2025-26$/ })).toBeVisible();
+    await dialog.getByRole("status").evaluate((el) => el.setAttribute("data-kept", "yes"));
+    await dialog.getByLabel("Season").selectOption("2012-13");
+    await expect(dialog.getByText("The teams did not load", { exact: true })).toBeVisible();
+    await expect(liveRegions(dialog)).toHaveCount(1);
+    await expect(liveRegions(dialog)).toHaveAttribute("data-kept", "yes");
+  });
+
   test("another year of the same team drops the old rating at once, and its numbers stay off the page", async ({ page }) => {
     await page.goto(`${TEAM}?case=slow&t=1&y=2025-26`);
     await waitForRating(page);
@@ -1648,6 +1680,9 @@ test.describe("team builder, the address, the words and the editors", () => {
     const label = page.getByText("Projected net rating, points per 100 possessions");
     await expect(label).toHaveCount(0, { timeout: 400 });
     expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
+    // The players table has no numbers while the new year's answer is worked out: the old ones are not kept there either.
+    await expect(page.getByText("No numbers yet").first()).toBeVisible();
+    await expect(page.getByText("No rating, counted as 0")).toHaveCount(0);
     await waitForRating(page);
     expect(numbersIn(await hero.textContent())).not.toEqual(numbersIn(oldHero));
   });
@@ -1669,6 +1704,32 @@ test.describe("team builder, the address, the words and the editors", () => {
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Change team", exact: true }).nth(1).click();
     await expect(page.getByRole("heading", { name: "Choose a team, away", exact: true })).toBeVisible();
+  });
+
+  test("the page hears of a roster change, and not of the Change team dialog opening", async ({ page }) => {
+    await page.goto(PAIR);
+    const home = page.getByRole("region", { name: "Home team" });
+    const changes = page.getByLabel("Home team changes", { exact: true });
+    await expect(changes).toHaveText("0");
+    // A floor magnet dragged to the home bench is one roster change, and only the home editor's.
+    const leaving = home.locator('[data-zone="floor"][data-index] [data-player]').first();
+    const benchTray = home.locator('[data-tray="bench"]');
+    await leaving.scrollIntoViewIfNeeded();
+    await benchTray.scrollIntoViewIfNeeded();
+    const from = await centreOf(leaving, "the floor magnet");
+    const to = await centreOf(benchTray, "the bench");
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 3, from.y);
+    await page.mouse.move(to.x, to.y, { steps: 14 });
+    await page.mouse.up();
+    await expect(changes).toHaveText("1");
+    await page.getByRole("button", { name: "Change team", exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("listbox", { name: /^Teams of / })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(changes).toHaveText("1");
   });
 
   test("a magnet dragged from one editor onto the other's court changes neither", async ({ page }) => {
