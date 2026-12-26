@@ -23,7 +23,7 @@ import pytest
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings, read_stints
-from simnba.app_seasons import check_conference_pattern, season_pairs
+from simnba.app_seasons import check_conference_pattern, last_played_date, season_pairs
 from simnba.era_data import load_possession_coef
 from simnba.exposure import team_game_poss
 from simnba.projection import oncourt_shares, project_teams, team_ratings
@@ -43,6 +43,17 @@ real = pytest.mark.skipif(
 )
 
 
+def _as_of() -> str:
+    """The last played 2026-27 game in the database under test. run() refuses an --as-of before it,
+    and a refreshed database moves it, so the date is read here rather than fixed."""
+    assert REAL_CURRENT_DB is not None
+    con = duckdb.connect(REAL_CURRENT_DB, read_only=True)
+    try:
+        return last_played_date(con).isoformat()
+    finally:
+        con.close()
+
+
 def _current_flags() -> list[str]:
     """The version 4 options of a real run: the 2026-27 database, its season model and the date."""
     assert REAL_CURRENT_DB is not None and REAL_SEASON_MODEL is not None
@@ -52,7 +63,7 @@ def _current_flags() -> list[str]:
         "--season-model",
         REAL_SEASON_MODEL,
         "--as-of",
-        "2026-12-26",
+        _as_of(),
     ]
 
 
@@ -1480,7 +1491,7 @@ def test_real_run_refuses_team_lists_that_disagree_with_the_rosters(
         out=out,
         current_db=Path(REAL_CURRENT_DB or ""),
         season_model=Path(REAL_SEASON_MODEL or ""),
-        as_of="2026-12-26",
+        as_of=_as_of(),
     )
     with pytest.raises(ValueError, match="not in his team list"):
         ex.run(args)

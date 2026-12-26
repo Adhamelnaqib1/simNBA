@@ -1,6 +1,6 @@
 """Tests for the 2026-27 teams, the season files and the season index (contract version 4).
 
-Every test uses small synthetic data: no database, no network, nothing from data/.
+Every test uses small synthetic data: in-memory DuckDB, no network, nothing from data/.
 """
 
 from __future__ import annotations
@@ -410,3 +410,32 @@ def test_last_played_date_is_the_latest_played_2026_27_game() -> None:
         "('2026-27', 1, '0022600010', '2026-12-30T00:00:00Z', NULL, NULL)"  # not played yet
     )
     assert sea.last_played_date(con) == date(2026, 12, 25)
+
+
+def test_box_paces_is_the_mean_possessions_per_game_not_the_median() -> None:
+    # Possessions are fga + coef * fta - oreb + tov; fta, oreb and tov are 0 so each game is its
+    # fga: 90, 100, 130. The mean is 320 / 3 (106.7) and the median 100, so the two differ.
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__t (season VARCHAR, team_id BIGINT, game_id VARCHAR, "
+        'fga DOUBLE, fta DOUBLE, oreb DOUBLE, tov DOUBLE, "min" DOUBLE, wl VARCHAR)'
+    )
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__t VALUES "
+        "('2026-27', 1, '0022600001', 90, 0, 0, 0, 240, 'W'), "
+        "('2026-27', 1, '0022600002', 100, 0, 0, 0, 240, 'L'), "
+        "('2026-27', 1, '0022600003', 130, 0, 0, 0, 240, 'W')"
+    )
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__p (season VARCHAR, team_id BIGINT, game_id VARCHAR, "
+        '"min" DOUBLE)'
+    )
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__p VALUES "
+        "('2026-27', 1, '0022600001', 240), "
+        "('2026-27', 1, '0022600002', 240), "
+        "('2026-27', 1, '0022600003', 240)"
+    )
+    paces = sea.box_paces(con, "2026-27", 0.44)
+    assert list(paces) == [1]
+    assert paces[1] == pytest.approx(320 / 3)
