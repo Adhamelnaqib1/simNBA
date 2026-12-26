@@ -15,3 +15,5 @@ Check of 2026-27: 1,230 regular-season games in the schedule, 82 per team, none 
 Task T3: review round 1 (226a53c): changes required, 0 Critical, 2 Important (sample answer breaks its own contract; four loader guards without a test), 6 Minor; fix round 1 sent
 For T6 and T7 (from the T3 review): known years come from loadSeasonIndex; pages must write the real season, never null, once a team is chosen; check the team id against the loaded season file; the same franchise may stand on both sides
 Decision: commit trailers of implementers name the model that wrote the commit (Haiku 5.5) — their own session instructions say so — cost if wrong: none
+Task T1: complete (branch feat/simnba-team-years-t1, commit e35c15d, review approved | 3 parked)
+Parked (Minor): T1 test of LAST_COMPLETE_SEASON uses the constant instead of the text; report_phase1's skip text misleads for the running season; a rerun for 2026-27 needs --refresh, or the cached rosters and logs go stale (T9 writes this into web/README.md)
