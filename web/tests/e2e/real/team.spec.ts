@@ -5,7 +5,7 @@ import { type Browser, type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
 import { tierWords } from "../../../components/ui/words";
-import { loadOpening, loadTeamFiles } from "../../../components/pages/team/teamFiles";
+import { firstVisit, loadOpening, loadTeamFiles } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
 import type { Meta, PlayersFile, TeamsFile, Tier } from "../../../lib/data/types";
 import { encodeSwap, encodeTrade } from "../../../lib/state/url";
@@ -20,6 +20,27 @@ import {
 } from "./realData";
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
+
+/** Escapes a name for use inside a regular expression. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * A player on the roster the team builder opens with: its third-largest minutes, a rotation player
+ * rather than the star. Read from the export, so a new export or a new roster changes the name.
+ */
+async function openedRotationPlayer(): Promise<string> {
+  const loaders = realLoaders();
+  const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
+  const opened = firstVisit(files);
+  const team = files.teams.teams.find((t) => t.id === opened?.teamId);
+  if (team === undefined) throw new Error("the team builder opens with no team in the export");
+  const slot = [...team.roster].sort((a, b) => b.minutes - a.minutes)[2];
+  const player = files.players.players.find((p) => p.id === slot?.playerId);
+  if (player === undefined) throw new Error("the opened roster has fewer than three players");
+  return player.name;
+}
 
 /** The team builder's opening number, worked out from the real files through the engine. */
 async function expectedOpeningNet(): Promise<string> {
@@ -78,10 +99,11 @@ function heroFigure(page: Page) {
 
 test("moving minutes changes the number, and Undo brings the old text back", async ({ page }) => {
   const expected = await expectedOpeningNet();
+  const name = await openedRotationPlayer();
   await page.goto("/");
   await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
   await page.getByRole("button", { name: "Change minutes", exact: true }).click();
-  const slider = page.getByRole("group", { name: "Minutes for Luguentz Dort" }).locator("input");
+  const slider = page.getByRole("group", { name: `Minutes for ${name}` }).locator("input");
   await slider.focus();
   for (let step = 0; step < 20; step += 1) await slider.press("ArrowRight");
   await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
@@ -93,28 +115,30 @@ test("removing a player changes the number, and adding him back changes it again
   page,
 }) => {
   const expected = await expectedOpeningNet();
+  const name = await openedRotationPlayer();
   await page.goto("/");
   await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
   await page.getByRole("button", { name: "Change minutes", exact: true }).click();
-  await page.getByRole("button", { name: "Remove Luguentz Dort", exact: true }).click();
+  await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
   const removed = await heroFigure(page).innerText();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Add player", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search players" }).fill("Luguentz Dort");
-  await page.getByRole("option", { name: /^Luguentz Dort\b/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill(name);
+  await page.getByRole("option", { name: new RegExp(`^${escapeRegExp(name)}\\b`) }).click();
   await expect(heroFigure(page)).not.toHaveText(removed, { timeout: 5000 });
-  await expect(page.getByRole("button", { name: /^Luguentz Dort, position/ }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`^${escapeRegExp(name)}, position`) }).first()).toBeVisible();
 });
 
 test("the copied link opened in a new page shows the same number", async ({ page, context }) => {
   const expected = await expectedOpeningNet();
+  const name = await openedRotationPlayer();
   await page.goto("/");
   await context.grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(page.url()).origin,
   });
   await page.getByRole("button", { name: "Change minutes", exact: true }).click();
-  await page.getByRole("button", { name: "Remove Luguentz Dort", exact: true }).click();
+  await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
   const shown = netOf(await heroFigure(page).innerText());
@@ -251,7 +275,7 @@ for (const target of PAGES) {
     const meta = JSON.parse(realFile("meta.json")) as Meta;
     const watch = watchPage(page);
     await page.goto(target.link?.() ?? target.route);
-    if (target.play === true) await page.getByRole("button", PLAY).click();
+    if (target.play === true) await page.getByRole("button", PLAY).first().click();
     await expect(page.getByText(target.answer(meta), { exact: false }).first()).toBeVisible({
       timeout: 5000,
     });
@@ -315,7 +339,7 @@ async function firstVisitBytes(
     await page.waitForLoadState("networkidle");
   }
   if (target.play === true) {
-    await page.getByRole("button", PLAY).click();
+    await page.getByRole("button", PLAY).first().click();
     await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
       timeout: 5000,
     });

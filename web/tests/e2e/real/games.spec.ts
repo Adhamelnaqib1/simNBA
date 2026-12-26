@@ -10,7 +10,7 @@ test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 // The export is read inside the functions, not at module load: with no export, the specs must
 // still load and list, and then skip (REAL_DATA_SKIP), instead of failing the whole run.
 
-/** The id of a team in the 2025-26 export, by its abbreviation. */
+/** The id of a team in the export, by its abbreviation. */
 function teamId(abbr: string): number {
   const teams = JSON.parse(realFile("teams.json")) as TeamsFile;
   const team = teams.teams.find((t) => t.abbr === abbr);
@@ -102,7 +102,7 @@ test("a one-for-one trade shows each team's change, which is the engine's own", 
   expect(watch.problems()).toEqual([]);
 });
 
-test("a two-for-one trade shows the engine's change, and the pair note names the traded players", async ({
+test("a two-for-one trade shows the engine's change, and no shared-player note, as no one is on both rosters", async ({
   page,
 }) => {
   const state: TradeState = {
@@ -118,10 +118,8 @@ test("a two-for-one trade shows the engine's change, and the pair note names the
   await sendPlayer(page, 0, /^Jalen Johnson/);
   await sendPlayer(page, 0, /^Dyson Daniels/);
   await sendPlayer(page, 1, /^Bub Carrington/);
-  await expect(page.getByText("Washington has Trae Young", { exact: false })).toBeVisible({
-    timeout: 5000,
-  });
-  await expect(page.getByText("Atlanta has CJ McCollum", { exact: false })).toBeVisible();
+  // No player is on both 2026-27 rosters, so the pair note with the shared players does not appear.
+  await expect(page.getByText("played for both teams", { exact: false })).toHaveCount(0);
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).toBe(
     await expectedChange(state, "a"),
   );
@@ -176,7 +174,7 @@ test("the simulator's win shares add up to 100% and show a result within 5 s", a
   const watch = watchPage(page);
   await page.goto("/simulator/");
   const started = Date.now();
-  await page.getByRole("button", PLAY).click();
+  await page.getByRole("button", PLAY).first().click();
   await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
     timeout: 5000,
   });
@@ -197,7 +195,7 @@ test("the simulator's link repeats the same result, and New games changes it", a
   await context.grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(page.url()).origin,
   });
-  await page.getByRole("button", PLAY).click();
+  await page.getByRole("button", PLAY).first().click();
   await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
     timeout: 5000,
   });
@@ -239,7 +237,7 @@ test("leaving the simulator during a run gives no error", async ({ page }) => {
   });
   const watch = watchPage(page);
   await page.goto("/simulator/");
-  await page.getByRole("button", PLAY).click();
+  await page.getByRole("button", PLAY).first().click();
   await expect.poll(() => held.asked, { timeout: 5000 }).toBe(true);
   await page
     .getByRole("navigation", { name: "Tools" })
