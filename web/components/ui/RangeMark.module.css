@@ -121,17 +121,8 @@
   .compact.fill .track {
     min-width: 0;
   }
-
-  /* The ends take the width of their text, so the track is what gives way. */
-  .compact.fill .ends {
-    width: auto;
-  }
 }
 
-/* A range's words stay on one line: a range is read as a whole, never broken at its "to". */
-.compact .ends {
-  white-space: nowrap;
-}
 
 @media (forced-colors: active) {
   .track::before,

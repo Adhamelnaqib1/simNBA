@@ -65,25 +65,11 @@
   overflow-wrap: anywhere;
 }
 
-/* In a narrow table a long name breaks inside rather than hold a 7.25em column that pushes every
-   number out of the box. Measured at 340px, the names of the widest table still fit. */
+/* In a narrow table the cells take less padding, so the numbers and the range keep their room. */
 @container (max-width: 480px) {
-  .table .long {
-    min-width: 0;
-  }
-
-  /* Cells take less padding and may break inside a word: a column never holds more than its text,
-     so every number and range stays in the box. */
   .table th,
   .table td {
     padding-inline: var(--space-2);
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  .table .num,
-  .table .whole {
-    white-space: nowrap;
   }
 }
 
