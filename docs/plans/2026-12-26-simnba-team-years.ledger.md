@@ -91,3 +91,5 @@ Task T8: review round 3 (0742e9e): changes required for one missing test; 0 Crit
 Task T8: third failed review, so R3 and m5 go to Opus (general-purpose, model opus; section 1 ladder), then a scoped re-review
 Task T8: R3 and m5 done by Opus (22ecffd, e5a98f1; site 1,366 passed, 14 skipped; e2e season, shell, parts 170 passed; both planted faults caught on both projects). Two timeouts in earlier full runs on a busy Mac (url.test.ts 10,000 random strings, 5 s limit; the wins table e2e), both pass alone and in the final run
 Decision: the "other teams' minutes" wording is extended to a team of another year that plays in the running season — its own minutes are not partial either, one condition — cost if wrong: one sentence
+Task T8: wording extended (9db8ff0; site 1,367 passed, 14 skipped; e2e season 106 passed). Last scoped re-review running
+Note: url.test.ts "10,000 random strings" passes its 5 s limit only when the Mac is not overloaded (0.6 s alone, 3.9 s in a full run); run the gate's unit tests with --maxWorkers=2, every test included
