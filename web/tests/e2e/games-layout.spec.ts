@@ -239,12 +239,14 @@ test.describe("simulator page, two team editors", () => {
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
   });
 
-  test("the very same team on both sides is told apart by home and away, in the labels", async ({ page }) => {
+  test("the very same team on both sides is told apart by (home) and (away), in the labels", async ({ page }) => {
     await page.goto(`${SIMULATOR}?h=4&hy=2025-26&a=4&ay=2025-26`);
-    await expect(page.getByRole("heading", { level: 1, name: "Halvard 2025-26 home against Halvard 2025-26 away" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Halvard 2025-26 (home) against Halvard 2025-26 (away)" })).toBeVisible();
+    // The note under the title does not repeat the word: it names the team, not the label.
+    await expect(page.getByText("Halvard 2025-26 plays at home.", { exact: true })).toBeVisible();
     await playButton(page).click();
-    await expect(resultHeading(page, "Halvard 2025-26 home win chance")).toBeVisible();
-    await expect(page.getByText("Halvard 2025-26 away wins", { exact: false })).toBeVisible();
+    await expect(resultHeading(page, "Halvard 2025-26 (home) win chance")).toBeVisible();
+    await expect(page.getByText("Halvard 2025-26 (away) wins", { exact: false })).toBeVisible();
   });
 
   test("the same player may stand on both sides, and Play works", async ({ page }) => {
