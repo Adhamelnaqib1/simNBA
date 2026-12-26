@@ -68,3 +68,6 @@ Task T8: built (2e8e1f0..2ae6fcf; site 1,349 passed; e2e season 46 passed), bloc
 Decision: T8 may edit web/app/globals.css (scroll padding) and app/parts/page.parts.tsx — the eighth link hides 0.25 px under the scroll hint at 390 px — cost if wrong: one line
 Decision: the standings go under the court at full width instead of into the side panel — 30 teams would leave an empty column — cost if wrong: layout only
 Open question to the user: fetch 2026-27 play-by-play and refit the ratings as an own plan after this one (asked 2026-12-26; no request made)
+Task T7: built (8aadde7..1a83eb5; site 1,318 passed; e2e 226 passed, 8 failed for two causes outside its files)
+Decision: T7 may edit tests/fixtures/sampleEngine.ts (sample refused a player on both sides, the real engine does not) and PlayersSection.tsx, TeamEditor.tsx (accessible names per editor) — cost if wrong: names only
+Note: simBoard.ts was removed with git rm on the T7 branch, its rules now live in TeamEditor; boardsFit.ts is left unused (cleanup later). Both go into the phase report
