@@ -197,7 +197,8 @@ test("the testing page counts its results and names the Era machine", async ({ p
 });
 
 test("the system fit page asks for a player and a team before it shows numbers", async ({ page }) => {
-  await page.goto(FIT);
+  // A broken part switches the example off, so the page opens as it did before the example.
+  await page.goto(`${FIT}?p=999999`);
   await expect(page.getByText("Choose a player and a team to see the numbers.")).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
 });
@@ -653,6 +654,7 @@ test("the fit data loads behind the first view, and the player list shrinks to i
   };
   const teams = gate();
   const fit = gate();
+  // A broken part keeps the page off the example, so the first view does not wait for the fit file.
   await page.route("**/data/teams.json", async (route) => {
     await teams.opened;
     await route.fallback();
@@ -662,7 +664,7 @@ test("the fit data loads behind the first view, and the player list shrinks to i
     await route.fulfill({ status: 200, contentType: "application/json", body: fitFileWithoutMarek() });
   });
 
-  await page.goto("/fit/");
+  await page.goto("/fit/?p=0");
   await expect(page.getByText("Loading the data")).toBeVisible();
   await expect.poll(() => asked.some((path) => path.endsWith("/data/teams.json"))).toBe(true);
   expect(askedForFit()).toBe(false);

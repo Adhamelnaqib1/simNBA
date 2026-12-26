@@ -70,6 +70,20 @@ test("system fit opens with its example and shows the numbers within 5 s, addres
   expect(watch.problems()).toEqual([]);
 });
 
+test("on a bare address with the fit file failing, system fit opens without an example", async ({
+  page,
+}) => {
+  await page.route("**/data/fit.json", async (route) => {
+    await route.fulfill({ status: 500, body: "" });
+  });
+  // The forced 500 is logged by the browser on purpose, so the page's own problems are not watched here.
+  await page.goto("/fit/");
+  await expect(page.getByRole("heading", { level: 1, name: "System fit" })).toBeVisible();
+  await expect(page.getByText("Choose a player and a team to see the numbers.")).toBeVisible();
+  await expect(page.getByText("What team style would do to", { exact: false })).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+});
+
 test("system fit opens with the verdict its style test in meta.json gives", async ({ page }) => {
   // The words come from the same row the page reads, so a new export changes the expectation too.
   const meta = JSON.parse(realFile("meta.json")) as Meta;

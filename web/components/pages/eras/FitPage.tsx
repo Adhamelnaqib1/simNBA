@@ -16,7 +16,7 @@ import {
   latestValue,
   rangeReading,
 } from "@/components/pages/eras/fitLogic";
-import { fitExample, opensWithExample } from "@/components/pages/eras/example";
+import { addressIsBare, fitExample } from "@/components/pages/eras/example";
 import { statName } from "@/components/pages/eras/eraLogic";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
@@ -24,7 +24,7 @@ import { PlayerPicker, type PickerPlayer } from "@/components/ui/PlayerPicker";
 import { sharedNames } from "@/components/ui/playerDetail";
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { TeamPicker, type TeamPickerTeam } from "@/components/ui/TeamPicker";
-import type { FieldFile, FitFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
+import type { FitFile, Meta, PlayersFile, TeamsFile } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { FitAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -41,20 +41,33 @@ interface FitFiles {
   readonly meta: Meta;
   readonly players: PlayersFile;
   readonly teams: TeamsFile;
-  readonly field: FieldFile;
-  readonly fit: FitFile;
+  /** The example the page opens with on a bare address; null with any part in the address, or when the data is missing. */
+  readonly example: FitState | null;
+  /** The fit file as read on a bare address, where the page waited for it; null when the tool reads it itself. */
+  readonly fitLoaded: { readonly fit: FitFile | null } | null;
 }
 
-/** The fit file is read with the others: the example the page opens with needs its players. */
+/**
+ * The page waits for the fit data only on a bare address, where the example needs it. A failed read
+ * leaves no example, and the page opens as it did before the example, with the picker reading again.
+ */
 async function loadFitFiles(source: PageSource): Promise<FitFiles> {
-  const [meta, players, teams, field, fit] = await Promise.all([
+  const bare = addressIsBare(typeof window === "undefined" ? "" : window.location.search);
+  const [meta, players, teams] = await Promise.all([
     source.data.loadMeta(),
     source.data.loadPlayers(),
     source.data.loadTeams(),
-    source.data.loadField(),
-    source.data.loadFit(),
   ]);
-  return { meta, players, teams, field, fit };
+  if (!bare) return { meta, players, teams, example: null, fitLoaded: null };
+  const [field, fit] = await Promise.all([
+    source.data.loadField().catch(() => null),
+    source.data.loadFit().catch(() => null),
+  ]);
+  const example =
+    field === null || fit === null
+      ? null
+      : fitExample(field, teams, new Set(fit.players.map((p) => p.playerId)));
+  return { meta, players, teams, example, fitLoaded: { fit } };
 }
 
 function knownFor(files: FitFiles): KnownIds {
@@ -125,15 +138,22 @@ function FitTool({
   readonly dropped: readonly Dropped[];
   readonly write: (state: FitState) => void;
 }) {
-  const [state, setState] = useState<FitState>(initial);
+  const [chosen, setState] = useState<FitState>(initial);
   const [open, setOpen] = useState<"player" | "team" | null>(null);
   // The fit data is read once this tool is on screen, so the first view never waits for it. A failed
   // load leaves fit null, so the picker keeps offering every player.
-  const [fit, setFit] = useState<FitFile | null>(null);
+  const [fit, setFit] = useState<FitFile | null>(files.fitLoaded?.fit ?? null);
   const readFit = useCallback((): void => {
     source.data.loadFit().then(setFit, () => undefined);
   }, [source]);
-  useEffect(readFit, [readFit]);
+  // Read on the first view only when the page did not read it already.
+  const fitLoaded = files.fitLoaded !== null;
+  useEffect(() => {
+    if (!fitLoaded) readFit();
+  }, [fitLoaded, readFit]);
+  // The example stands until the reader chooses something; it is not written, so the address stays bare.
+  const [touched, setTouched] = useState(false);
+  const state = touched || files.example === null ? chosen : files.example;
   // What the open picker lists. It is set on opening only, so no row moves under the visitor's finger.
   const [listed, setListed] = useState<FitFile | null>(null);
   function openPlayerPicker(): void {
@@ -164,6 +184,7 @@ function FitTool({
   const [keptHeight, setKeptHeight] = useState(EMPTY_HEIGHT);
 
   function update(next: FitState): void {
+    setTouched(true);
     setKeptHeight(resultFrame.current?.offsetHeight ?? EMPTY_HEIGHT);
     setState(next);
     write(next);
@@ -250,12 +271,7 @@ function FitTool({
 
 function FitRoute({ source, files }: { readonly source: PageSource; readonly files: FitFiles }) {
   const known = useMemo(() => knownFor(files), [files]);
-  const example = useMemo(
-    () => fitExample(files.field, files.teams, new Set(files.fit.players.map((p) => p.playerId))),
-    [files],
-  );
-  const decode = (text: string, keys: KnownIds) => opensWithExample(decodeFit(text, keys), text, example);
-  const link = useLinkState(decode, encodeFit, known);
+  const link = useLinkState(decodeFit, encodeFit, known);
   return (
     <FitTool
       key={link.epoch}

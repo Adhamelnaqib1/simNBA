@@ -66,7 +66,7 @@ test("the trade lab on a first visit opens with the two first-visit teams and a 
   expect(defaults).not.toBeNull();
   const watch = watchPage(page);
   await page.goto("/trade/");
-  await expect(page.getByText("Tap a player to send them to the other team.")).toBeVisible({
+  await expect(page.getByText("Tap or drag a player into the middle.")).toBeVisible({
     timeout: 5000,
   });
   await expect(page.getByRole("button", { name: "Change team" })).toHaveCount(2);

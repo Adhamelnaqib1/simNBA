@@ -360,9 +360,9 @@ const TRADE = "/parts/trade/";
 const AWAY_PLAYER = "Put Pia Lindqvist on the bench of Northfield";
 
 test.describe("trade lab", () => {
-  test("a bare address opens with the first-visit teams and says what to do in the result area", async ({ page }) => {
+  test("a bare address opens with the first-visit teams and says what to do at the top of the lab", async ({ page }) => {
     await page.goto(TRADE);
-    await expect(page.getByText("Tap a player to send them to the other team.")).toBeVisible();
+    await expect(page.getByText("Tap or drag a player into the middle.")).toBeVisible();
     await expect(page.getByText("Choose two teams, then tap a player.")).toHaveCount(0);
     await expect(page.getByText("Choose both teams first.")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
@@ -378,10 +378,10 @@ test.describe("trade lab", () => {
   });
 
   test("choosing two teams names the trade and invites a tap into the middle", async ({ page }) => {
-    await page.goto(TRADE);
-    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.goto(`${TRADE}?a=999999`);
+    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: /^(Choose|Change) team$/ }).click();
     await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
-    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: /^(Choose|Change) team$/ }).click();
     await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
     await expect(page.getByRole("heading", { level: 1, name: "Halvard and Northfield trade" })).toBeVisible();
     await expect(page.getByText("Tap or drag a player into the middle.").first()).toBeVisible();
@@ -530,10 +530,10 @@ test.describe("trade lab", () => {
   });
 
   test("each lane tray says what to do for its side", async ({ page }) => {
-    await page.goto(TRADE);
-    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.goto(`${TRADE}?a=999999`);
+    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: /^(Choose|Change) team$/ }).click();
     await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
-    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: /^(Choose|Change) team$/ }).click();
     await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
     await expect(page.getByRole("list", { name: "To Northfield" }).getByText("Tap or drag a player from Halvard here.")).toBeVisible();
     await expect(page.getByRole("list", { name: "To Halvard" }).getByText("Tap or drag a player from Northfield here.")).toBeVisible();
@@ -699,7 +699,7 @@ test.describe("games pages: width, states and long rosters", () => {
   test("when the trade files fail, Retry loads the trade lab", async ({ page }) => {
     await page.goto(`${TRADE}?case=firstFails`);
     await page.getByRole("button", { name: RETRY }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Trade lab|trade$/);
   });
 
   test("an engine failure says so, and Retry asks again and shows the result", async ({ page }) => {
@@ -753,7 +753,7 @@ test.describe("games pages: width, states and long rosters", () => {
   test("the trade lab says the files are loading, then shows the page", async ({ page }) => {
     await page.goto(`${TRADE}?case=loading`);
     await expect(page.getByText("Loading the data")).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name: "Trade lab" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Trade lab|trade$/);
   });
 });
 
@@ -792,7 +792,8 @@ test.describe("trade lab fixes", () => {
     const status = page.locator("p[data-lane]");
     const oneLine = () =>
       status.evaluate((el) => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1);
-    await page.goto(TRADE);
+    // A broken team opens the lab with nobody chosen; a bare address opens with the first-visit teams.
+    await page.goto(`${TRADE}?a=999999`);
     await expect(status).toBeVisible();
     expect(await oneLine(), "nobody chosen").toBe(true);
     await page.goto(`${TRADE}?a=4&b=1`);
@@ -1200,10 +1201,11 @@ test.describe("a player on both teams", () => {
   });
 
   test("picking the two teams by hand gives the same lab, with the line and the player on Northfield only", async ({ page }) => {
-    await page.goto(`${TRADE}?${SHARED_CASE}`);
-    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: "Choose team" }).click();
+    // A broken team opens the lab with nobody chosen, as this test needs.
+    await page.goto(`${TRADE}?${SHARED_CASE}&a=999999`);
+    await page.getByRole("region", { name: "First team players" }).getByRole("button", { name: /^(Choose|Change) team$/ }).click();
     await page.getByRole("dialog", { name: "Choose the first team" }).getByText("Halvard Tides").click();
-    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: "Choose team" }).click();
+    await page.getByRole("region", { name: "Second team players" }).getByRole("button", { name: /^(Choose|Change) team$/ }).click();
     await page.getByRole("dialog", { name: "Choose the second team" }).getByText("Northfield Kestrels").click();
     await expect(page.getByText(SHARED_LINE)).toBeVisible();
     await expect(page.getByRole("region", { name: "Halvard players" }).getByText(QUINCY)).toHaveCount(0);
