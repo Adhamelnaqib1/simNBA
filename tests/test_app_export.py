@@ -152,6 +152,15 @@ def test_draw_rounding_error_is_below_tolerance() -> None:
     assert np.abs(decoded[:2] - values[0]).max() < 0.005
 
 
+def test_draw_scale_is_the_coarsest_power_of_two_whose_rounding_error_is_below_the_limit() -> None:
+    # Rounding to a step of s is off by at most s / 2. The scale must keep that below the limit,
+    # and the next coarser step (2 * DRAW_SCALE, error DRAW_SCALE) must not, or the file is
+    # needlessly larger than it has to be.
+    assert ex.DRAW_SCALE / 2 < ex.ROUNDING_LIMIT
+    assert ex.DRAW_SCALE >= ex.ROUNDING_LIMIT
+    assert ex.DRAW_SCALE == 2.0**-7
+
+
 # ---------------------------------------------------------------- minutes
 
 
