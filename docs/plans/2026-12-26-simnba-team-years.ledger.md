@@ -28,3 +28,5 @@ Held-out run of the season model: started once from 352dd1d (clean tree), 2024-2
 Held-out result (60 team seasons, 2024-25 and 2025-26, ratings to 2023-24, real minutes): RMSE 9.86 wins against 12.74 for last season's win share, z 2.53, beats; each season alone is a tie (z 1.83 and 1.73); real wins in the 95% range 54 of 60 (90%). Files copied to this worktree's models/app_season and outputs/app_season
 Task T2: complete (branch feat/simnba-team-years-t2, commits 02f7ba7..352dd1d, approved in review round 2 | 3 parked)
 Wave 1: merged into feat/simnba-team-years
+Wave 1 integration gate: Python 2,259 passed, 30 skipped (3 parts, real database), ruff, format, mypy clean; site 1,229 passed, 14 skipped, typecheck and lint clean. A first run showed 12 failures: real-data tests had opened the small 2026-27 database at the default path; it now lies in data/processed/current/ of this worktree
+Wave 2: dispatched T4, T5, T6 (worktrees simNBA-worktrees/ty-t4 to ty-t6)
