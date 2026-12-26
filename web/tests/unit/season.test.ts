@@ -6,7 +6,14 @@
 import { describe, expect, it } from "vitest";
 
 import seasonGolden from "../golden/season.json";
-import { gameWinChance, possessionCount, simulateSeason, type SeasonInput } from "@/lib/model/season";
+import { gameWinChance, possessionCount, simulateSeason, type SeasonInput, type SeasonOutput } from "@/lib/model/season";
+import { createSeasonEngine } from "@/lib/engine/season";
+import { createDataLoaders, DATA_BASE, type DataIo, type DataLoaders, type Draws } from "@/lib/data/load";
+import type { Meta, PlayersFile, SeasonFile, SeasonIndex, Slot } from "@/lib/data/types";
+import type { Outcome, SeasonAnswer } from "@/lib/results/types";
+import type { SeasonState } from "@/lib/state/url";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { runSeasonRequest } from "@/lib/model/seasonRun";
 import { runSeasonInWorker } from "@/lib/model/seasonClient";
 import type { WorkerPort } from "@/lib/model/simulateClient";
@@ -335,5 +342,278 @@ describe("the season worker's run and client", () => {
     );
     await expect(run).rejects.toMatchObject({ name: "AbortError" });
     expect(made).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------- the engine's season answer
+
+const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));
+
+/** Loaders over the fixture files, through a fake network, as engineGames.test.ts does. */
+function fixtureData(requests: string[] = []): DataLoaders {
+  const io: DataIo = {
+    fetch: async (url: string): Promise<Response> => {
+      const file = url.startsWith(DATA_BASE) ? url.slice(DATA_BASE.length) : url;
+      requests.push(file);
+      const path = `${FIXTURE_DIR}${file}`;
+      if (!existsSync(path)) return new Response(null, { status: 404 });
+      return new Response(new Uint8Array(readFileSync(path)), { status: 200 });
+    },
+  };
+  return createDataLoaders(io);
+}
+
+function fixtureJson<T>(file: string): T {
+  return JSON.parse(readFileSync(`${FIXTURE_DIR}${file}`, "utf8")) as T;
+}
+
+const SEASON_2012 = fixtureJson<SeasonFile>("seasons/2012-13.json");
+const SEASON_2025 = fixtureJson<SeasonFile>("seasons/2025-26.json");
+const SEASON_INDEX = fixtureJson<SeasonIndex>("seasons/index.json");
+const FIXTURE_META = fixtureJson<Meta>("meta.json");
+const FIXTURE_PLAYERS = fixtureJson<PlayersFile>("players.json");
+
+/** The fixture 2012-13 team 1 as a built team: its own roster, pace and season. */
+function builtState(overrides: Partial<SeasonState> = {}): SeasonState {
+  const team = SEASON_2012.teams.find((entry) => entry.id === 1);
+  return {
+    team: 1,
+    season: "2012-13",
+    slots: (team?.roster ?? []).map((slot) => ({ ...slot })),
+    floor: [],
+    in: "2025-26",
+    replaces: 2,
+    seed: 42,
+    ...overrides,
+  };
+}
+
+/** The pure model, as the worker runs it, for the engine's tests. */
+const inline = (input: SeasonInput): Promise<SeasonOutput> => Promise.resolve(simulateSeason(input));
+
+async function seasonOutcome(state: SeasonState, requests: string[] = []): Promise<Outcome<SeasonAnswer>> {
+  return createSeasonEngine(fixtureData(requests), inline).season(state, new AbortController().signal);
+}
+
+function answerOf(outcome: Outcome<SeasonAnswer>): SeasonAnswer {
+  if (!outcome.ok) throw new Error(`expected an answer, got ${JSON.stringify(outcome.problem)}`);
+  return outcome.value;
+}
+
+/** Each rated player's column in the fixture draws, and the draws themselves. */
+async function ratingsOf(): Promise<{ draws: Draws; column: Map<number, number> }> {
+  const data = fixtureData();
+  const draws = await data.loadDraws();
+  const column = new Map<number, number>();
+  for (const player of FIXTURE_PLAYERS.players) if (player.draw !== null) column.set(player.id, player.draw);
+  return { draws, column };
+}
+
+/**
+ * The net rating of a roster in every draw, written out from the model's definition: for each
+ * draw, the sum of minutes over 48 times offence plus defence, unrated players at 0.
+ */
+function netRowOf(slots: readonly Slot[], ratings: { draws: Draws; column: Map<number, number> }): Float64Array {
+  const { draws, column } = ratings;
+  const net = new Float64Array(draws.draws);
+  for (const slot of slots) {
+    const col = column.get(slot.playerId);
+    if (col === undefined) continue;
+    const share = slot.minutes / 48;
+    for (let b = 0; b < draws.draws; b += 1) {
+      net[b] = (net[b] ?? 0) + share * ((draws.offence[col]?.[b] ?? 0) + (draws.defence[col]?.[b] ?? 0));
+    }
+  }
+  return net;
+}
+
+/**
+ * The mean wins of every team, worked out by the pure model straight from the fixture files: the
+ * replaced team's row is the built roster's, its pace the built team's, its games the replaced
+ * team's. The engine's answer must give these means exactly.
+ */
+async function referenceMeans(state: SeasonState): Promise<{ means: number[]; watch: number }> {
+  const ratings = await ratingsOf();
+  const played = state.in === "2025-26" ? SEASON_2025 : SEASON_2012;
+  const built = state.season === "2012-13" ? SEASON_2012 : SEASON_2025;
+  const teams = played.teams.length;
+  const watch = played.teams.findIndex((team) => team.id === state.replaces);
+  const net = new Float64Array(ratings.draws.draws * teams);
+  const pace = new Float64Array(teams);
+  played.teams.forEach((team, t) => {
+    const roster = t === watch ? state.slots : team.roster;
+    const row = netRowOf(roster, ratings);
+    for (let b = 0; b < row.length; b += 1) net[b * teams + t] = row[b] ?? 0;
+    pace[t] = t === watch ? (built.teams.find((entry) => entry.id === state.team)?.pace ?? 0) : team.pace;
+  });
+  const output = simulateSeason({
+    net,
+    teams,
+    missSd: SEASON_INDEX.model.missSd,
+    pace,
+    schedule: Int32Array.from(played.games.flat()),
+    hca: SEASON_INDEX.model.hca,
+    sigma: SEASON_INDEX.model.sigma,
+    sims: SEASON_INDEX.model.sims,
+    seed: state.seed,
+    conf: Uint8Array.from(played.teams.map((team) => (team.conf === "East" ? 0 : 1))),
+    watch,
+  });
+  const means = played.teams.map((_, t) => {
+    let total = 0;
+    for (let s = 0; s < SEASON_INDEX.model.sims; s += 1) total += output.wins[s * teams + t] ?? 0;
+    return total / SEASON_INDEX.model.sims;
+  });
+  return { means, watch };
+}
+
+describe("the season answer's refusals", () => {
+  it("is incomplete while the built team, its season, the season to play or the team replaced is missing", async () => {
+    for (const state of [
+      builtState({ team: null }),
+      builtState({ season: null }),
+      builtState({ in: null }),
+      builtState({ replaces: null }),
+    ]) {
+      expect(await seasonOutcome(state)).toEqual({ ok: false, problem: { kind: "incomplete" } });
+    }
+  });
+
+  it("names a built team that is not in its season file, with its id", async () => {
+    await expect(seasonOutcome(builtState({ team: 99 }))).rejects.toThrow(/99/);
+  });
+
+  it("names a replaced team that is not in the season it plays, with its id", async () => {
+    await expect(seasonOutcome(builtState({ replaces: 99 }))).rejects.toThrow(/99/);
+  });
+
+  it("names an unknown player in the built roster", async () => {
+    const slots = [...builtState().slots.slice(0, 9), { playerId: 9999, minutes: 8.73 }];
+    expect(await seasonOutcome(builtState({ slots }))).toEqual({
+      ok: false,
+      problem: { kind: "unknown_player", playerId: 9999 },
+    });
+  });
+
+  it("names a built roster with too few players", async () => {
+    expect(await seasonOutcome(builtState({ slots: builtState().slots.slice(0, 4) }))).toEqual({
+      ok: false,
+      problem: { kind: "too_few_players", count: 4 },
+    });
+  });
+
+  it("names a built roster whose minutes do not total 240", async () => {
+    const slots = builtState().slots.map((slot, i) => (i === 0 ? { ...slot, minutes: slot.minutes - 8 } : slot));
+    expect(await seasonOutcome(builtState({ slots }))).toEqual({
+      ok: false,
+      problem: { kind: "minutes_total", total: 232 },
+    });
+  });
+
+  it("names a built roster with one player over 48 minutes", async () => {
+    const slots = builtState().slots.map((slot, i) => (i === 0 ? { ...slot, minutes: 60 } : slot));
+    expect(await seasonOutcome(builtState({ slots }))).toEqual({
+      ok: false,
+      problem: { kind: "minutes_player", playerId: 101, minutes: 60 },
+    });
+  });
+
+  it("is refused at once after an abort, and asks for no file", async () => {
+    const requests: string[] = [];
+    const controller = new AbortController();
+    controller.abort();
+    const engine = createSeasonEngine(fixtureData(requests), inline);
+    await expect(engine.season(builtState(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toEqual([]);
+  });
+});
+
+describe("the season answer", () => {
+  it("gives every team the mean wins the pure model gives on the files, so the built team is the replaced row", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    const reference = await referenceMeans(builtState());
+    answer.table.forEach((row, t) => {
+      expect(row.wins.point).toBeCloseTo(reference.means[t] ?? NaN, 9);
+    });
+  });
+
+  it("has the mean wins of all teams add up to the games of the season", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    const total = answer.table.reduce((sum, row) => sum + row.wins.point, 0);
+    expect(total).toBeCloseTo(SEASON_2025.games.length, 9);
+  });
+
+  it("gives an identical built team the same means as the season file's own roster", async () => {
+    // The built team is the team it replaces, rebuilt from the same file: nothing may change.
+    const same = builtState({ team: 2, season: "2025-26", slots: SEASON_2025.teams[1]?.roster ?? [], replaces: 2 });
+    const answer = answerOf(await seasonOutcome(same));
+    const reference = await referenceMeans(same);
+    expect(answer.table[reference.watch]?.wins.point ?? NaN).toBeCloseTo(reference.means[reference.watch] ?? NaN, 9);
+  });
+
+  it("gives the built team the replaced team's conference, record and a built flag, and no other row the flag", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    const replaced = SEASON_2025.teams.find((team) => team.id === 2);
+    const built = answer.table.filter((entry) => entry.built);
+    expect(built).toEqual([
+      expect.objectContaining({ teamId: 1, conf: replaced?.conf, record: replaced?.record }),
+    ]);
+  });
+
+  it("counts the replaced team's games for the built team", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    const games = SEASON_2025.games.filter(([h, a]) => h === 1 || a === 1).length;
+    expect(answer.games).toBe(games);
+  });
+
+  it("gives the tiers of the simulator entry of meta.json, the seed of the state and the simulated seasons", async () => {
+    const answer = answerOf(await seasonOutcome(builtState({ seed: 7 })));
+    expect(answer.tiers).toEqual(FIXTURE_META.provenance.simulator.tiers);
+    expect(answer.seed).toBe(7);
+    expect(answer.seasons).toBe(SEASON_INDEX.model.sims);
+  });
+
+  it("names the built team's unrated players with minutes, and no others", async () => {
+    // 108 has no rating and plays 18.91 minutes for the built team.
+    const answer = answerOf(await seasonOutcome(builtState()));
+    expect(answer.unrated).toEqual([108]);
+  });
+
+  it("gives the win counts ascending, adding up to the simulated seasons", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    const wins = answer.winCounts.map((entry) => entry.wins);
+    expect(wins).toEqual([...wins].sort((a, b) => a - b));
+    expect(answer.winCounts.reduce((sum, entry) => sum + entry.seasons, 0)).toBe(SEASON_INDEX.model.sims);
+  });
+
+  it("gives the built team's place and its shares, first within top eight within one", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    expect(answer.place.average).toBeGreaterThanOrEqual(1);
+    expect(answer.place.first).toBeLessThanOrEqual(answer.place.topEight);
+    expect(answer.place.topEight).toBeLessThanOrEqual(1);
+  });
+
+  it("gives a stronger built team more wins than a weaker one, from the same replaced row", async () => {
+    // Each 2012-13 team in turn replaces team 2 of 2025-26: the mean wins must order like the nets.
+    const ratings = await ratingsOf();
+    const candidates = SEASON_2012.teams.map((team) => {
+      const net = netRowOf(team.roster, ratings);
+      return { team, net: mean([...net]) };
+    });
+    const strongest = candidates.reduce((a, b) => (b.net > a.net ? b : a));
+    const weakest = candidates.reduce((a, b) => (b.net < a.net ? b : a));
+    expect(strongest.net).toBeGreaterThan(weakest.net);
+    const winsOf = async (id: number): Promise<number> => {
+      const picked = SEASON_2012.teams.find((team) => team.id === id);
+      const slots = (picked?.roster ?? []).map((slot) => ({ ...slot }));
+      return answerOf(await seasonOutcome(builtState({ team: id, slots }))).wins.point;
+    };
+    expect(await winsOf(strongest.team.id)).toBeGreaterThan(await winsOf(weakest.team.id));
+  });
+
+  it("gives the built team a range around its mean", async () => {
+    const answer = answerOf(await seasonOutcome(builtState()));
+    expect(answer.wins.lo).toBeLessThanOrEqual(answer.wins.point);
+    expect(answer.wins.point).toBeLessThanOrEqual(answer.wins.hi);
   });
 });
