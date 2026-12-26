@@ -65,6 +65,7 @@ _BLOCK_CELLS = (
     1_000_000  # cells of one (seasons x games) array; keeps peak memory well below 200 MB
 )
 _GAMELOG = "raw_leaguegamelog__t"
+_SCHEDULE = "raw_scheduleleaguev2__seasongames"
 HELDOUT_RUNS = "heldout_runs.jsonl"
 SEASON_FILE = "season.json"
 ROWS_FILE = "rows.parquet"
@@ -233,9 +234,12 @@ def carry_over_wins(
 def season_schedule(con: duckdb.DuckDBPyConnection, season: str) -> pd.DataFrame:
     """Played regular-season games of ``season``: game_id, home_team_id, away_team_id.
 
-    The home row of a game is the one whose matchup contains "vs."; the away row has " @ ".
-    Neutral-site games list both teams with "@" and no "vs." row. Every game must have exactly
-    one home and one away row, and the two teams must differ; anything else raises ValueError.
+    The home row of a game is the one whose matchup contains "vs.". A game with exactly one home
+    and one away row is taken as the log shows it. A neutral-site game lists both teams with "@"
+    and no "vs." row; its home and away teams come from the schedule table, which must hold one
+    row for it naming the same two teams. Such a game gets the usual home edge although it was
+    played on neutral ground, a small simplification of the margin model. Any other shape (for
+    example two "vs." rows) raises ValueError, and so does a neutral game the schedule cannot place.
     """
     rows = con.execute(
         f"SELECT game_id, team_id, matchup FROM {_GAMELOG} "
@@ -261,25 +265,70 @@ def season_schedule(con: duckdb.DuckDBPyConnection, season: str) -> pd.DataFrame
     for side in ("home", "away"):
         if side not in counts:
             counts[side] = 0
-    bad = counts.index[(counts["home"] != 1) | (counts["away"] != 1)]
+    regular = (counts["home"] == 1) & (counts["away"] == 1)
+    neutral = (counts["home"] == 0) & (counts["away"] == 2)
+    bad = counts.index[~(regular | neutral)]
     if len(bad):
         raise ValueError(
-            f"{len(bad)} game(s) in {season} do not have exactly one home and one away row, "
-            f"for example {sorted(bad)[0]}; neutral-site games have no 'vs.' row"
+            f"{len(bad)} game(s) in {season} have neither one home and one away row nor two "
+            f"'@' rows, for example {sorted(bad)[0]}"
         )
-    home = sides[sides["side"] == "home"].set_index("game_id")["team_id"]
-    away = sides[sides["side"] == "away"].set_index("game_id")["team_id"]
+    home_of = sides[sides["side"] == "home"].set_index("game_id")["team_id"].to_dict()
+    away_of = sides[sides["side"] == "away"].set_index("game_id")["team_id"].to_dict()
+    neutral_ids = [str(g) for g in counts.index[neutral]]
+    for game, (home, away) in _neutral_sides(con, season, sides, neutral_ids).items():
+        home_of[game] = home
+        away_of[game] = away
+    games = [str(g) for g in counts.index]
     out = pd.DataFrame(
         {
-            "game_id": counts.index.to_numpy(dtype=object),
-            "home_team_id": home.reindex(counts.index).to_numpy(dtype="int64"),
-            "away_team_id": away.reindex(counts.index).to_numpy(dtype="int64"),
+            "game_id": games,
+            "home_team_id": np.array([home_of[g] for g in games], dtype="int64"),
+            "away_team_id": np.array([away_of[g] for g in games], dtype="int64"),
         }
     )
     same = out["home_team_id"] == out["away_team_id"]
     if same.any():
         raise ValueError(f"game {out.loc[same, 'game_id'].iloc[0]} lists one team as both sides")
     return out.sort_values("game_id", ignore_index=True)
+
+
+def _neutral_sides(
+    con: duckdb.DuckDBPyConnection, season: str, sides: pd.DataFrame, games: list[str]
+) -> dict[str, tuple[int, int]]:
+    """Home and away team of each neutral-site game, from the schedule table.
+
+    Each game needs exactly one schedule row for ``season`` naming the same two teams as the game
+    log. Anything else raises ValueError naming the game.
+    """
+    if not games:
+        return {}
+    logged = {
+        game: {int(t) for t in team}
+        for game, team in sides[sides["side"] == "away"].groupby("game_id")["team_id"]
+    }
+    marks = ", ".join("?" for _ in games)
+    sched = con.execute(
+        "SELECT game_id, CAST(home_team__team_id AS BIGINT) AS home, "
+        "CAST(away_team__team_id AS BIGINT) AS away "
+        f"FROM {_SCHEDULE} WHERE season = ? AND game_id IN ({marks})",
+        [season, *games],
+    ).df()
+    sched["game_id"] = sched["game_id"].astype(str)
+    out: dict[str, tuple[int, int]] = {}
+    for game in games:
+        rows = sched[sched["game_id"] == game]
+        if rows.empty:
+            raise ValueError(f"neutral-site game {game} in {season} has no schedule row")
+        if len(rows) > 1:
+            raise ValueError(f"neutral-site game {game} in {season} has {len(rows)} schedule rows")
+        home, away = int(rows["home"].iloc[0]), int(rows["away"].iloc[0])
+        if {home, away} != logged[game] or home == away:
+            raise ValueError(
+                f"neutral-site game {game}: the schedule names other teams than the game log"
+            )
+        out[game] = (home, away)
+    return out
 
 
 def real_wins(con: duckdb.DuckDBPyConnection, season: str) -> pd.DataFrame:

@@ -36,6 +36,7 @@ LAL = 1610612747
 GSW = 1610612744
 BOS = 1610612738
 MIA = 1610612748
+WAS = 1610612764
 
 ALTERNATING = np.array([[0, 1], [1, 0]] * 615, dtype=np.int64)  # 1,230 games, venue alternates
 
@@ -254,13 +255,24 @@ def test_carry_over_refuses_a_season_with_no_games() -> None:
 # ---------------------------------------------------------------- schedule and results
 
 
-def _log_db(rows: list[tuple[Any, ...]]) -> duckdb.DuckDBPyConnection:
+def _log_db(
+    rows: list[tuple[Any, ...]], schedule: list[tuple[Any, ...]] | None = None
+) -> duckdb.DuckDBPyConnection:
+    """In-memory game log, and the schedule table (empty unless ``schedule`` rows are given)."""
     con = duckdb.connect(":memory:")
     con.execute(
         "CREATE TABLE raw_leaguegamelog__t (season VARCHAR, season_id VARCHAR, game_id VARCHAR, "
         'team_id BIGINT, matchup VARCHAR, wl VARCHAR, "min" BIGINT)'
     )
     con.executemany("INSERT INTO raw_leaguegamelog__t VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+    con.execute(
+        "CREATE TABLE raw_scheduleleaguev2__seasongames (game_id VARCHAR, season VARCHAR, "
+        "home_team__team_id BIGINT, away_team__team_id BIGINT)"
+    )
+    if schedule:
+        con.executemany(
+            "INSERT INTO raw_scheduleleaguev2__seasongames VALUES (?, ?, ?, ?)", schedule
+        )
     return con
 
 
@@ -310,13 +322,43 @@ def test_schedule_refuses_a_game_with_two_home_rows() -> None:
         season_schedule(_log_db(rows), "2024-25")
 
 
-def test_schedule_refuses_a_neutral_game_with_no_home_row() -> None:
-    rows = [
-        ("2024-25", "22024", "0022400147", MIA, "MIA @ WAS", "W", 240),
-        ("2024-25", "22024", "0022400147", 1610612764, "WAS @ MIA", "L", 240),
+NEUTRAL_LOG = [
+    ("2024-25", "22024", "0022400147", MIA, "MIA @ WAS", "W", 240),
+    ("2024-25", "22024", "0022400147", WAS, "WAS @ MIA", "L", 240),
+]
+
+
+def test_neutral_game_takes_home_and_away_from_the_schedule() -> None:
+    # The log lists MIA first; the schedule names WAS as home. The schedule decides.
+    schedule = [("0022400147", "2024-25", WAS, MIA)]
+    frame = season_schedule(_log_db(NEUTRAL_LOG, schedule), "2024-25")
+    assert frame.to_dict("records") == [
+        {"game_id": "0022400147", "home_team_id": WAS, "away_team_id": MIA}
     ]
+
+
+def test_neutral_game_keeps_the_schedules_order_when_it_matches_the_log() -> None:
+    schedule = [("0022400147", "2024-25", MIA, WAS)]
+    frame = season_schedule(_log_db(NEUTRAL_LOG, schedule), "2024-25")
+    assert frame.loc[0, "home_team_id"] == MIA
+    assert frame.loc[0, "away_team_id"] == WAS
+
+
+def test_neutral_game_without_a_schedule_row_is_refused() -> None:
     with pytest.raises(ValueError, match="0022400147"):
-        season_schedule(_log_db(rows), "2024-25")
+        season_schedule(_log_db(NEUTRAL_LOG), "2024-25")
+
+
+def test_neutral_game_whose_schedule_names_other_teams_is_refused() -> None:
+    schedule = [("0022400147", "2024-25", WAS, BOS)]
+    with pytest.raises(ValueError, match="0022400147"):
+        season_schedule(_log_db(NEUTRAL_LOG, schedule), "2024-25")
+
+
+def test_neutral_game_with_a_duplicated_schedule_row_is_refused() -> None:
+    schedule = [("0022400147", "2024-25", WAS, MIA), ("0022400147", "2024-25", MIA, WAS)]
+    with pytest.raises(ValueError, match="0022400147"):
+        season_schedule(_log_db(NEUTRAL_LOG, schedule), "2024-25")
 
 
 def test_schedule_refuses_a_matchup_it_cannot_read() -> None:
