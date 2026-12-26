@@ -93,3 +93,5 @@ Task T8: R3 and m5 done by Opus (22ecffd, e5a98f1; site 1,366 passed, 14 skipped
 Decision: the "other teams' minutes" wording is extended to a team of another year that plays in the running season — its own minutes are not partial either, one condition — cost if wrong: one sentence
 Task T8: wording extended (9db8ff0; site 1,367 passed, 14 skipped; e2e season 106 passed). Last scoped re-review running
 Note: url.test.ts "10,000 random strings" passes its 5 s limit only when the Mac is not overloaded (0.6 s alone, 3.9 s in a full run); run the gate's unit tests with --maxWorkers=2, every test included
+Task T8: complete (branch feat/simnba-team-years-t8, commits 3ee7c6c..9db8ff0, approved in review round 4; both R3 faults caught; unit 1,367 passed, e2e season 106 passed). Merge waits for T7 (plan order)
+Follow-up for T9: T7 gives the shared Answer an announceFirst prop; the season page should pass it too (parked M2), with an e2e check
