@@ -52,3 +52,11 @@
   display: flex;
   flex-wrap: wrap;
 }
+
+/* The status line and, when a year failed, its Retry on one row. */
+.statusRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}

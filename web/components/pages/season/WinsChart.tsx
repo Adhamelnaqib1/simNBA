@@ -5,14 +5,12 @@ import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { TableSwitch } from "@/components/charts/TableSwitch";
 import { useWidth } from "@/components/charts/useWidth";
 import { count, plain } from "@/components/ui/format";
-import type { WinBar } from "@/components/pages/season/seasonTable";
+import { type WinBar, averageX as averagePosition, axisStep } from "@/components/pages/season/seasonTable";
 
 import styles from "./WinsChart.module.css";
 
 const HEIGHT = 180;
 const DEFAULT_WIDTH = 640;
-/** A label under every this many win totals. */
-const LABEL_EVERY = 10;
 
 export interface WinsChartProps {
   /** Every win total from 0 to the games, with its simulated seasons (0 where none had it). */
@@ -29,9 +27,9 @@ function barWords(bar: WinBar): string {
 }
 
 /**
- * Simulated seasons per win total. A bar for each total, the taller the more seasons. The same
- * numbers are in a table behind the switch. Arrow keys read out one bar at a time, as the margin
- * chart does, so the bars are not only for a pointer.
+ * Simulated seasons per win total: a bar for each total, the taller the more seasons, with the
+ * average marked by a dashed line. The same numbers are in a table behind the switch. A press or a
+ * tap reads out one bar, and the arrow keys move from bar to bar, as the margin chart does.
  */
 export function WinsChart({ bars, teamName, average }: WinsChartProps) {
   const [plotRef, width] = useWidth<HTMLDivElement>(DEFAULT_WIDTH);
@@ -46,7 +44,8 @@ export function WinsChart({ bars, teamName, average }: WinsChartProps) {
   const shown = bars.filter((bar) => bar.seasons > 0);
   const first = bars[0]?.wins ?? 0;
   // A bar's centre is at its win total, so the average is drawn at its own place between the centres.
-  const averageX = Math.min(width, Math.max(0, (average - first + 0.5) * slot));
+  const averageX = Math.min(width, Math.max(0, averagePosition(average, first, slot)));
+  const step = axisStep(bars);
   const readAt = (event: PointerEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
     setActive(Math.min(bars.length - 1, Math.max(0, Math.floor((event.clientX - box.left) / slot))));
@@ -81,7 +80,7 @@ export function WinsChart({ bars, teamName, average }: WinsChartProps) {
         <TableSwitch isSelected={showTable} onChange={setShowTable} />
       </figcaption>
       {showTable ? (
-        <div className={styles.tableWrap}>
+        <div className={styles.tableWrap} role="region" tabIndex={0} aria-label={`Simulated seasons by wins, ${teamName}`}>
           <table className={styles.table}>
             <caption className={styles.tableCaption}>{`Simulated seasons by wins, ${teamName}`}</caption>
             <thead>
@@ -135,7 +134,7 @@ export function WinsChart({ bars, teamName, average }: WinsChartProps) {
           </div>
           <div className={styles.axis} aria-hidden="true">
             {bars.map((bar, index) =>
-              bar.wins % LABEL_EVERY === 0 ? (
+              bar.wins % step === 0 ? (
                 <span key={bar.wins} className={styles.tick} style={{ left: `${(index + 0.5) * slot}px` }}>
                   {count(bar.wins)}
                 </span>

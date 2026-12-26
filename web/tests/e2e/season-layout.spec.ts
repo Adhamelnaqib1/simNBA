@@ -66,8 +66,9 @@ test.describe("season simulator page", () => {
 
   test("the test and the rating notes are on the result", async ({ page }) => {
     await playFirst(page);
-    await expect(page.getByText(/^Held-out seasons .+: the average miss was \d\.\d wins/)).toBeVisible();
-    await expect(page.getByText(/real win totals were inside the model's 95% range\. The test used real minutes/)).toBeVisible();
+    await expect(page.getByText(/^Test seasons 2024-25 and 2025-26: the typical miss was \d\.\d wins/)).toBeVisible();
+    await expect(page.getByText(/real win totals \(\d+%\) were inside the range, which aims at 95%\./)).toBeVisible();
+    await expect(page.getByText("The test's ratings stopped at 2023-24; the page's also cover 2025-26.")).toBeVisible();
     // Each thing the estimate box says is said once: the tiers, and the one rating from its first season.
     await expect(page.getByText(/One rating covers all of a player's seasons since \d{4}-\d{2}\./)).toHaveCount(1);
     await expect(page.getByText(/Built from play-by-play/)).toHaveCount(1);
@@ -302,6 +303,118 @@ test.describe("season page motion", () => {
     const scrolls = await page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls);
     expect(scrolls).toContain("smooth");
   });
+});
+
+test.describe("season page review checks", () => {
+  test("the real record is the replaced team's, under its own city", async ({ page }) => {
+    // Northfield builds and replaces Bayport in 2025-26, whose sample record is 37 and 45.
+    await page.goto(`${THIRTY}&t=1&y=2025-26&in=2025-26&r=2`);
+    await playButton(page).click();
+    await expect(page.getByText("Bayport really won 37 and lost 45.")).toBeVisible();
+  });
+
+  test("the minutes sentence names the season played, not the season of the rosters", async ({ page }) => {
+    await page.goto(`${SEASON}?t=1&y=2025-26&in=2012-13&r=2`);
+    await playButton(page).click();
+    await expect(page.getByText(/^Every other team plays with the minutes its players really had in the season it plays\./)).toBeVisible();
+    await expect(page.getByText(/^For 2012-13 the minutes/)).toHaveCount(0);
+  });
+
+  test("a team built from an earlier year says whose roster and minutes they are", async ({ page }) => {
+    await page.goto(`${SEASON}?t=1&y=2012-13&in=2025-26&r=2`);
+    await expect(page.getByText("The roster and minutes are those of 2012-13; one rating per player for all his years.")).toBeVisible();
+  });
+
+  test("a team that replaces a West team says it finishes in the West", async ({ page }) => {
+    // Team 3 is a West team in the sample season, so the built team's place is in the West.
+    await page.goto(`${SEASON}?t=1&y=2025-26&in=2025-26&r=3`);
+    await playButton(page).click();
+    await expect(page.getByText("Average place in the West: 1.5, where 1 is first.")).toBeVisible();
+  });
+
+  test("changing the year writes the address", async ({ page }) => {
+    await page.goto(SEASON);
+    await page.getByRole("combobox", { name: "Plays in the season" }).selectOption("2012-13");
+    await expect(page).toHaveURL(/[?&]in=2012-13/);
+  });
+
+  test("changing the team takes the result away", async ({ page }) => {
+    await playFirst(page);
+    await page.getByRole("button", { name: "Change team" }).click();
+    await page.getByRole("listbox", { name: /^Teams of / }).getByRole("option").nth(1).click();
+    await expect(resultHeading(page)).toHaveCount(0);
+  });
+
+  test("a year whose teams are loading or failed says so on the one status line", async ({ page }) => {
+    await page.goto(`${SEASON}?case=yearLate`);
+    await page.getByRole("combobox", { name: "Plays in the season" }).selectOption("2012-13");
+    await expect(page.locator("[role=status]", { hasText: "Getting the teams of 2012-13." })).toHaveCount(1);
+  });
+
+  test("Retry by keyboard leaves the focus on the year", async ({ page }) => {
+    await page.goto(`${SEASON}?case=yearFails`);
+    await page.getByRole("combobox", { name: "Plays in the season" }).selectOption("2012-13");
+    const retry = page.getByRole("button", { name: "Retry" });
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("combobox", { name: "Plays in the season" })).toBeFocused();
+  });
+
+  test("New games moves a seed at the largest value to 0, and the address keeps it valid", async ({ page }) => {
+    await page.goto(`${SEASON}?t=1&y=2025-26&in=2025-26&r=2&seed=2147483647`);
+    await playButton(page).click();
+    await page.getByRole("button", { name: "New games" }).click();
+    await expect(page.getByText("Seed 0: the same choices give the same seasons.")).toBeVisible();
+    await expect(page).toHaveURL(/seed=0(&|$)/);
+  });
+
+  test("the wins table scrolls by keyboard, and has no accessibility violations open, light and dark, at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await playFirst(page);
+      await page.locator("figure").filter({ has: page.getByRole("switch", { name: "Show as table" }) }).getByText("Show as table").click();
+      const region = page.getByRole("region", { name: /^Simulated seasons by wins/ });
+      await expect(region).toHaveAttribute("tabindex", "0");
+      await region.focus();
+      await expect(region).toBeFocused();
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(results.violations).toEqual([]);
+    }
+  });
+
+  for (const width of [320, 390] as const) {
+    test(`no team name or season breaks inside a word at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await playThirty(page);
+      const broken = await page.evaluate(() => {
+        const words = ["Timberwolves", "2025-26"];
+        const found: string[] = [];
+        const cells = document.querySelectorAll("section[aria-label$='conference standings'] th, section[aria-label$='conference standings'] td");
+        for (const cell of cells) {
+          for (const word of words) {
+            const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            let node = walker.nextNode();
+            while (node !== null) {
+              const text = node.textContent ?? "";
+              const at = text.indexOf(word);
+              if (at >= 0) {
+                const range = document.createRange();
+                range.setStart(node, at);
+                range.setEnd(node, at + word.length);
+                // A word split across lines has a box on each line; the collapsed space at a line end is no box.
+                const lines = new Set([...range.getClientRects()].filter((box) => box.width > 1).map((box) => Math.round(box.top)));
+                if (lines.size > 1) found.push(word);
+              }
+              node = walker.nextNode();
+            }
+          }
+        }
+        return found;
+      });
+      expect(broken).toEqual([]);
+    });
+  }
 });
 
 const FIXTURE_DIR = fileURLToPath(new URL("../fixtures/data/", import.meta.url));

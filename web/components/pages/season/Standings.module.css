@@ -32,18 +32,20 @@
 
 .table {
   width: 100%;
-  table-layout: fixed;
+  /* Columns take the width their longest word needs, so the name is never cut or split. */
+  table-layout: auto;
   border-collapse: collapse;
   font-size: var(--size-small);
 }
 
 .table th,
 .table td {
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-2) var(--space-1);
   border-top: 1px solid var(--rule);
   text-align: start;
   vertical-align: top;
-  overflow-wrap: anywhere;
+  /* Words wrap at spaces only: a name is never split mid-word, so a name too long for its cell shows at the next check. */
+  overflow-wrap: normal;
 }
 
 .table thead th {
@@ -58,6 +60,10 @@
 
 .name span {
   display: block;
+}
+
+.season {
+  white-space: nowrap;
 }
 
 .tag {

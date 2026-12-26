@@ -11,7 +11,7 @@ import {
   realRecordLine,
   usuallyBetween,
 } from "@/components/pages/season/seasonWords";
-import type { Conference, SeasonIndex } from "@/lib/data/types";
+import type { Conference } from "@/lib/data/types";
 import type { SeasonAnswer } from "@/lib/results/types";
 
 import styles from "./SeasonPage.module.css";
@@ -27,9 +27,10 @@ export interface SeasonResultProps {
   /** The built row's conference: the place sentences are about it. */
   readonly conf: Conference;
   readonly bars: readonly WinBar[];
+  /** True while a year's teams load or have failed: New games waits, as Play does. */
+  readonly busy: boolean;
   /** The replaced team's real record that season, or null when the season is not over. */
   readonly record: { readonly w: number; readonly l: number } | null;
-  readonly test: SeasonIndex["test"];
   /** The tiers and the first season of the one rating, said once in the estimate box. */
   readonly ratingFrom: string;
   readonly onNewGames: () => void;
@@ -45,6 +46,7 @@ export function SeasonResult({
   bars,
   record,
   ratingFrom,
+  busy,
   onNewGames,
 }: SeasonResultProps) {
   const { wins } = answer;
@@ -66,7 +68,9 @@ export function SeasonResult({
       <TestNote tiers={answer.tiers} ratingFrom={ratingFrom}>
         The range is the spread of the simulated seasons, not a forecast.
       </TestNote>
-      <Button onPress={onNewGames}>New games</Button>
+      <Button isDisabled={busy} onPress={onNewGames}>
+        New games
+      </Button>
     </div>
   );
 }

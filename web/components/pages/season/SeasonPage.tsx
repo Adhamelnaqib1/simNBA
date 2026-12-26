@@ -11,14 +11,14 @@ import { count } from "@/components/ui/format";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { cityName } from "@/components/ui/teamCity";
-import { answerKey, isStale, replacesFor, subjectKey } from "@/components/pages/season/seasonRules";
+import { answerKey, isStale, nextSeed, otherUnrated, replacesFor, subjectKey } from "@/components/pages/season/seasonRules";
 import { SeasonDetail } from "@/components/pages/season/SeasonDetail";
 import { SeasonResult } from "@/components/pages/season/SeasonResult";
 import { SeasonSetup } from "@/components/pages/season/SeasonSetup";
 import { type SeasonStart, loadSeasonStart, seasonKnownIds, seasonTeamsOf } from "@/components/pages/season/seasonStart";
 import { standingsOf, winBars } from "@/components/pages/season/seasonTable";
-import { resultTitle, standingName } from "@/components/pages/season/seasonWords";
-import { teamNote, teamTitle } from "@/components/pages/team/teamWords";
+import { ratingsSentence, resultTitle, seasonNote, standingName } from "@/components/pages/season/seasonWords";
+import { teamTitle } from "@/components/pages/team/teamWords";
 import type { SeasonFile, SeasonIndex } from "@/lib/data/types";
 import type { SeasonAnswer } from "@/lib/results/types";
 import type { PageSource } from "@/lib/results/source";
@@ -31,8 +31,6 @@ import styles from "./SeasonPage.module.css";
 const STALE_TEXT = "You changed something. Play again to see the new result.";
 const IDLE_TEXT = "Press Play to see the seasons.";
 const ANSWER_MIN_HEIGHT = 360;
-/** The seed the page moves to when the reader asks for other seasons. */
-const NEXT_SEED_STEP = 1;
 /** The built team's name when it has no team in its own season: a plain phrase, never a made-up team. */
 const UNNAMED_TEAM = "Your team";
 const PAGE_TITLE = "Season simulator";
@@ -162,6 +160,7 @@ interface BodyProps {
 function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
   const { files, index } = page;
   const fileIndex: FileIndex = useMemo(() => indexFiles(files), [files]);
+  const playersById = useMemo(() => new Map(files.players.players.map((p) => [p.id, p])), [files]);
   const loadTeams = useMemo(() => seasonTeamsOf(source), [source]);
   const editor = useRef<TeamEditorHandle>(null);
   const addId = useId();
@@ -271,7 +270,7 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
   function newGames(): void {
     focusResult.current = true;
     setState((prev) => {
-      const seed = prev.seed + NEXT_SEED_STEP;
+      const seed = nextSeed(prev.seed);
       return { ...prev, seed, played: stateOf({ ...prev, seed }), touched: true };
     });
     revealResult(resultRef.current);
@@ -283,12 +282,8 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
   // The built team as the standings and the chart name it: its city and its season.
   const builtStanding = builtTeam === undefined ? UNNAMED_TEAM : standingName(city, builtSeason);
   const title = builtTeam === undefined ? PAGE_TITLE : teamTitle(city, builtSeason, state.view.real);
-  const note = teamNote({
-    season: builtSeason,
-    current: files.teams.season,
-    newestFull: index.seasons.find((season) => season !== files.teams.season),
-    asOf: files.teams.asOf,
-  });
+  const note = seasonNote(builtSeason, files.teams.season, files.teams.asOf);
+  const ratingsLine = ratingsSentence(files.meta.ratings.testedThrough, files.meta.ratings.trainSeasons[1], index.seasons);
   const loading = state.year.status === "loading" ? state.year.season : null;
   const failed = state.year.status === "failed" ? state.year.season : null;
   const shown = shownOf(answer, subject);
@@ -374,8 +369,8 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                           conf={builtRow.conf}
                           bars={winBars(value)}
                           record={builtRow.record}
-                          test={index.test}
                           ratingFrom={files.meta.ratings.trainSeasons[0]}
+                          busy={loading !== null || failed !== null}
                           onNewGames={newGames}
                         />
                       </div>
@@ -393,10 +388,12 @@ function SeasonBody({ page, source, start, seed, dropped, write }: BodyProps) {
                 answer={shown}
                 tables={standingsOf(shown, state.file.teams, builtStanding)}
                 unratedNames={shown.unrated.map((id) => nameOf(fileIndex, id))}
+                opponentsUnrated={otherUnrated(state.file.teams, state.replaces, playersById)}
                 playing={state.playing}
                 builtSeason={builtSeason}
                 currentSeason={files.teams.season}
                 test={index.test}
+                ratingsLine={ratingsLine}
               />
             </div>
           )

@@ -1,10 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { teamOptions } from "@/components/pages/team/teamFiles";
 import { Button } from "@/components/ui/Button";
-import { LoadState } from "@/components/ui/LoadState";
 import { TeamPicker } from "@/components/ui/TeamPicker";
 import sr from "@/components/ui/srOnly.module.css";
 import type { SeasonTeam } from "@/lib/data/types";
@@ -52,12 +51,20 @@ export function SeasonSetup({
   onPlay,
 }: SeasonSetupProps) {
   const [picking, setPicking] = useState(false);
+  const yearRef = useRef<HTMLSelectElement>(null);
   const yearId = useId();
   const takesLabelId = useId();
   const takesId = useId();
   const replacedTeam = teams.find((team) => team.id === replaces);
   const replacedName = replacedTeam === undefined ? "" : `${replacedTeam.city} ${replacedTeam.name}`;
   const busy = loading !== null || failed !== null;
+  // The status line says what is loading or has failed; its text is the only announcement.
+  const status = loading !== null ? `Getting the teams of ${loading}.` : failed !== null ? `The teams of ${failed} could not be read. Try again.` : note;
+  // Retry leaves the button it was pressed on, so the focus goes to the year, as the year picker does.
+  const retry = (): void => {
+    onRetry();
+    yearRef.current?.focus();
+  };
 
   return (
     <section aria-label="The season to play" className={styles.setup}>
@@ -68,6 +75,7 @@ export function SeasonSetup({
           </label>
           {/* The select keeps focus when the year changes; only the teams under it are replaced. */}
           <select
+            ref={yearRef}
             id={yearId}
             className={styles.select}
             value={loading ?? failed ?? playing}
@@ -94,31 +102,13 @@ export function SeasonSetup({
           </Button>
         </div>
       </div>
-      {loading === null ? null : (
-        <LoadState
-          state="loading"
-          title="Loading the teams"
-          text={`Getting the teams of ${loading}.`}
-          plain
-          minHeight={96}
-          live={false}
-        />
-      )}
-      {failed === null ? null : (
-        <LoadState
-          state="error"
-          title="The teams did not load"
-          text={`The teams of ${failed} could not be read. Try again.`}
-          onRetry={onRetry}
-          plain
-          minHeight={96}
-          live={false}
-        />
-      )}
-      {/* Always mounted, so a change of year or team is announced; empty it takes no room. */}
-      <p role="status" className={note === "" ? sr.srOnly : styles.note}>
-        {note}
-      </p>
+      {/* Always mounted, so a change of year, a load or a failure is announced; empty it takes no room. */}
+      <div className={styles.statusRow}>
+        <p role="status" className={status === "" ? sr.srOnly : styles.note}>
+          {status}
+        </p>
+        {failed === null ? null : <Button onPress={retry}>Retry</Button>}
+      </div>
       <div className={styles.play}>
         <Button variant="main" isDisabled={busy} onPress={onPlay}>
           {playLabel}
