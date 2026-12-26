@@ -926,7 +926,7 @@ describe("a simulator link that lists one player on both sides", () => {
   });
 
   const realDir = process.env.SIMNBA_SITE_DATA;
-  it.skipIf(realDir === undefined)("holds for all 104 ordered pairs of the real export that share a player", () => {
+  it.skipIf(realDir === undefined)("holds for all 110 ordered pairs of the real export that share a player", () => {
     const read = <T>(file: string): T => JSON.parse(readFileSync(`${realDir ?? ""}/${file}`, "utf8")) as T;
     const real: SimLoaded = { teams: read<TeamsFile>("teams.json"), players: read<PlayersFile>("players.json") };
     let pairs = 0;
@@ -949,7 +949,7 @@ describe("a simulator link that lists one player on both sides", () => {
         expect(totalMinutes(start.away), label).toBe(240);
       }
     }
-    expect(pairs).toBe(104);
+    expect(pairs).toBe(110);
   });
 });
 
