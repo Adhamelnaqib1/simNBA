@@ -19,3 +19,6 @@ Task T1: complete (branch feat/simnba-team-years-t1, commit e35c15d, review appr
 Parked (Minor): T1 test of LAST_COMPLETE_SEASON uses the constant instead of the text; report_phase1's skip text misleads for the running season; a rerun for 2026-27 needs --refresh, or the cached rosters and logs go stale (T9 writes this into web/README.md)
 Task T3: complete (branch feat/simnba-team-years-t3, commits 6dc15aa..7852f75, approved in review round 2 | 2 parked)
 Parked (Minor): T3 the unknown-year sentence does not say home or away; the sample season answer fits only replaced teams 1 and 3
+Task T2: built (02f7ba7; 54 tests, full Python suite 2,188 passed, 51 skipped). Forward, 390 team seasons: RMSE 7.63 wins against 10.27 for last season's win share, z 8.29, real wins in the 95% range 372 of 390. These seasons also taught the miss, the shrink, hca and sigma, so they are no clean test. Review running (reviewer); the held-out run waits for it
+Finding: 5 games a season in 2024-25 and 2025-26 were played on neutral ground and have "@" in both rows of the game log
+Decision: such a game takes its home side from ScheduleLeagueV2 and gets the usual home edge — no game is dropped and no side is guessed; decided before any held-out score — cost if wrong: about 5 of 1,230 games lean a little to the named home team
