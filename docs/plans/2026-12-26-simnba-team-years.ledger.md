@@ -61,3 +61,6 @@ Task T6: fix round 1 done (6690b21, 6d6fee1, be00cdc; site 1,255 passed, 14 skip
 Task T6: review round 2 (be00cdc): changes required, all first-round findings fixed in the code; 2 Important (loading and failure announced twice; no test sees onChange fire on dialog open), 4 Minor. Merged copy with ece891b: site 1,323 passed, e2e 942 passed, page opens on Oklahoma City 2026-27. Interface judged enough for T7 and T8. Second failed review: a fresh implementer finishes
 For T7: seed with viewOf, swap keys and own views together, choose the away side's first team. For T9: e2e/real/team.spec.ts presses buttons of a player who changed teams (3 tests); take a player from the opened roster
 Task T6: fix round 2 by a fresh implementer (a568c80, 17306ca, 6c1cf07; site 1,255 passed; team-layout, ui, parts 507 passed on both projects; four planted faults caught). Last scoped check running
+Task T6: complete (branch feat/simnba-team-years-t6, commits e253e64..6c1cf07, approved in review round 3, review clean)
+Wave 2: merged into feat/simnba-team-years (ccd89d5), integration gate green: Python 2,336 passed, 3 skipped (real data); site 1,323 passed, 14 skipped; ruff, format, mypy, typecheck, lint, e2e build clean
+Wave 3: dispatched T7, T8 (worktrees ty-t7, ty-t8)
