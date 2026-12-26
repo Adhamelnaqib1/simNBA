@@ -1,6 +1,9 @@
+/* The table's own box is the container its marks read: a table in a narrow column narrows its
+   range track to that column, not to the window. */
 .scroll {
   max-width: 100%;
   overflow-x: auto;
+  container-type: inline-size;
 }
 
 .table {
@@ -60,6 +63,28 @@
 .table .long {
   min-width: 7.25em;
   overflow-wrap: anywhere;
+}
+
+/* In a narrow table a long name breaks inside rather than hold a 7.25em column that pushes every
+   number out of the box. Measured at 340px, the names of the widest table still fit. */
+@container (max-width: 480px) {
+  .table .long {
+    min-width: 0;
+  }
+
+  /* Cells take less padding and may break inside a word: a column never holds more than its text,
+     so every number and range stays in the box. */
+  .table th,
+  .table td {
+    padding-inline: var(--space-2);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .table .num,
+  .table .whole {
+    white-space: nowrap;
+  }
 }
 
 /* A phone gives the words the room, not the padding. */

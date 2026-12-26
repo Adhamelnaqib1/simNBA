@@ -1480,3 +1480,64 @@ test.describe("team builder, two editors on one page", () => {
     }
   });
 });
+
+test.describe("range text fits its table", () => {
+  /** Every range table's words are inside its box: no scroll inside the box, and no text past its right edge. */
+  async function rangeTextProblems(page: Page): Promise<string[]> {
+    return page.evaluate(() => {
+      const problems: string[] = [];
+      for (const table of document.querySelectorAll("table")) {
+        const box = table.parentElement;
+        if (box === null) continue;
+        if (box.scrollWidth > box.clientWidth) problems.push(`inner scroll ${box.scrollWidth} > ${box.clientWidth}`);
+        const edge = box.getBoundingClientRect().right;
+        for (const el of table.querySelectorAll<HTMLElement>("th, td, span")) {
+          const text = el.textContent?.trim() ?? "";
+          if (text !== "" && el.children.length === 0 && el.getBoundingClientRect().right > edge + 0.5) {
+            problems.push(text);
+          }
+        }
+      }
+      return problems;
+    });
+  }
+
+  /** Sets every range table's box to `width` px, the way a narrow column would hold it, and checks the box is that wide. */
+  async function setBoxWidth(page: Page, width: number): Promise<void> {
+    const widths = await page.evaluate((w) => {
+      return [...document.querySelectorAll("table")].map((table) => {
+        const box = table.parentElement;
+        const holder = box?.parentElement;
+        if (box === null || holder === null || holder === undefined) return -1;
+        holder.style.width = `${w}px`;
+        return box.clientWidth;
+      });
+    }, width);
+    for (const measured of widths) expect(measured, `a box of ${width}px`).toBe(width);
+  }
+
+  for (const width of [390, 1100, 1360]) {
+    test(`the pair page's range text is not clipped at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/parts/team/pair/");
+      await expect(page.getByRole("region", { name: "Away team" })).toBeVisible();
+      expect(await rangeTextProblems(page)).toEqual([]);
+    });
+  }
+
+  test("range text fits at container widths 340, 450, 520, 630 and 1296px, with the longest name and the widest range", async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.goto("/parts/ui/");
+    await expect(page.getByRole("table", { name: "A long name and a double position" })).toBeVisible();
+    // The page's longest name is already in one table; the widest range is written into every range end.
+    await page.evaluate(() => {
+      for (const span of document.querySelectorAll("span")) {
+        if (span.children.length === 0 && / to /.test(span.textContent ?? "")) span.textContent = "\u221210.4 to +10.4";
+      }
+    });
+    for (const width of [340, 450, 520, 630, 1296]) {
+      await setBoxWidth(page, width);
+      expect(await rangeTextProblems(page), `at ${width}px`).toEqual([]);
+    }
+  });
+});
