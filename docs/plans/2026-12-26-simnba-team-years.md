@@ -9,7 +9,7 @@
 On the site a visitor can pick any team from 2007-08 to 2026-27, edit it, play it against any other edited team, and play a whole season with it in a year of his choice. Done when all three work in a browser on real data, every number has its range and tiers, and the season model is scored against a named baseline.
 
 ## Non-goals
-- Teams before 2007-08: their players have no rating. Next step, its own plan (user chose A).
+- Teams before 2007-08: their players had no rating when the user chose A. T12 would add 1996-97 to 2006-07 and waits for the user's yes; without it T10 keeps the season files at 2007-08 and later. Teams before 1996-97 stay out.
 - Playoffs, play-in, injuries, trades during a season, ageing.
 - No refit of any rating. No change to Swap, Trade and System fit beyond the new 2026-27 rosters.
 - No push, no deploy, no merge into main without a new yes.
