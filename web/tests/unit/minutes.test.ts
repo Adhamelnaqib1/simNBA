@@ -264,6 +264,12 @@ describe("teamTenths, the one rounding rule for a team's minutes", () => {
     expect(teamTenths([27.7, 212.3], false)).toEqual([277, 2123]);
   });
 
+  test("reads a float like 4.3 - 1.6 (26.999999999999996 ten-fold) as 27 before it rounds the team", () => {
+    // Without the six-decimal step the team sums to 27.4999… and rounds to 27, so the 0.05 gets
+    // no tenth; with it the team is 27.5, which rounds to 28.
+    expect(teamTenths([4.3 - 1.6, 0.05], false)).toEqual([27, 1]);
+  });
+
   test("does not clamp minutes when asked not to, and clamps to 48 when asked", () => {
     expect(teamTenths([50, 0], false)).toEqual([500, 0]);
     expect(teamTenths([50, 0], true)).toEqual([480, 0]);
