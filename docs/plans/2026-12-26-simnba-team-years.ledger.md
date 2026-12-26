@@ -46,3 +46,4 @@ Task T4: review round 1 (890b4a8): changes required; every exported value checke
 Task T5: fix round 1 done (0c64343..f35e1b9; site 1,297 passed, 14 skipped; 17 planted faults caught; also fixed: a late reply after an abort ended the worker twice). Re-review running
 Task T6: rulings done (1a271d2, a39c3c9, e8dfed5; e2e 1,212 passed, 2 failed at a 340 px table on a wide window)
 Decision: the 340 px probe is dropped, two editors stand side by side only at 450 px or more each and stack below — 340 px was the orchestrator's own number and conflicts with existing checks for phones — cost if wrong: none on the pages planned
+Task T5: review round 2 approved (f35e1b9 | 1 parked, Minor N4: a constant pace of 88.5 and a reused noise stream pass the tests); golden 0 false alarms in 400 seeds. N1 to N3 (tests only) are fixed before the merge. The Decision on extra files also covers web/lib/model/runInWorker.ts and its test
