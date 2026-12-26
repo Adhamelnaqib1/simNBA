@@ -605,14 +605,17 @@ describe("stackDots", () => {
       expect(dot.y).toBeLessThanOrEqual(height - radius);
     });
     const minimum = 2 * radius + gap - 1e-9;
+    // One assertion on the list: an expect per pair took seconds for 892 dots.
+    const touching: string[] = [];
     for (let i = 0; i < dots.length; i += 1) {
       for (let j = i + 1; j < dots.length; j += 1) {
         const a = dots[i];
         const b = dots[j];
         if (a === undefined || b === undefined) continue;
-        expect(Math.hypot(a.x - b.x, a.y - b.y) >= minimum, `dots ${i} and ${j} touch`).toBe(true);
+        if (Math.hypot(a.x - b.x, a.y - b.y) < minimum) touching.push(`${i} and ${j}`);
       }
     }
+    expect(touching, "dots that touch").toEqual([]);
   }
 
   for (const width of [208, 278, 640, 1216]) {
