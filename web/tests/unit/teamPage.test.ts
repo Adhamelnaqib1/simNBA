@@ -20,7 +20,7 @@ import {
 } from "@/components/pages/team/rosterState";
 import { asOfWords, teamNote, teamTitle } from "@/components/pages/team/teamWords";
 import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
-import type { FieldFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Position, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 
 const POS: Record<number, Position | null> = {
   1: "G",
@@ -302,7 +302,7 @@ describe("the season a state is from", () => {
 });
 
 describe("the state the editor reports", () => {
-  const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
+  const OKC: SeasonTeam = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS, conf: "West", record: null };
 
   it("says the team and whether its roster is the real one", () => {
     const view = viewOf(start(), [OKC]);

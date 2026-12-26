@@ -9,7 +9,6 @@ import type { Move, Placement, Zone } from "@/components/board/types";
 import { plain, signed } from "@/components/ui/format";
 import type { FieldFile, FieldPoint, Position, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 import { addSlot, removeSlot, setMinutes } from "@/lib/state/minutes";
-import type { TeamState } from "@/lib/state/url";
 
 export const FLOOR: Zone = { id: "floor", kind: "spots", label: "Floor", phrase: "the floor", places: 5 };
 export const BENCH: Zone = { id: "bench", kind: "tray", label: "Bench", phrase: "the bench" };
@@ -294,9 +293,17 @@ export function realNetSentence(field: FieldFile, season: string, team: Team): s
   return `In ${season} this team was really ${signed(point.net, 1)}.`;
 }
 
-/** The editor's whole state as the address and the page see it: the team, its season, minutes and floor. */
+/** The team as the address holds it: the team, the season it is from, its minutes and its floor. */
+export interface EditorState {
+  readonly team: number;
+  readonly season: string;
+  readonly slots: Slot[];
+  readonly floor: number[];
+}
+
+/** The editor's whole state as the address and the page see it. */
 export interface EditorView {
-  readonly state: TeamState;
+  readonly state: EditorState;
   /** The team of the state's season, or undefined when that season has no such team. */
   readonly team: SeasonTeam | undefined;
   /** True when the roster is that season's real one. */

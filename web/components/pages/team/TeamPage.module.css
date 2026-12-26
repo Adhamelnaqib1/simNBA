@@ -5,6 +5,11 @@
   margin-block-end: var(--space-8);
 }
 
+/* One editor: its court and players, in the space its page gives it. */
+.editor {
+  min-width: 0;
+}
+
 .court {
   display: flex;
   flex-direction: column;

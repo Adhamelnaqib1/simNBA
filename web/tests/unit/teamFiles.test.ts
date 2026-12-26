@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { loadOpening, ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
-import type { FieldFile, Meta, Player, PlayersFile, Slot, Team, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Meta, Player, PlayersFile, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 import type { TeamState } from "@/lib/state/url";
 
 function team(id: number, roster: Slot[]): Team {
@@ -93,10 +93,10 @@ describe("the state a page opens with", () => {
     "2012-13": [TEAM_2012, OTHER_2012],
     "2025-26": [FIRST_2025],
   };
-  const loadTeams = async (season: string): Promise<readonly Team[]> => {
+  const loadTeams = async (season: string): Promise<readonly SeasonTeam[]> => {
     const list = seasons[season];
     if (list === undefined) throw new Error(`no ${season}`);
-    return list;
+    return list.map((t) => ({ ...t, conf: "East", record: null }));
   };
   const withField = (): TeamFiles => ({
     ...filesWith([team(5, []), team(1, []), team(2, [])]),
@@ -118,7 +118,7 @@ describe("the state a page opens with", () => {
     expect(opening?.roster.season).toBe("2012-13");
     expect(opening?.roster.team).toBe(1);
     expect(opening?.roster.slots).toEqual(TEAM_2012.roster);
-    expect(opening?.teams).toEqual(seasons["2012-13"]);
+    expect(opening?.teams.map((t) => t.id)).toEqual([1, 2]);
     expect(opening?.dropped).toEqual([]);
   });
 
