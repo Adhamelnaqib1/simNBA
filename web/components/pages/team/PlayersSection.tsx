@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { plain, signed } from "@/components/ui/format";
@@ -89,7 +89,8 @@ export function PlayersSection({
 }: PlayersSectionProps) {
   const shared = sharedNames(roster, index);
   const total = roster.slots.reduce((sum, s) => sum + s.minutes, 0);
-  const headingId = "players-heading";
+  // Per section, so two editors on one page do not share the id the list names itself by.
+  const headingId = useId();
   // Remove takes the player off the list, so focus would fall to the page: it moves to the row now
   // in the removed row's place, else the last row's Remove, else Add player.
   const list = useRef<HTMLUListElement>(null);

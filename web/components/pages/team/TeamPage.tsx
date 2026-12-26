@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 
 import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
@@ -12,7 +12,8 @@ import type { SeasonTeam } from "@/lib/data/types";
 import { decodeTeam, encodeTeam, type TeamState } from "@/lib/state/url";
 import { useLinkState } from "@/lib/state/useLinkState";
 import { type EditorView, viewOf } from "@/components/pages/team/rosterState";
-import { TeamEditor } from "@/components/pages/team/TeamEditor";
+import { Button } from "@/components/ui/Button";
+import { TeamEditor, type TeamEditorHandle } from "@/components/pages/team/TeamEditor";
 import { TeamFigures } from "@/components/pages/team/TeamFigures";
 import {
   type FileIndex,
@@ -110,6 +111,8 @@ interface BodyProps {
 function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProps) {
   const { files, seasons } = page;
   const index: FileIndex = useMemo(() => indexFiles(files), [files]);
+  const editor = useRef<TeamEditorHandle>(null);
+  const addId = useId();
   const [view, setView] = useState<EditorView>(() => viewOf(opening.roster, opening.teams));
   // Written to the address once per change the reader made; `write` itself does not change.
   const onChange = useCallback(
@@ -128,7 +131,16 @@ function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProp
 
   return (
     <>
-      <PageHead title={title} note={note}>
+      <PageHead
+        title={title}
+        note={note}
+        main={
+          <Button id={addId} variant="main" onPress={() => editor.current?.addPlayer()}>
+            Add player
+          </Button>
+        }
+      >
+        <Button onPress={() => editor.current?.changeTeam()}>Change team</Button>
         <ShareButton />
       </PageHead>
       {dropped.length === 0 ? null : (
@@ -138,6 +150,8 @@ function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProp
       )}
       <TeamEditor
         name="Team"
+        addId={addId}
+        handle={editor}
         source={source}
         files={files}
         seasons={seasons}

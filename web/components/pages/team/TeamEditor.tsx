@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import { Court, MagnetTable, Tray, useBoard } from "@/components/board";
 import type { Board, Placement } from "@/components/board";
@@ -46,6 +46,14 @@ import styles from "./TeamPage.module.css";
 /** No teams yet for a season: one shared empty list, so the editor's effects see the same value each render. */
 const NO_TEAMS: readonly SeasonTeam[] = [];
 
+/** What a page's own buttons ask of the editor: the Add player and Change team buttons live in the page's head. */
+export interface TeamEditorHandle {
+  /** Opens the player picker: for the bench, or for the place a press on an empty place names. */
+  addPlayer(): void;
+  /** Opens the choice of team and season. */
+  changeTeam(): void;
+}
+
 /** What a result beside the editor is drawn from: the answer, the answer on screen, and the team's view. */
 export interface ResultView {
   readonly answer: AnswerState<TeamAnswer>;
@@ -57,6 +65,10 @@ export interface ResultView {
 export interface TeamEditorProps {
   /** Who this editor is, for screen readers: "Team", or "Home team" beside another editor. */
   readonly name: string;
+  /** The id of the page's Add player button, so focus can return to it. Each editor on a page has its own. */
+  readonly addId: string;
+  /** Lets the page's buttons open the editor's pickers. */
+  readonly handle?: Ref<TeamEditorHandle>;
   /** Where the rating answers come from. */
   readonly source: PageSource;
   /** The players, the newest teams, the field and the meta: what the editor reads. */
@@ -111,6 +123,8 @@ interface Log {
  */
 export function TeamEditor({
   name,
+  addId,
+  handle,
   source,
   files,
   seasons,
@@ -140,9 +154,7 @@ export function TeamEditor({
   const [seasonTeams, setSeasonTeams] = useState<Readonly<Record<string, readonly SeasonTeam[]>>>({
     [opening.roster.season]: opening.teams,
   });
-  // Ids and the root are per editor, so two editors on a page do not share them.
   const rootRef = useRef<HTMLElement>(null);
-  const addId = useId();
   // The player the picker just put on an empty place: the picker's close gives focus back to its
   // trigger, which is gone once the place is filled, so focus goes to the new magnet after the render.
   const focusAdded = useRef<number | null>(null);
@@ -310,6 +322,15 @@ export function TeamEditor({
     [loadTeams, setSeasonTeams],
   );
 
+  useImperativeHandle(
+    handle,
+    () => ({
+      addPlayer: () => setPicking({ spot: null }),
+      changeTeam: () => setChoosingTeam(true),
+    }),
+    [],
+  );
+
   const court = (
     <div className={styles.court}>
       <MagnetTable
@@ -324,10 +345,6 @@ export function TeamEditor({
       </MagnetTable>
       <div className={styles.actions}>
         <div className={styles.controls}>
-          <Button id={addId} variant="main" onPress={() => setPicking({ spot: null })}>
-            Add player
-          </Button>
-          <Button onPress={() => setChoosingTeam(true)}>Change team</Button>
           {/* aria-disabled, not disabled: a press is guarded and the focus stays where it is. */}
           <Button aria-disabled={undoOff} onPress={() => (undoOff ? undefined : undo())}>
             Undo
