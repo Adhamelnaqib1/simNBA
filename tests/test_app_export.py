@@ -1075,12 +1075,12 @@ def _coverage_range_doc() -> dict[str, Any]:
     }
 
 
-def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> None:
+def test_netbefore_says_it_has_no_allowance_and_no_pull() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
     assert block["netBefore"]["what"] == (
         "Team net rating without the error allowance and without the pull toward the average, "
-        "as first published, given who really played"
+        "given who really played"
     )
     assert block["netBefore"]["held"] == 37
 
@@ -2340,7 +2340,7 @@ def test_net_row_and_net_before_row_read_their_own_saved_cells() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": coverage}, summary)
     assert block["net"]["held"] == 51  # the after cell; before_no_miss holds 40
-    assert block["netBefore"]["held"] == 37  # as first published; before_no_miss holds 40
+    assert block["netBefore"]["held"] == 37  # the netBefore cell; before_no_miss holds 40
 
 
 def test_field_row_takes_offence_and_defence_from_their_own_columns() -> None:

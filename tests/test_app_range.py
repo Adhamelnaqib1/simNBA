@@ -1347,3 +1347,12 @@ def test_forward_stage_learns_the_miss_from_the_scaled_rows(tmp_path: Path) -> N
     for r in RATINGS:
         assert out["by_origin"][o]["miss_sd"][r] == pytest.approx(expected[r], rel=1e-12)
     assert any(abs(expected[r] - unscaled[r]) > 1e-9 for r in RATINGS)  # the choice matters here
+
+
+def test_disclosure_gives_this_runs_net_hits_without_the_miss_and_shrink() -> None:
+    text = app_range._disclosure(36, 60)
+    assert text.startswith(
+        "The miss and the shrink were added after the first held-out test had shown the ranges "
+        "too narrow (without them, 36 of 60 for net in this run). "
+    )
+    assert "as published" not in text

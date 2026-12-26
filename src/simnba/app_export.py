@@ -1265,7 +1265,7 @@ def coverage_block(
         ),
         "netBefore": coverage_entry(
             "Team net rating without the error allowance and without the pull toward the average, "
-            f"as first published, {given}",
+            f"{given}",
             levels["net"]["before_phase4_as_published"]["by_season"]["both"],
         ),
         "change": coverage_entry(
