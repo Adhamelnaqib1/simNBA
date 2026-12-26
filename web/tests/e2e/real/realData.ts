@@ -69,7 +69,7 @@ export function watchPage(page: Page): {
   return { problems: () => problems, requests: () => requests };
 }
 
-/** Fails if the visible text of the page holds a bad value, or the page scrolls sideways. */
+/** Fails if the visible text of the page holds a bad value such as undefined or NaN. */
 export async function expectCleanText(page: Page): Promise<void> {
   const text = await page.locator("body").innerText();
   expect(text.match(BAD_TEXT)?.[0] ?? null, "a bad value in the page text").toBeNull();
