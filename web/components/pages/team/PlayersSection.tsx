@@ -195,7 +195,7 @@ interface TableProps {
  * rating, and "no numbers yet" otherwise.
  */
 function missingText(entry: TeamAnswer["players"][number] | undefined, answered: boolean): string {
-  if (answered && entry !== undefined && entry.impact === null) return "No rating yet, counted as 0";
+  if (answered && entry !== undefined && entry.impact === null) return "No rating, counted as 0";
   return "No numbers yet";
 }
 

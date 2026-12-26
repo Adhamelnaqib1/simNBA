@@ -76,7 +76,7 @@ test.describe("team builder, sample numbers", () => {
     await page.goto(TEAM);
     await waitForRating(page);
     await expect(page.getByRole("table")).toBeVisible();
-    await expect(page.getByText("No rating yet, counted as 0").first()).toBeVisible();
+    await expect(page.getByText("No rating, counted as 0").first()).toBeVisible();
   });
 
   test("has no sideways scroll at every width", async ({ page }) => {
