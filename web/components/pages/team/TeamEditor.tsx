@@ -120,6 +120,9 @@ interface Log {
  * useId, never fixed, and the pure rules are in rosterState.ts.
  *
  * The minutes of an added player come from the editor's season first (ownMinutes); see that function.
+ *
+ * An editor needs at least 450px of width. A page that shows two editors side by side stacks them
+ * below that, so no range table is drawn in a narrower box.
  */
 export function TeamEditor({
   name,

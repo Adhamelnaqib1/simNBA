@@ -65,8 +65,9 @@
   overflow-wrap: anywhere;
 }
 
-/* In a narrow table the cells take less padding, so the numbers and the range keep their room. */
-@container (max-width: 480px) {
+/* In a table narrower than a wide screen the cells take less padding, so the numbers and the range
+   keep their room. Only the table's own box decides this, never the window. */
+@container (max-width: 720px) {
   .table th,
   .table td {
     padding-inline: var(--space-2);

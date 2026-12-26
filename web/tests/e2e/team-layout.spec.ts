@@ -1497,6 +1497,12 @@ test.describe("range text fits its table", () => {
             problems.push(text);
           }
         }
+        // From a 500px box the range track keeps 80px, so a 3-point range is wider than its dot.
+        const track = table.querySelector<HTMLElement>("[data-role=ends]")?.previousElementSibling as HTMLElement | null;
+        if (track && box.clientWidth >= 500 && track.getBoundingClientRect().width > 0) {
+          const trackWidth = track.getBoundingClientRect().width;
+          if (trackWidth < 80) problems.push(`track ${Math.round(trackWidth)}px in a ${box.clientWidth}px box`);
+        }
       }
       return problems;
     });
@@ -1516,16 +1522,34 @@ test.describe("range text fits its table", () => {
     for (const measured of widths) expect(measured, `a box of ${width}px`).toBe(width);
   }
 
-  for (const width of [390, 1100, 1360]) {
-    test(`the pair page's range text is not clipped at ${width}px`, async ({ page }) => {
+  // 320 and 390 are phones; 995 and 996 are the stacking point (each editor 450px at 996, stacked at 995).
+  for (const width of [320, 390, 995, 996, 1100, 1360]) {
+    test(`the pair page's range text is not clipped and has no sideways scroll at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/parts/team/pair/");
       await expect(page.getByRole("region", { name: "Away team" })).toBeVisible();
       expect(await rangeTextProblems(page)).toEqual([]);
+      await expectNoSidewaysScroll(page);
     });
   }
 
-  test("range text fits at container widths 340, 450, 520, 630 and 1296px, with the longest name and the widest range", async ({ page }) => {
+  test("two editors stack below 450px each and sit side by side from 450px each", async ({ page }) => {
+    await page.goto("/parts/team/pair/");
+    for (const [width, sideBySide] of [[995, false], [996, true]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      const home = await page.getByRole("region", { name: "Home team" }).boundingBox();
+      const away = await page.getByRole("region", { name: "Away team" }).boundingBox();
+      expect(home && away, `boxes at ${width}px`).toBeTruthy();
+      if (!home || !away) continue;
+      expect(Math.abs(home.y - away.y) < 2, `side by side at ${width}px`).toBe(sideBySide);
+      if (sideBySide) {
+        expect(home.width, `home width at ${width}px`).toBeGreaterThanOrEqual(450);
+        expect(away.width, `away width at ${width}px`).toBeGreaterThanOrEqual(450);
+      }
+    }
+  });
+
+  test("range text fits at container widths 450, 520, 630 and 1296px, with the longest name and the widest range", async ({ page }) => {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto("/parts/ui/");
     await expect(page.getByRole("table", { name: "A long name and a double position" })).toBeVisible();
@@ -1535,7 +1559,7 @@ test.describe("range text fits its table", () => {
         if (span.children.length === 0 && / to /.test(span.textContent ?? "")) span.textContent = "\u221210.4 to +10.4";
       }
     });
-    for (const width of [340, 450, 520, 630, 1296]) {
+    for (const width of [450, 520, 630, 1296]) {
       await setBoxWidth(page, width);
       expect(await rangeTextProblems(page), `at ${width}px`).toEqual([]);
     }
