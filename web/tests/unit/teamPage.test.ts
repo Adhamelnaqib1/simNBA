@@ -5,20 +5,23 @@ import {
   FLOOR,
   type RosterState,
   addStep,
-  firstVisitTeam,
+  answerPrefix,
+  firstVisitPick,
   fiveSentence,
   isRealRoster,
   moveStep,
   placeByPosition,
   realNetSentence,
   removeStep,
+  reopenRoster,
+  sameRoster,
   setMinutesStep,
   startingPlacement,
   topFive,
   untouched,
   viewOf,
 } from "@/components/pages/team/rosterState";
-import { asOfWords, teamNote, teamTitle } from "@/components/pages/team/teamWords";
+import { asOfWords, dialogHeading, teamNote, teamTitle } from "@/components/pages/team/teamWords";
 import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
 import type { FieldFile, Position, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 
@@ -273,7 +276,60 @@ describe("the team's real roster", () => {
         { season: "2025-26", teamId: 99, abbr: "XXX", name: "Nobody", net: 30, ortg: 0, drtg: 0 },
       ],
     };
-    expect(firstVisitTeam(field, teams)).toBe(2);
+    expect(firstVisitPick(field, teams)).toEqual({ season: "2025-26", teamId: 2 });
+  });
+});
+
+describe("the answer a state is kept under", () => {
+  it("is keyed by season and team, so another year of the same franchise has another key", () => {
+    expect(answerPrefix({ season: "2025-26", team: 1 })).toBe("2025-26|1|");
+    expect(answerPrefix({ season: "2012-13", team: 1 })).toBe("2012-13|1|");
+    const oldKey = `${answerPrefix({ season: "2025-26", team: 1 })}encoded`;
+    expect(oldKey.startsWith(answerPrefix({ season: "2012-13", team: 1 }))).toBe(false);
+  });
+});
+
+describe("the dialog headings name the editor they belong to", () => {
+  it("adds the side of a named editor, and leaves the heading alone for a lone team", () => {
+    expect(dialogHeading("Choose a team", "Home team")).toBe("Choose a team, home");
+    expect(dialogHeading("Add a player to the bench", "Away team")).toBe("Add a player to the bench, away");
+    expect(dialogHeading("Choose a team", "Team")).toBe("Choose a team");
+  });
+});
+
+describe("an editor view rebuilds the editor it came from", () => {
+  const OKC: SeasonTeam = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS, conf: "West", record: null };
+
+  it("carries the teams of its season and the places, so a page can seed a new editor from it", () => {
+    const view = viewOf(start(), [OKC]);
+    expect(view.teams).toEqual([OKC]);
+    expect(view.placement).toEqual(start().placement);
+  });
+
+  it("gives back the same roster: the bench order and the places, with an empty floor kept empty", () => {
+    const roster = start();
+    expect(reopenRoster(viewOf(roster, [OKC]))).toEqual({ ...roster, note: { message: "", deltas: {} } });
+    const empty: RosterState = {
+      ...start(),
+      placement: { [FLOOR.id]: [null, null, null, null, null], [BENCH.id]: SLOTS.map((s) => s.playerId) },
+    };
+    expect(reopenRoster(viewOf(empty, [OKC])).placement[FLOOR.id]).toEqual([null, null, null, null, null]);
+  });
+});
+
+describe("a report is for a change of the roster, not of the teams or the dialogs", () => {
+  it("is the same when only the note changes", () => {
+    const roster = start();
+    expect(sameRoster(roster, { ...roster, note: { message: "Took back.", deltas: {} } })).toBe(true);
+  });
+
+  it("is different when the team, the season, the minutes or a place changes", () => {
+    const roster = start();
+    expect(sameRoster(roster, { ...roster, team: 2 })).toBe(false);
+    expect(sameRoster(roster, { ...roster, season: "2012-13" })).toBe(false);
+    expect(sameRoster(roster, setMinutesStep(roster, 1, 46, "Alex Caruso"))).toBe(false);
+    const bench = [...(roster.placement[BENCH.id] ?? [])];
+    expect(sameRoster(roster, { ...roster, placement: { ...roster.placement, [BENCH.id]: bench.reverse() } })).toBe(false);
   });
 });
 

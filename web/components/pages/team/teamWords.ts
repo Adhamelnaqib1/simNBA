@@ -57,3 +57,12 @@ export function teamNote(place: SeasonPlace): string {
   }
   return "How good this group should be against today's league, with one rating per player for all his years.";
 }
+
+/**
+ * A dialog's heading, with the side of the editor it belongs to: "Choose a team, home" beside an
+ * editor named "Home team". A lone editor, named "Team", keeps the heading as it is.
+ */
+export function dialogHeading(heading: string, editorName: string): string {
+  if (!editorName.endsWith(" team")) return heading;
+  return `${heading}, ${editorName.slice(0, -" team".length).toLowerCase()}`;
+}

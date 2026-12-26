@@ -281,11 +281,6 @@ export function firstVisitPick(field: FieldFile, teams: TeamsFile): { season: st
   return best === null ? null : { season: best.season, teamId: best.teamId };
 }
 
-/** The team the first visit opens: the best net rating of the newest season that is in teams.json. */
-export function firstVisitTeam(field: FieldFile, teams: TeamsFile): number | null {
-  return firstVisitPick(field, teams)?.teamId ?? null;
-}
-
 /** One sentence on what the team really did in a season, or null when field.json has no such season. */
 export function realNetSentence(field: FieldFile, season: string, team: Team): string | null {
   const point = field.seasons.find((s) => s.season === season && s.teamId === team.id);
@@ -310,6 +305,10 @@ export interface EditorView {
   readonly real: boolean;
   /** True when nothing has changed since the team was opened. */
   readonly untouched: boolean;
+  /** The teams of the state's season, as they were given to the editor. */
+  readonly teams: readonly SeasonTeam[];
+  /** Where everyone stands: each floor place (null when empty) and the bench in its order. */
+  readonly placement: Placement;
 }
 
 /** The view of a roster, given the teams of its season. */
@@ -320,7 +319,32 @@ export function viewOf(roster: RosterState, teams: readonly SeasonTeam[]): Edito
     team,
     real: team !== undefined && isRealRoster(roster.slots, team),
     untouched: team !== undefined && untouched(roster, team),
+    teams,
+    placement: roster.placement,
   };
+}
+
+/** The roster a view stands for, with no note: a page rebuilds an editor from its last view with this. */
+export function reopenRoster(view: EditorView): RosterState {
+  return {
+    team: view.state.team,
+    season: view.state.season,
+    slots: [...view.state.slots],
+    placement: view.placement,
+    note: { message: "", deltas: {} },
+  };
+}
+
+/** The key an answer is held under starts with its season and team: another year of the same franchise is another key. */
+export function answerPrefix(state: { readonly season: string; readonly team: number }): string {
+  return `${state.season}|${state.team}|`;
+}
+
+/** Whether two rosters are the same team, season, minutes and places. The note is not part of it. */
+export function sameRoster(a: RosterState, b: RosterState): boolean {
+  if (a.team !== b.team || a.season !== b.season) return false;
+  if (JSON.stringify(a.slots) !== JSON.stringify(b.slots)) return false;
+  return ZONES.every((zone) => JSON.stringify(a.placement[zone.id] ?? []) === JSON.stringify(b.placement[zone.id] ?? []));
 }
 
 /** The sentence about the five on the floor, or null when there are not five to describe. */

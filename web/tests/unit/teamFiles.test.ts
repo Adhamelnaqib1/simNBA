@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { loadOpening, ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
+import { firstVisit, loadOpening, openingOfView, ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
+import { viewOf } from "@/components/pages/team/rosterState";
 import type { FieldFile, Meta, Player, PlayersFile, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 import type { TeamState } from "@/lib/state/url";
 
@@ -85,6 +86,44 @@ describe("a player's minutes in the season a team is from", () => {
   });
 });
 
+describe("the team the first visit opens", () => {
+  const ROSTER_FILE: TeamFiles = { ...filesWith([team(2, []), team(5, [])]), teams: { season: "2026-27", asOf: "2026-12-26", teams: [team(2, []), team(5, [])] } };
+
+  it("is the franchise field.json picks, in the season of teams.json (the season in progress)", () => {
+    const field = {
+      seasons: [
+        { season: "2025-26", teamId: 2, abbr: "T2", name: "Team 2", net: 9, ortg: 0, drtg: 0 },
+        { season: "2025-26", teamId: 5, abbr: "T5", name: "Team 5", net: 3, ortg: 0, drtg: 0 },
+      ],
+    } as FieldFile;
+    expect(firstVisit({ ...ROSTER_FILE, field })).toEqual({ season: "2026-27", teamId: 2 });
+  });
+
+  it("is the first team of teams.json when the franchise field.json picks is not there", () => {
+    const field = {
+      seasons: [{ season: "2025-26", teamId: 99, abbr: "XX", name: "Nobody", net: 9, ortg: 0, drtg: 0 }],
+    } as FieldFile;
+    expect(firstVisit({ ...ROSTER_FILE, field })).toEqual({ season: "2026-27", teamId: 2 });
+  });
+});
+
+describe("a page seeds a new editor from the last view", () => {
+  it("rebuilds the same roster, teams and places, and keeps an empty floor empty", () => {
+    const OKC: SeasonTeam = { ...team(1, [{ playerId: 7, minutes: 30 }]), conf: "West", record: null };
+    const roster = {
+      team: 1,
+      season: "2012-13",
+      slots: [{ playerId: 7, minutes: 30 }],
+      placement: { floor: [null, null, null, null, null], bench: [7] },
+      note: { message: "", deltas: {} },
+    };
+    const opening = openingOfView(viewOf(roster, [OKC]));
+    expect(opening.roster).toEqual(roster);
+    expect(opening.teams).toEqual([OKC]);
+    expect(opening.dropped).toEqual([]);
+  });
+});
+
 describe("the state a page opens with", () => {
   const TEAM_2012: Team = team(1, [{ playerId: 7, minutes: 30 }, { playerId: 8, minutes: 18 }]);
   const OTHER_2012: Team = team(2, [{ playerId: 9, minutes: 24 }]);
@@ -128,6 +167,25 @@ describe("the state a page opens with", () => {
     expect(opening?.roster.team).toBe(5);
     expect(opening?.dropped).toHaveLength(1);
     expect(opening?.dropped[0]).toContain("did not play in 2025-26");
+  });
+
+  it("says which team is shown instead and that the link's players were left out, in plain words", async () => {
+    const linkWithPlayers: TeamState = { team: 2, season: "2025-26", slots: [{ playerId: 7, minutes: 30 }], floor: [7] };
+    const opening = await loadOpening(withField(), linkWithPlayers, loadTeams);
+    expect(opening?.dropped).toEqual([
+      "City 2 Team 2 did not play in 2025-26, so City 5 Team 5 is shown instead. The players in the link were left out.",
+    ]);
+  });
+
+  it("uses the 2025-26 season when the link names a team and no season", async () => {
+    const asked: string[] = [];
+    const recording = async (season: string): Promise<readonly SeasonTeam[]> => {
+      asked.push(season);
+      return [{ ...team(1, []), conf: "East", record: null }];
+    };
+    const opening = await loadOpening(withField(), link(1, null), recording);
+    expect(asked[0]).toBe("2025-26");
+    expect(opening?.roster.season).toBe("2025-26");
   });
 
   it("is the first visit's team of the newest full season when the link names no team", async () => {
