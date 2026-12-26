@@ -64,3 +64,7 @@ Task T6: fix round 2 by a fresh implementer (a568c80, 17306ca, 6c1cf07; site 1,2
 Task T6: complete (branch feat/simnba-team-years-t6, commits e253e64..6c1cf07, approved in review round 3, review clean)
 Wave 2: merged into feat/simnba-team-years (ccd89d5), integration gate green: Python 2,336 passed, 3 skipped (real data); site 1,323 passed, 14 skipped; ruff, format, mypy, typecheck, lint, e2e build clean
 Wave 3: dispatched T7, T8 (worktrees ty-t7, ty-t8)
+Task T8: built (2e8e1f0..2ae6fcf; site 1,349 passed; e2e season 46 passed), blocked on one line in globals.css: the menu now has eight links
+Decision: T8 may edit web/app/globals.css (scroll padding) and app/parts/page.parts.tsx — the eighth link hides 0.25 px under the scroll hint at 390 px — cost if wrong: one line
+Decision: the standings go under the court at full width instead of into the side panel — 30 teams would leave an empty column — cost if wrong: layout only
+Open question to the user: fetch 2026-27 play-by-play and refit the ratings as an own plan after this one (asked 2026-12-26; no request made)
