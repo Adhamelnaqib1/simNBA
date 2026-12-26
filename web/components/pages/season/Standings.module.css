@@ -1,0 +1,69 @@
+/* The standings tables. They fit a phone's width: the name wraps, the numbers stay on one line. */
+
+.tables {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.conference {
+  min-width: 0;
+}
+
+.heading {
+  margin: 0 0 var(--space-2);
+  font-family: var(--body);
+  font-size: var(--size-lead);
+  font-weight: 600;
+}
+
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--size-small);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-2);
+  border-top: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.name {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.name span {
+  display: block;
+}
+
+.tag {
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font-size: var(--size-min);
+}
+
+.built .name > span:first-child {
+  font-weight: 600;
+}
+
+.num {
+  text-align: end !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table th.num,
+.table thead th {
+  white-space: normal;
+}
