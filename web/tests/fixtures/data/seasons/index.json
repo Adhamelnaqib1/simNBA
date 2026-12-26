@@ -1,0 +1,22 @@
+{
+  "seasons": [
+    "2025-26",
+    "2012-13"
+  ],
+  "model": {
+    "hca": 2.6,
+    "sigma": 12.0,
+    "missSd": 2.2,
+    "sims": 2000,
+    "seed": 42
+  },
+  "test": {
+    "rmse": 3.1,
+    "baselineRmse": 3.4,
+    "z": 1.2,
+    "verdict": "ties",
+    "n": 60,
+    "held": 37,
+    "heldout": "2024-25 to 2025-26"
+  }
+}
