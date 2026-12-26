@@ -102,7 +102,7 @@ export interface Meta {
   provenance: { projection: Provenance; simulator: Provenance; era: Provenance; fit: Provenance };
 }
 
-/** players.json: rated players first, in draw-column order, then unrated 2025-26 roster players. */
+/** players.json: rated players first, in draw-column order, then unrated roster players (2025-26, then 2026-27). */
 export interface PlayersFile {
   players: Player[];
 }
@@ -112,9 +112,9 @@ export interface Player {
   pos: Position | null;
   lastSeason: string;
   /**
-   * Teams he played for in the latest season, by his last game for each, latest last; empty when he
-   * did not play in it. Every roster slot in teams.json has its team here. A team here can have no
-   * slot for him: his minutes a game there round to 0.0.
+   * Teams he is on in the 2026-27 rosters of teams.json, by his last game for each, latest last;
+   * empty when he is on none. Every roster slot in teams.json has its team here. A team here can
+   * have no slot for him: his minutes a game there round to 0.0.
    */
   teams: number[];
   /** Column in draws.bin; null when the player has no rating. */
