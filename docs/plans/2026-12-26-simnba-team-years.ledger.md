@@ -137,3 +137,4 @@ Correction (reviewer): the opening team comes from the real 2025-26 net rating, 
 Wave 4: merged into feat/simnba-team-years. Gate: the merged code equals T9's branch except for docs, and that tree passed typecheck, lint, unit 1,380, real browser 90 and all desktop and phone tests (one Chrome start time-out, passes alone); Python source is unchanged since the green wave 3 gate and is run in full after T10
 Wave 5: dispatched T10 (branch feat/simnba-team-years-t10, worktree ty-t10)
 Decision: T10 keeps the season files at 2007-08 with a constant of their own, T12 moves it to 1996-97 — the older seasons need the conference exception and 29 teams first — cost if wrong: one constant
+Data freeze from session local_366997cb: nobody rebuilds or replaces the stint files or data/simnba.duckdb in the main checkout until it lifts the freeze; reading is fine. Our steps only read there. Its range run lasts until about 03:35; T11 starts after it, T12's code may go first
