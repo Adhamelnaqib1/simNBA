@@ -737,3 +737,37 @@ test("the 'Both are estimates' mark stands on the 3-point percentage row only", 
   await expect(result.getByRole("row", { name: /3-point percentage/ }).getByText(mark)).toBeVisible();
   await expect(result.getByText(mark)).toHaveCount(1);
 });
+
+test.describe("testing page opens at the season simulator section", () => {
+  const SECTION = { level: 2, name: "Season simulator", exact: true } as const;
+
+  test("a link from the season page lands on the section, in view", async ({ page }) => {
+    await page.goto("/parts/season/");
+    await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "How it was tested", exact: true }).click();
+    await expect(page).toHaveURL(/\/tested\/#season-simulator$/);
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+  });
+
+  test("opening the address with the section's hash shows the section, and a reload keeps it in view", async ({ page }) => {
+    await page.goto(`${TESTED}#season-simulator`);
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+    await page.reload();
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+  });
+
+  test("an unknown hash leaves the page at the top", async ({ page }) => {
+    await page.goto(`${TESTED}#no-such-section`);
+    await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("the page is not moved again once the visitor has scrolled away", async ({ page }) => {
+    await page.goto(`${TESTED}#season-simulator`);
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const bottom = await page.evaluate(() => window.scrollY);
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => window.scrollY)).toBe(bottom);
+  });
+});
