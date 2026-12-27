@@ -855,6 +855,12 @@ test.describe("test page cases, both pages", () => {
     await expect(page.getByText(PROBLEM)).toBeVisible();
   });
 
+  test("team builder ?case=problem shows no play links, since the team is not full and valid", async ({ page }) => {
+    await page.goto(`${TEAM}?case=problem`);
+    await expect(page.getByText(PROBLEM)).toBeVisible();
+    await expect(page.getByRole("link", { name: /^Play (this team in the Simulator|a season with this team)/ })).toHaveCount(0);
+  });
+
   test("player swap ?case=problem names the problem in words", async ({ page }) => {
     await page.goto(`${SWAP}?case=problem`);
     await swapOneIn(page);
@@ -1786,3 +1792,55 @@ test.describe("team builder, the address, the words and the editors", () => {
   });
 });
 
+
+test.describe("team builder play links, sample numbers", () => {
+  const playLink = (page: Page, label: string) =>
+    page.getByRole("link", { name: `${label} (opens in a new tab)`, exact: true });
+
+  test("the two links open in a new tab and carry the team after a minutes change", async ({ page }) => {
+    await page.goto(TEAM);
+    await waitForRating(page);
+    const simulator = playLink(page, "Play this team in the Simulator");
+    const season = playLink(page, "Play a season with this team");
+    await expect(simulator).toBeVisible();
+    await expect(season).toBeVisible();
+    await expect(simulator).toHaveAttribute("target", "_blank");
+    await expect(season).toHaveAttribute("target", "_blank");
+    const before = await simulator.getAttribute("href");
+    await buttonNamed(page, "Change minutes").click();
+    const list = page.getByRole("list", { name: "Players on the team" });
+    await list.getByRole("slider").first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByText("Everyone else shares the difference, so the team stays at 240.")).toBeVisible();
+    await expect(simulator).not.toHaveAttribute("href", before ?? "");
+    // The board writes its address a moment after the links change; each link must open with the same
+    // players and minutes as that address.
+    await expect(page).toHaveURL(/[?&]s=/);
+    const board = new URL(page.url()).searchParams;
+    const [opened] = await Promise.all([
+      page.waitForEvent("popup"),
+      simulator.press("Enter"),
+    ]);
+    await opened.waitForURL(/\/simulator\/\?/, { waitUntil: "commit" });
+    const sim = new URL(opened.url()).searchParams;
+    expect(new URL(opened.url()).pathname).toBe("/simulator/");
+    expect(sim.get("h")).toBe(board.get("t"));
+    expect(sim.get("hy")).toBe(board.get("y"));
+    expect(sim.get("hs")).toBe(board.get("s"));
+    await opened.close();
+    const [seasonTab] = await Promise.all([
+      page.waitForEvent("popup"),
+      season.press("Enter"),
+    ]);
+    await seasonTab.waitForURL(/\/season\/\?/, { waitUntil: "commit" });
+    const seasonParams = new URL(seasonTab.url()).searchParams;
+    expect(new URL(seasonTab.url()).pathname).toBe("/season/");
+    expect(seasonParams.get("t")).toBe(board.get("t"));
+    expect(seasonParams.get("y")).toBe(board.get("y"));
+    expect(seasonParams.get("s")).toBe(board.get("s"));
+    expect(seasonParams.get("f")).toBe(board.get("f"));
+    expect(seasonParams.get("in")).toBe(board.get("y"));
+    await seasonTab.close();
+    await expectNoSidewaysScroll(page);
+  });
+});
