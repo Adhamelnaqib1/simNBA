@@ -1,6 +1,6 @@
 /**
  * Season files of shapes the real data does not have yet on the site test run: a 29-team season
- * with 14 and 15 teams a conference (1996-97), a 50-game season, and the names a franchise had in
+ * with 15 and 14 teams a conference (1996-97), a 50-game season, and the names a franchise had in
  * its own year. The numbers are made up; the loaders and the season engine are the site's own,
  * reading the files through a fake network, as season.test.ts does. The rosters are the fixture's,
  * so every player is known.
@@ -119,12 +119,12 @@ async function playSeason(
   return outcome.value;
 }
 
-/** Twenty-nine made-up teams: 14 in the East (ids 9000 to 9013), 15 in the West (9014 to 9028). */
+/** Twenty-nine made-up teams: 15 in the East (ids 9000 to 9014), 14 in the West (9015 to 9028). */
 const TWENTY_NINE: readonly MadeUpTeam[] = Array.from({ length: 29 }, (_, i) => ({
   id: 9000 + i,
   city: `City ${i}`,
   name: `Team ${i}`,
-  conf: i < 14 ? "East" : "West",
+  conf: i < 15 ? "East" : "West",
 }));
 
 /** Eleven made-up teams, five meetings a pair: 50 games a team. */
@@ -133,16 +133,16 @@ const ELEVEN: readonly MadeUpTeam[] = TWENTY_NINE.slice(0, 11).map((team, i) => 
   conf: i < 6 ? "East" : "West",
 }));
 
-describe("a 29-team season with 14 and 15 teams a conference", () => {
+describe("a 29-team season with 15 and 14 teams a conference", () => {
   it("loads, plays and gives a row for every team, with the conferences kept", async () => {
     const doc = seasonDoc("1996-97", TWENTY_NINE, 1);
-    expect(doc.teams.filter((t) => t.conf === "East")).toHaveLength(14);
-    expect(doc.teams.filter((t) => t.conf === "West")).toHaveLength(15);
+    expect(doc.teams.filter((t) => t.conf === "East")).toHaveLength(15);
+    expect(doc.teams.filter((t) => t.conf === "West")).toHaveLength(14);
     // A West team built in place of an East team: its row keeps the East conference it replaces.
-    const answer = await playSeason("1996-97", doc, 9014, 9003);
+    const answer = await playSeason("1996-97", doc, 9015, 9003);
     expect(answer.table).toHaveLength(29);
-    expect(answer.table.filter((row) => row.conf === "East")).toHaveLength(14);
-    expect(answer.table.filter((row) => row.conf === "West")).toHaveLength(15);
+    expect(answer.table.filter((row) => row.conf === "East")).toHaveLength(15);
+    expect(answer.table.filter((row) => row.conf === "West")).toHaveLength(14);
     expect(answer.games).toBe(28);
     for (const row of answer.table) {
       expect(row.wins.lo).toBeLessThanOrEqual(row.wins.point);

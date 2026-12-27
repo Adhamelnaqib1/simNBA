@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import os
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
@@ -339,6 +340,13 @@ def test_player_numbers_in_players_json_are_rounded_to_four_decimals() -> None:
     assert players[0]["poss"] == pytest.approx(900.1235, abs=1e-12)
     assert players[0]["usg"] == pytest.approx(0.2041, abs=1e-12)
     assert players[0]["shot"] == pytest.approx(0.445, abs=1e-12)
+
+
+def test_tiny_negative_player_number_is_written_as_zero_not_minus_zero() -> None:
+    # Player 203126 has a number a hair below zero; round() keeps the sign, and JSON writes "-0.0".
+    value = ex.player_number(-0.00001)
+    assert value == 0.0
+    assert math.copysign(1.0, value) == 1.0
 
 
 def test_traded_player_is_on_each_team_with_that_teams_minutes() -> None:
@@ -1669,11 +1677,6 @@ def _minutes_with_stints(
         if str(game) in with_stints[str(season)]:
             minutes[key] = minutes.get(key, 0.0) + float(mins)
     return minutes, seen - set(minutes)
-
-
-# Players of a past season's game log whose games all lack stints (play-by-play), by season.
-# The exporter has no minutes for them, so they have no slot; the count is pinned so that another
-# player who lost his slot for another reason still fails the check.
 
 
 def _season_index_problems(index_seasons: list[str], files: list[str]) -> list[str]:
@@ -3555,17 +3558,20 @@ def test_real_2002_03_fails_when_new_orleans_is_put_in_the_west() -> None:
 
 
 @real
-def test_real_every_team_moved_to_the_other_conference_fails_its_season() -> None:
-    """A single team in the wrong conference breaks the old rule, whichever team it is."""
+@pytest.mark.parametrize("season", OLD_CONFERENCE_SEASONS)
+def test_real_every_team_moved_to_the_other_conference_fails_its_season(season: str) -> None:
+    """A single team in the wrong conference breaks the old rule, whichever team it is, in every
+    old season (the 50-game season of 1998-99 included)."""
     main, _ = _real_inputs()
     con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
     try:
-        games = season_pairs(con, "1999-00")
+        games = season_pairs(con, season)
     finally:
         con.close()
     teams = sorted({t for game in games for t in game})
-    conf = season_conference_map("1999-00", teams)
+    games_per_team = 2 * len(games) // len(teams)
+    conf = season_conference_map(season, teams)
     for team in teams:
         moved = {**conf, team: "West" if conf[team] == "East" else "East"}
         with pytest.raises(ValueError):
-            check_past_conference_pattern(games, moved, 82)
+            check_past_conference_pattern(games, moved, games_per_team)

@@ -25,7 +25,8 @@ interface Reference {
     sims: number;
     seed: number;
   };
-  season: {
+  /** One team in one season each: a recent season, a 1996-97 season (29 teams) and a 50-game season. */
+  seasons: readonly {
     teamId: number;
     season: string;
     mean: number;
@@ -36,7 +37,7 @@ interface Reference {
     highBand: readonly number[];
     sims: number;
     seed: number;
-  };
+  }[];
   fingerprint: { algorithm: "sha256"; files: Record<string, string> };
 }
 
@@ -168,6 +169,8 @@ function exportProblems(): string[] {
     const path = join(REAL_DATA_DIR, String(name));
     if (!statSync(path).isFile()) continue;
     const key = relative(REAL_DATA_DIR, path).split(sep).join("/");
+    // Dotfiles (such as .DS_Store) are not part of the export, as in reference.py.
+    if (key.split("/").some((part) => part.startsWith("."))) continue;
     onDisk.set(key, createHash("sha256").update(readFileSync(path)).digest("hex"));
   }
   const pinned = REFERENCE.fingerprint.files;
@@ -188,7 +191,7 @@ test("the Python reference was computed from the export on disk", () => {
   ).toEqual([]);
 });
 
-test(`one game, ${teamIn(REFERENCE.game.home.season, REFERENCE.game.home.teamId).city} ${REFERENCE.game.home.season} at home against ${teamIn(REFERENCE.game.away.season, REFERENCE.game.away.teamId).city} ${REFERENCE.game.away.season}, is within simulation noise of Python`, async ({
+test("one game between two past teams, each from its own year, is within simulation noise of Python", async ({
   page,
 }) => {
   const { home, away, homeWinShare, sims } = REFERENCE.game;
@@ -205,10 +208,11 @@ test(`one game, ${teamIn(REFERENCE.game.home.season, REFERENCE.game.home.teamId)
   expect(watch.problems()).toEqual([]);
 });
 
-test(`one season, ${teamIn(REFERENCE.season.season, REFERENCE.season.teamId).city} in ${REFERENCE.season.season}, is within simulation noise of Python`, async ({
+for (const entry of REFERENCE.seasons) {
+test(`one season of team ${entry.teamId} in ${entry.season} is within simulation noise of Python`, async ({
   page,
 }) => {
-  const { teamId, season, mean, sd, sims, lowBand, highBand } = REFERENCE.season;
+  const { teamId, season, mean, sd, sims, lowBand, highBand } = entry;
   const watch = watchPage(page);
   await page.goto(`/season/?t=${teamId}&y=${season}&in=${season}`);
   await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
@@ -225,6 +229,7 @@ test(`one season, ${teamIn(REFERENCE.season.season, REFERENCE.season.teamId).cit
   expect(Number(range[2])).toBeLessThanOrEqual(highBand[1] ?? 0);
   expect(watch.problems()).toEqual([]);
 });
+}
 
 test("Seattle 2007-08 and Oklahoma City 2025-26 name both cities, in both orders", async ({ page }) => {
   const seattle = teamIn("2007-08", SEATTLE);

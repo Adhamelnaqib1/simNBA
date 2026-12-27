@@ -56,10 +56,12 @@ uv run python -m simnba.store --season 2026-27 \
 The season model comes from `simnba.season_sim`, which writes `models/app_season/season.json` and
 `outputs/app_season/` under the repository it runs in. Its inputs: `--db` the main DuckDB file,
 `--main` the folder with `models/phase4/sim.json` and the processed play-by-play, and `--app` the
-folder with `models/app/range.json` and `outputs/app_range/rows.parquet`. Its held-out run was done
-once and is logged in `outputs/app_season/heldout_runs.jsonl`. A plain run beside that held-out
-block is refused, and so is `--repeat-heldout` on its own. A rerun of the held-out seasons is only
-for a planned change of the model, and needs both flags:
+folder with `models/app/range.json` and `outputs/app_range/rows.parquet`. Its held-out seasons were
+run twice, both logged in `outputs/app_season/heldout_runs.jsonl`: first on the ratings before the
+1996-97 refit, then (with the same specification, seasons, baseline and seed) on the refitted
+ratings, with the reason written in the log. A plain run beside that held-out block is refused, and
+so is `--repeat-heldout` on its own. Any further rerun of the held-out seasons is only for a planned
+change of the model, and needs both flags:
 `--heldout --repeat-heldout "<reason>"`. The reason is written into the log. The exporter refuses a
 `season.json` without the held-out block, since the page would have no test to show.
 
@@ -80,10 +82,12 @@ Some games have no play-by-play, so the minutes of their players come from the o
 Fifty-four games of 1996-97 have none, most of them in Sacramento (28 of its 82 games), Golden State
 (18), Denver (8), Dallas (6) and Seattle (6). Each team's record and schedule are complete. Its
 players' minutes come from the games it has, so a player who played only in the games without
-play-by-play has no slot. Four players of 1996-97 are in that case: Aaron Williams (Denver), Melvin
-Booker (Golden State), Donald Royal and Felton Spencer (Orlando). Two players above the 0.05 a game
-limit have no slot because the exporter's rounding gives them 0.0 minutes (Charlotte 1997-98,
-Johnny Taylor for Denver 1999-00); the export tests name them.
+play-by-play has no slot on that team. Four players of 1996-97 are in that case: Aaron Williams
+(Denver), Melvin Booker (Golden State), Donald Royal and Felton Spencer (Orlando). Each also played
+for another team that season and has a slot there. Their minutes in the lost games are not made up.
+Two players above the 0.05 a game limit have no slot because the exporter's rounding gives them 0.0
+minutes: Michael McDonald (Charlotte 1997-98) and Johnny Taylor (Denver 1999-00). The export tests
+name them.
 
 The Oklahoma City golden for the engine tests, `web/tests/golden/engine_real.json`, is written by
 `web/tests/golden/make_engine_real.py` from the Python model (its header gives the command with

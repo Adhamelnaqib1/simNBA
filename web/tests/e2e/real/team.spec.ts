@@ -5,7 +5,7 @@ import { type Browser, type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
 import { tierWords } from "../../../components/ui/words";
-import { firstVisit, loadOpening, loadTeamFiles } from "../../../components/pages/team/teamFiles";
+import { firstVisit, loadOpening, loadTeamFiles, openingTeam } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
 import type { Meta, TeamsFile, Tier } from "../../../lib/data/types";
 import { encodeSwap, encodeTrade } from "../../../lib/state/url";
@@ -40,6 +40,26 @@ async function openedRotationPlayer(): Promise<string> {
   const player = files.players.players.find((p) => p.id === slot?.playerId);
   if (player === undefined) throw new Error("the opened roster has fewer than three players");
   return player.name;
+}
+
+/**
+ * The best-rated player of the team the swap page opens with: the highest offence plus defence in
+ * players.json, among the players with both numbers. Read from the export, so a new export names
+ * someone else.
+ */
+async function openedBestPlayer(): Promise<string> {
+  const loaders = realLoaders();
+  const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
+  const team = openingTeam(files, null);
+  if (team === undefined) throw new Error("the swap page opens with no team in the export");
+  const rated = team.roster.flatMap((slot) => {
+    const player = files.players.players.find((p) => p.id === slot.playerId);
+    if (player === undefined || player.o === null || player.d === null) return [];
+    return [{ name: player.name, value: player.o + player.d }];
+  });
+  const best = [...rated].sort((a, b) => b.value - a.value)[0];
+  if (best === undefined) throw new Error("the opened roster has no rated player");
+  return best.name;
 }
 
 /** The team builder's opening number, worked out from the real files through the engine. */
@@ -151,12 +171,12 @@ test("the copied link opened in a new page shows the same number", async ({ page
   await second.close();
 });
 
-/** The change region of the swap page, with every space removed (its labels run into the numbers). */
 /** A signed number as the pages write it, with a true minus sign, read as a number. */
 function signedNumber(text: string): number {
   return Number(text.replace("−", "-"));
 }
 
+/** The change region of the swap page, with every space removed (its labels run into the numbers). */
 async function changeText(page: Page): Promise<string> {
   const text = await page.getByRole("region", { name: "Change in net rating" }).innerText();
   return text.replace(/\s+/g, "");
@@ -167,7 +187,7 @@ test("a star swapped for a player from outside the roster lowers the net rating,
 }) => {
   const expected = await expectedOpeningNet();
   const watch = watchPage(page);
-  const star = playerNameOf(rosterPlayerId("OKC", 0));
+  const star = await openedBestPlayer();
   const outsider = playerNameOf(freePlayerId());
   await page.goto("/swap/");
   await page.getByRole("button", { name: new RegExp(`^${escapeRegExp(star)}, position`) }).click();
@@ -203,7 +223,6 @@ function teamIdOf(abbr: string): number {
   return team.id;
 }
 
-/** The id of a player in the real export, by his full name. */
 /** The testing page's summary line: how many comparisons each verdict has, from meta.json. */
 function testedSummary(meta: Meta): string {
   const count = (verdict: string) => meta.tests.filter((test) => test.verdict === verdict).length;

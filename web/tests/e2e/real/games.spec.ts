@@ -28,7 +28,6 @@ function teamId(abbr: string): number {
   return team.id;
 }
 
-/** The id of a player in the real export, by his full name. */
 /** The team's change in net rating as the trade lab writes it, from its own region. */
 async function changeOf(page: Page, team: string): Promise<string> {
   const text = await page.getByRole("region", { name: `${team} after the trade` }).innerText();

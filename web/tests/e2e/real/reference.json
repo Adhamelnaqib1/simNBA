@@ -2,35 +2,73 @@
   "command": "uv run python web/tests/e2e/real/reference.py",
   "game": {
     "home": {
-      "teamId": 1610612748,
-      "season": "2010-11"
+      "teamId": 1610612744,
+      "season": "2011-12"
     },
     "away": {
       "teamId": 1610612760,
       "season": "2016-17"
     },
-    "homeWinShare": 0.61435,
+    "homeWinShare": 0.401175,
     "sims": 40000,
     "seed": 42
   },
-  "season": {
-    "teamId": 1610612748,
-    "season": "2012-13",
-    "mean": 55.52925,
-    "sd": 7.01583961744971,
-    "low": 41.0,
-    "high": 68.0,
-    "lowBand": [
-      38.0,
-      43.0
-    ],
-    "highBand": [
-      67.0,
-      70.0
-    ],
-    "sims": 20000,
-    "seed": 42
-  },
+  "seasons": [
+    {
+      "teamId": 1610612748,
+      "season": "2012-13",
+      "mean": 55.8277,
+      "sd": 7.097882198697392,
+      "low": 41.0,
+      "high": 69.0,
+      "lowBand": [
+        38.0,
+        43.0
+      ],
+      "highBand": [
+        68.0,
+        71.0
+      ],
+      "sims": 20000,
+      "seed": 42
+    },
+    {
+      "teamId": 1610612741,
+      "season": "1996-97",
+      "mean": 52.5941,
+      "sd": 7.401667678585767,
+      "low": 37.0,
+      "high": 66.0,
+      "lowBand": [
+        35.0,
+        39.0
+      ],
+      "highBand": [
+        65.0,
+        68.0
+      ],
+      "sims": 20000,
+      "seed": 42
+    },
+    {
+      "teamId": 1610612762,
+      "season": "1998-99",
+      "mean": 32.89355,
+      "sd": 4.838283667473658,
+      "low": 23.0,
+      "high": 42.0,
+      "lowBand": [
+        21.0,
+        24.0
+      ],
+      "highBand": [
+        41.0,
+        43.0
+      ],
+      "sims": 20000,
+      "seed": 42
+    }
+  ],
   "fingerprint": {
     "algorithm": "sha256",
     "files": {
@@ -85,7 +123,18 @@
       "fit.json": "f6a595037dfa20868cd796986dece73e5ca0ae026363d5909ae558bd10494ff0",
       "league.json": "9b00953ea9bb365db52faf6e55a248c94e316701ce6608dd510080b8628a6bca",
       "meta.json": "ec7c29b72f4dbc0d881bfa6da807fe2583dfffd02d905acb5e3b45d5d7aa2656",
-      "players.json": "ad7e94be6a82ffe37b418ab91a01e5f7a77b1328fd308dd6ba00a2f01940422c",
+      "players.json": "e6bd67d34ef66f3b5212db0842a471d8c39a990571deeb43b3e95dbf6ea8df8a",
+      "seasons/1996-97.json": "d5093d46efa9658f56c6844069dc75adcd42b00779ea28e2e6c5a38fdd5e5cca",
+      "seasons/1997-98.json": "eefb771685b33eb47e56bc800a2f761314c6b0a334021971ef0cf002a2094c67",
+      "seasons/1998-99.json": "99d9d12857323090ee86548f2dbcf45c980d30194e1ddec73def03d42cf40d38",
+      "seasons/1999-00.json": "5d50636353c3f5b7a07968f6b3e519e42aa5c008a0f7611e34da3d631fd899d8",
+      "seasons/2000-01.json": "fd70a3f2cc1eb70f3b6f719acb862a01b64e7a2c1431e99a33ae819b83957250",
+      "seasons/2001-02.json": "086297bd44587f7fc5aea04175c88028d9935f7679431ed8cc4f41339c1c5bc8",
+      "seasons/2002-03.json": "78467228c2f682790d160840477f8f263c5effb830bee4a5f542010fc80ebc6d",
+      "seasons/2003-04.json": "be63c1c77be6e5e45b12745f3cf23244de612e5dd3c3940b212809e39398814b",
+      "seasons/2004-05.json": "2a4b5199cfd74a694c8325b8aaf13bee9af6841683d13feb7bded7c2cab200c0",
+      "seasons/2005-06.json": "fea2bc358cc85d60fe47d414ea60293e9bafad0186313c2ce6dc3c63896349b1",
+      "seasons/2006-07.json": "087cbdb57bab942e66e35f05ce79da7e4818ed12a7d023a6e0869767114e0f0d",
       "seasons/2007-08.json": "a00edb2a802b7a77e5b95dc3d8f551528640cc8809b2c7087ef2c8879701b14c",
       "seasons/2008-09.json": "ec4706bbcb29773432a5fce6262e7b359eb2e25b35f0476138061674424e461d",
       "seasons/2009-10.json": "275aa9ea9294b77afe3e2ad9e4dbc08ea7582b888d71123063b2daa8e6f35932",
@@ -106,7 +155,7 @@
       "seasons/2024-25.json": "206e126bafee237fad9e1b5325b920a672cc31c9da948c86749b85d9ac2b5486",
       "seasons/2025-26.json": "2cab3ee0933dc0462899b0d05fc3da4b09dad4664c916aea1c8bf6ac249081ca",
       "seasons/2026-27.json": "2d5ca74d7e2efb81faba1cb26b462c9f52056a384687f26d284f2a6cdcd30033",
-      "seasons/index.json": "b18a1d8a64fefc216a890f2b6cece458568d82dfceeeb0ea1cdc89f6f4863e5f",
+      "seasons/index.json": "750e14116b161ec20602b05b28e9faadbccdfac7098f51f6da79dea9d52997da",
       "sim.json": "38c480907363e49e7d59fe239abc390437d1556fedb733b5be02bba30704143d",
       "teams.json": "b36c0a8167e67287c7f0a88519d970e03ebafd35c09987871706a40bc0b1e4ef",
       "units.json": "c4108a9c023d5d3bc2b924f889f904c489a4eb07695aa06c8b901c5dbf9bd209"

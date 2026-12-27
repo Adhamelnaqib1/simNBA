@@ -400,7 +400,10 @@ def latest_usage(con: duckdb.DuckDBPyConnection, curve_k: float) -> pd.DataFrame
 
 def player_number(value: float | None) -> float | None:
     """A number for players.json, rounded to PLAYER_DECIMALS; a missing value stays null."""
-    return None if value is None else round(value, PLAYER_DECIMALS)
+    if value is None:
+        return None
+    # round() keeps the sign of a tiny negative number, and JSON would write -0.0; + 0.0 removes it.
+    return round(value, PLAYER_DECIMALS) + 0.0
 
 
 def player_records(
