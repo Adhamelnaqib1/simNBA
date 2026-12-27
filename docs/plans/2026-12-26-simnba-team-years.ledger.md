@@ -178,3 +178,4 @@ Finding: 1996-97 scores worst because the model pulls teams to the middle and th
 Correction: Donald Royal, Felton Spencer, Booker and Williams also played for other teams in 1996-97 and are on those; each is missing from one team only
 Wave 6: merged into feat/simnba-team-years; the merged code equals T12's branch except for docs. The full gate runs after T13
 Wave 7: dispatched T13 (branch feat/simnba-team-years-t13, worktree ty-t13)
+Task T13: done (9894f9a..9dfc6cc). One export with the refitted season model, 31 seasons; season files equal the trial export, players.json differs by rounding only, all else unchanged. First visit, desktop: Simulator 1,511,556 of 1,572,864 bytes, Season simulator 1,409,154, Team builder 1,402,578. 274 Python tests, unit 1,391 passed; real browser 102 passed, 2 failed and passed alone (one "invalid URL", cause unknown); test pages 605 passed, 4 Chrome start time-outs passed alone. Review and full gate running
