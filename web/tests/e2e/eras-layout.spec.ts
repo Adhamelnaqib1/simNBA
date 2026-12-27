@@ -485,7 +485,8 @@ test("the testing page titles the team group by every tool its rows show", async
 
 test("the possessions sentence stands directly under the Simulator table", async ({ page }) => {
   await page.goto(TESTED);
-  const section = page.getByRole("region", { name: "Simulator" });
+  // Exact: the season simulator's section is a region too, and its name contains "simulator".
+  const section = page.getByRole("region", { name: "Simulator", exact: true });
   await expect(section.getByRole("table")).toBeVisible();
   // The possessions sentence is the first thing under the table; the lineup check follows it.
   const under = await section.evaluate((el) => {
