@@ -401,9 +401,9 @@ describe("problemSentence for every kind", () => {
     );
   });
 
-  it("says a player is on both sides and asks to take them off one", () => {
+  it("says a player is listed twice and asks to take one of them off", () => {
     expect(problemSentence({ kind: "duplicate_player", playerId: 7 }, nameOf)).toBe(
-      "Ana Lopez is on both sides, so take Ana Lopez off one of them.",
+      "Ana Lopez is listed twice, so take one of them off.",
     );
   });
 

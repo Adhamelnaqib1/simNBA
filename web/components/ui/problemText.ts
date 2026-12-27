@@ -41,7 +41,7 @@ export function problemSentence(
       return `A team needs five players with minutes. This one has ${problem.count}, so give another player minutes or add one.`;
     case "duplicate_player": {
       const name = nameOf(problem.playerId);
-      return `${name} is on both sides, so take ${name} off one of them.`;
+      return `${name} is listed twice, so take one of them off.`;
     }
     case "unknown_player":
       return `${nameOf(problem.playerId)} is not in this data, so pick someone else.`;
