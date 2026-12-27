@@ -159,7 +159,7 @@ describe("season words", () => {
     };
     const paragraph = testParagraph(test, RATINGS);
     expect(paragraph).toBe(
-      "Test seasons 2024-25 and 2025-26: the typical miss was 3.1 wins, against 3.4 for last season's win share, so it did about as well as that baseline. 37 of 60 real win totals (62%) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.",
+      "Test seasons 2024-25 and 2025-26: the typical miss was 3.1 wins, against 3.4 for last season's win share, so it did about as well as that baseline. 37 of 60 real win totals (62%) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. These two seasons were scored twice: the second time after the ratings were refitted from 1996-97, with the same method. The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.",
     );
     expectPlain(paragraph);
   });
