@@ -248,8 +248,10 @@ interface SitePage {
 const ESTIMATE = "This is an estimate.";
 
 /** Every page of the site. Each page's own test checks its answer and its "Built from" line. */
+// The Team builder's first visit, the swap and the trade are all on teams.json's season (2026-27),
+// whose minutes are box scores, so box scores follow the projection's own tiers.
 const PAGES: readonly SitePage[] = [
-  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => m.provenance.projection.tiers },
+  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => [...m.provenance.projection.tiers, "box"] },
   {
     route: "/swap/",
     name: "Player swap",
@@ -261,7 +263,7 @@ const PAGES: readonly SitePage[] = [
         in: freePlayerId(),
       })}`,
     answer: () => ESTIMATE,
-    tiers: (m) => m.provenance.projection.tiers,
+    tiers: (m) => [...m.provenance.projection.tiers, "box"],
   },
   {
     route: "/trade/",
@@ -275,7 +277,7 @@ const PAGES: readonly SitePage[] = [
         minutes: [],
       })}`,
     answer: () => ESTIMATE,
-    tiers: (m) => m.provenance.projection.tiers,
+    tiers: (m) => [...m.provenance.projection.tiers, "box"],
   },
   {
     route: "/simulator/",
