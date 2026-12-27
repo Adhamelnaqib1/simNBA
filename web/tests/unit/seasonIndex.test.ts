@@ -44,3 +44,18 @@ describe("seasons/index.json of the real export", () => {
     },
   );
 });
+
+describe("the season model's held-out seasons of the real export", () => {
+  it.skipIf(SITE_DATA === undefined)(
+    "names the two held-out seasons the sentence about the refit is written for",
+    () => {
+      const index = JSON.parse(readFileSync(`${SITE_DATA ?? ""}/seasons/index.json`, "utf8")) as {
+        test: { heldout: string };
+      };
+      expect(
+        index.test.heldout,
+        "The held-out seasons changed. Rewrite TWICE_SCORED_SENTENCE in components/ui/words.ts to match them.",
+      ).toBe("Test seasons 2024-25 and 2025-26");
+    },
+  );
+});

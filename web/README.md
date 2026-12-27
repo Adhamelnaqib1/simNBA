@@ -64,6 +64,7 @@ so is `--repeat-heldout` on its own. Any further rerun of the held-out seasons i
 change of the model, and needs both flags:
 `--heldout --repeat-heldout "<reason>"`. The reason is written into the log. The exporter refuses a
 `season.json` without the held-out block, since the page would have no test to show.
+Any rerun that changes the held-out seasons also needs `TWICE_SCORED_SENTENCE` in `components/ui/words.ts` rewritten: the sentence names them, and `seasonIndex.test.ts` fails until it matches.
 
 To bring 2026-27 up to date, first ask the owner: the fetch makes live requests to stats.nba.com
 (about 33 for the season: two game logs, the schedule and one roster per team). Then:

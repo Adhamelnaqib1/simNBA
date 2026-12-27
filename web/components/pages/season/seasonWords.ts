@@ -4,7 +4,7 @@
  * whole percentage, so "under 1%" and "over 99%" never read as impossible or certain.
  */
 import { count, plain, sharePercent } from "@/components/ui/format";
-import { joinWords } from "@/components/ui/words";
+import { TWICE_SCORED_SENTENCE, joinWords } from "@/components/ui/words";
 import { asOfWords } from "@/components/pages/team/teamWords";
 import type { Conference, SeasonIndex } from "@/lib/data/types";
 import type { Estimate, SeasonAnswer } from "@/lib/results/types";
@@ -54,7 +54,7 @@ export function placeLines(conf: Conference, place: SeasonAnswer["place"]): stri
  * out come from the file's own words; `ratings` says where the page's ratings go past the test.
  */
 export function testParagraph(test: SeasonIndex["test"], ratings: string): string {
-  return `${test.heldout}: the typical miss was ${plain(test.rmse, 1)} wins, against ${plain(test.baselineRmse, 1)} for last season's win share, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals (${sharePercent(test.n === 0 ? 0 : test.held / test.n)}) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. These two seasons were scored twice: the second time after the ratings were refitted from 1996-97, with the same method. ${ratings}`;
+  return `${test.heldout}: the typical miss was ${plain(test.rmse, 1)} wins, against ${plain(test.baselineRmse, 1)} for last season's win share, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals (${sharePercent(test.n === 0 ? 0 : test.held / test.n)}) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. ${TWICE_SCORED_SENTENCE} ${ratings}`;
 }
 
 /**

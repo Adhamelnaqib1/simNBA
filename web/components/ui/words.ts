@@ -35,3 +35,11 @@ export function joinWords(items: readonly string[]): string {
 export function tierWords(tiers: readonly Tier[]): string {
   return joinWords(tiers.map((tier) => TIER_WORDS[tier]));
 }
+
+/**
+ * The season model's held-out seasons were scored a second time, after the ratings were refitted.
+ * This sentence names them, so it goes wrong if the held-out seasons change: the real-export test
+ * in tests/unit/seasonIndex.test.ts checks the held-out seasons against it.
+ */
+export const TWICE_SCORED_SENTENCE =
+  "These two seasons were scored twice: the second time after the ratings were refitted from 1996-97, with the same method.";

@@ -26,7 +26,7 @@ import {
 } from "@/components/pages/eras/testedLogic";
 import { count, percent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
-import { tierWords } from "@/components/ui/words";
+import { TWICE_SCORED_SENTENCE, tierWords } from "@/components/ui/words";
 import type { Coverage, Meta, SeasonIndex, SimFile, TestResult } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 
@@ -331,10 +331,7 @@ export function TestedBody({
         <ResultTable tests={[seasonRow]} name="Season simulator" />
         <p>{seasonZSentence(seasonTest)}</p>
         <p>{seasonRangeSentence(seasonTest)}</p>
-        <p>
-          These two seasons were scored twice: the second time after the ratings were refitted from
-          1996-97, with the same method.
-        </p>
+        <p>{TWICE_SCORED_SENTENCE}</p>
       </section>
 
       <section id="coverage" aria-labelledby="coverage-title">
