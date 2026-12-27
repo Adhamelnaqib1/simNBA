@@ -171,6 +171,48 @@ test("the copied link opened in a new page shows the same number", async ({ page
   await second.close();
 });
 
+/** Follows a play link: it opens in a new tab, which is returned once its address is set. */
+async function followPlayLink(page: Page, label: string): Promise<Page> {
+  const link = page.getByRole("link", { name: `${label} (opens in a new tab)`, exact: true });
+  await expect(link).toBeVisible({ timeout: 5000 });
+  const [opened] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await opened.waitForURL(/\/(simulator|season)\//, { waitUntil: "commit" });
+  return opened;
+}
+
+test("the play links of an edited team open the same players and minutes in both simulators", async ({
+  page,
+}) => {
+  const name = await openedRotationPlayer();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  const slider = page.getByRole("group", { name: `Minutes for ${name}` }).locator("input");
+  await slider.focus();
+  for (let step = 0; step < 4; step += 1) await slider.press("ArrowRight");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  // The board writes its address a moment after the change; each link must match that address.
+  await expect(page).toHaveURL(/[?&]s=/);
+  const board = new URL(page.url()).searchParams;
+
+  const simulator = await followPlayLink(page, "Play this team in the Simulator");
+  const sim = new URL(simulator.url());
+  expect(sim.pathname).toBe("/simulator/");
+  expect(sim.searchParams.get("h")).toBe(board.get("t"));
+  expect(sim.searchParams.get("hy")).toBe(board.get("y"));
+  expect(sim.searchParams.get("hs")).toBe(board.get("s"));
+  await simulator.close();
+
+  const season = await followPlayLink(page, "Play a season with this team");
+  const plays = new URL(season.url());
+  expect(plays.pathname).toBe("/season/");
+  expect(plays.searchParams.get("t")).toBe(board.get("t"));
+  expect(plays.searchParams.get("y")).toBe(board.get("y"));
+  expect(plays.searchParams.get("s")).toBe(board.get("s"));
+  expect(plays.searchParams.get("f")).toBe(board.get("f"));
+  expect(plays.searchParams.get("in")).toBe(board.get("y"));
+  await season.close();
+});
+
 /** A signed number as the pages write it, with a true minus sign, read as a number. */
 function signedNumber(text: string): number {
   return Number(text.replace("−", "-"));
