@@ -38,13 +38,26 @@ def test_conference_map_has_thirty_franchises_fifteen_each() -> None:
     assert len(sea.CONFERENCE_BY_FRANCHISE) == 30
     values = list(sea.CONFERENCE_BY_FRANCHISE.values())
     assert values.count("East") == 15 and values.count("West") == 15
-    assert sea.conference_of(1610612738) == "East"  # Boston
-    assert sea.conference_of(1610612747) == "West"  # Los Angeles Lakers
+    assert sea.conference_of(1610612738, "2018-19") == "East"  # Boston
+    assert sea.conference_of(1610612747, "2018-19") == "West"  # Los Angeles Lakers
 
 
 def test_unknown_franchise_is_an_error() -> None:
     with pytest.raises(ValueError, match="1234"):
-        sea.conference_of(1234)
+        sea.conference_of(1234, "2018-19")
+
+
+def test_new_orleans_is_in_the_east_only_in_2002_03_and_2003_04() -> None:
+    # The game log meets every East team 3 or 4 times and every West team twice (the rule).
+    assert sea.conference_of(1610612740, "2002-03") == "East"
+    assert sea.conference_of(1610612740, "2003-04") == "East"
+    assert sea.conference_of(1610612740, "2001-02") == "West"
+    assert sea.conference_of(1610612740, "2004-05") == "West"
+
+
+def test_other_franchises_keep_their_conference_in_the_old_seasons() -> None:
+    assert sea.conference_of(1610612738, "1996-97") == "East"  # Boston
+    assert sea.conference_of(1610612763, "1996-97") == "West"  # Vancouver, now Memphis
 
 
 CONF6 = {1: "East", 2: "East", 3: "East", 4: "West", 5: "West", 6: "West"}
@@ -81,11 +94,59 @@ def test_conference_pattern_refuses_a_same_conference_pair_with_two_games() -> N
         sea.check_conference_pattern(games, CONF6)
 
 
+def _old_games(cross: int, same: int) -> list[tuple[int, int]]:
+    """Games among six teams for an old season: ``same`` meetings inside each conference of
+    (1 to 3) and (4 to 6), ``cross`` meetings for each pair across."""
+    return _pattern_games(cross=cross, same=same)
+
+
+def test_82_game_old_pattern_passes_for_two_across_and_three_to_five_within() -> None:
+    for same in (3, 4, 5):
+        sea.check_past_conference_pattern(_old_games(cross=2, same=same), CONF6, 82)
+
+
+def test_82_game_old_pattern_refuses_one_team_moved_to_the_other_conference() -> None:
+    # Team 3 moved to the West: its meetings with the East now count as across (3 or 4 times).
+    moved = {**CONF6, 3: "West"}
+    with pytest.raises(ValueError, match="across conferences, expected 2"):
+        sea.check_past_conference_pattern(_old_games(cross=2, same=3), moved, 82)
+
+
+def test_82_game_old_pattern_refuses_a_same_conference_pair_with_two_games() -> None:
+    games = _old_games(cross=2, same=3)
+    games.remove((2, 3))
+    with pytest.raises(ValueError, match="teams 2 and 3 meet 2 times in one conference"):
+        sea.check_past_conference_pattern(games, CONF6, 82)
+
+
+def test_50_game_old_pattern_allows_zero_or_one_across_and_three_or_four_within() -> None:
+    sea.check_past_conference_pattern(_old_games(cross=0, same=3), CONF6, 50)
+    sea.check_past_conference_pattern(_old_games(cross=1, same=4), CONF6, 50)
+
+
+def test_50_game_old_pattern_refuses_two_meetings_across() -> None:
+    with pytest.raises(ValueError, match="across conferences, expected 0 or 1"):
+        sea.check_past_conference_pattern(_old_games(cross=2, same=3), CONF6, 50)
+
+
+def test_old_pattern_refuses_a_season_length_it_was_not_checked_on() -> None:
+    with pytest.raises(ValueError, match="no schedule rule for 60 games"):
+        sea.check_past_conference_pattern(_old_games(cross=2, same=3), CONF6, 60)
+
+
+def test_season_conference_map_is_the_franchise_map_with_the_season_exception() -> None:
+    assert sea.season_conference_map("2002-03", [1610612740, 1610612738]) == {
+        1610612740: "East",
+        1610612738: "East",
+    }
+    assert sea.season_conference_map("2004-05", [1610612740]) == {1610612740: "West"}
+
+
 def test_conference_map_names_milwaukee_east_and_dallas_west() -> None:
-    assert sea.conference_of(1610612749) == "East"  # Milwaukee Bucks
-    assert sea.conference_of(1610612742) == "West"  # Dallas Mavericks
-    assert sea.conference_of(1610612738) == "East"  # Boston Celtics
-    assert sea.conference_of(1610612747) == "West"  # Los Angeles Lakers
+    assert sea.conference_of(1610612749, "2018-19") == "East"  # Milwaukee Bucks
+    assert sea.conference_of(1610612742, "2018-19") == "West"  # Dallas Mavericks
+    assert sea.conference_of(1610612738, "2018-19") == "East"  # Boston Celtics
+    assert sea.conference_of(1610612747, "2018-19") == "West"  # Los Angeles Lakers
 
 
 # ---------------------------------------------------------------- minutes

@@ -4,13 +4,13 @@
 builds the documents. It never imports ``app_export`` (that would be a circular import).
 
 Pace of 2026-27 is the box-score estimate (``exposure.team_game_poss`` with the possession
-coefficient saved in ``outputs/phase2/systems_summary.json``). The box estimate is higher than
-the stint pace used for past seasons: on 2025-26 the mean difference is 0.65 possessions a game
-(box minus stint, largest 2.89 for Charlotte). For Charlotte one game explains 1.03 of the 2.89:
-0022500620, where the stints hold 128 excluded records and 16 possessions against 101 in the box
-score. Without that game Charlotte's gap is still 1.88 a game, and that part is not explained by
-excluded stints. The gap is kept, not corrected: no correction is fitted, and the page does not
-claim the two are equal.
+coefficient saved in ``outputs/phase2/systems_summary.json``). The box estimate is higher than the
+stint pace used for past seasons: on 2025-26 the mean difference is 0.48 possessions a game (box
+minus stint, 30 teams, largest 1.89 for Charlotte). Game 0022500620 has no stints, so the
+exporter's input leaves it out; the box score counts it. Without it Charlotte's box pace over its
+81 games with stints is 99.78 against a stint pace of 97.90, a gap of 1.88 a game, so that game
+does not explain the gap. The gap is kept, not corrected: no correction is fitted, and the page
+does not claim the two are equal.
 """
 
 from __future__ import annotations
@@ -77,6 +77,24 @@ CONFERENCE_BY_FRANCHISE: dict[int, str] = {
     1610612763: "West",  # Memphis Grizzlies
 }
 
+# Franchise ids whose conference differs by season. New Orleans (1610612740) was in the East in
+# 2002-03 and 2003-04, the only change to the map from 1996-97 to 2006-07: the game log meets
+# every East team 3 or 4 times and every West team twice (the old rule, checked on the real log).
+CONFERENCE_EXCEPTIONS: dict[tuple[str, int], str] = {
+    ("2002-03", 1610612740): "East",
+    ("2003-04", 1610612740): "East",
+}
+# The seasons whose schedule the old rule is checked on (their conference map is season by season).
+OLD_CONFERENCE_SEASONS = tuple(f"{y}-{str(y + 1)[-2:]}" for y in range(1996, 2007))
+# Allowed meetings of two teams, by the number of games a team plays (1996-97 to 2006-07): across
+# conferences, then within one. Measured on the game log: the 82-game seasons have exactly 2 across
+# and a pair at 5 within in each 29-team season; the 50-game lockout season 1998-99 has 0 or 1
+# across and 3 or 4 within.
+OLD_SCHEDULE_RULES: dict[int, tuple[tuple[int, ...], tuple[int, ...]]] = {
+    82: ((2,), (3, 4, 5)),
+    50: ((0, 1), (3, 4)),
+}
+
 
 def season_pairs(con: duckdb.DuckDBPyConnection, season: str) -> list[tuple[int, int]]:
     """One (team, team) pair per played regular-season game of ``season``, from the game log.
@@ -112,11 +130,18 @@ def last_played_date(con: duckdb.DuckDBPyConnection) -> date:
     return cast(date, row[0])
 
 
-def conference_of(team_id: int) -> str:
-    """The conference of a franchise id; an id outside the map is an error, never a guess."""
+def conference_of(team_id: int, season: str) -> str:
+    """The conference of a franchise id in ``season``; an id outside the map is an error."""
+    if (season, team_id) in CONFERENCE_EXCEPTIONS:
+        return CONFERENCE_EXCEPTIONS[(season, team_id)]
     if team_id not in CONFERENCE_BY_FRANCHISE:
         raise ValueError(f"team {team_id} is not in the conference map")
     return CONFERENCE_BY_FRANCHISE[team_id]
+
+
+def season_conference_map(season: str, team_ids: Sequence[int]) -> dict[int, str]:
+    """The conference of each franchise id in ``season``, for a check of one season's schedule."""
+    return {t: conference_of(t, season) for t in team_ids}
 
 
 def check_conference_pattern(
@@ -127,6 +152,32 @@ def check_conference_pattern(
     ``games`` holds one (team, team) pair per game, in either order. Two teams in different
     conferences meet exactly twice; two teams in one conference meet three or four times.
     """
+    _check_pairs(games, conf, across=(2,), within=(3, 4))
+
+
+def check_past_conference_pattern(
+    games: Sequence[tuple[int, int]], conf: Mapping[int, str], games_per_team: int
+) -> None:
+    """Refuse an old season's games that break the rule for its length (OLD_SCHEDULE_RULES).
+
+    Used for 1996-97 to 2006-07, where the conference of a franchise may differ by season (the
+    New Orleans exception). A season length with no rule is an error.
+    """
+    if games_per_team not in OLD_SCHEDULE_RULES:
+        raise ValueError(f"no schedule rule for {games_per_team} games a team")
+    across, within = OLD_SCHEDULE_RULES[games_per_team]
+    _check_pairs(games, conf, across=across, within=within)
+
+
+def _check_pairs(
+    games: Sequence[tuple[int, int]],
+    conf: Mapping[int, str],
+    *,
+    across: tuple[int, ...],
+    within: tuple[int, ...],
+) -> None:
+    """Every pair of teams meets as many times as its conferences allow: ``across`` for teams in
+    different conferences, ``within`` for teams in one conference."""
     meetings: Counter[tuple[int, int]] = Counter()
     for a, b in games:
         if a == b:
@@ -137,14 +188,22 @@ def check_conference_pattern(
         for b in teams[i + 1 :]:
             n = meetings.get((a, b), 0)
             if _conf(a, conf) != _conf(b, conf):
-                if n != 2:
+                if n not in across:
                     raise ValueError(
-                        f"teams {a} and {b} meet {n} times across conferences, expected 2"
+                        f"teams {a} and {b} meet {n} times across conferences, "
+                        f"expected {_one_of(across)}"
                     )
-            elif n not in (3, 4):
+            elif n not in within:
                 raise ValueError(
-                    f"teams {a} and {b} meet {n} times in one conference, expected 3 or 4"
+                    f"teams {a} and {b} meet {n} times in one conference, "
+                    f"expected {_one_of(within)}"
                 )
+
+
+def _one_of(values: tuple[int, ...]) -> str:
+    """The allowed counts in words: "2", "3 or 4", "3, 4 or 5"."""
+    words = [str(v) for v in values]
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
 
 
 def _conf(team_id: int, conf: Mapping[int, str]) -> str:
@@ -294,9 +353,9 @@ def ordered_games(schedule: pd.DataFrame) -> list[tuple[int, int]]:
     ]
 
 
-def _season_teams(teams: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Each team with its conference; an id outside the map is an error."""
-    return [{**dict(t), "conf": conference_of(int(t["id"]))} for t in teams]
+def _season_teams(teams: Sequence[Mapping[str, Any]], season: str) -> list[dict[str, Any]]:
+    """Each team with its conference in ``season``; an id outside the map is an error."""
+    return [{**dict(t), "conf": conference_of(int(t["id"]), season)} for t in teams]
 
 
 def _positions(teams: Sequence[Mapping[str, Any]]) -> dict[int, int]:
@@ -314,7 +373,7 @@ def season_file(
     ``records`` maps each team to its (wins, losses) from the game log. Each team must appear in
     the games as many times as it has wins plus losses, or the schedule and the game log disagree.
     """
-    rows = _season_teams(teams)
+    rows = _season_teams(teams, season)
     position = _positions(rows)
     if set(records) != set(position):
         raise ValueError(f"{season}: the records and the teams differ")
@@ -345,7 +404,7 @@ def current_season_file(
     Each team must play ``games_per_team`` games in the schedule. Records are null, since no
     season is over.
     """
-    rows = _season_teams(teams)
+    rows = _season_teams(teams, CURRENT_SEASON)
     position = _positions(rows)
     counts: Counter[int] = Counter(team for game in games for team in game)
     if set(counts) != set(position):

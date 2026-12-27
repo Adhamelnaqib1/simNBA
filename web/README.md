@@ -74,7 +74,16 @@ uv run python -m simnba.fetch --season 2026-27 --refresh
 without it keeps those old files. After the fetch, build the 2026-27 database again and export with
 the new `--as-of` date. The export writes `seasons/2026-27.json` and `seasons/index.json` as well
 as `teams.json`. Past seasons come from the same export, one file per season (`seasons/<season>.json`,
-2007-08 to 2026-27).
+1996-97 to 2026-27).
+
+Some games have no play-by-play, so the minutes of their players come from the other games.
+Fifty-four games of 1996-97 have none, most of them in Sacramento (28 of its 82 games), Golden State
+(18), Denver (8), Dallas (6) and Seattle (6). Each team's record and schedule are complete. Its
+players' minutes come from the games it has, so a player who played only in the games without
+play-by-play has no slot. Four players of 1996-97 are in that case: Aaron Williams (Denver), Melvin
+Booker (Golden State), Donald Royal and Felton Spencer (Orlando). Two players above the 0.05 a game
+limit have no slot because the exporter's rounding gives them 0.0 minutes (Charlotte 1997-98,
+Johnny Taylor for Denver 1999-00); the export tests name them.
 
 The Oklahoma City golden for the engine tests, `web/tests/golden/engine_real.json`, is written by
 `web/tests/golden/make_engine_real.py` from the Python model (its header gives the command with

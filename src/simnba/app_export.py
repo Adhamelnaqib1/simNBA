@@ -1,7 +1,7 @@
 """Export the team, rating, league, simulator and test-statement files the site reads.
 
 Writes ``players.json``, ``teams.json`` (2026-27 rosters), ``seasons/<season>.json`` and
-``seasons/index.json`` (2007-08 to 2026-27), ``field.json``, ``league.json``, ``sim.json``,
+``seasons/index.json`` (1996-97 to 2026-27), ``field.json``, ``league.json``, ``sim.json``,
 ``units.json``, ``draws.bin`` and ``meta.json`` (contract version 4, web/lib/data/types.ts). Reads
 saved outputs only, read only; the learned shrink is applied once here, through
 ``app_range.scale_ratings``, and every number the site shows comes from a saved file. The
@@ -41,8 +41,10 @@ from simnba.app_range import (
     scale_ratings,
 )
 from simnba.app_seasons import (
+    OLD_CONFERENCE_SEASONS,
     box_paces,
     check_conference_pattern,
+    check_past_conference_pattern,
     current_minutes,
     current_roster_rows,
     current_schedule,
@@ -53,6 +55,7 @@ from simnba.app_seasons import (
     last_played_date,
     newest_names,
     ordered_games,
+    season_conference_map,
     season_file,
     season_index,
     season_pairs,
@@ -92,15 +95,17 @@ CONTRACT_VERSION = 4
 LATEST_SEASON = "2025-26"
 # The season of the rosters teams.json and the Player.teams lists are read from (version 4).
 ROSTER_SEASON = CURRENT_SEASON
-# The first season with a season file (seasons/<season>.json). Older seasons need the conference
-# exception and 29 teams first; the task that adds them moves this constant.
-FIRST_SEASON_FILE = "2007-08"
 # One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.004 points,
 # which is below ROUNDING_LIMIT (0.005). The next coarser step would give 0.0078, above it, so
 # 2^-7 is the coarsest step allowed. draws.bin holds 2,858 players since 1996-97, and a coarser
 # step compresses better, which keeps the first visit of a page under 1.5 MB gzipped. At this
 # step the Int16 range is +-256 points.
 DRAW_SCALE = 2.0**-7
+# Player numbers in players.json (o, d, poss, usg, shot) are rounded to this many decimals. The
+# Simulator's first visit must stay under 1,572,864 bytes gzipped, and 4 decimals frees about
+# 61,000 bytes (measured); the 0.00005 rounding is far below the 0.1 points the site shows, and
+# the team nets move by under 0.001 (measured in the team-season check).
+PLAYER_DECIMALS = 4
 INT16_MAX = 32767
 # The five player columns of a stint (simulator and units use the same order).
 FIVE_COLS = ("p1", "p2", "p3", "p4", "p5")
@@ -393,6 +398,11 @@ def latest_usage(con: duckdb.DuckDBPyConnection, curve_k: float) -> pd.DataFrame
 # ---------------------------------------------------------------- players and teams
 
 
+def player_number(value: float | None) -> float | None:
+    """A number for players.json, rounded to PLAYER_DECIMALS; a missing value stays null."""
+    return None if value is None else round(value, PLAYER_DECIMALS)
+
+
 def player_records(
     rated: pd.DataFrame,
     roster: pd.DataFrame,
@@ -446,11 +456,11 @@ def player_records(
             "lastSeason": last_season[pid],
             "teams": list(teams.get(pid, [])),
             "draw": draw,
-            "o": o,
-            "d": d,
-            "poss": poss,
-            "usg": None if usg is None else finite_or_none(usg.usg),
-            "shot": None if usg is None else finite_or_none(usg.shot),
+            "o": player_number(o),
+            "d": player_number(d),
+            "poss": player_number(poss),
+            "usg": None if usg is None else player_number(finite_or_none(usg.usg)),
+            "shot": None if usg is None else player_number(finite_or_none(usg.shot)),
         }
 
     rated_ids = set()
@@ -558,14 +568,23 @@ def past_season_doc(
     info = team_names(con, season)
     pace_by_team = {as_int(t): paces[(season, as_int(t))] for t in info["team_id"]}
     teams = team_records(info, shares, pace_by_team, known)
+    wins = real_wins(con, season)
     records = {
         as_int(r.team_id): (as_int(r.wins), as_int(r.games) - as_int(r.wins))
-        for r in real_wins(con, season).itertuples(index=False)
+        for r in wins.itertuples(index=False)
     }
     schedule = season_schedule(con, season).merge(game_dates(con, season), on="game_id", how="left")
     if schedule["game_date"].isna().any():
         raise ValueError(f"{season}: a scheduled game has no date in the game log")
-    return season_file(season, teams, records, ordered_games(schedule))
+    games = ordered_games(schedule)
+    if season in OLD_CONFERENCE_SEASONS:
+        # The old conference map is season by season: check each season's schedule against it.
+        lengths = {as_int(g) for g in wins["games"]}
+        if len(lengths) != 1:
+            raise ValueError(f"{season}: teams play different numbers of games: {sorted(lengths)}")
+        conf = season_conference_map(season, sorted(records))
+        check_past_conference_pattern(games, conf, lengths.pop())
+    return season_file(season, teams, records, games)
 
 
 def team_records(
@@ -1832,7 +1851,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         teams_now = current_team_records(now_info, now_roster, now_minutes, now_paces)
         check_player_teams(players, teams_now, now_roster[["player_id", "team_id"]])
         past = season_range(FIRST_FIELD_SEASON, LATEST_SEASON)
-        file_seasons = season_range(FIRST_SEASON_FILE, LATEST_SEASON)
+        file_seasons = season_range(PBP_BACKFILL_FIRST_SEASON, LATEST_SEASON)
         season_files = [past_season_doc(con, processed, s, known) for s in file_seasons]
         current_file = current_season_file(teams_now, ordered_games(current_schedule(current)))
         field = field_seasons(con, processed, past)
