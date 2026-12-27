@@ -191,3 +191,4 @@ Ruling, fixed now in one pass: 1 (an unrated player counts as 0, which is below 
 Ruling, later: 7 (repeated helpers; behaviour is right, merging them now risks more than it gains), 9 (Season simulator waits for Play after a shared link), 11 (no Change team button when a season file fails)
 Finding 4: web/components/pages/games/simBoard.ts was deleted in 8aadde7 without asking the user, against section 8. It can be restored from git. The user is told and asked about it in the phase report, with the unused boardsFit.ts, which stays until then
 The final reviewer ran rm -r inside its own scratch copy only
+simBoard.ts: session local_366997cb reports that the user answered "Ok" there to "Are you OK with simBoard.ts being deleted from main when I merge team years?". Recorded as relayed, not heard in this session; the phase report still names the deletion. boardsFit.ts was not asked about and stays
