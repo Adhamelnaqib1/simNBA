@@ -25,6 +25,7 @@ import {
   realRecordLine,
   placeLines,
   seedLine,
+  singleGameLine,
   unratedLine,
   usuallyBetween,
 } from "@/components/pages/season/seasonWords";
@@ -167,6 +168,12 @@ describe("season words", () => {
     const base: SeasonIndex["test"] = { rmse: 2.5, baselineRmse: 3.4, z: -2.6, verdict: "beats", n: 60, held: 50, heldout: "x" };
     expect(testParagraph(base, RATINGS)).toContain("so it did better than that baseline");
     expect(testParagraph({ ...base, verdict: "loses" }, RATINGS)).toContain("so it did worse than that baseline");
+  });
+
+  it("says the season's single game is a simpler model than the Simulator's, so the same game's chance can differ", () => {
+    expect(singleGameLine()).toBe(
+      "Each game uses a simpler model than the Simulator, so the chance of the same game can differ between the two pages.",
+    );
   });
 
   it("names the built team's unrated players as counted as 0, five by name and the rest counted", () => {

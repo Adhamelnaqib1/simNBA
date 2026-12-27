@@ -6,6 +6,7 @@ import {
   basisLine,
   minutesLines,
   seedLine,
+  singleGameLine,
   testParagraph,
   unratedLine,
   unratedOpponentsLine,
@@ -65,6 +66,7 @@ export function SeasonDetail({
           </p>
         ))}
         <p className={styles.quiet}>{testParagraph(test, ratingsLine)}</p>
+        <p className={styles.quiet}>{singleGameLine()}</p>
         <p className={styles.quiet}>{`${basisLine(answer.seasons)} ${seedLine(answer.seed)}`}</p>
       </div>
     </div>

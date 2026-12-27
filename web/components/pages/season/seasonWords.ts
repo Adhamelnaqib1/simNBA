@@ -58,6 +58,14 @@ export function testParagraph(test: SeasonIndex["test"], ratings: string): strin
 }
 
 /**
+ * The season model plays each game with one margin, not the Simulator's possessions, so its chance
+ * for one game can differ from the Simulator's. Said here so the two pages are not read as disagreeing.
+ */
+export function singleGameLine(): string {
+  return "Each game uses a simpler model than the Simulator, so the chance of the same game can differ between the two pages.";
+}
+
+/**
  * Where the page's ratings go past the test's: the seasons after the last one the test trained on,
  * up to the last season the ratings cover. `seasons` is every season, newest first.
  */
