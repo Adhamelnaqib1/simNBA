@@ -1679,11 +1679,6 @@ def _minutes_with_stints(
     return minutes, seen - set(minutes)
 
 
-# Players of a past season's game log whose games all lack stints (play-by-play), by season.
-# The exporter has no minutes for them, so they have no slot; the count is pinned so that another
-# player who lost his slot for another reason still fails the check.
-
-
 def _season_index_problems(index_seasons: list[str], files: list[str]) -> list[str]:
     """Seasons listed in seasons/index.json that have no file, and files not listed."""
     listed, present = set(index_seasons), set(files)
@@ -3563,17 +3558,20 @@ def test_real_2002_03_fails_when_new_orleans_is_put_in_the_west() -> None:
 
 
 @real
-def test_real_every_team_moved_to_the_other_conference_fails_its_season() -> None:
-    """A single team in the wrong conference breaks the old rule, whichever team it is."""
+@pytest.mark.parametrize("season", OLD_CONFERENCE_SEASONS)
+def test_real_every_team_moved_to_the_other_conference_fails_its_season(season: str) -> None:
+    """A single team in the wrong conference breaks the old rule, whichever team it is, in every
+    old season (the 50-game season of 1998-99 included)."""
     main, _ = _real_inputs()
     con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
     try:
-        games = season_pairs(con, "1999-00")
+        games = season_pairs(con, season)
     finally:
         con.close()
     teams = sorted({t for game in games for t in game})
-    conf = season_conference_map("1999-00", teams)
+    games_per_team = 2 * len(games) // len(teams)
+    conf = season_conference_map(season, teams)
     for team in teams:
         moved = {**conf, team: "West" if conf[team] == "East" else "East"}
         with pytest.raises(ValueError):
-            check_past_conference_pattern(games, moved, 82)
+            check_past_conference_pattern(games, moved, games_per_team)
