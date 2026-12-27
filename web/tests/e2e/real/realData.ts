@@ -7,7 +7,7 @@ import { createEngine } from "../../../lib/engine";
 import { type DataIo, DATA_BASE, type DataLoaders, createDataLoaders } from "../../../lib/data/load";
 import type { PlayersFile, TeamsFile } from "../../../lib/data/types";
 
-/** The real export the site is built from. It is gitignored, so a clone may not have it. */
+/** The real export the site is built from. It is committed to git; the check below covers a copy that lacks it. */
 export const REAL_DATA_DIR = fileURLToPath(new URL("../../../public/data/", import.meta.url));
 
 /** Why the real specs skip, or null when the export is there. */
