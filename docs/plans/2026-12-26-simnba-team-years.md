@@ -6,7 +6,7 @@
 **Feature branch:** feat/simnba-team-years, cut from fix/linux-checks at 7f7c8f7 (main plus the open Linux fix). Task branches: feat/simnba-team-years-t<ID>
 
 ## Goal
-On the site a visitor can pick any team from 2007-08 to 2026-27, edit it, play it against any other edited team, and play a whole season with it in a year of his choice. Done when all three work in a browser on real data, every number has its range and tiers, and the season model is scored against a named baseline.
+On the site a visitor can pick any team from 1996-97 to 2026-27, edit it, play it against any other edited team, and play a whole season with it in a year of his choice. Done when all three work in a browser on real data, every number has its range and tiers, and the season model is scored against a named baseline.
 
 ## Non-goals
 - Teams before 2007-08: their players had no rating when the user chose A. T12 adds 1996-97 to 2006-07 (user's yes, 2026-12-26). Teams before 1996-97 stay out.
@@ -61,7 +61,7 @@ On the site a visitor can pick any team from 2007-08 to 2026-27, edit it, play i
 ```ts
 // teams.json: season becomes "2026-27"; new field asOf: string (ISO date of the fetch)
 // seasons/index.json
-interface SeasonIndex { seasons: string[]; /* newest first, 2026-27 .. 2007-08 */
+interface SeasonIndex { seasons: string[]; /* newest first, 2026-27 .. 1996-97 */
   model: { hca: number; sigma: number; missSd: number; sims: number; seed: number };
   test: { rmse: number; baselineRmse: number; z: number; verdict: Verdict; n: number; held: number; heldout: string } }
 // seasons/<season>.json
