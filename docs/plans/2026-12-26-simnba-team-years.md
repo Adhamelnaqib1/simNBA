@@ -84,8 +84,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `config keys`
 - **Depends on:** none
 - **Acceptance criteria:**
-  - [ ] `CURRENT_SEASON = "2026-27"` and `CURRENT_TIERS = ("gamelogs", "schedule", "rosters")`; `tier_available` is true for these in 2026-27 and false for every other tier; `LAST_COMPLETE_SEASON` unchanged
-  - [ ] A dry run for 2026-27 lists gamelogs 2, schedule 1, rosters unknown until gamelogs are cached
+  - [x] `CURRENT_SEASON = "2026-27"` and `CURRENT_TIERS = ("gamelogs", "schedule", "rosters")`; `tier_available` is true for these in 2026-27 and false for every other tier; `LAST_COMPLETE_SEASON` unchanged
+  - [x] A dry run for 2026-27 lists gamelogs 2, schedule 1, rosters unknown until gamelogs are cached
 - **Tests:** `uv run pytest -q tests/test_config.py tests/test_fetch.py`
 - **Model:** haiku. **Reviewer:** `reviewer-routine`
 
@@ -94,9 +94,9 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `models/app_season`, `outputs/app_season`
 - **Depends on:** none
 - **Acceptance criteria:**
-  - [ ] `simulate_seasons(net_draws, miss_sd, pace, games, hca, sigma, sims, seed) -> wins array (sims x teams)`, vectorised, 2,000 seasons of 1,230 games in under 10 s
-  - [ ] Every simulated season has exactly one win per game; equal teams with hca 0 average half their games; a planted net gap gives the exact normal win share within 3 simulation SE
-  - [ ] Runner writes `season.json` (parameters, scores, coverage, seed, tiers, git commit) as in S2 and logs the held-out run
+  - [x] `simulate_seasons(net_draws, miss_sd, pace, games, hca, sigma, sims, seed) -> wins array (sims x teams)`, vectorised, 2,000 seasons of 1,230 games in under 10 s
+  - [x] Every simulated season has exactly one win per game; equal teams with hca 0 average half their games; a planted net gap gives the exact normal win share within 3 simulation SE
+  - [x] Runner writes `season.json` (parameters, scores, coverage, seed, tiers, git commit) as in S2 and logs the held-out run
 - **Tests:** `uv run pytest -q tests/test_season_sim.py`
 - **Model:** haiku. **Reviewer:** `reviewer` (statistical)
 
@@ -105,8 +105,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `web contract`
 - **Depends on:** none
 - **Acceptance criteria:**
-  - [ ] `loadSeasonIndex()` and `loadSeason(season)`; the loader refuses a wrong version, a game position outside `teams`, a team that plays itself, minutes that do not total 240
-  - [ ] `SideState` and `TeamState` gain `season: string | null`; `SeasonState`, `SeasonAnswer` and `Engine.season` exist; round trip of every link; Review Focus 3
+  - [x] `loadSeasonIndex()` and `loadSeason(season)`; the loader refuses a wrong version, a game position outside `teams`, a team that plays itself, minutes that do not total 240
+  - [x] `SideState` and `TeamState` gain `season: string | null`; `SeasonState`, `SeasonAnswer` and `Engine.season` exist; round trip of every link; Review Focus 3
 - **Tests:** `npm --prefix web test -- data url`
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -115,9 +115,9 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `web contract`
 - **Depends on:** T1, T2, T3
 - **Acceptance criteria:**
-  - [ ] New options `--current-db` and `--season-model`; writes the contract above; past rosters through the existing `team_records`
-  - [ ] Every slot's player is in players.json; every team season totals 240.0; games per season equal the game log (2026-27: the schedule's regular season, 82 per team)
-  - [ ] Ratings, draws, league, field, sim, units and fit files stay byte-identical apart from the version
+  - [x] New options `--current-db` and `--season-model`; writes the contract above; past rosters through the existing `team_records`
+  - [x] Every slot's player is in players.json; every team season totals 240.0; games per season equal the game log (2026-27: the schedule's regular season, 82 per team)
+  - [x] Ratings, draws, league, field, sim, units and fit files stay byte-identical apart from the version
 - **Tests:** `uv run pytest -q tests/test_app_export.py tests/test_app_seasons.py`
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -126,8 +126,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** none
 - **Depends on:** T2, T3
 - **Acceptance criteria:**
-  - [ ] Game win chance equals Python to 1e-9; mean wins and range ends within simulation noise of the Python run
-  - [ ] The simulator reads each side's team from its own season file and no longer refuses a player on both sides; real units only for an unedited 2025-26 team
+  - [x] Game win chance equals Python to 1e-9; mean wins and range ends within simulation noise of the Python run
+  - [x] The simulator reads each side's team from its own season file and no longer refuses a player on both sides; real units only for an unedited 2025-26 team
 - **Tests:** `npm --prefix web test -- season engineGames`; `uv run pytest -q tests/test_app_golden.py`
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -136,9 +136,9 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** none
 - **Depends on:** T3
 - **Acceptance criteria:**
-  - [ ] `TeamEditor` holds court, bench, picker, add, remove, minutes, undo and reset; Team builder is built from it and loses no function
-  - [ ] One dialog: year on top, that year's teams below; loading, error and Retry states; keyboard and screen reader use as in the other pickers
-  - [ ] Titles name the year; 2026-27 says "rosters of <date>"; a real past team shows its real net rating beside the estimate
+  - [x] `TeamEditor` holds court, bench, picker, add, remove, minutes, undo and reset; Team builder is built from it and loses no function
+  - [x] One dialog: year on top, that year's teams below; loading, error and Retry states; keyboard and screen reader use as in the other pickers
+  - [x] Titles name the year; 2026-27 says "rosters of <date>"; a real past team shows its real net rating beside the estimate
 - **Tests:** `npm --prefix web test -- team`, `npm --prefix web run e2e -- team-layout`
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -147,8 +147,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** none
 - **Depends on:** T5, T6
 - **Acceptance criteria:**
-  - [ ] Each side is a `TeamEditor` with its own year and team; swap, share, Play, stale note and seed work as before
-  - [ ] Review Focus 1 and 2
+  - [x] Each side is a `TeamEditor` with its own year and team; swap, share, Play, stale note and seed work as before
+  - [x] Review Focus 1 and 2
 - **Tests:** `npm --prefix web test -- gamesPage`, `npm --prefix web run e2e -- games-layout`
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -157,9 +157,9 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** none
 - **Depends on:** T5, T6
 - **Acceptance criteria:**
-  - [ ] Build a team, pick the year and the team it replaces, press Play: wins with range, win chart, place in the conference, standings with average wins, the replaced team's real record
-  - [ ] Says: no playoffs, one rating per player for all years, the S2 result against last season's wins, tiers
-  - [ ] No sideways scroll at 390 px; axe 0; Review Focus 4
+  - [x] Build a team, pick the year and the team it replaces, press Play: wins with range, win chart, place in the conference, standings with average wins, the replaced team's real record
+  - [x] Says: no playoffs, one rating per player for all years, the S2 result against last season's wins, tiers
+  - [x] No sideways scroll at 390 px; axe 0; Review Focus 4
 - **Tests:** `npm --prefix web test -- seasonPage`, `npm --prefix web run e2e -- season-layout shell`
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -168,7 +168,7 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `web contract`
 - **Depends on:** T4, T7, T8
 - **Acceptance criteria:**
-  - [ ] Files made by the exporter; real-data tests open five past teams, a 2026-27 team, one cross-year game and one season, and compare one of each with Python
+  - [x] Files made by the exporter; real-data tests open five past teams, a 2026-27 team, one cross-year game and one season, and compare one of each with Python
 - **Tests:** the verification plan
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -177,8 +177,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `web contract`
 - **Depends on:** T9
 - **Acceptance criteria:**
-  - [ ] Both sides' intent kept: 2026-27 rosters and season files from this branch, draw step 2^-7 and play-by-play from 1996-97 from main; old one-side-only simulator tests dropped because their code is gone
-  - [ ] No name or number of players typed where the data can say it
+  - [x] Both sides' intent kept: 2026-27 rosters and season files from this branch, draw step 2^-7 and play-by-play from 1996-97 from main; old one-side-only simulator tests dropped because their code is gone
+  - [x] No name or number of players typed where the data can say it
 - **Tests:** full Python and site unit suites
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -187,8 +187,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** none
 - **Depends on:** T10
 - **Acceptance criteria:**
-  - [ ] Same specification S1, seasons, baseline and seed; no choice changed after seeing a score
-  - [ ] Old and new scores side by side; the second look at 2024-25 and 2025-26 is called that
+  - [x] Same specification S1, seasons, baseline and seed; no choice changed after seeing a score
+  - [x] Old and new scores side by side; the second look at 2024-25 and 2025-26 is called that
 - **Tests:** `uv run pytest -q tests/test_season_sim.py`
 - **Model:** opus (orchestrator runs the command; statistical result). **Reviewer:** `reviewer`
 
@@ -197,8 +197,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** none
 - **Depends on:** T10
 - **Acceptance criteria:**
-  - [ ] New Orleans is in the East in 2002-03 and 2003-04, and every season from 1996-97 passes a conference check on its own schedule (29 teams, 1998-99 with 50 games)
-  - [ ] Seasons with 29 teams and 14 or 15 a conference load, simulate and match Python; names of the year (Vancouver, Washington Bullets, first Charlotte Hornets)
+  - [x] New Orleans is in the East in 2002-03 and 2003-04, and every season from 1996-97 passes a conference check on its own schedule (29 teams, 1998-99 with 50 games)
+  - [x] Seasons with 29 teams and 14 or 15 a conference load, simulate and match Python; names of the year (Vancouver, Washington Bullets, first Charlotte Hornets)
 - **Tests:** `uv run pytest -q tests/test_app_seasons.py`, site unit tests
 - **Model:** haiku. **Reviewer:** `reviewer`
 
@@ -207,8 +207,8 @@ Link format: `y` (Team builder), `hy` and `ay` (Simulator), Season page `t,y,s,f
 - **Shared resources:** `web contract`
 - **Depends on:** T9, T11, T12
 - **Acceptance criteria:**
-  - [ ] One export with --app at the main checkout and the new season.json; Python comparison constants refreshed; Chicago 1996-97, a 29-team season and the 50-game season opened in a real browser
-  - [ ] Every page's first visit under 1.5 MB gzipped
+  - [x] One export with --app at the main checkout and the new season.json; Python comparison constants refreshed; Chicago 1996-97, a 29-team season and the 50-game season opened in a real browser
+  - [x] Every page's first visit under 1.5 MB gzipped
 - **Tests:** the verification plan
 - **Model:** haiku. **Reviewer:** `reviewer`
 
