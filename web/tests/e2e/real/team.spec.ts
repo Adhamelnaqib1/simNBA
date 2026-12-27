@@ -7,7 +7,7 @@ import { floorIds } from "../../../components/pages/team/rosterState";
 import { tierWords } from "../../../components/ui/words";
 import { firstVisit, loadOpening, loadTeamFiles, openingTeam } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
-import type { Meta, TeamsFile, Tier } from "../../../lib/data/types";
+import type { Meta, SeasonIndex, TeamsFile, Tier } from "../../../lib/data/types";
 import { encodeSwap, encodeTrade } from "../../../lib/state/url";
 import {
   REAL_DATA_SKIP,
@@ -265,9 +265,15 @@ function teamIdOf(abbr: string): number {
   return team.id;
 }
 
-/** The testing page's summary line: how many comparisons each verdict has, from meta.json. */
+/**
+ * The testing page's summary line: how many comparisons each verdict has. The season simulator's
+ * test is one more comparison on the page, with the verdict of seasons/index.json.
+ */
 function testedSummary(meta: Meta): string {
-  const count = (verdict: string) => meta.tests.filter((test) => test.verdict === verdict).length;
+  const seasonVerdict = (JSON.parse(realFile("seasons/index.json")) as SeasonIndex).test.verdict;
+  const count = (verdict: string) =>
+    meta.tests.filter((test) => test.verdict === verdict).length +
+    (verdict === seasonVerdict ? 1 : 0);
   return `${count("beats")} wins, ${count("ties")} ties, ${count("loses")} losses.`;
 }
 

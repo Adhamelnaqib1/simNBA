@@ -188,14 +188,14 @@ test("the testing page shows every comparison in meta.json with its baseline and
 }) => {
   const meta = JSON.parse(realFile("meta.json")) as Meta;
   const counts = verdictCounts(meta.tests);
-  const summary = `${counts.beats ?? 0} wins, ${counts.ties ?? 0} ties, ${counts.loses ?? 0} losses.`;
+  // The season simulator's test is one more comparison on the page, with the verdict of seasons/index.json.
+  const seasonVerdict = (JSON.parse(realFile("seasons/index.json")) as SeasonIndex).test.verdict;
+  const shown = { ...counts, [seasonVerdict]: (counts[seasonVerdict] ?? 0) + 1 };
+  const summary = `${shown.beats ?? 0} wins, ${shown.ties ?? 0} ties, ${shown.loses ?? 0} losses.`;
   await page.goto("/tested/");
   await expect(page.getByText(summary, { exact: true })).toBeVisible({ timeout: 5000 });
   const text = await page.locator("body").innerText();
-  // Each comparison is written with its verdict word, so the words count the comparisons. The season
-  // simulator's test is one more comparison on the page, with the verdict of seasons/index.json.
-  const seasonVerdict = (JSON.parse(realFile("seasons/index.json")) as SeasonIndex).test.verdict;
-  const shown = { ...counts, [seasonVerdict]: (counts[seasonVerdict] ?? 0) + 1 };
+  // Each comparison is written with its verdict word, so the words count the comparisons.
   expect(countWord(text, "Beats")).toBe(shown.beats ?? 0);
   expect(countWord(text, "Ties")).toBe(shown.ties ?? 0);
   expect(countWord(text, "Loses")).toBe(shown.loses ?? 0);
