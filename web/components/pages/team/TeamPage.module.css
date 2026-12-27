@@ -92,6 +92,24 @@
   min-width: 0;
 }
 
+/* The links that play the built team: one per line, underlined like the page's other links. */
+.playLinks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.playLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h);
+  color: var(--ink);
+  text-decoration-line: underline;
+  text-underline-offset: 0.2em;
+}
+
 /* The test note is a section below the table it belongs to, like every other section. */
 .testNote {
   margin-top: var(--space-8);
