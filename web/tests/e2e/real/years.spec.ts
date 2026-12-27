@@ -276,8 +276,8 @@ test("the season page for Oklahoma City in 2026-27 counts the unrated players of
   await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
   const wording =
     unrated === 1
-      ? "1 player on the other teams in 2026-27 has no rating and counts as average."
-      : `${unrated} players on the other teams in 2026-27 have no rating and count as average.`;
+      ? "1 player on the other teams in 2026-27 has no rating and is counted as 0, which is below the average player on the floor."
+      : `${unrated} players on the other teams in 2026-27 have no rating and are counted as 0, which is below the average player on the floor.`;
   await expect(page.getByText(wording, { exact: true })).toBeVisible({ timeout: 20000 });
   expect(watch.problems()).toEqual([]);
 });

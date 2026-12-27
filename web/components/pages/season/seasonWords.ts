@@ -68,22 +68,23 @@ export function ratingsSentence(testedThrough: string, lastRated: string, season
 }
 
 /**
- * The players on the other teams with no rating, counted as average, for the season played. Null
- * when there are none, so the page says nothing rather than "0 players".
+ * The players on the other teams with no rating, counted as 0, for the season played. Null when
+ * there are none, so the page says nothing rather than "0 players". Counting as 0 is below the
+ * average player on the floor, so the sentence says so.
  */
 export function unratedOpponentsLine(total: number, season: string): string | null {
   if (total === 0) return null;
   const one = total === 1;
-  return `${count(total)} ${one ? "player" : "players"} on the other teams in ${season} ${one ? "has" : "have"} no rating and ${one ? "counts" : "count"} as average.`;
+  return `${count(total)} ${one ? "player" : "players"} on the other teams in ${season} ${one ? "has" : "have"} no rating and ${one ? "is" : "are"} counted as 0, which is below the average player on the floor.`;
 }
 
-/** Players with no rating, named and counted as average. Null when everyone has a rating. */
+/** Players with no rating, named and counted as 0. Null when everyone has a rating. */
 export function unratedLine(names: readonly string[]): string | null {
   if (names.length === 0) return null;
   const named = names.slice(0, NAMED_LIMIT);
   const more = names.length - named.length;
   const items = more > 0 ? [...named, `${more} more`] : [...named];
-  return `No rating, so counted as an average player: ${joinWords(items)}.`;
+  return `No rating, so counted as 0, which is below the average player on the floor: ${joinWords(items)}.`;
 }
 
 /**

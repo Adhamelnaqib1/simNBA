@@ -169,11 +169,11 @@ describe("season words", () => {
     expect(testParagraph({ ...base, verdict: "loses" }, RATINGS)).toContain("so it did worse than that baseline");
   });
 
-  it("names the built team's unrated players as average, five by name and the rest counted", () => {
+  it("names the built team's unrated players as counted as 0, five by name and the rest counted", () => {
     expect(unratedLine([])).toBeNull();
-    expect(unratedLine(["A. One"])).toBe("No rating, so counted as an average player: A. One.");
+    expect(unratedLine(["A. One"])).toBe("No rating, so counted as 0, which is below the average player on the floor: A. One.");
     expect(unratedLine(["A", "B", "C", "D", "E", "F", "G"])).toBe(
-      "No rating, so counted as an average player: A, B, C, D, E and 2 more.",
+      "No rating, so counted as 0, which is below the average player on the floor: A, B, C, D, E and 2 more.",
     );
   });
 
@@ -227,10 +227,10 @@ describe("season words", () => {
     );
   });
 
-  it("says how many players on the other teams count as average, in one line, and nothing when there are none", () => {
+  it("says how many players on the other teams are counted as 0, in one line, and nothing when there are none", () => {
     expect(unratedOpponentsLine(0, "2012-13")).toBeNull();
-    expect(unratedOpponentsLine(1, "2012-13")).toBe("1 player on the other teams in 2012-13 has no rating and counts as average.");
-    expect(unratedOpponentsLine(61, "2012-13")).toBe("61 players on the other teams in 2012-13 have no rating and count as average.");
+    expect(unratedOpponentsLine(1, "2012-13")).toBe("1 player on the other teams in 2012-13 has no rating and is counted as 0, which is below the average player on the floor.");
+    expect(unratedOpponentsLine(61, "2012-13")).toBe("61 players on the other teams in 2012-13 have no rating and are counted as 0, which is below the average player on the floor.");
   });
 
   it("says the built team's conference in the place sentences", () => {
