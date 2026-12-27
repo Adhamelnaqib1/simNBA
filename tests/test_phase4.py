@@ -1132,3 +1132,7 @@ def test_cli_bad_parts_error_names_the_flag(capsys: pytest.CaptureFixture[str]) 
     with pytest.raises(SystemExit):
         phase4.main(["--parts", "projection,nonsense"])
     assert "--parts must be a non-empty subset" in capsys.readouterr().err
+
+
+def test_stint_start_is_the_pbp_backfill_start() -> None:
+    assert phase4.STINT_FIRST == "1996-97"

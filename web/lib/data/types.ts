@@ -66,7 +66,7 @@ export interface Meta {
   drawsFile: { file: string; players: number; draws: number; scale: number };
   /**
    * `netBefore`: the same teams without the error allowance and without the pull toward the
-   * average, as first published. `change`: season-to-season net changes
+   * average, on the current fit. `change`: season-to-season net changes
    * against the range the tools show; `changeWithSeason`: the same with a year's drift added.
    */
   coverage: {
@@ -184,7 +184,7 @@ export interface SeasonTeam extends Team {
   record: { w: number; l: number } | null;
 }
 
-/** field.json: every real team season since 2007-08. */
+/** field.json: every real team season since 1996-97. */
 export interface FieldFile {
   seasons: FieldPoint[];
 }
@@ -303,7 +303,7 @@ export interface EraModel {
   qHi: number;
 }
 
-/** eras/players.json: everyone the era machine knows, also players from before 2007-08. */
+/** eras/players.json: everyone the era machine knows, also players who have no rating. */
 export interface EraPlayersFile {
   players: EraPlayer[];
 }

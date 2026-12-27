@@ -42,6 +42,7 @@ from simnba.benchmarks import (
 )
 from simnba.config import (
     DUCKDB_PATH,
+    PBP_BACKFILL_FIRST_SEASON,
     PROCESSED_DIR,
     REPORTS_GENERATED_DIR,
     ROOT,
@@ -112,7 +113,7 @@ PARTS = ("benchmarks", "projection", "sim")
 
 # Module-level so a test can shrink the ranges; read at call time.
 BENCH_FIRST = "1996-97"
-STINT_FIRST = "2007-08"
+STINT_FIRST = PBP_BACKFILL_FIRST_SEASON
 USAGE_FIRST = "1996-97"
 
 TIERS_BENCHMARKS = ["box", "phase2_box_axes"]
@@ -1084,7 +1085,7 @@ def _projection_meta(args: argparse.Namespace) -> dict[str, Any]:
 def _r1_r2(
     inp: _RapmInputs, held_games: pd.DataFrame, held_net_hat: pd.Series
 ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
-    """Fit R1 and R2 on training games (2008-09 on) and predict the held-out games."""
+    """Fit R1 and R2 on the training games after STINT_FIRST; predict the held-out games."""
     seasons = _r1_r2_seasons()
     train_games = games_from_stints(inp.train[inp.train["season"].isin(seasons)])
     diff = prev_net_diff(train_games, inp.ratings)

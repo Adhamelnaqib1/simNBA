@@ -10,6 +10,8 @@ import pytest
 
 from simnba.config import season_str
 from simnba.stints import (
+    ROTATION_MINUTES_DO_NOT_ADD_UP,
+    ROTATION_RUNS_BACKWARDS,
     StintError,
     build_season_stints,
     build_stints,
@@ -297,6 +299,77 @@ def test_personal_take_foul_free_throws_still_end_the_possession() -> None:
     assert _poss(_events(p)) == (1, 0)
 
 
+@pytest.mark.parametrize(
+    ("first_made", "second_made"), [(True, True), (True, False), (False, True), (False, False)]
+)
+def test_flagrant_pair_keeps_the_ball_and_places_its_points_at_the_foul(
+    first_made: bool, second_made: bool
+) -> None:
+    # Old PBP labels the pair "Free Throw Clear Path" then "Free Throw Flagrant 1 of 2", awarded
+    # by a "Flagrant Type 1" foul (game 0029600007, period 3, 7:52). No "2 of 2" follows.
+    p = Pbp().add(600, AWAY, "Foul", "Flagrant Type 1")
+    p.add(598, HOME, "Free Throw", "Free Throw Clear Path", pts=int(first_made))
+    p.add(597, HOME, "Free Throw", "Free Throw Flagrant 1 of 2", pts=int(second_made))
+    if not second_made:
+        p.add(597, AWAY, "Rebound", "Unknown", person=AWAY)  # dead ball: no pending miss
+    p.add(0, 0, "period", "end")
+    ev = _events(p)
+    assert _poss(ev) == (1, 0)  # only the holder's possession at the period end
+    assert int(ev["home_pts"].sum()) == int(first_made) + int(second_made)
+    if first_made or second_made:
+        assert set(ev.loc[ev["home_pts"] > 0, "time"]) == {elapsed_tenths(1, "PT10M00.00S")}
+
+
+CHARLOTTE, ATLANTA, NEW_ORLEANS = 1610612766, 1610612737, 1610612740
+REAL_PBP_COLUMNS = (
+    "action_id",
+    "period",
+    "clock",
+    "team_id",
+    "person_id",
+    "score_home",
+    "score_away",
+    "action_type",
+    "sub_type",
+)
+
+
+def _real_pbp(game_id: str, rows: list[tuple[object, ...]]) -> pd.DataFrame:
+    """PBP frame from rows copied out of a captured V3 response (``REAL_PBP_COLUMNS`` order)."""
+    frame = pd.DataFrame(rows, columns=list(REAL_PBP_COLUMNS))
+    frame.insert(0, "game_id", game_id)
+    frame.insert(2, "action_number", frame["action_id"])
+    return frame
+
+
+def test_old_pbp_charlotte_team_rebound_is_charlottes_not_new_orleans() -> None:
+    # Game 0029601050, Charlotte (home) v Atlanta, 1996-97. Charlotte's team rebound at 3:00 is
+    # filed as team_id 0 with person_id 1610612740 (New Orleans); Charlotte's id is 1610612766.
+    # Its offensive rebound keeps the ball; Charlotte's turnover and made shot are its two
+    # possessions and Atlanta's turnover is its one.
+    rows = [
+        (67, 1, "PT03M01.00S", CHARLOTTE, 912, 0, 0, "Missed Shot", "Jump Shot"),
+        (68, 1, "PT03M00.00S", 0, NEW_ORLEANS, 0, 0, "Rebound", "Unknown"),
+        (69, 1, "PT03M00.00S", CHARLOTTE, 177, 0, 0, "Substitution", ""),
+        (70, 1, "PT02M55.00S", CHARLOTTE, 140, 0, 0, "Turnover", "Bad Pass"),
+        (71, 1, "PT02M41.00S", ATLANTA, 302, 0, 0, "Turnover", "Bad Pass"),
+        (72, 1, "PT02M36.00S", CHARLOTTE, 761, 19, 24, "Made Shot", "Layup Shot"),
+    ]
+    ev = game_events(_real_pbp("0029601050", rows), CHARLOTTE, ATLANTA)
+    assert _poss(ev) == (2, 1)
+
+
+def test_new_orleans_team_row_stays_new_orleans_when_it_plays() -> None:
+    # Both 1610612740 and 1610612766 play: a row filed under 1610612740 must not be remapped.
+    # Charlotte misses, New Orleans rebounds: the defensive rebound gives Charlotte the possession.
+    rows = [
+        (1, 1, "PT10M00.00S", CHARLOTTE, 912, 0, 0, "Missed Shot", "Jump Shot"),
+        (2, 1, "PT09M58.00S", 0, NEW_ORLEANS, 0, 0, "Rebound", "Unknown"),
+    ]
+    ev = game_events(_real_pbp("0029601050", rows), NEW_ORLEANS, CHARLOTTE)
+    assert _poss(ev) == (0, 1)
+
+
 def test_an_event_from_an_unknown_team_is_an_error() -> None:
     with pytest.raises(StintError):
         _events(Pbp().add(600, 999, "Made Shot", pts=2))
@@ -471,6 +544,206 @@ def test_fixture_possessions_match_a_hand_count_including_period_ends() -> None:
     assert credited == {1: (0, 1), 2: (0, 1), 3: (1, 0), 4: (1, 0), 5: (0, 1)}
 
 
+# ---------------------------------------------------------- rotation integrity (season runner)
+
+SEASON = "1996-97"
+REGULATION = 4 * 7200  # tenths of a second, the four 12-minute periods
+OVERTIME = 3000  # one 5-minute overtime
+RUNS_BACKWARDS = "rotation spell runs backwards"
+MINUTES_DO_NOT_ADD_UP = "rotation minutes do not add up"
+
+
+def _store(home: pd.DataFrame, away: pd.DataFrame, pbp: pd.DataFrame) -> duckdb.DuckDBPyConnection:
+    """In-memory store with one 1996-97 game, as the season runner reads it."""
+    frames = (
+        ("raw_gamerotation__hometeam", home),
+        ("raw_gamerotation__awayteam", away),
+        ("raw_playbyplayv3__playbyplay", pbp),
+    )
+    con = duckdb.connect(":memory:")
+    for name, frame in frames:
+        con.register("_f", frame.assign(season=SEASON))
+        con.execute(f"CREATE TABLE {name} AS SELECT * FROM _f")
+    return con
+
+
+def _season_store(
+    home: list[tuple[int, int, int]], away: list[tuple[int, int, int]], last_period: int
+) -> duckdb.DuckDBPyConnection:
+    """Toy store: rotation spells (offset, in, out) for both teams and one PBP row."""
+    pbp = Pbp().add(200, HOME, "Made Shot", pts=2, period=last_period).frame()
+    return _store(_rotation(HOME, 10, home), _rotation(AWAY, 20, away), pbp)
+
+
+def _five_full(length: int) -> list[tuple[int, int, int]]:
+    """Five players on court for the whole game: 5 x ``length`` tenths in total."""
+    return [(p, 0, length) for p in range(5)]
+
+
+@pytest.mark.parametrize(
+    ("last_period", "length", "reason"),
+    [
+        (1, REGULATION, None),  # a game is four periods long whatever its last PBP period
+        (5, REGULATION + OVERTIME, None),  # one overtime: 4 x 7200 + 3000 tenths
+        (5, REGULATION, MINUTES_DO_NOT_ADD_UP),  # regulation length in a game that went to overtime
+        (1, REGULATION - 1, MINUTES_DO_NOT_ADD_UP),  # one tenth short is not tolerated
+    ],
+)
+def test_season_checks_rotation_minutes_against_the_game_length(
+    last_period: int, length: int, reason: str | None
+) -> None:
+    con = _season_store(_five_full(length), _five_full(length), last_period)
+    stints, skipped = build_season_stints(con, SEASON)
+    if reason is None:
+        assert skipped.empty
+        assert len(stints) == 1
+    else:
+        assert stints.empty
+        assert skipped["reason"].tolist() == [reason]
+
+
+def test_season_skips_a_rotation_spell_that_runs_backwards() -> None:
+    spells = [*_five_full(REGULATION)[:4], (4, 5000, 3000)]
+    con = _season_store(spells, _five_full(REGULATION), last_period=1)
+    stints, skipped = build_season_stints(con, SEASON)
+    assert stints.empty
+    assert skipped["reason"].tolist() == [RUNS_BACKWARDS]
+
+
+def test_season_accepts_zero_length_rotation_spells() -> None:
+    spells = [*_five_full(REGULATION), (5, 3600, 3600)]  # a player who never was on court
+    con = _season_store(spells, _five_full(REGULATION), last_period=1)
+    stints, skipped = build_season_stints(con, SEASON)
+    assert skipped.empty
+    assert len(stints) == 1
+
+
+@pytest.mark.parametrize("broken", ["home", "away"])
+@pytest.mark.parametrize(
+    ("spells", "reason"),
+    [
+        # one spell one tenth short: a tolerance of a tenth would let this through
+        ([*_five_full(REGULATION)[:4], (4, 0, REGULATION - 1)], MINUTES_DO_NOT_ADD_UP),
+        ([*_five_full(REGULATION)[:4], (4, 5000, 3000)], RUNS_BACKWARDS),
+    ],
+)
+def test_each_team_rotation_is_checked_on_its_own(
+    broken: str, spells: list[tuple[int, int, int]], reason: str
+) -> None:
+    # Only one team is broken per case, so a check that looked at one team alone would pass.
+    good = _five_full(REGULATION)
+    home = spells if broken == "home" else good
+    away = spells if broken == "away" else good
+    stints, skipped = build_season_stints(_season_store(home, away, last_period=1), SEASON)
+    assert stints.empty
+    assert skipped["reason"].tolist() == [reason]
+
+
+# Real rotation rows, trimmed to tests/fixtures/raw/GameRotation__<game>.csv (columns of the
+# GameRotation table plus ``side``). The game's last PBP period comes from the sample database.
+RAW_FIXTURES = Path(__file__).parent / "fixtures" / "raw"
+SPELL = ["person_id", "in_time_real", "out_time_real"]
+OKC_GAME = "0020800870"  # 2008-09, five periods: Oklahoma City (away) lists every spell twice
+BACKWARDS_GAME = "0029600004"  # 1996-97, four periods: spells end before they start
+SHORT_GAME = "0029600009"  # 1996-97, four periods: minutes do not add up on either team
+
+
+def _raw_rotation(game_id: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Home and away GameRotation rows of a real game (the ``side`` column is dropped)."""
+    df = pd.read_csv(RAW_FIXTURES / f"GameRotation__{game_id}.csv", dtype={"game_id": str})
+    return (
+        df[df["side"] == "home"].drop(columns="side"),
+        df[df["side"] == "away"].drop(columns="side"),
+    )
+
+
+def _real_game_store(
+    game_id: str, home: pd.DataFrame, away: pd.DataFrame, last_period: int
+) -> duckdb.DuckDBPyConnection:
+    """Store with a real game's rotation and one PBP row in its last period."""
+    home_id = int(home["team_id"].iloc[0])
+    pbp = _real_pbp(game_id, [(1, last_period, "PT01M00.00S", home_id, 0, None, None, "Foul", "")])
+    return _store(home, away, pbp)
+
+
+def test_real_repeated_spells_are_counted_once() -> None:
+    home, away = _raw_rotation(OKC_GAME)
+    assert len(away) == 2 * len(away.drop_duplicates(SPELL))  # every spell is listed twice
+    stints, skipped = build_season_stints(_real_game_store(OKC_GAME, home, away, 5), SEASON)
+    assert skipped.empty
+    assert len(stints) > 0
+
+
+def test_real_repeated_spells_build_the_same_stints_as_one_copy() -> None:
+    home, away = _raw_rotation(OKC_GAME)
+    once, _ = build_season_stints(
+        _real_game_store(OKC_GAME, home, away.drop_duplicates(SPELL), 5), SEASON
+    )
+    twice, _ = build_season_stints(_real_game_store(OKC_GAME, home, away, 5), SEASON)
+    assert len(once) > 0
+    pd.testing.assert_frame_equal(twice, once)
+
+
+def test_real_team_short_by_one_spell_fails_even_when_every_row_is_repeated() -> None:
+    home, away = _raw_rotation(OKC_GAME)
+    without_one = away[~((away["person_id"] == 990) & (away["in_time_real"] == 6590))]
+    repeated = pd.concat([without_one, without_one], ignore_index=True)
+    stints, skipped = build_season_stints(_real_game_store(OKC_GAME, home, repeated, 5), SEASON)
+    assert stints.empty
+    assert skipped["reason"].tolist() == [MINUTES_DO_NOT_ADD_UP]
+
+
+@pytest.mark.parametrize(
+    ("game_id", "reason"),
+    [(BACKWARDS_GAME, RUNS_BACKWARDS), (SHORT_GAME, MINUTES_DO_NOT_ADD_UP)],
+)
+def test_real_broken_rotation_games_are_skipped_with_their_reason(
+    game_id: str, reason: str
+) -> None:
+    home, away = _raw_rotation(game_id)
+    stints, skipped = build_season_stints(_real_game_store(game_id, home, away, 4), SEASON)
+    assert stints.empty
+    assert skipped["reason"].tolist() == [reason]
+
+
+def test_real_flagrant_pair_keeps_the_ball_and_places_its_points_at_the_foul() -> None:
+    # Game 0029600007, 1996-97, home 1610612765 v away 1610612754. Period 3 at 7:52: a
+    # "Flagrant Type 1" foul (269), a missed "Clear Path" free throw (270), a team rebound (271),
+    # a substitution (272) and "Flagrant 1 of 2" made (273). 274 is Indiana's made shot at 7:39.
+    rows = [
+        (269, 3, "PT07M52.00S", 1610612765, 3, None, None, "Foul", "Flagrant Type 1"),
+        (270, 3, "PT07M52.00S", 1610612754, 213, None, None, "Free Throw", "Free Throw Clear Path"),
+        (271, 3, "PT07M52.00S", 0, 1610612754, None, None, "Rebound", "Unknown"),
+        (272, 3, "PT07M52.00S", 1610612754, 696, None, None, "Substitution", ""),
+        (
+            273,
+            3,
+            "PT07M52.00S",
+            1610612754,
+            213,
+            47,
+            48,
+            "Free Throw",
+            "Free Throw Flagrant 1 of 2",
+        ),
+        (274, 3, "PT07M39.00S", 1610612754, 213, 47, 50, "Made Shot", "Jump Shot"),
+    ]
+    ev = game_events(_real_pbp("0029600007", rows), 1610612765, 1610612754)
+    foul_time = elapsed_tenths(3, "PT07M52.00S")
+    at_foul = ev[ev["time"] == foul_time]
+    assert _poss(at_foul) == (0, 0)  # the pair credits no possession
+    assert _poss(ev) == (0, 1)  # only Indiana's made shot at 7:39 ends a possession
+    assert set(ev.loc[ev["home_pts"] > 0, "time"]) == {foul_time}
+    assert foul_time in set(ev.loc[ev["away_pts"] > 0, "time"])
+
+
+def test_build_stints_keeps_its_contract_for_a_rotation_that_does_not_add_up() -> None:
+    # The integrity rule belongs to the season runner; one game still builds from its inputs.
+    home, away = _rotation(HOME, 10, _five_full(7199)), _rotation(AWAY, 20, _five_full(7200))
+    st = build_stints(home, away, Pbp().add(200, HOME, "Made Shot", pts=2).frame())
+    assert len(st) == 1
+
+
 # ---------------------------------------------------------------- storage and season runner
 
 
@@ -573,8 +846,10 @@ def test_real_2023_24_points_equal_the_final_score_for_every_game() -> None:
         bad += int(pts[(game_id, row["away_id"])] != row["away"] + row["xa"])
     assert bad == 0
     assert len(per_game) + len(skipped) == games["game_id"].nunique()
-    # every skipped game is a rotation-data defect (no minute with 5 + 5 players), not a parse error
-    assert set(skipped["reason"]) <= {"no stint with 5 + 5 players"}
+    # every skipped game is a rotation-data defect, not a parse error: four games have a spell
+    # that runs backwards and two have a team whose spells do not add up. Exact, not a subset.
+    assert set(skipped["reason"]) == {ROTATION_RUNS_BACKWARDS, ROTATION_MINUTES_DO_NOT_ADD_UP}
+    assert len(skipped) == 6
 
     # Diagnostics, printed (run with -s): no thresholds, only the exact point reconciliation above.
     coef = fit_possession_coef(con, [season_str(y) for y in range(1996, 2024)])

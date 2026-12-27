@@ -278,7 +278,7 @@ def test_system_features_interface() -> None:
     assert len(SYSTEM_FEATURES[("pbp", "O")]) == 10
     assert len(SYSTEM_FEATURES[("full", "O")]) == 10 + 8 + 9
     assert len(SYSTEM_FEATURES[("full", "D")]) == 11 + 9 + 2
-    assert SYSTEM_TIER_FIRST_SEASON == {"box": "1979-80", "pbp": "2007-08", "full": "2013-14"}
+    assert SYSTEM_TIER_FIRST_SEASON == {"box": "1979-80", "pbp": "1996-97", "full": "2013-14"}
 
 
 def test_box_values_both_sides() -> None:
@@ -444,7 +444,7 @@ def test_duplicate_tracking_row_raises() -> None:
 def test_early_or_bad_seasons_raise() -> None:
     con = _make_con()
     with pytest.raises(ValueError, match="before"):
-        team_features(con, ["2006-07"], "pbp", "O", C)
+        team_features(con, ["1995-96"], "pbp", "O", C)
     with pytest.raises(ValueError, match="before"):
         team_features(con, ["2012-13"], "full", "O", C)
     with pytest.raises(ValueError, match="empty"):

@@ -36,7 +36,7 @@ const YEAR_TEXT = `The year in the link is not in the data, so ${LINK_SEASON} wa
 export interface KnownIds {
   /** Players on the team and player pages (players.json). */
   readonly players: ReadonlySet<number>;
-  /** Players the era machine knows (eras/players.json), which include players from before 2007-08. */
+  /** Players the era machine knows (eras/players.json), including those with no rating. */
   readonly eraPlayers: ReadonlySet<number>;
   readonly teams: ReadonlySet<number>;
   readonly seasons: ReadonlySet<string>;

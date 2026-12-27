@@ -239,6 +239,11 @@ def _playbyplay_frames(response: Mapping[str, Any]) -> dict[str, pd.DataFrame]:
     df = _frame(columns, rows, "PlayByPlayV3")
     if "game_id" in df.columns:
         raise ValueError("PlayByPlayV3: action already carries a game_id column")
+    # 11 games of 2000-01 pad these labels to 40 characters, so "Turnover" never equals
+    # "Turnover   ...". Only the two label columns are trimmed; everything else stays raw.
+    for col in ("action_type", "sub_type"):
+        if col in df.columns:
+            df[col] = df[col].map(lambda v: v.strip() if isinstance(v, str) else v)
     df["game_id"] = str(game["gameId"])
     return {"PlayByPlay": df}
 

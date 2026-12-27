@@ -430,7 +430,7 @@ def test_pbp_tier_writes_unknown_share(
     assert "pbp_unknown_share" in r.order
     assert r.order.index("pbp_unknown_share") > r.order.index("fit_systems")
     seasons = r.call("pbp_unknown_share")[0][1]
-    assert seasons[0] == "2007-08" and seasons[-1] == "2025-26"
+    assert seasons[0] == "1996-97" and seasons[-1] == "2025-26"
     assert (r.outputs / "pbp_unknown.parquet").exists()
     sec = section(r.text(), "## PBP unknown-coordinate share")
     assert "2007-08" in sec and "1.00%" in sec
@@ -947,7 +947,7 @@ def test_refresh_pbp_unknown_recomputes_only_that_file(
         str(r.names),
     ]
     assert phase2.main(argv) == 0
-    assert seen and seen[0][0] == "2007-08" and seen[0][-1] == "2025-26"
+    assert seen and seen[0][0] == "1996-97" and seen[0][-1] == "2025-26"
     assert pd.read_parquet(r.outputs / "pbp_unknown.parquet").equals(fresh)
     after = {p.name: p.read_bytes() for p in r.outputs.iterdir() if p.name != "pbp_unknown.parquet"}
     assert after == before  # nothing else was rewritten
