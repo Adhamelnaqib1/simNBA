@@ -188,7 +188,7 @@ test("the Python reference was computed from the export on disk", () => {
   ).toEqual([]);
 });
 
-test(`one game, ${teamIn(REFERENCE.game.home.season, REFERENCE.game.home.teamId).city} ${REFERENCE.game.home.season} at home against ${teamIn(REFERENCE.game.away.season, REFERENCE.game.away.teamId).city} ${REFERENCE.game.away.season}, is within simulation noise of Python`, async ({
+test("one game between two past teams, each from its own year, is within simulation noise of Python", async ({
   page,
 }) => {
   const { home, away, homeWinShare, sims } = REFERENCE.game;
@@ -205,7 +205,7 @@ test(`one game, ${teamIn(REFERENCE.game.home.season, REFERENCE.game.home.teamId)
   expect(watch.problems()).toEqual([]);
 });
 
-test(`one season, ${teamIn(REFERENCE.season.season, REFERENCE.season.teamId).city} in ${REFERENCE.season.season}, is within simulation noise of Python`, async ({
+test("one season of a past team is within simulation noise of Python", async ({
   page,
 }) => {
   const { teamId, season, mean, sd, sims, lowBand, highBand } = REFERENCE.season;
