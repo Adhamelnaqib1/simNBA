@@ -168,6 +168,8 @@ function exportProblems(): string[] {
     const path = join(REAL_DATA_DIR, String(name));
     if (!statSync(path).isFile()) continue;
     const key = relative(REAL_DATA_DIR, path).split(sep).join("/");
+    // Dotfiles (such as .DS_Store) are not part of the export, as in reference.py.
+    if (key.split("/").some((part) => part.startsWith("."))) continue;
     onDisk.set(key, createHash("sha256").update(readFileSync(path)).digest("hex"));
   }
   const pinned = REFERENCE.fingerprint.files;

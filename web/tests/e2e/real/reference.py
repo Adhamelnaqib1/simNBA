@@ -40,9 +40,8 @@ SIGMAS = 4
 MIAMI = 1610612748
 OKC = 1610612760
 # The game pair, home side first. Each side's neighbouring seasons must move the share by more than
-# the tolerance, or a wrong season would pass unnoticed. Miami 2012-13 does not (its 2013-14 moves
-# the share by 0.0015 against 0.05), so the home side is Miami 2010-11 (moves 0.057 and 0.155) and
-# the away side is Oklahoma City 2016-17 (moves 0.068 and 0.063); the table below shows it.
+# the tolerance, or a wrong season would pass unnoticed. Miami 2012-13 fails that: its next season
+# barely moves the share. The pair below passes it; the script prints the moves it measured.
 GAME_HOME = (MIAMI, "2010-11")
 GAME_AWAY = (OKC, "2016-17")
 SEASON_TEAM = (MIAMI, "2012-13")
@@ -238,11 +237,17 @@ def print_tables(game_ref: float, season_mean: float, season_sd: float) -> None:
 
 
 def fingerprint() -> dict[str, Any]:
-    """sha256 of every file under the export, keyed by its path relative to the export."""
+    """sha256 of every file under the export, keyed by its path relative to the export.
+
+    Dotfiles (such as .DS_Store, which the Finder writes) are left out, here and in years.spec.ts.
+    """
     files = sorted(p for p in DATA.rglob("*") if p.is_file())
     digests = {}
     for path in files:
-        digests[path.relative_to(DATA).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+        relative = path.relative_to(DATA)
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        digests[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return {"algorithm": "sha256", "files": digests}
 
 
