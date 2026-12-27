@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { firstVisit, loadOpening, openingOfView, ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
-import { viewOf } from "@/components/pages/team/rosterState";
+import { firstVisit, loadOpening, ownMinutes, pickerPlayers, type TeamFiles } from "@/components/pages/team/teamFiles";
 import type { FieldFile, Meta, Player, PlayersFile, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
 import type { TeamState } from "@/lib/state/url";
 
@@ -104,23 +103,6 @@ describe("the team the first visit opens", () => {
       seasons: [{ season: "2025-26", teamId: 99, abbr: "XX", name: "Nobody", net: 9, ortg: 0, drtg: 0 }],
     } as FieldFile;
     expect(firstVisit({ ...ROSTER_FILE, field })).toEqual({ season: "2026-27", teamId: 2 });
-  });
-});
-
-describe("a page seeds a new editor from the last view", () => {
-  it("rebuilds the same roster, teams and places, and keeps an empty floor empty", () => {
-    const OKC: SeasonTeam = { ...team(1, [{ playerId: 7, minutes: 30 }]), conf: "West", record: null };
-    const roster = {
-      team: 1,
-      season: "2012-13",
-      slots: [{ playerId: 7, minutes: 30 }],
-      placement: { floor: [null, null, null, null, null], bench: [7] },
-      note: { message: "", deltas: {} },
-    };
-    const opening = openingOfView(viewOf(roster, [OKC]));
-    expect(opening.roster).toEqual(roster);
-    expect(opening.teams).toEqual([OKC]);
-    expect(opening.dropped).toEqual([]);
   });
 });
 

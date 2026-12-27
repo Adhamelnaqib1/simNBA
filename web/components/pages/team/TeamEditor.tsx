@@ -132,9 +132,9 @@ interface Log {
  *
  * The minutes of an added player come from the editor's season first (ownMinutes); see that function.
  *
- * A page seeds its first state with `opening`: openingOfView(view) rebuilds an editor from the last
- * view it reported. Two editors that swap places by React key keep their own undo history, since the
- * history lives in each editor. `loadTeams` must be stable between renders: a new one reloads the teams of the picker.
+ * A page seeds its first state with `opening` from loadOpening. Two editors that swap places by React
+ * key keep their own undo history, since the history lives in each editor. `loadTeams` must be stable
+ * between renders: a new one reloads the teams of the picker.
  *
  * An editor needs at least 450px of width. A page that shows two editors side by side stacks them
  * below that, so no range table is drawn in a narrower box.

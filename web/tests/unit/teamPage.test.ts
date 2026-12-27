@@ -13,7 +13,6 @@ import {
   placeByPosition,
   realNetSentence,
   removeStep,
-  reopenRoster,
   sameRoster,
   setMinutesStep,
   startingPlacement,
@@ -297,23 +296,13 @@ describe("the dialog headings name the editor they belong to", () => {
   });
 });
 
-describe("an editor view rebuilds the editor it came from", () => {
+describe("an editor view carries its season's teams and places", () => {
   const OKC: SeasonTeam = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS, conf: "West", record: null };
 
-  it("carries the teams of its season and the places, so a page can seed a new editor from it", () => {
+  it("carries the teams of its season and the places", () => {
     const view = viewOf(start(), [OKC]);
     expect(view.teams).toEqual([OKC]);
     expect(view.placement).toEqual(start().placement);
-  });
-
-  it("gives back the same roster: the bench order and the places, with an empty floor kept empty", () => {
-    const roster = start();
-    expect(reopenRoster(viewOf(roster, [OKC]))).toEqual({ ...roster, note: { message: "", deltas: {} } });
-    const empty: RosterState = {
-      ...start(),
-      placement: { [FLOOR.id]: [null, null, null, null, null], [BENCH.id]: SLOTS.map((s) => s.playerId) },
-    };
-    expect(reopenRoster(viewOf(empty, [OKC])).placement[FLOOR.id]).toEqual([null, null, null, null, null]);
   });
 });
 
