@@ -191,7 +191,7 @@ test("choosing a player and a team shows the offence and defence tables on one s
 test("the testing page counts its results and names the Era machine", async ({ page }) => {
   await page.goto(TESTED);
   await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
-  await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("1 win, 3 ties, 2 losses.")).toBeVisible();
   await expect(page.getByText("On 2,454 test games that did as well as real lineups")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Era machine" })).toBeVisible();
 });
@@ -264,7 +264,7 @@ test("the real testing page shows its loading state, then its numbers from the s
   await page.goto(TESTED_REAL);
   await expect(page.getByText("Loading the data")).toBeVisible();
   release();
-  await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("1 win, 3 ties, 2 losses.")).toBeVisible();
 });
 
 test("the real testing page says when its data fails, and Retry loads it", async ({ page }) => {
@@ -281,7 +281,7 @@ test("the real testing page says when its data fails, and Retry loads it", async
   await page.goto(TESTED_REAL);
   await expect(page.getByText("The data did not load")).toBeVisible();
   await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("1 win, 3 ties, 2 losses.")).toBeVisible();
 });
 
 test("the testing page's numbers and their headers sit at the end of their column on a desktop", async ({
