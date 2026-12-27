@@ -57,8 +57,11 @@ The season model comes from `simnba.season_sim`, which writes `models/app_season
 `outputs/app_season/` under the repository it runs in. Its inputs: `--db` the main DuckDB file,
 `--main` the folder with `models/phase4/sim.json` and the processed play-by-play, and `--app` the
 folder with `models/app/range.json` and `outputs/app_range/rows.parquet`. Its held-out run was done
-once and is logged in `outputs/app_season/heldout_runs.jsonl`. A rerun of the held-out seasons needs
-`--repeat-heldout <reason>`, which the log keeps, and is only for a planned change of the model.
+once and is logged in `outputs/app_season/heldout_runs.jsonl`. A plain run beside that held-out
+block is refused, and so is `--repeat-heldout` on its own. A rerun of the held-out seasons is only
+for a planned change of the model, and needs both flags:
+`--heldout --repeat-heldout "<reason>"`. The reason is written into the log. The exporter refuses a
+`season.json` without the held-out block, since the page would have no test to show.
 
 To bring 2026-27 up to date, first ask the owner: the fetch makes live requests to stats.nba.com
 (about 33 for the season: two game logs, the schedule and one roster per team). Then:
@@ -72,6 +75,11 @@ without it keeps those old files. After the fetch, build the 2026-27 database ag
 the new `--as-of` date. The export writes `seasons/2026-27.json` and `seasons/index.json` as well
 as `teams.json`. Past seasons come from the same export, one file per season (`seasons/<season>.json`,
 2007-08 to 2026-27).
+
+The Oklahoma City golden for the engine tests, `web/tests/golden/engine_real.json`, is written by
+`web/tests/golden/make_engine_real.py` from the Python model (its header gives the command with
+`--main`, `--app`, `--export` and `--out`). Run it again after the ratings or the league in the export
+change, then commit the JSON; the tests read it as it is.
 
 The saved models behind them come from `simnba.app_model` (player ratings to 2025-26),
 `simnba.app_range` (likely ranges, pull toward the average) and `simnba.app_lineups` (sampled
@@ -88,7 +96,7 @@ the loader refuses files of another contract version.
 | Site build, checked for sample numbers | `npm --prefix web run build` |
 | Browser tests on real data | `npm --prefix web run build`, then `npm --prefix web run e2e -- --project=real --project=real-phone` |
 | Browser tests on the test pages | `npm --prefix web run build:e2e`, then `npm --prefix web run e2e -- --project=desktop --project=phone` |
-| Python values the real-data checks compare with | `uv run python web/tests/e2e/real/reference.py`, from the repository root; copy its numbers into `web/tests/e2e/real/years.spec.ts` |
+| Python values the real-data checks compare with | `uv run python web/tests/e2e/real/reference.py`, from the repository root; it writes `web/tests/e2e/real/reference.json`, which `years.spec.ts` reads. The spec fails with a sentence when the export has changed since, so rerun the script after every new export |
 
 Both builds write `web/out`. Run `npm --prefix web run build` last before you publish: the other
 build contains test pages with made-up numbers. The browser tests use the installed Chrome;

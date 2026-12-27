@@ -112,9 +112,9 @@ export interface Player {
   pos: Position | null;
   lastSeason: string;
   /**
-   * Teams he is on in the 2026-27 rosters of teams.json, by his last game for each, latest last;
-   * empty when he is on none. Every roster slot in teams.json has its team here. A team here can
-   * have no slot for him: his minutes a game there round to 0.0.
+   * The 2026-27 team whose roster in teams.json he is on: one team, or none (an empty list). Every
+   * roster slot in teams.json has its team here. He has no slot there while he has no minutes, and
+   * a team here can have no slot for him when his minutes there round to 0.0.
    */
   teams: number[];
   /** Column in draws.bin; null when the player has no rating. */

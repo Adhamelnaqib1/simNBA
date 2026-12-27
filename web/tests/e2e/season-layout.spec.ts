@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
 
-import { expectNoSidewaysScroll } from "./helpers";
+import { announcedCount, expectNoSidewaysScroll, recordSpoken } from "./helpers";
 
 // The season simulator's test page shows sample numbers: 2025-26 and 2012-13, four fixture teams each.
 const SEASON = "/parts/season/";
@@ -35,9 +35,11 @@ test.describe("season simulator page", () => {
 
   test("the first Play is announced once", async ({ page }) => {
     await page.goto(SEASON);
+    await recordSpoken(page);
     await playButton(page).click();
     await expect(resultHeading(page)).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+    await expect.poll(() => announcedCount(page, "Numbers updated"), { timeout: 20000 }).toBeGreaterThanOrEqual(1);
+    expect(await announcedCount(page, "Numbers updated")).toBe(1);
   });
 
   test("Play shows average wins, the usual range, the games and the replaced team's record", async ({ page }) => {
