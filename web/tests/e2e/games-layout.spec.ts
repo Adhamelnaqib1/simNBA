@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { type Locator, type Page, expect, test } from "@playwright/test";
 
-import { expectNoSidewaysScroll } from "./helpers";
+import { announcedCount, expectNoSidewaysScroll, recordSpoken } from "./helpers";
 
 // The simulator test page shows sample numbers (the Halvard and Northfield fixture teams).
 const SIMULATOR = "/parts/simulator/";
@@ -173,9 +173,11 @@ test.describe("simulator page, two team editors", () => {
 
   test("the first Play is announced once, and focus stays on the Play button", async ({ page }) => {
     await page.goto(SIMULATOR);
+    await recordSpoken(page);
     await playButton(page).click();
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+    await expect.poll(() => announcedCount(page, "Numbers updated"), { timeout: 20000 }).toBeGreaterThanOrEqual(1);
+    expect(await announcedCount(page, "Numbers updated")).toBe(1);
     await expect(playButton(page)).toBeFocused();
   });
 
@@ -371,11 +373,14 @@ test.describe("simulator page, two team editors", () => {
 
   test("the second answer is announced once, not twice", async ({ page }) => {
     await page.goto(SIMULATOR);
+    await recordSpoken(page);
     await playButton(page).click();
     await expect(resultHeading(page, "Halvard win chance")).toBeVisible();
     await page.getByRole("button", { name: "Swap home and away" }).click();
     await page.getByRole("button", { name: "Play again" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Numbers updated" })).toHaveCount(1);
+    // One announcement for each of the two answers: the second is not said twice.
+    await expect.poll(() => announcedCount(page, "Numbers updated"), { timeout: 20000 }).toBeGreaterThanOrEqual(2);
+    expect(await announcedCount(page, "Numbers updated")).toBe(2);
   });
 
   test("Play again moves focus to the new result, because the button it was on is gone", async ({ page }) => {

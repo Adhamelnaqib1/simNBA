@@ -510,9 +510,10 @@ describe.skipIf(REAL_DIR === undefined)("the real export", () => {
 
   it("gives Oklahoma City the Python projection's net, ortg and drtg to 0.1", async () => {
     const { data } = real();
-    const teams = (await data.loadTeams()).teams;
+    // The golden is the 2025-26 roster; teams.json now holds the 2026-27 rosters.
+    const teams = (await data.loadSeason("2025-26")).teams;
     const okc = teams.find((t) => t.id === golden.oklahomaCity.teamId);
-    if (okc === undefined) throw new Error("the export has no Oklahoma City");
+    if (okc === undefined) throw new Error("the 2025-26 export has no Oklahoma City");
     const answer = valueOf(
       await createTeamEngine(data).team(teamState(okc.roster), signal()),
     );
