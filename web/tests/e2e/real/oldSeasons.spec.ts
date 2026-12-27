@@ -185,11 +185,15 @@ test("a team that did not exist in the year is named, and the first team of the 
   page,
 }) => {
   const wanted = teamIn("2026-27", NEW_ORLEANS);
+  // The first team of the season file replaces it, so its name comes from the export.
+  const first = seasonFile("1996-97").teams[0];
+  if (first === undefined) throw new Error("the 1996-97 season file has no teams");
+  const replacing = `${first.city} ${first.name}`;
   const watch = watchPage(page);
   await page.goto(`/season/?t=${BOSTON}&y=2026-27&in=1996-97&r=${NEW_ORLEANS}`);
   const note = page.getByText(
     new RegExp(
-      `${escapeRegExp(wanted.city)} .* did not play in 1996-97, so .+ is the team it replaces\\.`,
+      `${escapeRegExp(wanted.city)} .* did not play in 1996-97, so ${escapeRegExp(replacing)} is the team it replaces\\.`,
     ),
   );
   await expect(note).toBeVisible({ timeout: 5000 });
