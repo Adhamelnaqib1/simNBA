@@ -141,7 +141,7 @@ def test_wrong_kind_or_unavailable_raises() -> None:
     with pytest.raises(ValueError):
         season_requests("hustle", "2013-14")
     with pytest.raises(ValueError):
-        season_requests("gamelogs", "2026-27")
+        season_requests("gamelogs", "2027-28")
 
 
 @pytest.mark.parametrize("season", ["2023-24", "1996-97"])
@@ -347,6 +347,16 @@ def test_dry_run_makes_no_calls(tmp_path: Path) -> None:
     assert not built
     assert "unknown until gamelogs are cached" in text
     assert "to-fetch" in text
+
+
+def test_dry_run_current_season_fetches_only_site_tiers(tmp_path: Path) -> None:
+    code, out, c = _run(["--season", "2026-27", "--dry-run"], tmp_path)
+    assert code == 0
+    assert not c.calls
+    assert "2026-27 [gamelogs] total=2 cached=0 to-fetch=2" in out
+    assert "2026-27 [schedule] total=1 cached=0 to-fetch=1" in out
+    assert "2026-27 [rosters] unknown until gamelogs are cached" in out
+    assert "2026-27: skip box (not available for this season)" in out
 
 
 def test_dry_run_counts_cached(tmp_path: Path) -> None:

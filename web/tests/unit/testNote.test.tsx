@@ -33,6 +33,16 @@ describe("TestNote", () => {
     );
   });
 
+  it("links to the testing page, or to a section of it when a page names one", () => {
+    const plain = text(renderToStaticMarkup(createElement(TestNote, { tiers: ["pbp"] })));
+    expect(plain).toMatch(/href="\/tested\/?"/);
+    const section = text(
+      renderToStaticMarkup(createElement(TestNote, { tiers: ["pbp"], testedHref: "/tested/#season-simulator" })),
+    );
+    expect(section).toMatch(/href="\/tested\/?#season-simulator"/);
+    expect(section).not.toMatch(/href="\/tested\/?"/);
+  });
+
   it("adds no rating sentence when the page does not give a first season", () => {
     const markup = text(renderToStaticMarkup(createElement(TestNote, { tiers: ["pbp"] })));
     expect(markup).not.toContain("One rating covers");

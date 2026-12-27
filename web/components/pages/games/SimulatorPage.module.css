@@ -1,39 +1,60 @@
-/* The page's sections sit one section gap apart: the boards and the result, then the note. */
+/* The page's sections sit one section gap apart: the two sides, the notes, then the result. */
 .page {
   display: grid;
   gap: var(--space-6);
   min-width: 0;
 }
 
-/* Beside a result on a wide screen the boards stay in view while the result scrolls. The
-   script sets this class only when the boards fit the window. */
-@media (min-width: 1100px) {
-  .pinned {
-    position: sticky;
-    top: var(--space-4);
-    align-self: start;
-  }
-}
-
-.courts {
+/* Two sides side by side when each gets at least 450px (the least a team editor needs), otherwise
+   one under the other, home first. min(450px, 100%) keeps a phone from overflowing. */
+.sides {
   display: grid;
-  gap: var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(450px, 100%), 1fr));
+  gap: var(--space-8);
+  align-items: start;
 }
 
-@media (min-width: 1100px) {
-  .courts {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
+.side {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  /* The side's colour is a rule above its heading; the heading itself is always the ink colour. */
+  border-top: 4px solid var(--accent);
+  padding-top: var(--space-3);
+}
+
+.away {
+  border-top-color: var(--other);
 }
 
 .head {
   display: flex;
-  align-items: baseline;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
 }
 
-.change {
+.sideWord {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--body);
+  font-size: var(--size-small);
+  font-weight: 600;
+}
+
+.title {
+  font-family: var(--body);
+  font-size: var(--size-section);
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
@@ -56,36 +77,8 @@
   }
 }
 
-.side {
-  display: grid;
-  gap: var(--space-2);
-  align-content: start;
-  min-width: 0;
-  /* The team's colour is a rule above its name; the name itself is always the ink colour. */
-  border-top: 4px solid var(--accent);
-  padding-top: var(--space-3);
-}
-
-.side:last-child {
-  border-top-color: var(--other);
-}
-
-.name {
-  font-family: var(--body);
-  font-size: var(--size-section);
-  font-weight: 600;
-  color: var(--ink);
-  margin: 0;
-}
-
-.sideWord {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--size-small);
-}
-
 .note {
-  margin: var(--space-3) 0 0;
+  margin: 0;
   color: var(--ink-2);
   font-size: var(--size-small);
 }
@@ -143,10 +136,12 @@
 .quiet {
   color: var(--ink-2);
   font-size: var(--size-small);
+  margin: 0;
 }
 
-.opening {
-  margin-top: var(--space-3);
+/* Before the first Play, the panel says what to do and offers the same Play as the top of the page. */
+.idle p {
+  margin: 0 0 var(--space-3);
 }
 
 /* The result's sentences breathe apart; the button sits clear of the text above it. */

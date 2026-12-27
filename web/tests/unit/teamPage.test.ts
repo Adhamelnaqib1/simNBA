@@ -5,20 +5,26 @@ import {
   FLOOR,
   type RosterState,
   addStep,
-  firstVisitTeam,
+  answerPrefix,
+  firstVisitPick,
   fiveSentence,
   isRealRoster,
   moveStep,
   placeByPosition,
   realNetSentence,
   removeStep,
+  sameRoster,
   setMinutesStep,
   startingPlacement,
   topFive,
   untouched,
+  viewOf,
 } from "@/components/pages/team/rosterState";
+import { asOfWords, dialogHeading, teamNote, teamTitle } from "@/components/pages/team/teamWords";
 import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
-import type { FieldFile, Position, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { playLinkOf, seasonLinkOf, simulatorLinkOf } from "@/components/pages/team/teamLinks";
+import type { FieldFile, Position, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { type KnownIds, type TeamState, decodeSeason, decodeSim } from "@/lib/state/url";
 
 const POS: Record<number, Position | null> = {
   1: "G",
@@ -58,6 +64,7 @@ const SLOTS: Slot[] = [
 function start(slots: Slot[] = SLOTS, floorIds: number[] = []): RosterState {
   return {
     team: 1,
+    season: "2025-26",
     slots,
     placement: startingPlacement(slots, posOf, floorIds),
     note: { message: "", deltas: {} },
@@ -237,7 +244,7 @@ describe("adding, removing and setting minutes", () => {
 describe("the team's real roster", () => {
   const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
   const BOS: Team = { id: 2, abbr: "BOS", city: "Boston", name: "Celtics", pace: 99, roster: [] };
-  const teams: TeamsFile = { season: "2025-26", teams: [OKC, BOS] };
+  const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [OKC, BOS] };
 
   it("is the real one when the players and minutes match, and not after a change", () => {
     expect(isRealRoster(SLOTS, OKC)).toBe(true);
@@ -255,10 +262,10 @@ describe("the team's real roster", () => {
         { season: "2025-26", teamId: 1, abbr: "OKC", name: "Thunder", net: 10.14, ortg: 118, drtg: 108 },
       ],
     };
-    expect(realNetSentence(field, teams, OKC)).toBe(
+    expect(realNetSentence(field, "2025-26", OKC)).toBe(
       "In 2025-26 this team was really +10.1.",
     );
-    expect(realNetSentence({ seasons: [] }, teams, OKC)).toBe(null);
+    expect(realNetSentence({ seasons: [] }, "2025-26", OKC)).toBe(null);
   });
 
   it("picks the newest season's best net rating among the teams it knows", () => {
@@ -270,7 +277,118 @@ describe("the team's real roster", () => {
         { season: "2025-26", teamId: 99, abbr: "XXX", name: "Nobody", net: 30, ortg: 0, drtg: 0 },
       ],
     };
-    expect(firstVisitTeam(field, teams)).toBe(2);
+    expect(firstVisitPick(field, teams)).toEqual({ season: "2025-26", teamId: 2 });
+  });
+});
+
+describe("the answer a state is kept under", () => {
+  it("is keyed by season and team, so another year of the same franchise has another key", () => {
+    expect(answerPrefix({ season: "2025-26", team: 1 })).toBe("2025-26|1|");
+    expect(answerPrefix({ season: "2012-13", team: 1 })).toBe("2012-13|1|");
+    const oldKey = `${answerPrefix({ season: "2025-26", team: 1 })}encoded`;
+    expect(oldKey.startsWith(answerPrefix({ season: "2012-13", team: 1 }))).toBe(false);
+  });
+});
+
+describe("the dialog headings name the editor they belong to", () => {
+  it("adds the side of a named editor, and leaves the heading alone for a lone team", () => {
+    expect(dialogHeading("Choose a team", "Home team")).toBe("Choose a team, home");
+    expect(dialogHeading("Add a player to the bench", "Away team")).toBe("Add a player to the bench, away");
+    expect(dialogHeading("Choose a team", "Team")).toBe("Choose a team");
+  });
+});
+
+describe("an editor view carries its season's teams and places", () => {
+  const OKC: SeasonTeam = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS, conf: "West", record: null };
+
+  it("carries the teams of its season and the places", () => {
+    const view = viewOf(start(), [OKC]);
+    expect(view.teams).toEqual([OKC]);
+    expect(view.placement).toEqual(start().placement);
+  });
+});
+
+describe("a report is for a change of the roster, not of the teams or the dialogs", () => {
+  it("is the same when only the note changes", () => {
+    const roster = start();
+    expect(sameRoster(roster, { ...roster, note: { message: "Took back.", deltas: {} } })).toBe(true);
+  });
+
+  it("is different when the team, the season, the minutes or a place changes", () => {
+    const roster = start();
+    expect(sameRoster(roster, { ...roster, team: 2 })).toBe(false);
+    expect(sameRoster(roster, { ...roster, season: "2012-13" })).toBe(false);
+    expect(sameRoster(roster, setMinutesStep(roster, 1, 46, "Alex Caruso"))).toBe(false);
+    const bench = [...(roster.placement[BENCH.id] ?? [])];
+    expect(sameRoster(roster, { ...roster, placement: { ...roster.placement, [BENCH.id]: bench.reverse() } })).toBe(false);
+  });
+});
+
+describe("the season a state is from", () => {
+  it("is kept by every change to the roster", () => {
+    const base = start();
+    expect(addStep(base, 9, 12, null, "Player 9")).toMatchObject({ ok: true, state: { season: "2025-26" } });
+    expect(removeStep(base, 4, "Isaiah Hartenstein").season).toBe("2025-26");
+    expect(setMinutesStep(base, 1, 46, "Alex Caruso").season).toBe("2025-26");
+    const floor = base.placement[FLOOR.id] ?? [];
+    const from = floor.indexOf(1);
+    const to = from === 0 ? 1 : 0;
+    expect(moveStep(base, { playerId: 1, from: { zone: FLOOR.id, index: from }, to: { zone: FLOOR.id, index: to } }, names)).toMatchObject({ ok: true, state: { season: "2025-26" } });
+  });
+
+  it("names the real net rating of the season it is given, and of no other", () => {
+    const field: FieldFile = {
+      seasons: [
+        { season: "2012-13", teamId: 1, abbr: "OKC", name: "Thunder", net: -2.04, ortg: 0, drtg: 0 },
+      ],
+    };
+    const OKC: Team = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS };
+    expect(realNetSentence(field, "2012-13", OKC)).toBe("In 2012-13 this team was really \u22122.0.");
+    expect(realNetSentence(field, "2025-26", OKC)).toBe(null);
+  });
+});
+
+describe("the state the editor reports", () => {
+  const OKC: SeasonTeam = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS, conf: "West", record: null };
+
+  it("says the team and whether its roster is the real one", () => {
+    const view = viewOf(start(), [OKC]);
+    expect(view.team).toBe(OKC);
+    expect(view.real).toBe(true);
+    expect(view.untouched).toBe(true);
+    expect(view.state).toEqual({ team: 1, season: "2025-26", slots: SLOTS, floor: expect.any(Array) });
+    expect([...view.state.floor].sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("is not the real roster once a minute changes, and the team is undefined when the season has none", () => {
+    const edited = setMinutesStep(start(), 1, 46, "Alex Caruso");
+    expect(viewOf(edited, [OKC]).real).toBe(false);
+    expect(viewOf(start(), []).team).toBe(undefined);
+    expect(viewOf(start(), []).real).toBe(false);
+  });
+});
+
+describe("the words of the title and the note", () => {
+  it("names the team and the season, and says when a roster is edited", () => {
+    expect(teamTitle("Miami", "2012-13", true)).toBe("Miami, 2012-13");
+    expect(teamTitle("Miami", "2012-13", false)).toBe("Miami 2012-13, your version");
+  });
+
+  it("says the date of the rosters of the season in progress, with no time zone shift", () => {
+    expect(teamNote({ season: "2026-27", current: "2026-27", newestFull: "2025-26", asOf: "2026-12-26" })).toBe(
+      "Rosters of 26 December 2026, minutes so far this season.",
+    );
+    expect(asOfWords("2026-01-01")).toBe("1 January 2026");
+  });
+
+  it("speaks of the newest full season as before, and of older seasons against today's league", () => {
+    const pages = { current: "2026-27", newestFull: "2025-26", asOf: "2026-12-26" };
+    expect(teamNote({ ...pages, season: "2025-26" })).toBe(
+      "How good this group should be from here, not how it did in 2025-26.",
+    );
+    expect(teamNote({ ...pages, season: "2012-13" })).toBe(
+      "How good this group should be against today's league, with one rating per player for all his years.",
+    );
   });
 });
 
@@ -359,5 +477,57 @@ describe("a swap link", () => {
 
   it("keeps nothing that is not a player", () => {
     expect(checkSwapLink(null, null, onTeam)).toEqual({ out: null, incoming: null });
+  });
+});
+
+describe("the links from a built team to the two simulators", () => {
+  // The team as the board holds it: two players, minutes in tenths, one of them on the floor.
+  const BUILT: TeamState = {
+    team: 1,
+    season: "2026-27",
+    slots: [
+      { playerId: 7, minutes: 34.5 },
+      { playerId: 8, minutes: 13.5 },
+    ],
+    floor: [7],
+  };
+  const KNOWN: KnownIds = {
+    players: new Set([7, 8]),
+    eraPlayers: new Set<number>(),
+    teams: new Set([1]),
+    seasons: new Set(["2026-27"]),
+  };
+  /** The query of a link, decoded as the page that opens it decodes it. */
+  const queryOf = (href: string): string => href.slice(href.indexOf("?") + 1);
+
+  it("plays the built team on the Simulator's home side, with its year and minutes", () => {
+    const href = simulatorLinkOf(BUILT);
+    expect(href.startsWith("/simulator/?")).toBe(true);
+    const { state, dropped } = decodeSim(queryOf(href), KNOWN);
+    expect(dropped).toEqual([]);
+    expect(state.home).toEqual({ team: 1, season: "2026-27", slots: BUILT.slots });
+    expect(state.away.team).toBeNull();
+  });
+
+  it("plays the built team in its own year on the Season simulator, with its floor and minutes", () => {
+    const href = seasonLinkOf(BUILT);
+    expect(href.startsWith("/season/?")).toBe(true);
+    const { state, dropped } = decodeSeason(queryOf(href), KNOWN);
+    expect(dropped).toEqual([]);
+    expect(state.team).toBe(1);
+    expect(state.season).toBe("2026-27");
+    expect(state.slots).toEqual(BUILT.slots);
+    expect(state.floor).toEqual([7]);
+    expect(state.in).toBe("2026-27");
+    expect(state.replaces).toBeNull();
+  });
+
+  it("gives the two links in the order the page shows them: the Simulator first", () => {
+    const links = playLinkOf(BUILT);
+    expect(links.map((link) => link.label)).toEqual([
+      "Play this team in the Simulator",
+      "Play a season with this team",
+    ]);
+    expect(links.map((link) => link.href)).toEqual([simulatorLinkOf(BUILT), seasonLinkOf(BUILT)]);
   });
 });

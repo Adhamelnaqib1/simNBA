@@ -32,6 +32,8 @@ export interface AnswerProps<T> {
   readonly minHeight: number;
   /** Whether the last good answer, under this key, is about the same subject and may be shown as old. */
   readonly canKeep: (key: string) => boolean;
+  /** Says the first finished answer on the page too, for a page whose first Play the reader must hear. */
+  readonly announceFirst?: boolean;
   readonly children: (value: T) => ReactNode;
 }
 
@@ -58,11 +60,12 @@ interface Seen<T> {
 }
 
 /**
- * How many new ready answers this panel has shown. The first answer on a page does not count: the
- * reader has not seen anything change yet. After a problem or a failure the next good answer does
- * count, even when it equals the answer before, because the reader has just heard that it failed.
+ * How many new ready answers this panel has shown. The first answer on a page does not count, unless
+ * the page asks for it (`announceFirst`): the reader has not seen anything change yet. After a problem
+ * or a failure the next good answer does count, even when it equals the answer before, because the
+ * reader has just heard that it failed.
  */
-function useNewAnswerCount<T>(state: AnswerState<T>): number {
+function useNewAnswerCount<T>(state: AnswerState<T>, announceFirst: boolean): number {
   const [seen, setSeen] = useState<Seen<T> | null>(null);
   if (state.status === "problem" || state.status === "failed") {
     if (seen === null) setSeen({ value: undefined, count: 0, gap: true });
@@ -72,7 +75,7 @@ function useNewAnswerCount<T>(state: AnswerState<T>): number {
   if (state.status !== "ready") return seen?.count ?? 0;
   if (seen !== null && !seen.gap && seen.value === state.value) return seen.count;
   // Our own state, set while drawing: React draws again at once with the new value.
-  const count = seen === null ? 0 : seen.count + 1;
+  const count = seen === null ? (announceFirst ? 1 : 0) : seen.count + 1;
   setSeen({ value: state.value, count, gap: false });
   return seen?.count ?? 0;
 }
@@ -101,6 +104,7 @@ export function Answer<T>({
   idle,
   minHeight,
   canKeep,
+  announceFirst = false,
   children,
 }: AnswerProps<T>) {
   const old =
@@ -108,7 +112,7 @@ export function Answer<T>({
       ? state.previous
       : null;
   const waitedLong = useSettled(state.status === "working" && old === null, WAIT_MS);
-  const newAnswers = useNewAnswerCount(state);
+  const newAnswers = useNewAnswerCount(state, announceFirst);
   const rested = useRested(newAnswers, RESTED_MS);
 
   let body: ReactNode = null;

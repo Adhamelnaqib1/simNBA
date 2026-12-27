@@ -9,6 +9,7 @@ import * as ui from "@/components/ui";
 import { BigFigure } from "@/components/ui/BigFigure";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
+import { shownFor } from "@/components/ui/TeamYearPicker";
 import { Button } from "@/components/ui/Button";
 import { count, percent, plain, sharePercent, signed, span } from "@/components/ui/format";
 import { MinutesSlider } from "@/components/ui/MinutesSlider";
@@ -19,7 +20,7 @@ import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { problemSentence } from "@/components/ui/problemText";
 import { searchNames } from "@/components/ui/search";
 import { TestNote } from "@/components/ui/TestNote";
-import { joinWords, tierWords } from "@/components/ui/words";
+import { joinWords, partialPbpLine, tierWords } from "@/components/ui/words";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import histogramStyles from "@/components/charts/MarginHistogram.module.css";
@@ -309,6 +310,14 @@ describe("words", () => {
       "box scores, shot zones, player tracking and play types",
     );
   });
+
+  it("says that some 1996-97 games have no play-by-play, only when a team or season of that year is on the page", () => {
+    const line = "Some 1996-97 games have no play-by-play, so the minutes come from the games that do.";
+    expect(partialPbpLine(["2026-27", "1996-97"])).toBe(line);
+    expect(partialPbpLine([null, "1996-97"])).toBe(line);
+    expect(partialPbpLine(["2025-26", null])).toBeNull();
+    expect(partialPbpLine([])).toBeNull();
+  });
 });
 
 describe("player words in the shared parts", () => {
@@ -400,9 +409,9 @@ describe("problemSentence for every kind", () => {
     );
   });
 
-  it("says a player is on both sides and asks to take them off one", () => {
+  it("says a player is listed twice and asks to take one of them off", () => {
     expect(problemSentence({ kind: "duplicate_player", playerId: 7 }, nameOf)).toBe(
-      "Ana Lopez is on both sides, so take Ana Lopez off one of them.",
+      "Ana Lopez is listed twice, so take one of them off.",
     );
   });
 
@@ -1223,5 +1232,19 @@ describe("Answer status line", () => {
     expect(kept).toContain('data-answer-body="true"');
     expect(kept).toContain('aria-busy="true"');
     expect(ready).not.toContain('aria-busy="true"');
+  });
+});
+
+describe("the team year picker's list", () => {
+  it("shows loading for a season whose answer has not come, and never another season's teams", () => {
+    const teams = [{ id: 1, city: "Miami", name: "Heat", abbr: "MIA" }];
+    expect(shownFor({ season: "2012-13", shown: { status: "ready", teams } }, "2012-13")).toEqual({
+      status: "ready",
+      teams,
+    });
+    expect(shownFor({ season: "2012-13", shown: { status: "ready", teams } }, "2025-26")).toEqual({
+      status: "loading",
+    });
+    expect(shownFor({ season: "2012-13", shown: { status: "error" } }, "2025-26")).toEqual({ status: "loading" });
   });
 });

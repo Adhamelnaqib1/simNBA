@@ -7,6 +7,7 @@ import { MAX_MINUTES, TEAM_MINUTES } from "./limits";
 import {
   CONTRACT_VERSION,
   ERA_STATS,
+  type Conference,
   type Coverage,
   ERA_ENV,
   type EraIndex,
@@ -24,6 +25,9 @@ import {
   type PlayersFile,
   type Position,
   type Provenance,
+  type SeasonFile,
+  type SeasonIndex,
+  type SeasonTeam,
   type SimFile,
   type Slot,
   type Team,
@@ -85,6 +89,8 @@ export interface DataLoaders {
   loadEraPlayers(): Promise<EraPlayersFile>;
   loadFit(): Promise<FitFile>;
   loadDraws(): Promise<Draws>;
+  loadSeasonIndex(): Promise<SeasonIndex>;
+  loadSeason(season: string): Promise<SeasonFile>;
 }
 
 interface Cell<T> {
@@ -133,6 +139,8 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
   const fit = cell<FitFile>();
   const draws = cell<Draws>();
   const eraSeasons = new Map<string, Cell<EraSeason>>();
+  const seasonIndex = cell<SeasonIndex>();
+  const seasonFiles = new Map<string, Cell<SeasonFile>>();
 
   // Every file other than meta.json is requested alongside meta and only handed back once meta
   // has passed (see behindMeta), so a version mismatch is the error reported even when another
@@ -216,6 +224,31 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
   };
   const loadDraws = (): Promise<Draws> =>
     memo(draws, async () => readDraws(io, await loadMeta()));
+  const loadSeasonIndex = (): Promise<SeasonIndex> =>
+    memo(seasonIndex, async () => {
+      const meta = loadMeta();
+      return parseSeasonIndex(await behindMeta(meta, readJson(io, "seasons/index.json")));
+    });
+  // As loadEraSeason: a season the index does not list is refused before its file is asked for.
+  const loadSeason = (season: string): Promise<SeasonFile> => {
+    const file = `seasons/${season}.json`;
+    let slot = seasonFiles.get(season);
+    if (!slot) {
+      slot = cell<SeasonFile>();
+      seasonFiles.set(season, slot);
+    }
+    return memo(slot, async () => {
+      const index = await loadSeasonIndex();
+      if (!index.seasons.includes(season)) {
+        throw new DataError("missing", file, `${season} is not in the season data.`);
+      }
+      const [raw, known] = await Promise.all([
+        readJson(io, file),
+        loadPlayers().then(playerIds),
+      ]);
+      return parseSeason(raw, season, known);
+    });
+  };
 
   return {
     loadMeta,
@@ -230,6 +263,8 @@ export function createDataLoaders(io: DataIo = browserIo): DataLoaders {
     loadEraPlayers,
     loadFit,
     loadDraws,
+    loadSeasonIndex,
+    loadSeason,
   };
 }
 
@@ -247,6 +282,8 @@ export const loadEraSeason = defaultLoaders.loadEraSeason;
 export const loadEraPlayers = defaultLoaders.loadEraPlayers;
 export const loadFit = defaultLoaders.loadFit;
 export const loadDraws = defaultLoaders.loadDraws;
+export const loadSeasonIndex = defaultLoaders.loadSeasonIndex;
+export const loadSeason = defaultLoaders.loadSeason;
 
 // ---------------------------------------------------------------- fetching
 
@@ -455,6 +492,9 @@ const TOOL_PAGES: readonly ToolPage[] = ["team", "swap", "fit", "eras", "simulat
 const TEST_STATS: readonly (EraStat | "fg3_pct")[] = [...ERA_STATS, "fg3_pct"];
 const CURVE_BASES: readonly UsageCurve["basis"][] = ["linear", "quadratic", "spline"];
 const LINEUP_VERDICTS: readonly SimFile["lineupCheck"]["verdict"][] = ["sampled_ok", "sampled_worse"];
+const CONFERENCES: readonly Conference[] = ["East", "West"];
+/** asOf: a calendar date, written YYYY-MM-DD. The check is the shape, not whether the day exists. */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function playerIds(file: PlayersFile): ReadonlySet<number> {
   return new Set(file.players.map((p) => p.id));
@@ -707,12 +747,16 @@ function readSlot(
   return { playerId, minutes };
 }
 
-function readTeam(r: Reader, value: unknown, path: string, known: PlayerTeams): Team {
-  const o = r.obj(value, path);
-  const id = r.int(r.field(o, "id", path), `${path}.id`);
+/** A roster: each player once, and the minutes add to the team total. */
+function rosterOf(
+  r: Reader,
+  o: Obj,
+  path: string,
+  readSlotAt: (value: unknown, slotPath: string) => Slot,
+): Slot[] {
   const roster = r
     .list(r.field(o, "roster", path), `${path}.roster`)
-    .map((s, i) => readSlot(r, s, `${path}.roster[${i}]`, id, known));
+    .map((s, i) => readSlotAt(s, `${path}.roster[${i}]`));
   r.unique(
     roster.map((s) => s.playerId),
     `${path}.roster`,
@@ -721,6 +765,13 @@ function readTeam(r: Reader, value: unknown, path: string, known: PlayerTeams): 
   if (Math.abs(total - TEAM_MINUTES) > MINUTES_TOLERANCE) {
     r.fail(`${path}.roster`, `minutes adding to ${TEAM_MINUTES} (found ${total.toFixed(2)})`);
   }
+  return roster;
+}
+
+function readTeam(r: Reader, value: unknown, path: string, known: PlayerTeams): Team {
+  const o = r.obj(value, path);
+  const id = r.int(r.field(o, "id", path), `${path}.id`);
+  const roster = rosterOf(r, o, path, (s, slotPath) => readSlot(r, s, slotPath, id, known));
   return {
     id,
     abbr: r.str(r.field(o, "abbr", path), `${path}.abbr`),
@@ -752,7 +803,9 @@ export function parseTeams(raw: unknown, known: PlayerTeams): TeamsFile {
       );
     }
   }
-  return { season: r.str(r.field(o, "season", "teams"), "teams.season"), teams };
+  const asOf = r.str(r.field(o, "asOf", "teams"), "teams.asOf");
+  if (!ISO_DATE.test(asOf)) r.fail("teams.asOf", "a date as YYYY-MM-DD");
+  return { season: r.str(r.field(o, "season", "teams"), "teams.season"), asOf, teams };
 }
 
 function readFieldPoint(r: Reader, value: unknown, path: string): FieldPoint {
@@ -772,6 +825,129 @@ export function parseField(raw: unknown): FieldFile {
   const r = new Reader("field.json");
   const rows = r.list(r.field(r.obj(raw, "field"), "seasons", "field"), "field.seasons");
   return { seasons: rows.map((row, i) => readFieldPoint(r, row, `field.seasons[${i}]`)) };
+}
+
+// ---------------------------------------------------------------- seasons
+
+/**
+ * seasons/index.json. Seasons are unique and newest first; the test's held count cannot be more
+ * than its number of cases.
+ */
+export function parseSeasonIndex(raw: unknown): SeasonIndex {
+  const r = new Reader("seasons/index.json");
+  const o = r.obj(raw, "seasons");
+  const seasons = r.nonEmpty(
+    r.strings(r.field(o, "seasons", "seasons"), "seasons.seasons"),
+    "seasons.seasons",
+    "season",
+  );
+  r.unique(seasons, "seasons.seasons");
+  // Labels such as 2025-26 sort by date as text, so newest first means each is smaller than the last.
+  if (seasons.some((season, i) => i > 0 && season >= (seasons[i - 1] ?? season))) {
+    r.fail("seasons.seasons", "newest first");
+  }
+  const modelRaw = r.obj(r.field(o, "model", "seasons"), "seasons.model");
+  const model = {
+    hca: r.num(r.field(modelRaw, "hca", "seasons.model"), "seasons.model.hca"),
+    sigma: r.positive(r.field(modelRaw, "sigma", "seasons.model"), "seasons.model.sigma"),
+    missSd: r.nonNeg(r.field(modelRaw, "missSd", "seasons.model"), "seasons.model.missSd"),
+    sims: r.positiveInt(r.field(modelRaw, "sims", "seasons.model"), "seasons.model.sims"),
+    seed: r.int(r.field(modelRaw, "seed", "seasons.model"), "seasons.model.seed"),
+  };
+  const testRaw = r.obj(r.field(o, "test", "seasons"), "seasons.test");
+  const test = {
+    rmse: r.nonNeg(r.field(testRaw, "rmse", "seasons.test"), "seasons.test.rmse"),
+    baselineRmse: r.nonNeg(
+      r.field(testRaw, "baselineRmse", "seasons.test"),
+      "seasons.test.baselineRmse",
+    ),
+    z: r.num(r.field(testRaw, "z", "seasons.test"), "seasons.test.z"),
+    verdict: r.oneOf(r.field(testRaw, "verdict", "seasons.test"), "seasons.test.verdict", VERDICTS),
+    n: r.positiveInt(r.field(testRaw, "n", "seasons.test"), "seasons.test.n"),
+    held: r.int(r.field(testRaw, "held", "seasons.test"), "seasons.test.held"),
+    heldout: r.str(r.field(testRaw, "heldout", "seasons.test"), "seasons.test.heldout"),
+  };
+  if (test.held < 0 || test.held > test.n) {
+    r.fail("seasons.test.held", `from 0 to seasons.test.n (${test.n})`);
+  }
+  return { seasons, model, test };
+}
+
+function readRecord(r: Reader, value: unknown, path: string): { w: number; l: number } {
+  const o = r.obj(value, path);
+  const w = r.int(r.field(o, "w", path), `${path}.w`);
+  const l = r.int(r.field(o, "l", path), `${path}.l`);
+  if (w < 0 || l < 0) r.fail(path, "wins and losses of zero or more");
+  return { w, l };
+}
+
+/**
+ * A slot of a past season. Unlike teams.json, the player need not list this team in players.json,
+ * which is only about the newest season; the player must still be in the data.
+ */
+function readSeasonSlot(r: Reader, value: unknown, path: string, known: ReadonlySet<number>): Slot {
+  const o = r.obj(value, path);
+  const playerId = r.int(r.field(o, "playerId", path), `${path}.playerId`);
+  if (!known.has(playerId)) r.fail(`${path}.playerId`, "a player in players.json");
+  const minutes = r.num(r.field(o, "minutes", path), `${path}.minutes`);
+  if (minutes < 0 || minutes > MAX_MINUTES) r.fail(`${path}.minutes`, "from 0 to 48");
+  return { playerId, minutes };
+}
+
+function readSeasonTeam(
+  r: Reader,
+  value: unknown,
+  path: string,
+  known: ReadonlySet<number>,
+): SeasonTeam {
+  const o = r.obj(value, path);
+  const roster = rosterOf(r, o, path, (s, slotPath) => readSeasonSlot(r, s, slotPath, known));
+  return {
+    id: r.int(r.field(o, "id", path), `${path}.id`),
+    abbr: r.str(r.field(o, "abbr", path), `${path}.abbr`),
+    city: r.str(r.field(o, "city", path), `${path}.city`),
+    name: r.str(r.field(o, "name", path), `${path}.name`),
+    pace: r.positive(r.field(o, "pace", path), `${path}.pace`),
+    roster,
+    conf: r.oneOf(r.field(o, "conf", path), `${path}.conf`, CONFERENCES),
+    record: r.nullable(r.field(o, "record", path), `${path}.record`, (v, p) => readRecord(r, v, p)),
+  };
+}
+
+/** seasons/<season>.json. `known` holds the player ids of players.json. */
+export function parseSeason(raw: unknown, season: string, known: ReadonlySet<number>): SeasonFile {
+  const r = new Reader(`seasons/${season}.json`);
+  const o = r.obj(raw, "season");
+  if (r.str(r.field(o, "season", "season"), "season.season") !== season) {
+    r.fail("season.season", season);
+  }
+  const teams = r.nonEmpty(
+    r
+      .list(r.field(o, "teams", "season"), "season.teams")
+      .map((t, i) => readSeasonTeam(r, t, `season.teams[${i}]`, known)),
+    "season.teams",
+    "team",
+  );
+  r.unique(
+    teams.map((t) => t.id),
+    "season.teams ids",
+  );
+  const games = r
+    .list(r.field(o, "games", "season"), "season.games")
+    .map((row, i): [number, number] => {
+      const path = `season.games[${i}]`;
+      const [homeValue, awayValue] = r.list(row, path, 2);
+      const home = r.int(homeValue, `${path}[0]`);
+      const away = r.int(awayValue, `${path}[1]`);
+      for (const [position, at] of [[home, `${path}[0]`], [away, `${path}[1]`]] as const) {
+        if (position < 0 || position >= teams.length) {
+          r.fail(at, `a team position from 0 to ${teams.length - 1}`);
+        }
+      }
+      if (home === away) r.fail(path, "two different teams");
+      return [home, away];
+    });
+  return { season, teams, games };
 }
 
 // ---------------------------------------------------------------- league, sim, units

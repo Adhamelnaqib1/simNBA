@@ -3,7 +3,7 @@
 import { BigFigure } from "@/components/ui/BigFigure";
 import { plain, signed } from "@/components/ui/format";
 import { TeamField } from "@/components/charts/TeamField";
-import type { FieldFile, Team, TeamsFile } from "@/lib/data/types";
+import type { FieldFile, Team } from "@/lib/data/types";
 import type { TeamAnswer } from "@/lib/results/types";
 import { fiveSentence, realNetSentence } from "@/components/pages/team/rosterState";
 
@@ -12,15 +12,16 @@ import styles from "./TeamPage.module.css";
 export interface TeamFiguresProps {
   readonly answer: TeamAnswer;
   readonly team: Team;
-  readonly teams: TeamsFile;
+  /** The season the team is from: its real net rating of that year is named beside the answer. */
+  readonly season: string;
   readonly field: FieldFile;
   /** True when the roster is the real one, so the real season can be named beside the answer. */
   readonly real: boolean;
 }
 
 /** The hero rating, the real season, every real team season as dots, and offence and defence. */
-export function TeamFigures({ answer, team, teams, field, real }: TeamFiguresProps) {
-  const realLine = real ? realNetSentence(field, teams, team) : null;
+export function TeamFigures({ answer, team, season, field, real }: TeamFiguresProps) {
+  const realLine = real ? realNetSentence(field, season, team) : null;
   const five = fiveSentence(answer.fiveUsage);
   return (
     <div className={styles.figures}>

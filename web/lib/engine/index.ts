@@ -6,6 +6,7 @@
 import type { DataLoaders } from "@/lib/data/load";
 import { createErasEngine } from "@/lib/engine/eras";
 import { createGamesEngine } from "@/lib/engine/games";
+import { createSeasonEngine } from "@/lib/engine/season";
 import { createTeamEngine } from "@/lib/engine/team";
 import type { Engine } from "@/lib/results/types";
 
@@ -15,5 +16,6 @@ export function createEngine(data: DataLoaders): Engine {
     ...createTeamEngine(data),
     ...createErasEngine(data),
     ...createGamesEngine(data),
+    ...createSeasonEngine(data),
   };
 }

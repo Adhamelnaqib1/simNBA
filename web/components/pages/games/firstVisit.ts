@@ -25,3 +25,20 @@ export function firstVisitTeams(field: FieldFile, teams: TeamsFile): FirstVisit 
   if (home === undefined || away === undefined) return null;
   return { homeId: home.teamId, awayId: away.teamId };
 }
+
+/**
+ * The franchises of the newest season in field.json that teams.json knows, best first, by the Team
+ * builder's rule: the net rating, and a tie keeps the order of field.json (as firstVisitPick does).
+ * The simulator's sides start with the first two; empty when no such season exists.
+ */
+export function rankedFirstVisit(field: FieldFile, teams: TeamsFile): number[] {
+  const known = new Set(teams.teams.map((t) => t.id));
+  const seasons = field.seasons.filter((point) => known.has(point.teamId));
+  let newest = "";
+  for (const point of seasons) if (point.season > newest) newest = point.season;
+  // Array.prototype.sort is stable, so equal nets keep the file's order.
+  return seasons
+    .filter((point) => point.season === newest)
+    .sort((a, b) => b.net - a.net)
+    .map((point) => point.teamId);
+}

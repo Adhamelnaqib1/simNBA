@@ -34,6 +34,10 @@ FIRST_SEASON: dict[Tier, str] = {
     "pbp": "1996-97",
 }
 LAST_COMPLETE_SEASON = "2025-26"
+# The season being played now. Only these tiers are fetched for it, for the site's rosters and
+# schedule; no model is fitted on them.
+CURRENT_SEASON = "2026-27"
+CURRENT_TIERS: tuple[Tier, ...] = ("gamelogs", "schedule", "rosters")
 PBP_BACKFILL_FIRST_SEASON = "1996-97"  # first season of PlayByPlayV3 and GameRotation
 SEED = 42
 
@@ -86,6 +90,13 @@ def season_id(season: str) -> str:
 
 
 def tier_available(tier: Tier, season: str) -> bool:
-    """True when ``tier`` has data for ``season`` (first season through last complete one)."""
+    """True when ``tier`` is fetchable for ``season``.
+
+    That is every tier from its first season through ``LAST_COMPLETE_SEASON``, plus the
+    ``CURRENT_TIERS`` for ``CURRENT_SEASON``. The running season has no complete data, so the
+    other tiers stay off for it, and no season after it is available.
+    """
+    if season == CURRENT_SEASON and tier in CURRENT_TIERS:
+        return True
     year = season_start_year(season)
     return season_start_year(FIRST_SEASON[tier]) <= year <= season_start_year(LAST_COMPLETE_SEASON)

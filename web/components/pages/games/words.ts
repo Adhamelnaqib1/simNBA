@@ -155,3 +155,47 @@ export function sharedLinkSentence(name: string, keptLabel: string): string {
 export function courtsSentence(season: string): string {
   return `When you choose a team, the five who played the most minutes in ${season} start.`;
 }
+
+/** A side's team as the simulator names it: its place and nickname, the team's id and the season it is from. */
+export interface SidePlace extends TeamPlace {
+  readonly id: number;
+  readonly season: string;
+}
+
+/**
+ * The two sides' names in the simulator's labels and histogram. A team's place alone, or place and
+ * nickname when the two places are the same (pageNames). Each side uses its own team's city, so one
+ * franchise id with two cities (Seattle and Oklahoma City) reads right in both orders. The year is
+ * added to both when the sides are one franchise or are in different years, so "Miami 2012-13" and
+ * "Miami 2025-26" never read alike. The very same team twice is told apart by "(home)" and "(away)".
+ */
+export function sideNames(home: SidePlace, away: SidePlace): readonly [string, string] {
+  if (home.id === away.id) {
+    if (home.season === away.season) {
+      return [`${cityName(home)} ${home.season} (home)`, `${cityName(away)} ${away.season} (away)`];
+    }
+    return [`${cityName(home)} ${home.season}`, `${cityName(away)} ${away.season}`];
+  }
+  const [homeName, awayName] = pageNames(home, away);
+  if (home.season === away.season) return [homeName, awayName];
+  return [`${homeName} ${home.season}`, `${awayName} ${away.season}`];
+}
+
+/**
+ * The line under the title: where the home side plays. The very same team twice is named without the
+ * "(home)" label, so the line never reads "home plays at home".
+ */
+export function homeNote(home: SidePlace, away: SidePlace, homeName: string): string {
+  const bare = home.id === away.id && home.season === away.season ? `${cityName(home)} ${home.season}` : homeName;
+  return `${bare} plays at home.`;
+}
+
+/** The one sentence on the simulator that says how players of different years are compared. */
+export function ratingYearsSentence(): string {
+  return "Players of different years are compared by one rating per player, for all his years, in today's league.";
+}
+
+/** The line under the simulator's sides: the five start for a team, whichever season it is from. */
+export function simCourtsSentence(): string {
+  return "When you choose a team, the five who played the most minutes in its season start.";
+}

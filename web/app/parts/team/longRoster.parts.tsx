@@ -46,6 +46,12 @@ export function longRosterSource(size: number): PageSource {
     },
     data: {
       ...base.data,
+      // The season files hold the same grown rosters, so the team builder opens a grown team from any season.
+      loadSeason: async (season: string) => {
+        const [file, grown] = await Promise.all([base.data.loadSeason(season), grownFiles()]);
+        const rosters = new Map(grown.teams.teams.map((team) => [team.id, team.roster] as const));
+        return { ...file, teams: file.teams.map((team) => ({ ...team, roster: rosters.get(team.id) ?? team.roster })) };
+      },
       loadTeams: async () => (await grownFiles()).teams,
       loadPlayers: async () => (await grownFiles()).players,
     },

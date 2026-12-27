@@ -1,40 +1,46 @@
 "use client";
 
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { type BoardPlayer, Court, MagnetTable, Tray, useBoard } from "@/components/board";
-import { Answer, Columns, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
-import { fitsWindow } from "@/components/pages/games/boardsFit";
-import { type FirstVisit, firstVisitTeams } from "@/components/pages/games/firstVisit";
-import { samePlacement } from "@/components/pages/games/placement";
-import { type SimSide, simRule, simZones } from "@/components/pages/games/simBoard";
+import { MarginHistogram } from "@/components/charts/MarginHistogram";
+import { homeAwayShares } from "@/components/charts/shares";
+import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
 import {
-  type SimLoaded,
-  type SimPage,
-  startSim,
-  swapSides,
-  withPlacement,
-  withTeam,
+  type EditorKey,
+  type Pair,
+  type SeasonLoader,
+  type SimOpenings,
+  type Views,
+  isStale,
+  nextSeed,
+  openSimulator,
+  otherKey,
+  pairOf,
+  simDefaults,
+  simStateOf,
+  subjectOf,
 } from "@/components/pages/games/simState";
 import {
-  courtsSentence,
   fiveLines,
-  pageNames,
-  sharedSentence,
+  homeNote,
+  ratingYearsSentence,
+  sideNames,
+  type SidePlace,
+  simCourtsSentence,
   simulatorTestSentence,
-  type TeamPlace,
   unratedSentence,
 } from "@/components/pages/games/words";
-import { MarginHistogram } from "@/components/charts/MarginHistogram";
+import { type EditorView, viewOf } from "@/components/pages/team/rosterState";
+import { TeamEditor, type TeamEditorHandle } from "@/components/pages/team/TeamEditor";
+import { type FileIndex, type Opening, type TeamFiles, indexFiles, knownIds, loadTeamFiles, nameOf } from "@/components/pages/team/teamFiles";
+import { teamTitle } from "@/components/pages/team/teamWords";
 import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
-import { pageRosters } from "@/lib/state/pairRosters";
-import { homeAwayShares } from "@/components/charts/shares";
 import { count, sharePercent } from "@/components/ui/format";
-import { TeamPicker } from "@/components/ui/TeamPicker";
 import { TestNote } from "@/components/ui/TestNote";
+import { partialPbpLine } from "@/components/ui/words";
 import { cityName } from "@/components/ui/teamCity";
-import type { FieldFile, Meta, PlayersFile, SimFile } from "@/lib/data/types";
+import type { SimFile, SeasonTeam } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 import type { SimAnswer } from "@/lib/results/types";
 import { useAnswer } from "@/lib/results/useAnswer";
@@ -45,40 +51,350 @@ import styles from "./SimulatorPage.module.css";
 
 const STALE_TEXT = "You changed something. Play again to see the new result.";
 const IDLE_TEXT = "Press Play to see the games.";
-const OTHER_SIDE_TEXT = "already on the other side";
-const NO_TEAM_TEXT = "Choose both teams to see the games.";
-/** The seed the page moves to when the reader asks for other games. */
-const NEXT_SEED_STEP = 1;
+const SWAPPED_TEXT = "Home and away swapped.";
 const ANSWER_MIN_HEIGHT = 360;
 
-interface Loaded extends SimLoaded {
-  readonly field: FieldFile;
+/** The result as it was played: the sides it was played with, and the names those sides had then. */
+interface Played {
+  readonly state: SimState;
+  readonly names: readonly [string, string];
+}
+
+/** The page's files, loaded before its address is read. */
+interface Loaded {
+  readonly files: TeamFiles;
+  /** Every season with a season file, newest first. */
+  readonly seasons: readonly string[];
   readonly sim: SimFile;
-  readonly meta: Meta;
 }
 
-/** A question is about one pair of teams: a result under the same pair may be shown dimmed. */
-function subjectOf(state: SimState): string {
-  return `${state.home.team ?? "none"}-${state.away.team ?? "none"}`;
+/** The label a side has in the page: the place of its team and its year, or the plain side name. */
+function placeOf(view: EditorView): SidePlace | null {
+  if (view.team === undefined) return null;
+  return { city: view.team.city, name: view.team.name, id: view.state.team, season: view.state.season };
 }
 
-function boardPlayers(players: PlayersFile): BoardPlayer[] {
-  return players.players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, rated: p.draw !== null }));
+/** The two sides' names for a pair of editors; plain words only while a team is still missing. */
+function namesOf(pair: Pair): readonly [string, string] {
+  const home = placeOf(pair.home);
+  const away = placeOf(pair.away);
+  if (home === null || away === null) return ["Home", "Away"];
+  return sideNames(home, away);
 }
 
-/** The line that says two players changed places and so swapped minutes, or nothing. */
-function changeNote(before: SimPage, after: SimPage, nameOf: (id: number) => string): string {
-  for (const side of ["home", "away"] as const) {
-    const was = before.state[side].slots;
-    const moved = after.state[side].slots.filter(
-      (s) => was.find((w) => w.playerId === s.playerId)?.minutes !== s.minutes,
-    );
-    const [a, b] = moved;
-    if (moved.length === 2 && a !== undefined && b !== undefined) {
-      return `${nameOf(a.playerId)} and ${nameOf(b.playerId)} changed places, so their minutes swapped.`;
-    }
+/** The title's line about the home side, named as the labels name it. */
+function homeNoteOf(pair: Pair, homeName: string): string {
+  const home = placeOf(pair.home);
+  const away = placeOf(pair.away);
+  if (home === null || away === null) return `${homeName} plays at home.`;
+  return homeNote(home, away, homeName);
+}
+
+/** Each side's title as the team builder names a team: "Miami, 2012-13", or "your version" once edited. */
+function titleOf(view: EditorView, side: string): string {
+  if (view.team === undefined) return side;
+  return teamTitle(cityName(view.team), view.state.season, view.real);
+}
+
+/** The teams of one season, from its season file: what the editors' pickers and openings read. */
+function seasonTeamsOf(source: PageSource): SeasonLoader {
+  return async (season) => [...(await source.data.loadSeason(season)).teams];
+}
+
+/** Where the page starts: both editors' views, and the games the link asks to play at once. */
+interface Start {
+  readonly views: Views;
+  readonly played: Played | null;
+}
+
+/** Both sides from their openings, and the games played at once when the link names both teams. */
+function startOf(openings: SimOpenings, link: SimState, names: (pair: Pair) => readonly [string, string]): Start {
+  const views: Views = {
+    first: viewOf(openings.home.roster, openings.home.teams),
+    second: viewOf(openings.away.roster, openings.away.teams),
+  };
+  const linkedBoth = link.home.team !== null && link.away.team !== null;
+  if (!linkedBoth) return { views, played: null };
+  const pair = pairOf(views, "first");
+  const state = simStateOf(pair, link.seed);
+  return { views, played: { state, names: names(pair) } };
+}
+
+export interface SimulatorPageProps {
+  readonly source: PageSource;
+}
+
+/** The simulator: two team editors, each with its own team of any year, and the games those two play. */
+export function SimulatorPage({ source }: SimulatorPageProps) {
+  const load = useMemo(
+    () =>
+      async (): Promise<Loaded> => {
+        const [files, index, sim] = await Promise.all([
+          loadTeamFiles(source),
+          source.data.loadSeasonIndex(),
+          source.data.loadSim(),
+        ]);
+        return { files, seasons: index.seasons, sim };
+      },
+    [source],
+  );
+  return (
+    <WithData load={load} loadKey="simulator" minHeight={480}>
+      {(loaded) => <SimulatorLink loaded={loaded} source={source} />}
+    </WithData>
+  );
+}
+
+/** Reads the address once the files are in, then opens both sides of it. */
+function SimulatorLink({ loaded, source }: { readonly loaded: Loaded; readonly source: PageSource }) {
+  const { files, seasons } = loaded;
+  const known = useMemo<KnownIds>(() => knownIds(files, seasons), [files, seasons]);
+  const link = useLinkState(decodeSim, encodeSim, known);
+  const loadTeams = useMemo(() => seasonTeamsOf(source), [source]);
+  const defaults = useMemo(() => simDefaults(files), [files]);
+  return (
+    <WithData
+      load={async (): Promise<SimOpenings> => {
+        if (defaults === undefined) throw new Error("The data has fewer than two teams to simulate.");
+        return openSimulator(files, link.initial, defaults, loadTeams);
+      }}
+      loadKey={`opening-${link.epoch}`}
+      minHeight={480}
+    >
+      {(openings) => (
+        <SimulatorBody
+          key={link.epoch}
+          loaded={loaded}
+          source={source}
+          loadTeams={loadTeams}
+          openings={openings}
+          link={link}
+        />
+      )}
+    </WithData>
+  );
+}
+
+interface BodyProps {
+  readonly loaded: Loaded;
+  readonly source: PageSource;
+  readonly loadTeams: SeasonLoader;
+  readonly openings: SimOpenings;
+  readonly link: LinkState<SimState>;
+}
+
+/** The page once both sides are open. Remounted when the address changes from outside. */
+function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps) {
+  const { files, seasons, sim } = loaded;
+  const index: FileIndex = useMemo(() => indexFiles(files), [files]);
+  const [start] = useState<Start>(() => startOf(openings, link.initial, namesOf));
+  const [views, setViews] = useState<Views>(start.views);
+  const [homeKey, setHomeKey] = useState<EditorKey>("first");
+  const [seed, setSeed] = useState<number>(link.initial.seed);
+  const [played, setPlayed] = useState<Played | null>(start.played);
+  const [note, setNote] = useState("");
+  const resultRef = useRef<HTMLDivElement>(null);
+  const firstEditor = useRef<TeamEditorHandle>(null);
+  const secondEditor = useRef<TeamEditorHandle>(null);
+  const firstAdd = useId();
+  const secondAdd = useId();
+
+  const pair = pairOf(views, homeKey);
+  const [homeName, awayName] = namesOf(pair);
+  const state = useMemo(() => simStateOf(pairOf(views, homeKey), seed), [views, homeKey, seed]);
+
+  // The address follows the state: both sides and both years, after every change.
+  const { write } = link;
+  useEffect(() => {
+    write(state);
+  }, [write, state]);
+
+  const onFirstChange = useCallback((next: EditorView): void => setViews((prev) => ({ ...prev, first: next })), []);
+  const onSecondChange = useCallback((next: EditorView): void => setViews((prev) => ({ ...prev, second: next })), []);
+
+  const nameOfId = (id: number): string => nameOf(index, id);
+  const shownNames = played === null ? ([homeName, awayName] as const) : played.names;
+  const [shownHome, shownAway] = shownNames;
+  const stale = played !== null && isStale(played.state, state);
+  const key = played === null ? "" : `${subjectOf(played.state)}|${encodeSim(played.state)}`;
+  const ask = played === null ? null : (signal: AbortSignal) => source.engine.simulate(played.state, signal);
+  const answer = useAnswer(ask, key);
+  const subject = subjectOf(played === null ? state : played.state);
+
+  // Play again removes its own button, so the focus is moved to the new result once it is drawn. Every
+  // run sets this anew: a Play again that ended with no result must not move the focus of a later Play.
+  const focusResult = useRef(false);
+  function playNow(next: SimState, moveFocus = false): void {
+    focusResult.current = moveFocus;
+    setPlayed({ state: next, names: namesOf(pair) });
+    revealResult(resultRef.current);
   }
-  return "";
+  useEffect(() => {
+    if (!focusResult.current || answer.status !== "ready") return;
+    focusResult.current = false;
+    resultRef.current?.querySelector<HTMLElement>("h2")?.focus();
+  }, [answer.status]);
+
+  function swap(): void {
+    setHomeKey(otherKey(homeKey));
+    setNote(SWAPPED_TEXT);
+  }
+
+  function newGames(): void {
+    const next = nextSeed(seed);
+    setSeed(next);
+    playNow(simStateOf(pair, next));
+  }
+
+  // The editor on the home side comes first on the page: a swap only changes this order, so each editor keeps its state.
+  const order: readonly EditorKey[] = homeKey === "first" ? ["first", "second"] : ["second", "first"];
+  const sideOf = (key: EditorKey): "Home" | "Away" => (key === homeKey ? "Home" : "Away");
+  const openingOf = (key: EditorKey): Opening => (key === "first" ? openings.home : openings.away);
+  const droppedItems = [
+    ...link.dropped.map((d) => ({
+      text: d.text,
+      playerName: d.playerId === null ? undefined : nameOfId(d.playerId),
+    })),
+    ...openings.home.dropped.map((text) => ({ text })),
+    ...openings.away.dropped.map((text) => ({ text })),
+  ];
+
+  const partial = partialPbpLine([state.home.season, state.away.season]);
+  return (
+    <div className={styles.page}>
+      <PageHead title={`${homeName} against ${awayName}`} note={homeNoteOf(pair, homeName)}>
+        <div className={styles.actions}>
+          <Button onPress={swap}>Swap home and away</Button>
+          <ShareButton />
+          <Button variant="main" onPress={() => playNow(state)}>
+            {`Play ${count(sim.sims)} games`}
+          </Button>
+        </div>
+      </PageHead>
+      <DroppedNote items={droppedItems} />
+      <div className={styles.sides}>
+        {order.map((key) => (
+          <EditorSide
+            key={key}
+            side={sideOf(key)}
+            name={`${sideOf(key)} team`}
+            addId={key === "first" ? firstAdd : secondAdd}
+            handle={key === "first" ? firstEditor : secondEditor}
+            view={views[key]}
+            files={files}
+            seasons={seasons}
+            loadTeams={loadTeams}
+            source={source}
+            opening={openingOf(key)}
+            onChange={key === "first" ? onFirstChange : onSecondChange}
+          />
+        ))}
+      </div>
+      <p className={styles.quiet}>{ratingYearsSentence()}</p>
+      <p className={styles.quiet}>{simCourtsSentence()}</p>
+      {partial === null ? null : <p className={styles.quiet}>{partial}</p>}
+      {/* Always mounted, so a screen reader hears the sentence when it appears; empty it takes no room. */}
+      <p role="status" className={styles.note}>{note}</p>
+      <div ref={resultRef}>
+        <Panel label="Simulated games" busy={answer.status === "working"}>
+          {stale ? (
+            <div className={styles.staleRow}>
+              <p className={styles.staleText}>{STALE_TEXT}</p>
+              <Button onPress={() => playNow(state, true)}>Play again</Button>
+            </div>
+          ) : null}
+          <Answer
+            state={answer}
+            nameOf={nameOfId}
+            sideName={(side) => (side === "home" ? shownHome : shownAway)}
+            idle={
+              <div className={styles.idle}>
+                <p>{IDLE_TEXT}</p>
+                <Button variant="main" onPress={() => playNow(state, true)}>
+                  {`Play ${count(sim.sims)} games`}
+                </Button>
+              </div>
+            }
+            minHeight={ANSWER_MIN_HEIGHT}
+            canKeep={(k) => k.startsWith(`${subject}|`)}
+            announceFirst
+          >
+            {(value) => (
+              <Result
+                answer={value}
+                homeName={shownHome}
+                awayName={shownAway}
+                nameOf={nameOfId}
+                stale={stale}
+                testSentence={simulatorTestSentence(loaded.files.meta.tests)}
+                onNewGames={newGames}
+              />
+            )}
+          </Answer>
+        </Panel>
+      </div>
+      {answer.status === "ready" ? (
+        <TestNote tiers={answer.value.tiers} ratingFrom={loaded.files.meta.ratings.trainSeasons[0]} />
+      ) : null}
+    </div>
+  );
+}
+
+interface EditorSideProps {
+  readonly side: "Home" | "Away";
+  readonly name: string;
+  readonly addId: string;
+  readonly handle: RefObject<TeamEditorHandle | null>;
+  readonly view: EditorView;
+  readonly files: TeamFiles;
+  readonly seasons: readonly string[];
+  readonly loadTeams: (season: string) => Promise<readonly SeasonTeam[]>;
+  readonly source: PageSource;
+  readonly opening: Opening;
+  readonly onChange: (view: EditorView) => void;
+}
+
+/** One side: its heading and buttons, then its team editor with its own board and minutes. */
+function EditorSide({ side, name, addId, handle, view, files, seasons, loadTeams, source, opening, onChange }: EditorSideProps) {
+  const headingId = useId();
+  return (
+    <div
+      role="group"
+      aria-labelledby={headingId}
+      className={side === "Home" ? styles.side : `${styles.side} ${styles.away}`}
+    >
+      <div className={styles.head}>
+        <h2 id={headingId} className={styles.sideWord}>{side}</h2>
+        <p className={styles.title}>{titleOf(view, side)}</p>
+        <div className={styles.buttons}>
+          <Button onPress={() => handle.current?.changeTeam()}>Change team</Button>
+          <Button id={addId} onPress={() => handle.current?.addPlayer()}>
+            Add player
+          </Button>
+        </div>
+      </div>
+      <TeamEditor
+        name={name}
+        addId={addId}
+        handle={handle}
+        source={source}
+        files={files}
+        seasons={seasons}
+        loadTeams={loadTeams}
+        opening={opening}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+/** Reveals the result when a run starts from the page, so a far-down panel does not look unanswered. */
+function revealResult(panel: HTMLElement | null): void {
+  if (panel === null) return;
+  const box = panel.getBoundingClientRect();
+  if (box.top < window.innerHeight && box.bottom > 0) return;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  panel.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
 }
 
 interface ResultProps {
@@ -92,16 +408,7 @@ interface ResultProps {
   readonly onNewGames: () => void;
 }
 
-/** Reveals the result when a run starts from the page, so a far-down panel does not look unanswered. */
-function revealResult(panel: HTMLElement | null): void {
-  if (panel === null) return;
-  const box = panel.getBoundingClientRect();
-  if (box.top < window.innerHeight && box.bottom > 0) return;
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  panel.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
-}
-
-/** The right-hand result: who wins, how sure, the margins, and the quiet facts. */
+/** The result: who wins, how sure, the margins, and the quiet facts. */
 function Result({ answer, homeName, awayName, nameOf, stale, testSentence, onNewGames }: ResultProps) {
   const { homeWins, margin } = answer;
   const unrated = unratedSentence(answer.unrated.map(nameOf));
@@ -129,281 +436,5 @@ function Result({ answer, homeName, awayName, nameOf, stale, testSentence, onNew
       <p className={styles.quiet}>{`Seed ${answer.seed}: the same link gives the same games.`}</p>
       <Button onPress={onNewGames}>New games</Button>
     </div>
-  );
-}
-
-interface BoardProps {
-  readonly loaded: Loaded;
-  readonly source: PageSource;
-  readonly link: LinkState<SimState>;
-}
-
-/** The page once its files are loaded. Remounted when the address changes from outside. */
-function SimulatorBoard({ loaded, source, link }: BoardProps) {
-  const defaults = useMemo<FirstVisit | null>(() => firstVisitTeams(loaded.field, loaded.teams), [loaded]);
-  const [start] = useState(() => startSim(link.initial, loaded, defaults));
-  const [page, setPage] = useState<SimPage>(start.page);
-  const [played, setPlayed] = useState<SimState | null>(start.played);
-  const [note, setNote] = useState("");
-  const [picking, setPicking] = useState<SimSide | null>(null);
-  const resultRef = useRef<HTMLDivElement>(null);
-  const boardsRef = useRef<HTMLDivElement>(null);
-  const pinnable = usePinnable(boardsRef);
-
-  const teamName = (id: number | null): string => {
-    const team = loaded.teams.teams.find((t) => t.id === id);
-    return team === undefined ? "" : cityName(team);
-  };
-  const placeOf = (id: number | null): TeamPlace | null => loaded.teams.teams.find((t) => t.id === id) ?? null;
-  // The result names the teams that played it, so a change of teams never renames an old result.
-  const shown = played ?? page.state;
-  const [shownHomeLabel, shownAwayLabel] = pageNames(placeOf(shown.home.team), placeOf(shown.away.team));
-  const shownHome = shownHomeLabel || "Home";
-  const shownAway = shownAwayLabel || "Away";
-  const [homeLabel, awayLabel] = pageNames(placeOf(page.state.home.team), placeOf(page.state.away.team));
-  const homeName = homeLabel || "Home";
-  const awayName = awayLabel || "Away";
-  const nameMap = useMemo(() => new Map(loaded.players.players.map((p) => [p.id, p.name] as const)), [loaded]);
-  const nameOf = (id: number): string => nameMap.get(id) ?? `Player ${id}`;
-  const zones = useMemo(() => simZones(homeName, awayName), [homeName, awayName]);
-  const { home: homeTeam, away: awayTeam } = page.state;
-  const sharedPlayers = useMemo(
-    () => pageRosters(loaded.teams, loaded.players.players, homeTeam.team, awayTeam.team).shared,
-    [loaded, homeTeam.team, awayTeam.team],
-  );
-  const sharedLine = sharedSentence(sharedPlayers, loaded.teams.season, nameOf, (id) => (id === homeTeam.team ? homeName : awayName));
-  const [homeFloor, homeBench, awayFloor, awayBench] = zones;
-  const players = useMemo(() => boardPlayers(loaded.players), [loaded]);
-  const board = useBoard(zones, page.placement, players);
-
-  // The address follows the state; the link writes it after a short quiet time.
-  const { write } = link;
-  useEffect(() => {
-    write(page.state);
-  }, [write, page.state]);
-
-  // A move on the boards is the page's change: its minutes follow, and the page keeps the placement.
-  // Changed during the draw (not in an effect), so the board and the page never disagree on screen.
-  if (!samePlacement(board.placement, page.placement)) {
-    const next = withPlacement(page, board.placement);
-    setNote(changeNote(page, next, nameOf));
-    setPage(next);
-  }
-
-  const key = played === null ? "" : `${subjectOf(played)}|${encodeSim(played)}`;
-  const stale = played !== null && encodeSim(played) !== encodeSim(page.state);
-  const ask = played === null ? null : (signal: AbortSignal) => source.engine.simulate(played, signal);
-  const answer = useAnswer(ask, key);
-  const subject = played === null ? subjectOf(page.state) : subjectOf(played);
-  const bothChosen = page.state.home.team !== null && page.state.away.team !== null;
-
-  function changeTeam(side: SimSide, teamId: number): void {
-    // Picking the team already chosen changes nothing: the moves on the boards stay.
-    if (page.state[side].team === teamId) return;
-    const next = withTeam(page, side, teamId, loaded);
-    setNote("");
-    setPage(next);
-    board.replace(next.placement, `The ${side} team is now ${teamName(teamId)}.`);
-  }
-
-  function swap(): void {
-    const next = swapSides(page);
-    setNote("");
-    setPage(next);
-    board.replace(next.placement, "Home and away swapped.");
-  }
-
-  // Play again removes its own button, so the focus is moved to the new result once it is drawn. Every
-  // run sets this anew: a Play again that ended with no result must not move the focus of a later Play.
-  const focusResult = useRef(false);
-  function playNow(state: SimState, moveFocus = false): void {
-    focusResult.current = moveFocus;
-    setPlayed(state);
-    revealResult(resultRef.current);
-  }
-  useEffect(() => {
-    if (!focusResult.current || answer.status !== "ready") return;
-    focusResult.current = false;
-    resultRef.current?.querySelector<HTMLElement>("h2")?.focus();
-  }, [answer.status]);
-
-  function newGames(): void {
-    const next: SimPage = { ...page, state: { ...page.state, seed: page.state.seed + NEXT_SEED_STEP } };
-    setPage(next);
-    playNow(next.state);
-  }
-
-  const heading = bothChosen ? `${homeName} against ${awayName}` : "Simulator";
-  const sides = [
-    { side: "home" as const, name: homeName, zones: [homeFloor, homeBench] as const },
-    { side: "away" as const, name: awayName, zones: [awayFloor, awayBench] as const },
-  ];
-
-  return (
-    <div className={styles.page}>
-      <PageHead title={heading} note={bothChosen ? `${homeName} plays at home.` : NO_TEAM_TEXT}>
-        <div className={styles.actions}>
-          <Button onPress={swap}>Swap home and away</Button>
-          <ShareButton />
-          <Button variant="main" isDisabled={!bothChosen} onPress={() => playNow(page.state)}>
-            {`Play ${count(loaded.sim.sims)} games`}
-          </Button>
-        </div>
-      </PageHead>
-      {sharedLine === null ? null : <p className={styles.quiet}>{sharedLine}</p>}
-      <DroppedNote
-        items={[...link.dropped, ...start.dropped].map((d) => ({
-          text: d.text,
-          playerName: d.playerId === null ? undefined : nameOf(d.playerId),
-        }))}
-      />
-      <Columns>
-        <div ref={boardsRef} data-boards="" data-pinned={pinnable ? "yes" : "no"} className={pinnable ? styles.pinned : undefined}>
-          <MagnetTable zones={zones} players={players} board={board} label="Simulator boards" canMove={simRule}>
-            <div className={styles.courts}>
-              {sides.map(({ side, name, zones: [floor, bench] }) => (
-                <section key={side} className={styles.side} aria-label={`${name}, ${side}`}>
-                  <div className={styles.head}>
-                    <h2 className={styles.name}>{name}</h2>
-                    <p className={styles.sideWord}>{side}</p>
-                    <div className={styles.change}>
-                      <Button onPress={() => setPicking(side)}>Change team</Button>
-                    </div>
-                  </div>
-                  <Court zone={floor} />
-                  <Tray zone={bench} emptyText="Nobody on the bench" />
-                </section>
-              ))}
-            </div>
-          </MagnetTable>
-          <p className={`${styles.quiet} ${styles.opening}`}>{courtsSentence(loaded.teams.season)}</p>
-          {/* Always mounted, so a screen reader hears the sentence when it appears; empty it takes no room. */}
-          <p role="status" className={styles.note}>{note}</p>
-          {picking === null ? null : (
-            <TeamPicker
-              heading={`Choose the ${picking} team`}
-              isOpen
-              onOpenChange={(open) => {
-                if (!open) setPicking(null);
-              }}
-              teams={loaded.teams.teams.map((t) => ({
-                id: t.id,
-                city: t.city,
-                name: t.name,
-                abbr: t.abbr,
-                ...(t.id === page.state[picking === "home" ? "away" : "home"].team
-                  ? { disabledReason: OTHER_SIDE_TEXT }
-                  : {}),
-              }))}
-              current={page.state[picking].team ?? undefined}
-              onPick={(id) => changeTeam(picking, id)}
-            />
-          )}
-        </div>
-        <div ref={resultRef}>
-          <Panel label="Simulated games" busy={answer.status === "working"}>
-            {stale ? (
-              <div className={styles.staleRow}>
-                <p className={styles.staleText}>{STALE_TEXT}</p>
-                <Button onPress={() => playNow(page.state, true)}>Play again</Button>
-              </div>
-            ) : null}
-            <Answer
-              state={answer}
-              nameOf={nameOf}
-              sideName={(side) => (side === "home" ? shownHome : shownAway)}
-              idle={IDLE_TEXT}
-              minHeight={ANSWER_MIN_HEIGHT}
-              canKeep={(k) => k.startsWith(`${subject}|`)}
-            >
-              {(value) => (
-                <Result
-                  answer={value}
-                  homeName={shownHome}
-                  awayName={shownAway}
-                  nameOf={nameOf}
-                  stale={stale}
-                  testSentence={simulatorTestSentence(loaded.meta.tests)}
-                  onNewGames={newGames}
-                />
-              )}
-            </Answer>
-          </Panel>
-        </div>
-      </Columns>
-      {answer.status === "ready" ? <TestNote tiers={answer.value.tiers} ratingFrom={loaded.meta.ratings.trainSeasons[0]} /> : null}
-    </div>
-  );
-}
-
-/** The sticky top of the boards, the same as the gap above them in the CSS. */
-const BOARDS_TOP = 16;
-
-/**
- * Whether the boards may stick beside a long result: measured, so a column taller than the window
- * is never pinned and its foot stays reachable. Measured again when the window or the column changes.
- */
-function usePinnable(ref: RefObject<HTMLDivElement | null>): boolean {
-  const [pinnable, setPinnable] = useState(false);
-  useEffect(() => {
-    const column = ref.current;
-    if (column === null) return undefined;
-    const check = () => setPinnable(fitsWindow(column.offsetHeight, window.innerHeight, BOARDS_TOP));
-    check();
-    const observer = new ResizeObserver(check);
-    observer.observe(column);
-    window.addEventListener("resize", check);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", check);
-    };
-  }, [ref]);
-  return pinnable;
-}
-
-interface ToolProps {
-  readonly loaded: Loaded;
-  readonly source: PageSource;
-}
-
-/** Reads the address, then shows the boards; a change from outside (Back, Forward) remounts them. */
-function SimulatorTool({ loaded, source }: ToolProps) {
-  const known = useMemo<KnownIds>(
-    () => ({
-      players: new Set(loaded.players.players.map((p) => p.id)),
-      eraPlayers: new Set<number>(),
-      teams: new Set(loaded.teams.teams.map((t) => t.id)),
-      seasons: new Set(loaded.field.seasons.map((p) => p.season)),
-    }),
-    [loaded],
-  );
-  const link = useLinkState(decodeSim, encodeSim, known);
-  return <SimulatorBoard key={link.epoch} loaded={loaded} source={source} link={link} />;
-}
-
-export interface SimulatorPageProps {
-  readonly source: PageSource;
-}
-
-/** The simulator: two teams, their boards, and the games they play. The source supplies the files and the answers. */
-export function SimulatorPage({ source }: SimulatorPageProps) {
-  const load = useMemo(
-    () =>
-      async (): Promise<Loaded> => {
-        const [teams, players, field, sim, meta] = await Promise.all([
-          source.data.loadTeams(),
-          source.data.loadPlayers(),
-          source.data.loadField(),
-          source.data.loadSim(),
-          source.data.loadMeta(),
-        ]);
-        return { teams, players, field, sim, meta };
-      },
-    [source],
-  );
-  return (
-    <WithData load={load} loadKey="simulator" minHeight={480}>
-      {(loaded) => <SimulatorTool loaded={loaded} source={source} />}
-    </WithData>
   );
 }

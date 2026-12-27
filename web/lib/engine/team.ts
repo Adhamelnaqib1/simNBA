@@ -9,6 +9,7 @@ import type { League, Player, Slot } from "@/lib/data/types";
 import {
   checkNotAborted,
   incomplete,
+  projectionTiers,
   ratingTableOf,
   unratedCandidates,
   untilAborted,
@@ -32,6 +33,8 @@ const FIVE = 5;
 /** What a projection needs, loaded together. */
 interface Inputs {
   readonly tiers: TeamAnswer["tiers"];
+  /** The newest season, which teams.json holds. */
+  readonly newest: string;
   readonly table: RatingTable;
   readonly league: League;
 }
@@ -41,13 +44,14 @@ interface Inputs {
  * and nothing is worked out after it.
  */
 async function loadInputs(data: DataLoaders, signal: AbortSignal): Promise<Inputs> {
-  const [meta, players, league, draws] = await untilAborted(
-    Promise.all([data.loadMeta(), data.loadPlayers(), data.loadLeague(), data.loadDraws()]),
+  const [meta, players, teams, league, draws] = await untilAborted(
+    Promise.all([data.loadMeta(), data.loadPlayers(), data.loadTeams(), data.loadLeague(), data.loadDraws()]),
     signal,
   );
   checkNotAborted(signal);
   return {
     tiers: meta.provenance.projection.tiers,
+    newest: teams.season,
     table: ratingTableOf(players.players, draws),
     league,
   };
@@ -89,7 +93,7 @@ function knownPlayer(table: RatingTable, id: number): Player {
 function teamAnswer(state: TeamState, inputs: Inputs): TeamAnswer {
   const { table, league } = inputs;
   return {
-    tiers: inputs.tiers,
+    tiers: projectionTiers(inputs.tiers, state.season, inputs.newest),
     ratings: projectTeam(state.slots, table, league),
     players: state.slots.map((slot) => ({
       playerId: slot.playerId,
@@ -121,8 +125,9 @@ function swapProblem(
 
 function changeAnswer(before: readonly Slot[], after: readonly Slot[], inputs: Inputs): ChangeAnswer {
   const { table, league } = inputs;
+  // A swap is always on the newest season's roster: the page takes it from teams.json.
   return {
-    tiers: inputs.tiers,
+    tiers: projectionTiers(inputs.tiers, inputs.newest, inputs.newest),
     unrated: unratedOf(unratedCandidates(before, after), table),
     before: projectTeam(before, table, league),
     after: projectTeam(after, table, league),

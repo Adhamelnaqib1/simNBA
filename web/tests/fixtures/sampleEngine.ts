@@ -20,6 +20,7 @@ import type {
   Outcome,
   Problem,
   Ratings,
+  SeasonAnswer,
   Side,
   SimAnswer,
   TeamAnswer,
@@ -28,6 +29,7 @@ import type {
 import type {
   EraState,
   FitState,
+  SeasonState,
   SimState,
   SwapState,
   TeamState,
@@ -63,11 +65,12 @@ export interface SampleOptions {
   fail?: boolean;
 }
 
-const TIERS: Record<"roster" | "trade" | "fit" | "era" | "sim", Tier[]> = {
+const TIERS: Record<"roster" | "trade" | "fit" | "era" | "sim" | "season", Tier[]> = {
   roster: ["pbp", "rotation", "box"],
   trade: ["pbp", "rotation", "box"],
   fit: ["pbp", "shot zones"],
   era: ["box"],
+  season: ["pbp", "rotation"],
   sim: ["pbp", "rotation"],
 };
 
@@ -387,15 +390,11 @@ function quantile(margins: readonly { margin: number; games: number }[], share: 
 }
 
 /**
- * Each side's own roster checks come first. Then a player on both sides is named once, by id:
- * a side adds nothing, since he is on both teams.
+ * Each side's own roster checks. A player on both sides is allowed, as in the real engine: each side
+ * plays him with its own minutes.
  */
 function simulationProblem(state: SimState): Problem | null {
-  const own = rosterProblem(state.home.slots, "home") ?? rosterProblem(state.away.slots, "away");
-  if (own !== null) return own;
-  const homeIds = new Set(state.home.slots.map((slot) => slot.playerId));
-  const shared = state.away.slots.find((slot) => homeIds.has(slot.playerId));
-  return shared === undefined ? null : { kind: "duplicate_player", playerId: shared.playerId };
+  return rosterProblem(state.home.slots, "home") ?? rosterProblem(state.away.slots, "away");
 }
 
 function simAnswer(state: SimState, question: string): SimAnswer {
@@ -463,6 +462,56 @@ function question<S, T>(
   };
 }
 
+/** The fixture's four teams: two per conference, and each team's sample mean wins (they add to 12). */
+const SEASON_ROWS: readonly { teamId: number; conf: "East" | "West"; mean: number }[] = [
+  { teamId: 1, conf: "East", mean: 3.5 },
+  { teamId: 2, conf: "East", mean: 2.5 },
+  { teamId: 3, conf: "West", mean: 3.5 },
+  { teamId: 4, conf: "West", mean: 2.5 },
+];
+/** The team a sample season builds when the state names no team to replace. */
+const SAMPLE_FIRST_TEAM = 1;
+/** Each team plays six games in the season fixture, so twelve games are played in all. */
+const SEASON_GAMES = 6;
+
+/**
+ * A fixed season answer for the fixture's four teams. The numbers agree with the season fixture:
+ * six games each, wins within 0 to 6, the means adding to 12, and the win counts adding to the
+ * simulated seasons. Only the replaced team's row is built, as in the real answer.
+ */
+function seasonSample(state: SeasonState): SeasonAnswer {
+  const replaced = SEASON_ROWS.some((row) => row.teamId === state.replaces)
+    ? state.replaces
+    : SAMPLE_FIRST_TEAM;
+  const table = SEASON_ROWS.map((row) => ({
+    teamId: row.teamId,
+    conf: row.conf,
+    wins: { point: row.mean, lo: row.mean - 2.5, hi: row.mean + 2.5 },
+    record: null,
+    built: row.teamId === replaced,
+  }));
+  const built = table.find((row) => row.built);
+  const seasons = 2000;
+  return {
+    tiers: TIERS.season,
+    wins: built?.wins ?? { point: 0, lo: 0, hi: 0 },
+    games: SEASON_GAMES,
+    winCounts: [
+      { wins: 1, seasons: 100 },
+      { wins: 2, seasons: 300 },
+      { wins: 3, seasons: 600 },
+      { wins: 4, seasons: 600 },
+      { wins: 5, seasons: 300 },
+      { wins: 6, seasons: 100 },
+    ],
+    place: { average: 1.5, first: 0.5, topEight: 1 },
+    table,
+    seasons,
+    seed: state.seed,
+    unrated: [],
+  };
+}
+
 /** The sample engine with the given delay or failure, for the loading and error states. */
 export function sampleEngineWith(options: SampleOptions): Engine {
   return {
@@ -485,6 +534,9 @@ export function sampleEngineWith(options: SampleOptions): Engine {
       incompleteIf(unchosen(s.home) || unchosen(s.away), () =>
         problemOr(simulationProblem(s), () => simAnswer(s, key)),
       ),
+    ),
+    season: question<SeasonState, SeasonAnswer>(options, "season", (s) =>
+      incompleteIf(s.team === null || s.in === null, () => ({ ok: true, value: seasonSample(s) })),
     ),
   };
 }

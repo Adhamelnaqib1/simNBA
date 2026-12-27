@@ -23,7 +23,18 @@ const COLUMNS: readonly RangeColumn[] = [
   { id: "impact", label: "Impact", numeric: true },
 ];
 
+/**
+ * The name of the Players region: "Players, home team" beside an editor named "Home team", so two
+ * editors on one page are told apart. The visible heading stays "Players", and a lone editor keeps it.
+ */
+export function playersName(editorName: string): string {
+  if (!editorName.endsWith(" team")) return "Players";
+  return `Players, ${editorName.slice(0, -" team".length).toLowerCase()} team`;
+}
+
 export interface PlayersSectionProps {
+  /** The region's name: see playersName. */
+  readonly label: string;
   readonly roster: RosterState;
   readonly index: FileIndex;
   /** The answer on screen (ready, or kept and dimmed); null while there is none. */
@@ -76,6 +87,7 @@ function positionCell(pos: Position | null): string {
 
 /** The Players section: the minutes table, or the list where minutes and players are changed. */
 export function PlayersSection({
+  label,
   roster,
   index,
   answer,
@@ -89,7 +101,6 @@ export function PlayersSection({
 }: PlayersSectionProps) {
   const shared = sharedNames(roster, index);
   const total = roster.slots.reduce((sum, s) => sum + s.minutes, 0);
-  const headingId = "players-heading";
   // Remove takes the player off the list, so focus would fall to the page: it moves to the row now
   // in the removed row's place, else the last row's Remove, else Add player.
   const list = useRef<HTMLUListElement>(null);
@@ -113,9 +124,9 @@ export function PlayersSection({
     onRemove(playerId);
   }
   return (
-    <section className={styles.players} aria-labelledby={headingId}>
+    <section className={styles.players} aria-label={label}>
       <div className={styles.playersHead}>
-        <h2 id={headingId}>Players</h2>
+        <h2>Players</h2>
         <Button aria-expanded={editing} onPress={onToggle}>
           {editing ? "Done" : "Change minutes"}
         </Button>

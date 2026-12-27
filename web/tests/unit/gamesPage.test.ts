@@ -1,11 +1,35 @@
-import { readFileSync } from "node:fs";
-
 import { describe, expect, it } from "vitest";
 
+import meta from "../fixtures/data/meta.json";
+import season2012 from "../fixtures/data/seasons/2012-13.json";
+import season2025 from "../fixtures/data/seasons/2025-26.json";
 import field from "../fixtures/data/field.json";
 import teams from "../fixtures/data/teams.json";
 import players from "../fixtures/data/players.json";
-import type { FieldFile, PlayersFile, Position, Slot, TeamsFile } from "@/lib/data/types";
+import type {
+  FieldFile,
+  Meta,
+  PlayersFile,
+  Position,
+  SeasonFile,
+  SeasonTeam,
+  Slot,
+  TeamsFile,
+} from "@/lib/data/types";
+import { type EditorView, firstVisitPick, viewOf } from "@/components/pages/team/rosterState";
+import { type TeamFiles, rosterOf, teamStateFor } from "@/components/pages/team/teamFiles";
+import { rankedFirstVisit } from "@/components/pages/games/firstVisit";
+import {
+  type SimDefaults,
+  isStale,
+  nextSeed,
+  openSide,
+  openSimulator,
+  pairOf,
+  sideOf,
+  simDefaults,
+  subjectOf,
+} from "@/components/pages/games/simState";
 import { firstVisitTeams } from "@/components/pages/games/firstVisit";
 import { BARE_TRADE, addressTrade, openingTrade, opensOnDefaults } from "@/components/pages/games/tradeOpening";
 import { fitsWindow } from "@/components/pages/games/boardsFit";
@@ -13,23 +37,28 @@ import { orderByPosition } from "@/components/pages/games/lineup";
 import { fiveLines, simulatorTestSentence } from "@/components/pages/games/words";
 import { tradePickerPlayers } from "@/components/pages/games/tradeState";
 import {
-  minutesAfterMove,
-  simLayout,
-  simRule,
-} from "@/components/pages/games/simBoard";
-import { changeSentence, courtsSentence, pageNames, unratedSentence, zeroMinutesSentence } from "@/components/pages/games/words";
+  changeSentence,
+  courtsSentence,
+  homeNote,
+  pageNames,
+  ratingYearsSentence,
+  type SidePlace,
+  sideNames,
+  simCourtsSentence,
+  unratedSentence,
+  zeroMinutesSentence,
+} from "@/components/pages/games/words";
 import { homeAwayShares } from "@/components/charts/shares";
 import {
-  startSim,
-  swapSides,
-  withPlacement,
-  withTeam,
-  type SimLoaded,
-} from "@/components/pages/games/simState";
-import { type KnownIds, type SimState, type TradeState, decodeSim, decodeTrade, encodeSim, encodeTrade } from "@/lib/state/url";
+  type KnownIds,
+  type SimState,
+  type TradeState,
+  decodeSim,
+  decodeTrade,
+  encodeTrade,
+} from "@/lib/state/url";
 import { tradeRule } from "@/components/pages/games/tradeBoard";
 import { totalMinutes } from "@/lib/state/minutes";
-import { pairRosters } from "@/lib/state/pairRosters";
 import { minutesAfterTrade } from "@/lib/state/tradeMinutes";
 import {
   type TradeHistory,
@@ -117,86 +146,6 @@ describe("orderByPosition", () => {
   });
 });
 
-describe("simLayout", () => {
-  const slots: Slot[] = [
-    { playerId: 1, minutes: 30 },
-    { playerId: 2, minutes: 34 },
-    { playerId: 3, minutes: 36 },
-    { playerId: 4, minutes: 10 },
-    { playerId: 5, minutes: 40 },
-    { playerId: 6, minutes: 20 },
-    { playerId: 7, minutes: 30 },
-  ];
-  const positions = new Map<number, Position | null>([
-    [1, "G"],
-    [2, "F"],
-    [3, "C"],
-    [4, "G"],
-    [5, "F"],
-    [6, "C"],
-    [7, "G"],
-  ]);
-
-  it("puts the five with the most minutes on the floor and the rest on the bench", () => {
-    const layout = simLayout(slots, positions);
-    expect(layout.floor.filter((id) => id !== null).sort()).toEqual([2, 3, 5, 1, 7].sort());
-    expect(layout.bench).toEqual([6, 4]);
-  });
-});
-
-describe("simRule", () => {
-  it("refuses a move from one team to the other", () => {
-    const move = {
-      playerId: 1,
-      from: { zone: "home-floor", index: 0 },
-      to: { zone: "away-bench", index: 0 },
-    };
-    expect(simRule(move)).toBe("Trades are made in the Trade lab.");
-  });
-
-  it("allows a bench player to come onto the floor and a starter to go to the bench", () => {
-    const toFloor = {
-      playerId: 4,
-      from: { zone: "home-bench", index: 0 },
-      to: { zone: "home-floor", index: 2 },
-    };
-    const toBench = {
-      playerId: 1,
-      from: { zone: "home-floor", index: 0 },
-      to: { zone: "home-bench", index: 0 },
-    };
-    expect(simRule(toFloor)).toBeNull();
-    expect(simRule(toBench)).toBeNull();
-  });
-});
-
-describe("minutesAfterMove", () => {
-  const slots: Slot[] = [
-    { playerId: 1, minutes: 36 },
-    { playerId: 2, minutes: 32 },
-    { playerId: 3, minutes: 30 },
-    { playerId: 4, minutes: 28 },
-    { playerId: 5, minutes: 26 },
-    { playerId: 6, minutes: 20 },
-    { playerId: 7, minutes: 12 },
-  ];
-
-  it("swaps the minutes of a bench and a floor player who change places", () => {
-    const before = { "home-floor": [1, 2, 3, 4, 5], "home-bench": [6, 7] };
-    const after = { "home-floor": [6, 2, 3, 4, 5], "home-bench": [1, 7] };
-    const next = minutesAfterMove(before, after, slots, "home");
-    expect(next.find((s) => s.playerId === 6)?.minutes).toBe(36);
-    expect(next.find((s) => s.playerId === 1)?.minutes).toBe(20);
-    expect(next.find((s) => s.playerId === 2)?.minutes).toBe(32);
-  });
-
-  it("changes no minutes when a starter moves to an empty place", () => {
-    const before = { "home-floor": [1, 2, 3, 4, 5], "home-bench": [6, 7] };
-    const after = { "home-floor": [null, 2, 3, 4, 5], "home-bench": [6, 7, 1] };
-    expect(minutesAfterMove(before, after, slots, "home")).toEqual(slots);
-  });
-});
-
 describe("team names on a page", () => {
   const clippers = { city: "LA", name: "Clippers" };
   const lakers = { city: "Los Angeles", name: "Lakers" };
@@ -262,142 +211,6 @@ describe("wording", () => {
   });
 });
 
-const loaded: SimLoaded = { teams: teamsFile, players: players as PlayersFile };
-const halvard = teamsFile.teams.find((t) => t.abbr === "HAL")?.id ?? -1;
-const northfield = teamsFile.teams.find((t) => t.abbr === "NFK")?.id ?? -1;
-const blank: SimState = { home: { team: null, slots: [] }, away: { team: null, slots: [] }, seed: 42 };
-
-describe("startSim", () => {
-  it("starts on the first-visit teams with their rosters and does not play yet", () => {
-    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
-    expect(start.page.state.home.team).toBe(halvard);
-    expect(start.page.state.away.team).toBe(northfield);
-    expect(start.page.state.home.slots).toHaveLength(11);
-    expect(start.page.placement["home-floor"]).toHaveLength(5);
-    expect(start.played).toBeNull();
-  });
-
-  it("plays at once when a shared link names both teams", () => {
-    const linked: SimState = {
-      home: { team: halvard, slots: [] },
-      away: { team: northfield, slots: [] },
-      seed: 7,
-    };
-    const start = startSim(linked, loaded, null);
-    expect(start.played?.seed).toBe(7);
-    expect(start.played?.home.team).toBe(halvard);
-  });
-
-  describe("links that would put a team on both sides", () => {
-    const first = { homeId: halvard, awayId: northfield };
-    const knownIds: KnownIds = {
-      players: new Set((players as PlayersFile).players.map((p) => p.id)),
-      eraPlayers: new Set<number>(),
-      teams: new Set(teamsFile.teams.map((t) => t.id)),
-      seasons: new Set<string>(),
-    };
-    const open = (text: string) => {
-      const decoded = decodeSim(text, knownIds);
-      return { decoded, start: startSim(decoded.state, loaded, first) };
-    };
-
-    it("a=4 takes the other default at home, so Halvard is only away and nothing plays", () => {
-      const { start } = open("a=4");
-      expect(start.page.state.home.team).toBe(northfield);
-      expect(start.page.state.away.team).toBe(halvard);
-      expect(start.played).toBeNull();
-      expect(start.dropped).toEqual([]);
-    });
-
-    it("h=1 takes the other default away, so the two sides differ and nothing plays", () => {
-      const { start } = open("h=1");
-      expect(start.page.state.home.team).toBe(northfield);
-      expect(start.page.state.away.team).toBe(halvard);
-      expect(start.played).toBeNull();
-    });
-
-    it("h=1&a=999 keeps the valid home team, and the unknown away team is left out", () => {
-      const { decoded, start } = open("h=1&a=999");
-      expect(decoded.dropped.length).toBeGreaterThan(0);
-      expect(start.page.state.home.team).toBe(northfield);
-      expect(start.page.state.away.team).toBe(halvard);
-      expect(start.played).toBeNull();
-    });
-
-    it("h=4&a=4 keeps home, drops away with a note, and does not play", () => {
-      const { start } = open("h=4&a=4");
-      expect(start.page.state.home.team).toBe(halvard);
-      expect(start.page.state.away.team).toBe(northfield);
-      expect(start.played).toBeNull();
-      expect(start.dropped).toHaveLength(1);
-      expect(start.dropped[0]?.text).toContain("both sides");
-    });
-  });
-});
-
-describe("withPlacement", () => {
-  it("swaps the minutes when a bench player takes a starter's place", () => {
-    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
-    const page = start.page;
-    const floor = page.placement["home-floor"] ?? [];
-    const bench = page.placement["home-bench"] ?? [];
-    const starter = floor[0];
-    const benchman = bench[0];
-    if (starter === null || starter === undefined || benchman === null || benchman === undefined) {
-      throw new Error("no players");
-    }
-    const next = { ...page.placement, "home-floor": [benchman, ...floor.slice(1)], "home-bench": [starter, ...bench.slice(1)] };
-    const after = withPlacement(page, next);
-    const minutesOf = (id: number) => after.state.home.slots.find((s) => s.playerId === id)?.minutes;
-    const before = (id: number) => page.state.home.slots.find((s) => s.playerId === id)?.minutes;
-    expect(minutesOf(benchman)).toBe(before(starter));
-    expect(minutesOf(starter)).toBe(before(benchman));
-  });
-});
-
-describe("withTeam and swapSides", () => {
-  it("gives a newly chosen team its roster", () => {
-    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
-    const page = withTeam(start.page, "away", halvard, loaded);
-    expect(page.state.away.team).toBe(halvard);
-    expect(page.state.away.slots).toHaveLength(11);
-  });
-
-  it("does not leave a player on both sides when a link held another team's player at home", () => {
-    // A hand-made link puts a Northfield player at home, next to Halvard. Choosing Northfield as
-    // away must lay the home side out again from Halvard's roster, so nobody stands on both sides.
-    const cold = teamsFile.teams.find((t) => t.abbr === "CRF")?.id ?? -1;
-    const halvardIds = new Set(teamsFile.teams.find((t) => t.id === halvard)?.roster.map((r) => r.playerId));
-    const northfieldOnly = teamsFile.teams
-      .find((t) => t.id === northfield)
-      ?.roster.map((r) => r.playerId)
-      .find((id) => !halvardIds.has(id));
-    expect(northfieldOnly).toBeDefined();
-    const knownIds: KnownIds = {
-      players: new Set((players as PlayersFile).players.map((p) => p.id)),
-      eraPlayers: new Set<number>(),
-      teams: new Set(teamsFile.teams.map((t) => t.id)),
-      seasons: new Set<string>(),
-    };
-    const decoded = decodeSim(`h=${halvard}&hs=${northfieldOnly}:24`, knownIds);
-    const start = startSim(decoded.state, loaded, { homeId: halvard, awayId: cold });
-    const page = withTeam(start.page, "away", northfield, loaded);
-    const homeIds = page.state.home.slots.map((s) => s.playerId);
-    const awayIds = page.state.away.slots.map((s) => s.playerId);
-    expect(page.state.away.team).toBe(northfield);
-    expect(awayIds.filter((id) => homeIds.includes(id))).toEqual([]);
-    expect(homeIds).not.toContain(northfieldOnly);
-    expect(page.state.home.slots).toHaveLength(11);
-  });
-
-  it("swaps home and away, teams and placement together", () => {
-    const start = startSim(blank, loaded, { homeId: halvard, awayId: northfield });
-    const page = swapSides(start.page);
-    expect(page.state.home.team).toBe(northfield);
-    expect(page.state.away.team).toBe(halvard);
-    expect(page.placement["away-floor"]).toEqual(start.page.placement["home-floor"]);
-  });
-});
 
 const tradeLoaded: TradeLoaded = { teams: teamsFile, players: players as PlayersFile };
 const move = (playerId: number, from: string, to: string) => ({
@@ -812,147 +625,6 @@ describe("the shared-player line", () => {
   });
 });
 
-describe("a player on both teams of the simulator", () => {
-  const otherTeam = teamsFile.teams.find((t) => t.id !== 1 && t.id !== 4)?.id ?? -1;
-  const rosterIds = (slots: readonly Slot[]): number[] => slots.map((s) => s.playerId);
-
-  it("gives the player to the later team only, and leaves the earlier team's roster without the player", () => {
-    const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
-    expect(rosterIds(start.page.state.home.slots)).not.toContain(shared);
-    expect(rosterIds(start.page.state.away.slots)).toContain(shared);
-  });
-
-  it("drops a link's shared player from the earlier team and says which team counts the player", () => {
-    const linkedHome: Slot[] = [{ playerId: shared, minutes: 12 }, ...(teamsFile.teams.find((t) => t.id === 4)?.roster ?? []).slice(1)];
-    const start = startSim({ ...blank, home: { team: 4, slots: linkedHome }, away: { team: 1, slots: [{ playerId: shared, minutes: 12 }] } }, sharedLoaded, null);
-    expect(rosterIds(start.page.state.home.slots)).not.toContain(shared);
-    expect(start.dropped.map((d) => d.text)).toContain(`${name} now counts for Northfield, so that part of the link was left out.`);
-    expect(Math.round(start.page.state.home.slots.reduce((sum, s) => sum + s.minutes, 0) * 10) / 10).toBe(240);
-  });
-
-  it("gives the player back to the earlier team when a change of team ends the sharing", () => {
-    const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
-    const page = withTeam(start.page, "away", otherTeam, sharedLoaded);
-    expect(rosterIds(page.state.home.slots)).toContain(shared);
-    expect(page.placement["home-bench"]?.includes(shared) || page.placement["home-floor"]?.includes(shared)).toBe(true);
-  });
-
-  it("keeps the player with the later team when the sides are swapped", () => {
-    const start = startSim({ ...blank, home: { team: 4, slots: [] }, away: { team: 1, slots: [] } }, sharedLoaded, null);
-    const swapped = swapSides(start.page);
-    expect(rosterIds(swapped.state.home.slots)).toContain(shared);
-    expect(rosterIds(swapped.state.away.slots)).not.toContain(shared);
-  });
-});
-
-describe("a simulator link that lists one player on both sides", () => {
-  const PLACED = "A player is already placed, so this place was left out.";
-  const idsOf = (slots: readonly Slot[]): number[] => slots.map((s) => s.playerId);
-  const knownOf = (files: SimLoaded): KnownIds => ({
-    players: new Set(files.players.players.map((p) => p.id)),
-    eraPlayers: new Set<number>(),
-    teams: new Set(files.teams.teams.map((t) => t.id)),
-    seasons: new Set<string>(),
-  });
-  const rosterIn = (files: SimLoaded, teamId: number): Slot[] =>
-    (files.teams.teams.find((t) => t.id === teamId)?.roster ?? []).map((s) => ({ ...s }));
-
-  /** Opens the link of these two sides as the page does, through its text. */
-  function open(files: SimLoaded, home: SimState["home"], away: SimState["away"]) {
-    const decoded = decodeSim(encodeSim({ home, away, seed: 42 }), knownOf(files));
-    const start = startSim(decoded.state, files, null);
-    return {
-      home: start.page.state.home.slots,
-      away: start.page.state.away.slots,
-      played: start.played,
-      state: start.page.state,
-      dropped: [...decoded.dropped, ...start.dropped],
-    };
-  }
-
-  /** The fixture's shared player with 10 minutes on Northfield too, and Northfield still at 240. */
-  const bothRosters = (teamId: number): Slot[] =>
-    teamId === 4
-      ? rosterIn(loaded, 4)
-      : [...rosterIn(loaded, 1).map((s, i) => (i === 0 ? { ...s, minutes: s.minutes - 10 } : s)), { playerId: shared, minutes: 10 }];
-
-  for (const [home, away] of [
-    [4, 1],
-    [1, 4],
-  ] as const) {
-    it(`takes a shared player off the earlier team only, with one sentence, for teams ${home} and ${away}`, () => {
-      const start = open(sharedLoaded, { team: home, slots: bothRosters(home) }, { team: away, slots: bothRosters(away) });
-      const earlier = home === 4 ? start.home : start.away;
-      const later = home === 4 ? start.away : start.home;
-      expect(idsOf(earlier)).not.toContain(shared);
-      expect(later.find((s) => s.playerId === shared)?.minutes).toBe(10);
-      expect(start.dropped).toEqual([
-        { text: `${name} now counts for Northfield, so that part of the link was left out.`, playerId: null },
-      ]);
-      expect(totalMinutes(start.home)).toBe(240);
-      expect(totalMinutes(start.away)).toBe(240);
-      expect(start.played).toEqual(start.state);
-    });
-  }
-
-  it("takes any other player off the away side, with today's sentence, and keeps both sides at 240.0", () => {
-    const home = rosterIn(loaded, 4);
-    const visitor = home[2]?.playerId ?? -1;
-    const away = rosterIn(loaded, 1).map((s, i) => (i === 3 ? { ...s, playerId: visitor } : s));
-    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: away });
-    expect(idsOf(start.home)).toEqual(idsOf(home));
-    expect(totalMinutes(start.home)).toBe(240);
-    expect(idsOf(start.away)).toEqual(idsOf(away).filter((id) => id !== visitor));
-    expect(start.dropped).toEqual([{ text: PLACED, playerId: visitor }]);
-    expect(totalMinutes(start.away)).toBe(240);
-  });
-
-  it("gives the away team its roster when every away player of the link is already at home", () => {
-    const home = rosterIn(loaded, 4);
-    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: home });
-    expect(idsOf(start.home)).toEqual(idsOf(home));
-    expect(start.away).toEqual(rosterIn(loaded, 1));
-    expect(start.dropped).toEqual([{ text: PLACED, playerId: null }]);
-  });
-
-  it("takes a home player of the link off the away team's own roster", () => {
-    const visitor = rosterIn(loaded, 1)[0]?.playerId ?? -1;
-    const home = rosterIn(loaded, 4).map((s, i) => (i === 0 ? { ...s, playerId: visitor } : s));
-    const start = open(loaded, { team: 4, slots: home }, { team: 1, slots: [] });
-    expect(idsOf(start.home)).toContain(visitor);
-    expect(idsOf(start.away)).not.toContain(visitor);
-    expect(start.dropped).toEqual([{ text: PLACED, playerId: visitor }]);
-    expect(totalMinutes(start.away)).toBe(240);
-  });
-
-  const realDir = process.env.SIMNBA_SITE_DATA;
-  it.skipIf(realDir === undefined)("holds for all 110 ordered pairs of the real export that share a player", () => {
-    const read = <T>(file: string): T => JSON.parse(readFileSync(`${realDir ?? ""}/${file}`, "utf8")) as T;
-    const real: SimLoaded = { teams: read<TeamsFile>("teams.json"), players: read<PlayersFile>("players.json") };
-    let pairs = 0;
-    for (const { id: home } of real.teams.teams) {
-      for (const { id: away } of real.teams.teams) {
-        if (home === away) continue;
-        const expected = pairRosters(real.teams, real.players.players, home, away).shared;
-        if (expected.length === 0) continue;
-        pairs += 1;
-        const start = open(real, { team: home, slots: rosterIn(real, home) }, { team: away, slots: rosterIn(real, away) });
-        const label = `${home} against ${away}`;
-        for (const { playerId, keptBy } of expected) {
-          expect(idsOf(start.home).includes(playerId), label).toBe(keptBy === home);
-          expect(idsOf(start.away).includes(playerId), label).toBe(keptBy === away);
-          const player = real.players.players.find((p) => p.id === playerId)?.name ?? "";
-          expect(start.dropped.filter((d) => d.text.startsWith(`${player} now counts for `)), label).toHaveLength(1);
-        }
-        expect(start.dropped, label).toHaveLength(expected.length);
-        expect(totalMinutes(start.home), label).toBe(240);
-        expect(totalMinutes(start.away), label).toBe(240);
-      }
-    }
-    expect(pairs).toBe(110);
-  });
-});
-
 describe("the trade lab opens with the first-visit teams when the address names no team", () => {
   const defaults = firstVisitTeams(fieldFile, teamsFile);
   const tradeKnown: KnownIds = {
@@ -1121,5 +793,327 @@ describe("the trade lab's player picker", () => {
       () => "Tony Mitchell",
     );
     expect(rows.map((r) => r.detail)).toEqual(["F", "no position listed"]);
+  });
+});
+
+const SEASON_FILES: Readonly<Record<string, SeasonFile>> = {
+  "2012-13": season2012 as SeasonFile,
+  "2025-26": season2025 as SeasonFile,
+};
+
+function fixtureFiles(): TeamFiles {
+  return { players: players as PlayersFile, teams: teamsFile, field: fieldFile, meta: meta as Meta };
+}
+
+async function seasonTeams(season: string): Promise<readonly SeasonTeam[]> {
+  const file = SEASON_FILES[season];
+  if (file === undefined) throw new Error(`the fixture has no season ${season}`);
+  return file.teams;
+}
+
+function teamOf(season: string, teamId: number): SeasonTeam {
+  const team = SEASON_FILES[season]?.teams.find((t) => t.id === teamId);
+  if (team === undefined) throw new Error(`the fixture has no team ${teamId} in ${season}`);
+  return team;
+}
+
+/** A team's editor view as the page holds it: its real roster in its season. */
+function sideView(teamId: number, season: string): EditorView {
+  const team = teamOf(season, teamId);
+  const roster = teamStateFor(fixtureFiles(), season, team, rosterOf(team), []);
+  return viewOf(roster, SEASON_FILES[season]?.teams ?? []);
+}
+
+function defaultsOf(): SimDefaults {
+  const defaults = simDefaults(fixtureFiles());
+  if (defaults === undefined) throw new Error("the fixture has a first-visit pair");
+  return defaults;
+}
+
+describe("the simulator's first visit: the Team builder's team and the next best", () => {
+  it("puts the Team builder's team first and the next best franchise second, both in teams.json's season", () => {
+    const halvard = teamsFile.teams.find((t) => t.abbr === "HAL")?.id;
+    const northfield = teamsFile.teams.find((t) => t.abbr === "NFK")?.id;
+    const ranked = rankedFirstVisit(fieldFile, teamsFile);
+    expect(ranked[0]).toBe(firstVisitPick(fieldFile, teamsFile)?.teamId);
+    expect(ranked[0]).toBe(halvard);
+    expect(ranked[1]).toBe(northfield);
+    expect(defaultsOf()).toEqual({
+      home: { season: teamsFile.season, teamId: halvard },
+      away: { season: teamsFile.season, teamId: northfield },
+    });
+  });
+
+  it("never gives the two sides the same team", () => {
+    const defaults = defaultsOf();
+    expect(defaults.home.teamId).not.toBe(defaults.away.teamId);
+  });
+
+  it("has no pair when teams.json knows only one team", () => {
+    const one: TeamsFile = { ...teamsFile, teams: teamsFile.teams.slice(0, 1) };
+    expect(simDefaults({ ...fixtureFiles(), teams: one })).toBeUndefined();
+  });
+});
+
+describe("side names", () => {
+  const place = (city: string, name: string, id: number, season: string): SidePlace => ({ city, name, id, season });
+
+  it("names two franchises of one year by their places alone", () => {
+    expect(sideNames(place("Halvard", "Tides", 4, "2025-26"), place("Northfield", "Kestrels", 1, "2025-26"))).toEqual([
+      "Halvard",
+      "Northfield",
+    ]);
+  });
+
+  it("names one franchise in two years with each year", () => {
+    expect(sideNames(place("Halvard", "Tides", 4, "2012-13"), place("Halvard", "Tides", 4, "2025-26"))).toEqual([
+      "Halvard 2012-13",
+      "Halvard 2025-26",
+    ]);
+  });
+
+  it("names the very same team twice with its year, and (home) or (away)", () => {
+    expect(sideNames(place("Halvard", "Tides", 4, "2025-26"), place("Halvard", "Tides", 4, "2025-26"))).toEqual([
+      "Halvard 2025-26 (home)",
+      "Halvard 2025-26 (away)",
+    ]);
+  });
+
+  it("gives each side its own city when one franchise id has two cities, in both orders", () => {
+    const seattle = place("Seattle", "Supersonics", 3, "2007-08");
+    const okc = place("Oklahoma City", "Thunder", 3, "2025-26");
+    expect(sideNames(seattle, okc)).toEqual(["Seattle 2007-08", "Oklahoma City 2025-26"]);
+    expect(sideNames(okc, seattle)).toEqual(["Oklahoma City 2025-26", "Seattle 2007-08"]);
+  });
+
+  it("says where the home side plays without repeating the home word", () => {
+    const halvard = place("Halvard", "Tides", 4, "2025-26");
+    expect(homeNote(halvard, halvard, "Halvard 2025-26 (home)")).toBe("Halvard 2025-26 plays at home.");
+    const seattle = place("Seattle", "Supersonics", 3, "2007-08");
+    const okc = place("Oklahoma City", "Thunder", 3, "2025-26");
+    expect(homeNote(seattle, okc, "Seattle 2007-08")).toBe("Seattle 2007-08 plays at home.");
+  });
+
+  it("names two franchises in two years with each year", () => {
+    expect(sideNames(place("Halvard", "Tides", 4, "2012-13"), place("Northfield", "Kestrels", 1, "2025-26"))).toEqual([
+      "Halvard 2012-13",
+      "Northfield 2025-26",
+    ]);
+  });
+
+  it("keeps the nickname for two teams of one city in one year, as the page always did", () => {
+    expect(sideNames(place("LA", "Clippers", 7, "2025-26"), place("Los Angeles", "Lakers", 8, "2025-26"))).toEqual([
+      "LA Clippers",
+      "LA Lakers",
+    ]);
+  });
+});
+
+describe("the simulator's sides", () => {
+  it("keys a result to its years, so another year of the same team is another subject", () => {
+    const a: SimState = {
+      home: { team: 4, season: "2012-13", slots: [] },
+      away: { team: 4, season: "2025-26", slots: [] },
+      seed: 42,
+    };
+    const b: SimState = { ...a, away: { team: 4, season: "2012-13", slots: [] } };
+    expect(subjectOf(a)).not.toBe(subjectOf(b));
+  });
+
+  it("is stale after a swap, and not stale for the state it was played with", () => {
+    const state: SimState = {
+      home: { team: 4, season: "2025-26", slots: [{ playerId: 1, minutes: 240 }] },
+      away: { team: 1, season: "2012-13", slots: [] },
+      seed: 42,
+    };
+    const swapped: SimState = { ...state, home: state.away, away: state.home };
+    expect(isStale(null, state)).toBe(false);
+    expect(isStale(state, state)).toBe(false);
+    expect(isStale(state, swapped)).toBe(true);
+  });
+
+  it("swaps which editor is home without changing either editor's view", () => {
+    const views = { first: sideView(4, "2025-26"), second: sideView(1, "2025-26") };
+    expect(pairOf(views, "first")).toEqual({ home: views.first, away: views.second });
+    expect(pairOf(views, "second")).toEqual({ home: views.second, away: views.first });
+  });
+
+  it("reads each side's team and season from its editor's view", () => {
+    const view = sideView(4, "2012-13");
+    expect(sideOf(view)).toEqual({ team: 4, season: "2012-13", slots: view.state.slots });
+  });
+});
+
+describe("opening the simulator's sides", () => {
+  it("opens each linked team in the season its link names", async () => {
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2012-13", slots: [] }, away: { team: 1, season: "2025-26", slots: [] }, seed: 42 },
+      defaultsOf(),
+      seasonTeams,
+    );
+    expect(open.home.roster.season).toBe("2012-13");
+    expect(open.home.roster.team).toBe(4);
+    expect(open.home.roster.slots).toEqual(teamOf("2012-13", 4).roster);
+    expect(open.away.roster.season).toBe("2025-26");
+    expect(open.home.dropped).toEqual([]);
+    expect(open.away.dropped).toEqual([]);
+  });
+
+  it("opens a side that names a team with no year in 2025-26", async () => {
+    const open = await openSide(fixtureFiles(), { team: 4, season: null, slots: [] }, { season: "2025-26", teamId: 1 }, seasonTeams);
+    expect(open.roster.season).toBe("2025-26");
+    expect(open.roster.team).toBe(4);
+  });
+
+  it("opens a side the link does not name on its own default", async () => {
+    const defaults = defaultsOf();
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2025-26", slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
+      defaults,
+      seasonTeams,
+    );
+    expect(open.away.roster.team).toBe(defaults.away.teamId);
+    expect(open.away.roster.season).toBe(defaults.away.season);
+  });
+
+  it("a=4 takes the other default at home, so the away side's franchise is never the home side's", async () => {
+    const defaults = defaultsOf();
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: null, season: null, slots: [] }, away: { team: 4, season: null, slots: [] }, seed: 42 },
+      defaults,
+      seasonTeams,
+    );
+    expect(open.home.roster.team).toBe(defaults.away.teamId);
+    expect(open.home.roster.season).toBe(defaults.away.season);
+    expect(open.away.roster.team).toBe(4);
+  });
+
+  it("h=1 takes the other default away, so the two sides differ", async () => {
+    const defaults = defaultsOf();
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 1, season: null, slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
+      defaults,
+      seasonTeams,
+    );
+    expect(open.away.roster.team).toBe(defaults.home.teamId);
+    expect(open.home.roster.team).toBe(1);
+  });
+
+  it("keeps a same-franchise pair the link names on both sides", async () => {
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2012-13", slots: [] }, away: { team: 4, season: "2025-26", slots: [] }, seed: 42 },
+      defaultsOf(),
+      seasonTeams,
+    );
+    expect(open.home.roster.team).toBe(4);
+    expect(open.away.roster.team).toBe(4);
+    expect(open.away.roster.season).toBe("2025-26");
+  });
+
+  it("opens a team named with no year in 2025-26, not in the fallback's season", async () => {
+    const twelve: SimDefaults = {
+      home: { season: "2012-13", teamId: 4 },
+      away: { season: "2012-13", teamId: 1 },
+    };
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: null, slots: [] }, away: { team: null, season: null, slots: [] }, seed: 42 },
+      twelve,
+      seasonTeams,
+    );
+    expect(open.home.roster.season).toBe("2025-26");
+    expect(open.away.roster.season).toBe("2012-13");
+  });
+
+  it("opens the side's default and says so when its team is missing in the year the link names", async () => {
+    const without4In2012 = async (season: string) =>
+      season === "2012-13" ? (await seasonTeams(season)).filter((t) => t.id !== 4) : seasonTeams(season);
+    const defaults = defaultsOf();
+    const open = await openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2012-13", slots: [] }, away: { team: 1, season: "2025-26", slots: [] }, seed: 42 },
+      defaults,
+      without4In2012,
+    );
+    expect(open.home.roster.team).toBe(defaults.home.teamId);
+    expect(open.home.roster.season).toBe(defaults.home.season);
+    expect(open.home.dropped).toEqual([
+      "Halvard Tides did not play in 2012-13, so Halvard Tides in 2025-26 is shown instead.",
+    ]);
+    expect(open.away.dropped).toEqual([]);
+  });
+
+  it("starts both loads before either finishes when both teams are named", async () => {
+    const asked: string[] = [];
+    const finish: Array<() => void> = [];
+    const gated = (season: string): Promise<readonly SeasonTeam[]> =>
+      new Promise((resolve) => {
+        asked.push(season);
+        finish.push(() => resolve(seasonTeams(season)));
+      });
+    const opening = openSimulator(
+      fixtureFiles(),
+      { home: { team: 4, season: "2012-13", slots: [] }, away: { team: 1, season: "2025-26", slots: [] }, seed: 42 },
+      defaultsOf(),
+      gated,
+    );
+    // Both seasons are asked for at once: neither side waits for the other to finish.
+    expect(asked).toEqual(["2012-13", "2025-26"]);
+    for (const done of finish) done();
+    const open = await opening;
+    expect(open.home.roster.team).toBe(4);
+    expect(open.away.roster.team).toBe(1);
+  });
+
+  it("says the players of a link were left out when its team is missing in the year", async () => {
+    const without4In2012 = async (season: string) =>
+      season === "2012-13" ? (await seasonTeams(season)).filter((t) => t.id !== 4) : seasonTeams(season);
+    const open = await openSide(
+      fixtureFiles(),
+      { team: 4, season: "2012-13", slots: [{ playerId: 133, minutes: 240 }] },
+      defaultsOf().home,
+      without4In2012,
+    );
+    expect(open.dropped).toEqual([
+      "Halvard Tides did not play in 2012-13, so Halvard Tides in 2025-26 is shown instead. The players in the link were left out.",
+    ]);
+  });
+});
+
+describe("New games moves the seed on", () => {
+  const known: KnownIds = {
+    players: new Set<number>(),
+    eraPlayers: new Set<number>(),
+    teams: new Set([4]),
+    seasons: new Set<string>(),
+  };
+
+  it("adds one to the seed", () => {
+    expect(nextSeed(41)).toBe(42);
+  });
+
+  it("wraps from the largest seed the link holds to 0, which the link reads back", () => {
+    const last = 2 ** 31 - 1;
+    expect(nextSeed(last)).toBe(0);
+    const decoded = decodeSim(`h=4&seed=${nextSeed(last)}`, known);
+    expect(decoded.state.seed).toBe(0);
+    expect(decoded.dropped).toEqual([]);
+  });
+});
+
+describe("the simulator's two sentences", () => {
+  it("says players of different years are compared by one rating per player, in today's league", () => {
+    expect(ratingYearsSentence()).toBe(
+      "Players of different years are compared by one rating per player, for all his years, in today's league.",
+    );
+  });
+
+  it("says the five who played the most minutes start, without naming one season", () => {
+    expect(simCourtsSentence()).toBe("When you choose a team, the five who played the most minutes in its season start.");
   });
 });

@@ -74,14 +74,14 @@ export default async function UiPartsPage() {
   const roster = teams[0]?.roster ?? [];
   const rival = teams[1]?.roster ?? [];
   const teamAnswer = answered(
-    await sampleEngine.team({ team: 1, slots: roster, floor: [] }, signal),
+    await sampleEngine.team({ team: 1, season: null, slots: roster, floor: [] }, signal),
   );
   const swap = answered(
     await sampleEngine.swap({ team: 1, slots: roster, out: 101, in: 104 }, signal),
   );
   const simulated = answered(
     await sampleEngine.simulate(
-      { home: { team: 1, slots: roster }, away: { team: 2, slots: rival }, seed: 42 },
+      { home: { team: 1, season: null, slots: roster }, away: { team: 2, season: null, slots: rival }, seed: 42 },
       signal,
     ),
   );

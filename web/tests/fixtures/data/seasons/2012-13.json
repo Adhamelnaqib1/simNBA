@@ -1,0 +1,283 @@
+{
+  "season": "2012-13",
+  "teams": [
+    {
+      "id": 1,
+      "abbr": "NFK",
+      "city": "Northfield",
+      "name": "Kestrels",
+      "pace": 99.81,
+      "roster": [
+        {
+          "playerId": 101,
+          "minutes": 39.27
+        },
+        {
+          "playerId": 102,
+          "minutes": 35.88
+        },
+        {
+          "playerId": 103,
+          "minutes": 32.48
+        },
+        {
+          "playerId": 104,
+          "minutes": 29.09
+        },
+        {
+          "playerId": 105,
+          "minutes": 25.7
+        },
+        {
+          "playerId": 106,
+          "minutes": 22.3
+        },
+        {
+          "playerId": 108,
+          "minutes": 18.91
+        },
+        {
+          "playerId": 109,
+          "minutes": 15.52
+        },
+        {
+          "playerId": 110,
+          "minutes": 12.12
+        },
+        {
+          "playerId": 111,
+          "minutes": 8.73
+        }
+      ],
+      "conf": "East",
+      "record": {
+        "w": 3,
+        "l": 3
+      }
+    },
+    {
+      "id": 2,
+      "abbr": "BAY",
+      "city": "Bayport",
+      "name": "Lanterns",
+      "pace": 100.27,
+      "roster": [
+        {
+          "playerId": 112,
+          "minutes": 32.73
+        },
+        {
+          "playerId": 113,
+          "minutes": 30.41
+        },
+        {
+          "playerId": 114,
+          "minutes": 28.1
+        },
+        {
+          "playerId": 115,
+          "minutes": 25.79
+        },
+        {
+          "playerId": 116,
+          "minutes": 23.47
+        },
+        {
+          "playerId": 117,
+          "minutes": 21.16
+        },
+        {
+          "playerId": 118,
+          "minutes": 18.84
+        },
+        {
+          "playerId": 119,
+          "minutes": 16.53
+        },
+        {
+          "playerId": 120,
+          "minutes": 14.21
+        },
+        {
+          "playerId": 121,
+          "minutes": 11.9
+        },
+        {
+          "playerId": 122,
+          "minutes": 9.59
+        },
+        {
+          "playerId": 107,
+          "minutes": 7.27
+        }
+      ],
+      "conf": "East",
+      "record": {
+        "w": 3,
+        "l": 3
+      }
+    },
+    {
+      "id": 3,
+      "abbr": "CRF",
+      "city": "Cold River",
+      "name": "Foxes",
+      "pace": 98.14,
+      "roster": [
+        {
+          "playerId": 123,
+          "minutes": 39.27
+        },
+        {
+          "playerId": 124,
+          "minutes": 35.88
+        },
+        {
+          "playerId": 125,
+          "minutes": 32.48
+        },
+        {
+          "playerId": 126,
+          "minutes": 29.09
+        },
+        {
+          "playerId": 127,
+          "minutes": 25.7
+        },
+        {
+          "playerId": 128,
+          "minutes": 22.3
+        },
+        {
+          "playerId": 129,
+          "minutes": 18.91
+        },
+        {
+          "playerId": 130,
+          "minutes": 15.52
+        },
+        {
+          "playerId": 131,
+          "minutes": 12.12
+        },
+        {
+          "playerId": 132,
+          "minutes": 8.73
+        }
+      ],
+      "conf": "West",
+      "record": {
+        "w": 3,
+        "l": 3
+      }
+    },
+    {
+      "id": 4,
+      "abbr": "HAL",
+      "city": "Halvard",
+      "name": "Tides",
+      "pace": 100.49,
+      "roster": [
+        {
+          "playerId": 133,
+          "minutes": 35.7
+        },
+        {
+          "playerId": 134,
+          "minutes": 32.93
+        },
+        {
+          "playerId": 135,
+          "minutes": 30.15
+        },
+        {
+          "playerId": 136,
+          "minutes": 27.37
+        },
+        {
+          "playerId": 137,
+          "minutes": 24.6
+        },
+        {
+          "playerId": 138,
+          "minutes": 21.82
+        },
+        {
+          "playerId": 139,
+          "minutes": 19.04
+        },
+        {
+          "playerId": 140,
+          "minutes": 16.26
+        },
+        {
+          "playerId": 141,
+          "minutes": 13.49
+        },
+        {
+          "playerId": 142,
+          "minutes": 10.71
+        },
+        {
+          "playerId": 143,
+          "minutes": 7.93
+        }
+      ],
+      "conf": "West",
+      "record": {
+        "w": 3,
+        "l": 3
+      }
+    }
+  ],
+  "games": [
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      2
+    ],
+    [
+      0,
+      3
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      1,
+      3
+    ],
+    [
+      2,
+      0
+    ],
+    [
+      2,
+      1
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      3,
+      0
+    ],
+    [
+      3,
+      1
+    ],
+    [
+      3,
+      2
+    ]
+  ]
+}

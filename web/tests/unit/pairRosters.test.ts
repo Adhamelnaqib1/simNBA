@@ -53,7 +53,7 @@ describe("pairRosters", () => {
   it("returns both rosters as the same objects when no player is on both", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]));
-    const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+    const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
     const players = [
       ...Array.from({ length: 20 }, (_, i) => player(i + 1, [i < 10 ? 1 : 2])),
     ];
@@ -68,7 +68,7 @@ describe("pairRosters", () => {
   it("drops a shared player from the earlier team, and keeps 240.0", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
-    const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+    const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
     const players = [player(10, [1, 2])];
 
     const pair = pairRosters(teams, players, 1, 2);
@@ -86,7 +86,7 @@ describe("pairRosters", () => {
   it("gives the same owner whichever order the pair is asked in", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
-    const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+    const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
     const players = [player(10, [1, 2])];
 
     const reversed = pairRosters(teams, players, 2, 1);
@@ -103,7 +103,7 @@ describe("pairRosters", () => {
       2,
       slotsOf([1, 2, 3, 4, 5, 6, 21, 22, 23, 24, 25, 26], 20),
     );
-    const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+    const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
     const players = shared.map((id) => player(id, [1, 2]));
 
     const pair = pairRosters(teams, players, 1, 2);
@@ -122,7 +122,7 @@ describe("pairRosters", () => {
   it("keeps a player with the later team when the pair lists that team first", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
-    const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+    const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
     const players = [player(10, [2, 1])];
 
     const pair = pairRosters(teams, players, 1, 2);
@@ -135,7 +135,7 @@ describe("pairRosters", () => {
   it("throws a RangeError when a shared player's teams lack one of the two teams", () => {
     const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
     const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
-    const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+    const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
     const players = [player(10, [3])];
 
     const pair = () => pairRosters(teams, players, 1, 2);
@@ -182,7 +182,14 @@ describe.skipIf(REAL_DIR === undefined)(
       }
 
       expect(pairs).toBe(435);
-      expect(sharedTotal).toBeGreaterThanOrEqual(5);
+      // Each player on k rosters is shared by k(k-1)/2 pairs, and each pair is asked in both orders:
+      // k(k-1) in all. Counted from the same file, so a season with no shared player expects 0.
+      const rosterCount = new Map<number, number>();
+      for (const team of teams.teams) {
+        for (const slot of team.roster) rosterCount.set(slot.playerId, (rosterCount.get(slot.playerId) ?? 0) + 1);
+      }
+      const expected = [...rosterCount.values()].reduce((sum, k) => sum + k * (k - 1), 0);
+      expect(sharedTotal).toBe(expected);
     });
   },
 );
@@ -190,7 +197,7 @@ describe.skipIf(REAL_DIR === undefined)(
 describe("pageRosters, the rosters a page shows for its chosen teams", () => {
   const first = team(1, EVEN([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
   const second = team(2, EVEN([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]));
-  const teams: TeamsFile = { season: "2025-26", teams: [first, second] };
+  const teams: TeamsFile = { season: "2025-26", asOf: "2025-10-20", teams: [first, second] };
   const players = [player(10, [1, 2])];
 
   it("pairs two chosen teams, as pairRosters does", () => {

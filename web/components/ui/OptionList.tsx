@@ -1,6 +1,6 @@
 "use client";
 
-import type { RefObject } from "react";
+import type { MouseEvent, RefObject } from "react";
 import { ListBox, ListBoxItem } from "react-aria-components";
 
 import styles from "./OptionList.module.css";
@@ -30,6 +30,19 @@ export interface OptionListProps {
 }
 
 /**
+ * A mouse press on a row. The browser would focus the row on mouse down, and focusing the list
+ * makes react-aria put back the list's last scroll position: the list jumps between the press and
+ * its release, and a row that was partly out of view is no longer under the pointer, so the press is
+ * lost. The press keeps the list still and completes on the row. Keyboard focus is not touched, so
+ * it still scrolls rows into view, and a touch drag sends no mouse down.
+ */
+function keepListStillOnPress(event: MouseEvent<HTMLDivElement>): void {
+  if (event.button !== 0) return;
+  if ((event.target as Element).closest('[role="option"]') === null) return;
+  event.preventDefault();
+}
+
+/**
  * A plain list of choices. Disabled options stay visible with the reason written out. When there
  * is a current option it takes focus on open; otherwise the first option does.
  */
@@ -49,6 +62,7 @@ export function OptionList({
       className={styles.list}
       items={options}
       autoFocus={autoFocus}
+      onMouseDownCapture={keepListStillOnPress}
       // Single selection also without a current option: only then does Space press a row.
       selectionMode="single"
       selectedKeys={current === undefined ? [] : [current]}

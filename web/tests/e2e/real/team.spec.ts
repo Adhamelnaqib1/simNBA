@@ -5,30 +5,74 @@ import { type Browser, type Page, expect, test } from "@playwright/test";
 
 import { floorIds } from "../../../components/pages/team/rosterState";
 import { tierWords } from "../../../components/ui/words";
-import { loadTeamFiles, openingState } from "../../../components/pages/team/teamFiles";
+import { firstVisit, loadOpening, loadTeamFiles, openingTeam } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
-import type { Meta, PlayersFile, TeamsFile, Tier } from "../../../lib/data/types";
+import type { Meta, SeasonIndex, TeamsFile, Tier } from "../../../lib/data/types";
 import { encodeSwap, encodeTrade } from "../../../lib/state/url";
 import {
   REAL_DATA_SKIP,
+  escapeRegExp,
   expectCleanText,
+  freePlayerId,
+  nameStart,
+  playerNameOf,
   realEngine,
   realFile,
   realLoaders,
+  rosterPlayerId,
   signed,
   watchPage,
 } from "./realData";
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 
+/**
+ * A player on the roster the team builder opens with: its third-largest minutes, a rotation player
+ * rather than the star. Read from the export, so a new export or a new roster changes the name.
+ */
+async function openedRotationPlayer(): Promise<string> {
+  const loaders = realLoaders();
+  const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
+  const opened = firstVisit(files);
+  const team = files.teams.teams.find((t) => t.id === opened?.teamId);
+  if (team === undefined) throw new Error("the team builder opens with no team in the export");
+  const slot = [...team.roster].sort((a, b) => b.minutes - a.minutes)[2];
+  const player = files.players.players.find((p) => p.id === slot?.playerId);
+  if (player === undefined) throw new Error("the opened roster has fewer than three players");
+  return player.name;
+}
+
+/**
+ * The best-rated player of the team the swap page opens with: the highest offence plus defence in
+ * players.json, among the players with both numbers. Read from the export, so a new export names
+ * someone else.
+ */
+async function openedBestPlayer(): Promise<string> {
+  const loaders = realLoaders();
+  const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
+  const team = openingTeam(files, null);
+  if (team === undefined) throw new Error("the swap page opens with no team in the export");
+  const rated = team.roster.flatMap((slot) => {
+    const player = files.players.players.find((p) => p.id === slot.playerId);
+    if (player === undefined || player.o === null || player.d === null) return [];
+    return [{ name: player.name, value: player.o + player.d }];
+  });
+  const best = [...rated].sort((a, b) => b.value - a.value)[0];
+  if (best === undefined) throw new Error("the opened roster has no rated player");
+  return best.name;
+}
+
 /** The team builder's opening number, worked out from the real files through the engine. */
 async function expectedOpeningNet(): Promise<string> {
   const loaders = realLoaders();
   const files = await loadTeamFiles({ data: loaders, engine: realEngine() });
-  const start = openingState(files, { team: null, slots: [], floor: [] });
-  if (start === undefined) throw new Error("the real export has no team to open");
+  const opening = await loadOpening(files, { team: null, season: null, slots: [], floor: [] }, async (season) => [
+    ...(await loaders.loadSeason(season)).teams,
+  ]);
+  if (opening === undefined) throw new Error("the real export has no team to open");
+  const start = opening.roster;
   const answer = await realEngine().team(
-    { team: start.team, slots: [...start.slots], floor: floorIds(start) },
+    { team: start.team, season: start.season, slots: [...start.slots], floor: floorIds(start) },
     new AbortController().signal,
   );
   if (!answer.ok) throw new Error(`the engine gave a problem: ${JSON.stringify(answer.problem)}`);
@@ -75,10 +119,11 @@ function heroFigure(page: Page) {
 
 test("moving minutes changes the number, and Undo brings the old text back", async ({ page }) => {
   const expected = await expectedOpeningNet();
+  const name = await openedRotationPlayer();
   await page.goto("/");
   await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
   await page.getByRole("button", { name: "Change minutes", exact: true }).click();
-  const slider = page.getByRole("group", { name: "Minutes for Luguentz Dort" }).locator("input");
+  const slider = page.getByRole("group", { name: `Minutes for ${name}` }).locator("input");
   await slider.focus();
   for (let step = 0; step < 20; step += 1) await slider.press("ArrowRight");
   await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
@@ -90,28 +135,30 @@ test("removing a player changes the number, and adding him back changes it again
   page,
 }) => {
   const expected = await expectedOpeningNet();
+  const name = await openedRotationPlayer();
   await page.goto("/");
   await expect(heroFigure(page)).toContainText(expected, { timeout: 5000 });
   await page.getByRole("button", { name: "Change minutes", exact: true }).click();
-  await page.getByRole("button", { name: "Remove Luguentz Dort", exact: true }).click();
+  await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
   const removed = await heroFigure(page).innerText();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Add player", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search players" }).fill("Luguentz Dort");
-  await page.getByRole("option", { name: /^Luguentz Dort\b/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill(name);
+  await page.getByRole("option", { name: nameStart(name) }).click();
   await expect(heroFigure(page)).not.toHaveText(removed, { timeout: 5000 });
-  await expect(page.getByRole("button", { name: /^Luguentz Dort, position/ }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`^${escapeRegExp(name)}, position`) }).first()).toBeVisible();
 });
 
 test("the copied link opened in a new page shows the same number", async ({ page, context }) => {
   const expected = await expectedOpeningNet();
+  const name = await openedRotationPlayer();
   await page.goto("/");
   await context.grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(page.url()).origin,
   });
   await page.getByRole("button", { name: "Change minutes", exact: true }).click();
-  await page.getByRole("button", { name: "Remove Luguentz Dort", exact: true }).click();
+  await page.getByRole("button", { name: `Remove ${name}`, exact: true }).click();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(heroFigure(page)).not.toContainText(expected, { timeout: 5000 });
   const shown = netOf(await heroFigure(page).innerText());
@@ -124,6 +171,53 @@ test("the copied link opened in a new page shows the same number", async ({ page
   await second.close();
 });
 
+/** Follows a play link: it opens in a new tab, which is returned once its address is set. */
+async function followPlayLink(page: Page, label: string): Promise<Page> {
+  const link = page.getByRole("link", { name: `${label} (opens in a new tab)`, exact: true });
+  await expect(link).toBeVisible({ timeout: 5000 });
+  const [opened] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await opened.waitForURL(/\/(simulator|season)\//, { waitUntil: "commit" });
+  return opened;
+}
+
+test("the play links of an edited team open the same players and minutes in both simulators", async ({
+  page,
+}) => {
+  const name = await openedRotationPlayer();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  const slider = page.getByRole("group", { name: `Minutes for ${name}` }).locator("input");
+  await slider.focus();
+  for (let step = 0; step < 4; step += 1) await slider.press("ArrowRight");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  // The board writes its address a moment after the change; each link must match that address.
+  await expect(page).toHaveURL(/[?&]s=/);
+  const board = new URL(page.url()).searchParams;
+
+  const simulator = await followPlayLink(page, "Play this team in the Simulator");
+  const sim = new URL(simulator.url());
+  expect(sim.pathname).toBe("/simulator/");
+  expect(sim.searchParams.get("h")).toBe(board.get("t"));
+  expect(sim.searchParams.get("hy")).toBe(board.get("y"));
+  expect(sim.searchParams.get("hs")).toBe(board.get("s"));
+  await simulator.close();
+
+  const season = await followPlayLink(page, "Play a season with this team");
+  const plays = new URL(season.url());
+  expect(plays.pathname).toBe("/season/");
+  expect(plays.searchParams.get("t")).toBe(board.get("t"));
+  expect(plays.searchParams.get("y")).toBe(board.get("y"));
+  expect(plays.searchParams.get("s")).toBe(board.get("s"));
+  expect(plays.searchParams.get("f")).toBe(board.get("f"));
+  expect(plays.searchParams.get("in")).toBe(board.get("y"));
+  await season.close();
+});
+
+/** A signed number as the pages write it, with a true minus sign, read as a number. */
+function signedNumber(text: string): number {
+  return Number(text.replace("−", "-"));
+}
+
 /** The change region of the swap page, with every space removed (its labels run into the numbers). */
 async function changeText(page: Page): Promise<string> {
   const text = await page.getByRole("region", { name: "Change in net rating" }).innerText();
@@ -135,23 +229,28 @@ test("a star swapped for a player from outside the roster lowers the net rating,
 }) => {
   const expected = await expectedOpeningNet();
   const watch = watchPage(page);
+  const star = await openedBestPlayer();
+  const outsider = playerNameOf(freePlayerId());
   await page.goto("/swap/");
-  await page.getByRole("button", { name: /^Shai Gilgeous-Alexander, position/ }).click();
+  await page.getByRole("button", { name: new RegExp(`^${escapeRegExp(star)}, position`) }).click();
   await page.getByRole("button", { name: "Choose who comes in", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search players" }).fill("Piatkowski");
-  await page.getByRole("option", { name: /^Eric Piatkowski/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill(outsider);
+  await page.getByRole("option", { name: nameStart(outsider) }).click();
   await expect(page.getByRole("region", { name: "Change in net rating" })).toContainText("−", {
     timeout: 5000,
   });
   const swapped = await changeText(page);
   expect(swapped).toContain(`BeforeLikelyat${expected}`);
-  expect(swapped).toMatch(/−\d+\.\d/);
-  // The swap is kept, so Eric is on the floor; he goes out again and the star comes back in.
+  // The star's net rating goes to the outsider's: the net after the swap is lower than before.
+  const after = /AfterLikelyat([+−]?\d+\.\d)/.exec(swapped)?.[1];
+  expect(after, "the net rating after the swap").toBeDefined();
+  expect(signedNumber(after ?? "")).toBeLessThan(signedNumber(expected));
+  // The swap is kept, so the outsider is on the floor; he goes out again and the star comes back in.
   await page.getByRole("button", { name: "Keep this swap", exact: true }).click();
-  await page.getByRole("button", { name: /^Eric Piatkowski, position/ }).click();
+  await page.getByRole("button", { name: new RegExp(`^${escapeRegExp(outsider)}, position`) }).click();
   await page.getByRole("button", { name: "Choose who comes in", exact: true }).click();
-  await page.getByRole("searchbox", { name: "Search players" }).fill("Shai Gilgeous");
-  await page.getByRole("option", { name: /^Shai Gilgeous-Alexander/ }).click();
+  await page.getByRole("searchbox", { name: "Search players" }).fill(star);
+  await page.getByRole("option", { name: nameStart(star) }).click();
   await expect.poll(() => changeText(page), { timeout: 5000 }).toContain(`AfterLikelyat${expected}`);
   await expect(page.getByText("This is an estimate.", { exact: false })).toBeVisible();
   await expectCleanText(page);
@@ -166,17 +265,15 @@ function teamIdOf(abbr: string): number {
   return team.id;
 }
 
-/** The id of a player in the real export, by his full name. */
-function playerIdOf(name: string): number {
-  const players = JSON.parse(realFile("players.json")) as PlayersFile;
-  const player = players.players.find((p) => p.name === name);
-  if (player === undefined) throw new Error(`no player ${name} in the real export`);
-  return player.id;
-}
-
-/** The testing page's summary line: how many comparisons each verdict has, from meta.json. */
+/**
+ * The testing page's summary line: how many comparisons each verdict has. The season simulator's
+ * test is one more comparison on the page, with the verdict of seasons/index.json.
+ */
 function testedSummary(meta: Meta): string {
-  const count = (verdict: string) => meta.tests.filter((test) => test.verdict === verdict).length;
+  const seasonVerdict = (JSON.parse(realFile("seasons/index.json")) as SeasonIndex).test.verdict;
+  const count = (verdict: string) =>
+    meta.tests.filter((test) => test.verdict === verdict).length +
+    (verdict === seasonVerdict ? 1 : 0);
   return `${count("beats")} wins, ${count("ties")} ties, ${count("loses")} losses.`;
 }
 
@@ -188,8 +285,10 @@ interface SitePage {
   link?: () => string;
   /** Presses Play, which the simulator needs before it has an answer. */
   play?: boolean;
+  /** The name of its Play button, when it is not the simulator's "Play 2,000 games". */
+  playName?: string;
   /** The text that shows the page has its answer, written from meta.json. */
-  answer: (meta: Meta) => string;
+  answer: (meta: Meta) => string | RegExp;
   /** The data tiers its "Built from" line names, from meta.json. */
   tiers: (meta: Meta) => readonly Tier[];
 }
@@ -197,8 +296,10 @@ interface SitePage {
 const ESTIMATE = "This is an estimate.";
 
 /** Every page of the site. Each page's own test checks its answer and its "Built from" line. */
+// The Team builder's first visit, the swap and the trade are all on teams.json's season (2026-27),
+// whose minutes are box scores, so box scores follow the projection's own tiers.
 const PAGES: readonly SitePage[] = [
-  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => m.provenance.projection.tiers },
+  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => [...m.provenance.projection.tiers, "box"] },
   {
     route: "/swap/",
     name: "Player swap",
@@ -206,11 +307,11 @@ const PAGES: readonly SitePage[] = [
       `/swap/?${encodeSwap({
         team: teamIdOf("OKC"),
         slots: [],
-        out: playerIdOf("Shai Gilgeous-Alexander"),
-        in: playerIdOf("Eric Piatkowski"),
+        out: rosterPlayerId("OKC", 0),
+        in: freePlayerId(),
       })}`,
     answer: () => ESTIMATE,
-    tiers: (m) => m.provenance.projection.tiers,
+    tiers: (m) => [...m.provenance.projection.tiers, "box"],
   },
   {
     route: "/trade/",
@@ -219,18 +320,26 @@ const PAGES: readonly SitePage[] = [
       `/trade/?${encodeTrade({
         a: teamIdOf("ATL"),
         b: teamIdOf("WAS"),
-        aOut: [playerIdOf("Jalen Johnson")],
-        bOut: [playerIdOf("Bub Carrington")],
+        aOut: [rosterPlayerId("ATL", 0)],
+        bOut: [rosterPlayerId("WAS", 0)],
         minutes: [],
       })}`,
     answer: () => ESTIMATE,
-    tiers: (m) => m.provenance.projection.tiers,
+    tiers: (m) => [...m.provenance.projection.tiers, "box"],
   },
   {
     route: "/simulator/",
     name: "Simulator",
     play: true,
     answer: () => ESTIMATE,
+    tiers: (m) => m.provenance.simulator.tiers,
+  },
+  {
+    route: "/season/",
+    name: "Season simulator",
+    play: true,
+    playName: "Play 2,000 seasons",
+    answer: () => /Usually between \d+ and \d+ wins/,
     tiers: (m) => m.provenance.simulator.tiers,
   },
   { route: "/fit/", name: "System fit", answer: () => ESTIMATE, tiers: (m) => m.provenance.fit.tiers },
@@ -248,7 +357,7 @@ for (const target of PAGES) {
     const meta = JSON.parse(realFile("meta.json")) as Meta;
     const watch = watchPage(page);
     await page.goto(target.link?.() ?? target.route);
-    if (target.play === true) await page.getByRole("button", PLAY).click();
+    if (target.play === true) await page.getByRole("button", playOf(target)).first().click();
     await expect(page.getByText(target.answer(meta), { exact: false }).first()).toBeVisible({
       timeout: 5000,
     });
@@ -288,6 +397,11 @@ test("no table scrolls inside its box at any width", async ({ page }) => {
 
 const PLAY = { name: "Play 2,000 games", exact: true } as const;
 
+/** The Play button of a page: the simulator's, or the page's own when it has one. */
+function playOf(target: SitePage): { name: string; exact: true } {
+  return { name: target.playName ?? PLAY.name, exact: true };
+}
+
 /**
  * Bytes a first visit moves over the network, gzipped the way a host would send them. A page with
  * a run (the simulator) is measured after Play, so the files the run loads count too. A body that
@@ -312,7 +426,7 @@ async function firstVisitBytes(
     await page.waitForLoadState("networkidle");
   }
   if (target.play === true) {
-    await page.getByRole("button", PLAY).click();
+    await page.getByRole("button", playOf(target)).first().click();
     await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
       timeout: 5000,
     });

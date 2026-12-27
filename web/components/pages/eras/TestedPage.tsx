@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { WithData } from "@/components/pages/frame";
 import { STAT_ROWS, statName } from "@/components/pages/eras/eraLogic";
@@ -12,6 +12,9 @@ import {
   learnedPullSentence,
   lineupSentence,
   scorePair,
+  seasonRangeSentence,
+  seasonTestRow,
+  seasonZSentence,
   shrinkErrorSentence,
   shrinkSimulatorSentence,
   splitEraTests,
@@ -23,8 +26,8 @@ import {
 } from "@/components/pages/eras/testedLogic";
 import { count, percent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
-import { tierWords } from "@/components/ui/words";
-import type { Coverage, Meta, SimFile, TestResult } from "@/lib/data/types";
+import { TWICE_SCORED_SENTENCE, tierWords } from "@/components/ui/words";
+import type { Coverage, Meta, SeasonIndex, SimFile, TestResult } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 
 import styles from "@/components/pages/eras/TestedPage.module.css";
@@ -233,9 +236,54 @@ function TestGroup({
   );
 }
 
+/** The section ids the page draws. An address hash scrolls only when it is one of these. */
+const SECTION_IDS: readonly string[] = [
+  "results",
+  "season-simulator",
+  "coverage",
+  "likely",
+  "pulled",
+  "made-of",
+  "tested-before",
+  "unknown",
+];
+
+/**
+ * Scrolls to the section the address names, once, after the sections are drawn. The page draws
+ * after its files load, so the browser's own jump to the hash finds nothing. It does nothing when
+ * the visitor has already scrolled or the hash is not a section.
+ */
+function OpenAtHash(): null {
+  // Strict mode runs mount effects twice in development; the ref keeps this to one scroll.
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current) return;
+    done.current = true;
+    const id = window.location.hash.slice(1);
+    if (!SECTION_IDS.includes(id) || window.scrollY > 0) return;
+    const panel = document.getElementById(id);
+    if (panel === null) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panel.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  }, []);
+  return null;
+}
+
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
-export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lineup: string }) {
-  const counts = tallies(meta.tests);
+export function TestedBody({
+  meta,
+  lineup,
+  seasonTest,
+}: {
+  readonly meta: Meta;
+  readonly lineup: string;
+  /** The season simulator's test, from seasons/index.json. */
+  readonly seasonTest: SeasonIndex["test"];
+}) {
+  // The season simulator's row is shown in the results, so it counts with the others.
+  const seasonRow = seasonTestRow(seasonTest);
+  const shownTests = [...meta.tests, seasonRow];
+  const counts = tallies(shownTests);
   const groups: ToolGroup[] = groupByTool(meta.tests);
   // The range sentence looks at the net rating alone: the other measures would always trigger it.
   const netBelow = meta.coverage.net.coverage < meta.coverage.net.nominal;
@@ -248,6 +296,7 @@ export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lin
   const { shrink, ratings } = meta;
   return (
     <article className={styles.page}>
+      <OpenAtHash />
       <h1>How it was tested</h1>
       <p className={styles.lead}>
         Most tools were tested on seasons or players they had not learned from; each row says which.
@@ -257,7 +306,7 @@ export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lin
       <section id="results" aria-labelledby="results-title">
         <h2 id="results-title">Wins, ties and losses</h2>
         <p>{countSentence(counts)}</p>
-        <p>With {meta.tests.length} comparisons a few can come out well or badly by luck.</p>
+        <p>With {shownTests.length} comparisons a few can come out well or badly by luck.</p>
         {groups.map((group) => (
           <TestGroup
             key={group.tool ?? "shown-only-here"}
@@ -271,6 +320,18 @@ export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lin
             <p>{lineup}</p>
           </>
         )}
+      </section>
+
+      <section id="season-simulator" aria-labelledby="season-simulator-title">
+        <h2 id="season-simulator-title">Season simulator</h2>
+        <p>
+          It predicted how many wins each team had in the test seasons, given the real minutes of
+          those seasons. That is not a forecast made before a season.
+        </p>
+        <ResultTable tests={[seasonRow]} name="Season simulator" />
+        <p>{seasonZSentence(seasonTest)}</p>
+        <p>{seasonRangeSentence(seasonTest)}</p>
+        <p>{TWICE_SCORED_SENTENCE}</p>
       </section>
 
       <section id="coverage" aria-labelledby="coverage-title">
@@ -347,10 +408,16 @@ export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lin
   );
 }
 
-/** The two files the testing page reads: meta.json for the results, sim.json for the lineup check. */
-async function loadTestedFiles(source: PageSource): Promise<{ meta: Meta; sim: SimFile }> {
-  const [meta, sim] = await Promise.all([source.data.loadMeta(), source.data.loadSim()]);
-  return { meta, sim };
+/** The files the testing page reads: meta.json for the results, sim.json for the lineup check, and the season index for the season test. */
+async function loadTestedFiles(
+  source: PageSource,
+): Promise<{ meta: Meta; sim: SimFile; index: SeasonIndex }> {
+  const [meta, sim, index] = await Promise.all([
+    source.data.loadMeta(),
+    source.data.loadSim(),
+    source.data.loadSeasonIndex(),
+  ]);
+  return { meta, sim, index };
 }
 
 /** The testing page. It reads two files and no engine, so it has no address to keep. */
@@ -358,7 +425,11 @@ export function TestedPage({ source }: { readonly source: PageSource }) {
   return (
     <WithData load={() => loadTestedFiles(source)} loadKey="tested" minHeight={480}>
       {(files) => (
-        <TestedBody meta={files.meta} lineup={lineupSentence(files.sim.lineupCheck)} />
+        <TestedBody
+          meta={files.meta}
+          lineup={lineupSentence(files.sim.lineupCheck)}
+          seasonTest={files.index.test}
+        />
       )}
     </WithData>
   );

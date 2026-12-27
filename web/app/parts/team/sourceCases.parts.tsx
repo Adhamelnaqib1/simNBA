@@ -30,6 +30,37 @@ export function failFirstSwap(source: PageSource): PageSource {
   return { ...source, engine: { ...source.engine, swap } };
 }
 
+/** The first request for one season's file fails, so Retry in the team picker can be tested. */
+export function failSeasonOnce(source: PageSource, season: string): PageSource {
+  let asked = false;
+  const loadSeason = async (name: string) => {
+    if (name === season && !asked) {
+      asked = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return source.data.loadSeason(name);
+  };
+  return { ...source, data: { ...source.data, loadSeason } };
+}
+
+/** One season's file has no team with this id, as a season the team did not play in would have. */
+export function withoutTeamIn(source: PageSource, season: string, teamId: number): PageSource {
+  const loadSeason = async (name: string) => {
+    const file = await source.data.loadSeason(name);
+    return name === season ? { ...file, teams: file.teams.filter((t) => t.id !== teamId) } : file;
+  };
+  return { ...source, data: { ...source.data, loadSeason } };
+}
+
+/** Every request for one season's file waits `ms`, so an answer for that season can arrive after the reader has moved on. */
+export function delaySeason(source: PageSource, season: string, ms: number): PageSource {
+  const loadSeason = async (name: string) => {
+    if (name === season) await new Promise((resolve) => setTimeout(resolve, ms));
+    return source.data.loadSeason(name);
+  };
+  return { ...source, data: { ...source.data, loadSeason } };
+}
+
 /** Every answer to the team question names a problem: too few players, so the page shows its problem note. */
 export function withTeamProblem(source: PageSource): PageSource {
   const team = async (): Promise<Outcome<TeamAnswer>> => ({ ok: false, problem: { kind: "too_few_players", count: 3 } });
