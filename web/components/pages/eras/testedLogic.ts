@@ -2,11 +2,47 @@
  * Counts for the "How it was tested" page. The counts come from meta.tests; this only adds them up
  * and writes the sentence that says them.
  */
-import { count, percent, plain } from "@/components/ui/format";
-import type { SimFile, TestResult, ToolPage, Verdict } from "@/lib/data/types";
+import { count, percent, plain, sharePercent } from "@/components/ui/format";
+import type { SeasonIndex, SimFile, TestResult, ToolPage, Verdict } from "@/lib/data/types";
 import { STAT_ROWS } from "@/components/pages/eras/eraLogic";
 
 export type Tallies = Record<Verdict, number>;
+
+/** The usual two-sided 95% line for a clear difference in standard errors, as the System fit page uses it. */
+const CLEAR_Z = 1.96;
+
+/**
+ * The season simulator's test as one row of the results table, so it reads like the other models'
+ * rows: its typical miss in wins against last season's win share.
+ */
+export function seasonTestRow(test: SeasonIndex["test"]): TestResult {
+  return {
+    key: "season-simulator",
+    pages: [],
+    stat: null,
+    model: "Season simulator",
+    target: "Wins of each team",
+    baseline: "Last season's win share",
+    metric: "typical miss in wins",
+    modelScore: test.rmse,
+    baselineScore: test.baselineRmse,
+    z: test.z,
+    verdict: test.verdict,
+    n: test.n,
+    heldout: test.heldout,
+  };
+}
+
+/** The gap between the model and its baseline in standard errors, against the line for a clear difference. */
+export function seasonZSentence(test: SeasonIndex["test"]): string {
+  return `The gap is ${plain(Math.abs(test.z), 1)} standard errors, and a clear difference needs ${plain(CLEAR_Z, 2)}.`;
+}
+
+/** How many real win totals fell inside the 95% range, as a count and a share. */
+export function seasonRangeSentence(test: SeasonIndex["test"]): string {
+  const share = test.n === 0 ? 0 : test.held / test.n;
+  return `${count(test.held)} of ${count(test.n)} real win totals (${sharePercent(share)}) were inside the 95% range.`;
+}
 
 /** How many comparisons ended each way. */
 export function tallies(tests: readonly TestResult[]): Tallies {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { TestedBody } from "@/components/pages/eras/TestedPage";
-import type { Meta } from "@/lib/data/types";
+import type { Meta, SeasonIndex } from "@/lib/data/types";
 
 /** The fixture's meta.json, as the exporter wrote it. */
 function fixtureMeta(): Meta {
@@ -13,10 +13,25 @@ function fixtureMeta(): Meta {
   ) as Meta;
 }
 
+/** The season simulator's test as seasons/index.json holds it: a miss of 9.8 wins against 12.7. */
+const SEASON_TEST: SeasonIndex["test"] = {
+  rmse: 9.8,
+  baselineRmse: 12.7,
+  z: 2.57,
+  verdict: "beats",
+  n: 60,
+  held: 54,
+  heldout: "Test seasons 2024-25 and 2025-26",
+};
+
 /** The markup of the testing page's body, with the apostrophes React escapes put back. */
 function pageMarkup(): string {
   const markup = renderToStaticMarkup(
-    createElement(TestedBody, { meta: fixtureMeta(), lineup: "The lineups check passed." }),
+    createElement(TestedBody, {
+      meta: fixtureMeta(),
+      lineup: "The lineups check passed.",
+      seasonTest: SEASON_TEST,
+    }),
   );
   return markup.replace(/&#x27;/g, "'");
 }
@@ -34,6 +49,29 @@ describe("testing page: tested before", () => {
     expect(tested).toContain(
       "<p>The test seasons 2024-25 and 2025-26 were scored again after the seasons 1996-97 to " +
         "2006-07 were added, so they are not a completely fresh test.</p>",
+    );
+  });
+});
+
+describe("testing page: season simulator", () => {
+  it("says what was predicted, against which baseline, and how the result reads", () => {
+    const seasons = section(pageMarkup(), "season-simulator");
+    expect(seasons).toContain('<h2 id="season-simulator-title">Season simulator</h2>');
+    expect(seasons).toContain(
+      "It predicted how many wins each team had in the test seasons, given the real minutes of those seasons. " +
+        "That is not a forecast made before a season.",
+    );
+    expect(seasons).toContain("Last season's win share");
+    expect(seasons).toContain("typical miss in wins, Test seasons 2024-25 and 2025-26");
+    expect(seasons).toContain("Beats");
+    expect(seasons).toContain("The gap is 2.6 standard errors, and a clear difference needs 1.96.");
+    expect(seasons).toContain("54 of 60 real win totals (90%) were inside the 95% range.");
+  });
+
+  it("says the two seasons were scored twice, the second time after the 1996-97 refit", () => {
+    expect(section(pageMarkup(), "season-simulator")).toContain(
+      "These two seasons were scored twice: the second time after the ratings were refitted from 1996-97, " +
+        "with the same method.",
     );
   });
 });

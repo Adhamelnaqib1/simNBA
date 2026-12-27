@@ -12,6 +12,9 @@ import {
   learnedPullSentence,
   lineupSentence,
   scorePair,
+  seasonRangeSentence,
+  seasonTestRow,
+  seasonZSentence,
   shrinkErrorSentence,
   shrinkSimulatorSentence,
   splitEraTests,
@@ -24,7 +27,7 @@ import {
 import { count, percent } from "@/components/ui/format";
 import sr from "@/components/ui/srOnly.module.css";
 import { tierWords } from "@/components/ui/words";
-import type { Coverage, Meta, SimFile, TestResult } from "@/lib/data/types";
+import type { Coverage, Meta, SeasonIndex, SimFile, TestResult } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
 
 import styles from "@/components/pages/eras/TestedPage.module.css";
@@ -234,7 +237,16 @@ function TestGroup({
 }
 
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
-export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lineup: string }) {
+export function TestedBody({
+  meta,
+  lineup,
+  seasonTest,
+}: {
+  readonly meta: Meta;
+  readonly lineup: string;
+  /** The season simulator's test, from seasons/index.json. */
+  readonly seasonTest: SeasonIndex["test"];
+}) {
   const counts = tallies(meta.tests);
   const groups: ToolGroup[] = groupByTool(meta.tests);
   // The range sentence looks at the net rating alone: the other measures would always trigger it.
@@ -271,6 +283,21 @@ export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lin
             <p>{lineup}</p>
           </>
         )}
+      </section>
+
+      <section id="season-simulator" aria-labelledby="season-simulator-title">
+        <h2 id="season-simulator-title">Season simulator</h2>
+        <p>
+          It predicted how many wins each team had in the test seasons, given the real minutes of
+          those seasons. That is not a forecast made before a season.
+        </p>
+        <ResultTable tests={[seasonTestRow(seasonTest)]} name="Season simulator" />
+        <p>{seasonZSentence(seasonTest)}</p>
+        <p>{seasonRangeSentence(seasonTest)}</p>
+        <p>
+          These two seasons were scored twice: the second time after the ratings were refitted from
+          1996-97, with the same method.
+        </p>
       </section>
 
       <section id="coverage" aria-labelledby="coverage-title">
@@ -347,10 +374,16 @@ export function TestedBody({ meta, lineup }: { readonly meta: Meta; readonly lin
   );
 }
 
-/** The two files the testing page reads: meta.json for the results, sim.json for the lineup check. */
-async function loadTestedFiles(source: PageSource): Promise<{ meta: Meta; sim: SimFile }> {
-  const [meta, sim] = await Promise.all([source.data.loadMeta(), source.data.loadSim()]);
-  return { meta, sim };
+/** The files the testing page reads: meta.json for the results, sim.json for the lineup check, and the season index for the season test. */
+async function loadTestedFiles(
+  source: PageSource,
+): Promise<{ meta: Meta; sim: SimFile; index: SeasonIndex }> {
+  const [meta, sim, index] = await Promise.all([
+    source.data.loadMeta(),
+    source.data.loadSim(),
+    source.data.loadSeasonIndex(),
+  ]);
+  return { meta, sim, index };
 }
 
 /** The testing page. It reads two files and no engine, so it has no address to keep. */
@@ -358,7 +391,11 @@ export function TestedPage({ source }: { readonly source: PageSource }) {
   return (
     <WithData load={() => loadTestedFiles(source)} loadKey="tested" minHeight={480}>
       {(files) => (
-        <TestedBody meta={files.meta} lineup={lineupSentence(files.sim.lineupCheck)} />
+        <TestedBody
+          meta={files.meta}
+          lineup={lineupSentence(files.sim.lineupCheck)}
+          seasonTest={files.index.test}
+        />
       )}
     </WithData>
   );
