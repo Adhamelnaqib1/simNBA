@@ -414,7 +414,7 @@ The commands live in **`.claude/project.env`** so the hooks and this file can ne
 | App | Static site under `web/`: Next.js App Router with static export, React, React Aria Components, own CSS (user decision 2026-12-22, replaces Streamlit). The browser computes every answer from files the Python exporters write to `web/public/data/` (gitignored). Rules, commands and hosting: `web/README.md` |
 | Directories off-limits | `.claude/hooks/`, `.claude/settings.json`, `.env*`, `.venv/`, `data/raw/`, `/Users/a/PossessionMaxxing`, `/Users/a/PycharmProjects/StephScore` |
 | Plans and ledgers | `docs/plans/<yyyy-mm-dd>-simnba-p<N>-<slug>.md` and `.ledger.md` (templates in `docs/plans/_TEMPLATE.*`) |
-| Season scope (user decisions 2026-12-16) | Game logs from 1979-80; season-level tiers from their first season (Section 14); PBP + rotation backfill from 2007-08; last complete season 2025-26 |
+| Season scope (user decisions 2026-12-16; PBP start changed 2026-12-23) | Game logs from 1979-80; season-level tiers from their first season (Section 14); PBP + rotations from 1996-97, their first season (was 2007-08, see `docs/plans/2026-12-23-simnba-pbp-1996.md`); last complete season 2025-26 |
 | Reference data | `data/reference/` (committed, hand-maintained): `coach_changes.csv`, unverified recall until checked against rosters |
 
 The resolved commands are the definition of "verified." When you change tooling, update `.claude/project.env` in the same commit.

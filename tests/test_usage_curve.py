@@ -18,6 +18,7 @@ from scipy.sparse.linalg import lsqr
 from simnba.config import DUCKDB_PATH
 from simnba.usage_curve import (
     BASES,
+    FIRST_PBP_YEAR,
     UsageCurve,
     _arrays,
     _basis_columns,
@@ -125,6 +126,8 @@ def weighted_slope(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
         ("Free Throw Flagrant 1 of 1", False),
         ("Free Throw Clear Path 1 of 2", True),
         ("Free Throw Clear Path 2 of 2", False),
+        # bare first shot of a flagrant pair: its "Flagrant 1 of 2" partner starts the trip
+        ("Free Throw Clear Path", False),
     ],
 )
 def test_classify_ft_sub_type(sub_type: str, expected: bool) -> None:
@@ -132,11 +135,34 @@ def test_classify_ft_sub_type(sub_type: str, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    "sub_type", ["", "Free Throw", "Free Throw 4 of 2", "Jump Shot", "Free Throw X 1 of 2"]
+    "sub_type",
+    [
+        "",
+        "Free Throw",
+        "Free Throw Flagrant",
+        "Free Throw 4 of 2",
+        "Jump Shot",
+        "Free Throw X 1 of 2",
+    ],
 )
 def test_classify_ft_sub_type_unknown_raises(sub_type: str) -> None:
     with pytest.raises(ValueError, match="free-throw sub_type"):
         classify_ft_sub_type(sub_type)
+
+
+def test_flagrant_pair_counts_one_trip_and_two_shots() -> None:
+    # Old PBP labels a flagrant pair "Clear Path" (no "n of m") then "Flagrant 1 of 2"
+    pbp = pd.DataFrame(
+        {
+            "season": ["1996-97", "1996-97"],
+            "person_id": [213, 213],
+            "action_type": ["Free Throw", "Free Throw"],
+            "sub_type": ["Free Throw Clear Path", "Free Throw Flagrant 1 of 2"],
+        }
+    )
+    counts = count_ft_trips(pbp)
+    assert int(counts["fta"].sum()) == 2
+    assert int(counts["trips"].sum()) == 1
 
 
 def make_pbp(fta_per_player: dict[int, int], season: str = "2015-16") -> pd.DataFrame:
@@ -180,7 +206,7 @@ def test_count_ft_trips_ignores_non_free_throws_and_other_seasons() -> None:
 def test_fit_ft_trip_coef_rejects_pre_pbp_era_and_empty() -> None:
     con = duckdb.connect(":memory:")
     with pytest.raises(ValueError, match="before"):
-        fit_ft_trip_coef(con, ["2005-06"])
+        fit_ft_trip_coef(con, ["1995-96"])
     with pytest.raises(ValueError, match="empty"):
         fit_ft_trip_coef(con, [])
 
@@ -661,3 +687,30 @@ def test_guards_follow_config_heldout_seasons_in_a_fresh_interpreter() -> None:
         [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_pbp_era_for_k_starts_in_1996() -> None:
+    assert FIRST_PBP_YEAR == 1996
+
+
+def test_real_flagrant_pair_counts_one_trip_and_two_shots() -> None:
+    # Game 0029600007, 1996-97, period 3 at 7:52 (action_ids 269-273): a foul, the bare "Clear
+    # Path" free throw, a team rebound, a substitution and "Flagrant 1 of 2".
+    rows = [
+        ("Foul", "Flagrant Type 1"),
+        ("Free Throw", "Free Throw Clear Path"),
+        ("Rebound", "Unknown"),
+        ("Substitution", ""),
+        ("Free Throw", "Free Throw Flagrant 1 of 2"),
+    ]
+    pbp = pd.DataFrame(
+        {
+            "season": "1996-97",
+            "person_id": 213,
+            "action_type": [action for action, _ in rows],
+            "sub_type": [sub for _, sub in rows],
+        }
+    )
+    counts = count_ft_trips(pbp)
+    assert int(counts["fta"].sum()) == 2
+    assert int(counts["trips"].sum()) == 1

@@ -699,7 +699,7 @@ test("each kind of problem shows its sentence in a status note", async ({ page }
     "The minutes do not add up to a number, so set them again.",
     "The minutes for Mateo Ñúñez-Ruiz are not a number from 0 to 48, so set them again.",
     "A team needs five players with minutes. Lanterns has 4, so give another player minutes or add one.",
-    "Mateo Ñúñez-Ruiz is on both sides, so take Mateo Ñúñez-Ruiz off one of them.",
+    "Mateo Ñúñez-Ruiz is listed twice, so take one of them off.",
     "Unknown player is not in this data, so pick someone else.",
     "There is not enough data on Mateo Ñúñez-Ruiz for this, so pick someone else.",
     "Mateo Ñúñez-Ruiz did not play in 1995-96, so pick another season.",

@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings, read_stints
 from simnba.app_seasons import check_conference_pattern, last_played_date, season_pairs
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.era_data import load_possession_coef
 from simnba.exposure import team_game_poss
 from simnba.projection import oncourt_shares, project_teams, team_ratings
@@ -180,6 +182,15 @@ def test_draw_rounding_error_is_below_tolerance() -> None:
         * ex.DRAW_SCALE
     )
     assert np.abs(decoded[:2] - values[0]).max() < 0.005
+
+
+def test_draw_scale_is_the_coarsest_power_of_two_whose_rounding_error_is_below_the_limit() -> None:
+    # Rounding to a step of s is off by at most s / 2. The scale must keep that below the limit,
+    # and the next coarser step (2 * DRAW_SCALE, error DRAW_SCALE) must not, or the file is
+    # needlessly larger than it has to be.
+    assert ex.DRAW_SCALE / 2 < ex.ROUNDING_LIMIT
+    assert ex.DRAW_SCALE >= ex.ROUNDING_LIMIT
+    assert ex.DRAW_SCALE == 2.0**-7
 
 
 # ---------------------------------------------------------------- minutes
@@ -1099,12 +1110,12 @@ def _coverage_range_doc() -> dict[str, Any]:
     }
 
 
-def test_netbefore_says_it_has_no_allowance_and_no_pull_as_first_published() -> None:
+def test_netbefore_says_it_has_no_allowance_and_no_pull() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": _coverage_range_doc()}, summary)
     assert block["netBefore"]["what"] == (
         "Team net rating without the error allowance and without the pull toward the average, "
-        "as first published, given who really played"
+        "given who really played"
     )
     assert block["netBefore"]["held"] == 37
 
@@ -1476,6 +1487,129 @@ def test_real_player_teams_are_the_2026_27_roster_team_and_match_the_slots(
     assert zero <= no_slot
 
 
+# A past season's roster must match its game log: the players of that team who played it, and
+# nobody else. The check is on the log, so a traded player kept on one team only is caught.
+PAST_SLOT_MIN_SHARE = 0.05  # a share that rounds to 0.0 a game at one decimal
+
+
+def _past_roster_problems(
+    rosters: Mapping[str, Mapping[int, set[int]]],
+    minutes: Mapping[tuple[str, int, int], float],
+) -> list[str]:
+    """Every way a past season's rosters disagree with its game log (empty when they agree).
+
+    ``rosters`` is season -> team -> slotted player ids; ``minutes`` is (season, team, player) ->
+    minutes in the game log, above 0. A player's share of a game is 240 times his minutes over his
+    team's total in that season.
+    """
+    totals: dict[tuple[str, int], float] = {}
+    for (season, team, _), mins in minutes.items():
+        totals[(season, team)] = totals.get((season, team), 0.0) + mins
+    problems: list[str] = []
+    for (season, team, player), mins in sorted(minutes.items()):
+        slotted = player in rosters.get(season, {}).get(team, set())
+        share = 240.0 * mins / totals[(season, team)]
+        if not slotted and share >= PAST_SLOT_MIN_SHARE:
+            problems.append(
+                f"{season} team {team}: player {player} played {share:.2f} a game, no slot"
+            )
+    for season, teams in sorted(rosters.items()):
+        for team, players in sorted(teams.items()):
+            for player in sorted(players):
+                if (season, team, player) not in minutes:
+                    problems.append(f"{season} team {team}: slot for player {player}, no minutes")
+    return problems
+
+
+def test_past_roster_check_passes_when_slots_match_the_log() -> None:
+    minutes = {("2000-01", 10, 1): 1000.0, ("2000-01", 10, 2): 1000.0}
+    minutes |= {("2000-01", 20, 1): 500.0, ("2000-01", 20, 3): 1500.0}
+    rosters = {"2000-01": {10: {1, 2}, 20: {1, 3}}}
+    assert _past_roster_problems(rosters, minutes) == []
+
+
+def test_past_roster_check_names_a_traded_player_kept_on_one_team() -> None:
+    # Player 1 played 500 of team 20's 2000 minutes, about 60 a game, but has no slot there.
+    minutes = {("2000-01", 10, 1): 1000.0, ("2000-01", 10, 2): 1000.0}
+    minutes |= {("2000-01", 20, 1): 500.0, ("2000-01", 20, 3): 1500.0}
+    rosters = {"2000-01": {10: {1, 2}, 20: {3}}}
+    problems = _past_roster_problems(rosters, minutes)
+    assert problems == ["2000-01 team 20: player 1 played 60.00 a game, no slot"]
+
+
+def test_past_roster_check_names_a_slot_with_no_minutes() -> None:
+    minutes = {("2000-01", 10, 1): 1000.0, ("2000-01", 10, 2): 1000.0}
+    rosters = {"2000-01": {10: {1, 2, 99}}}
+    assert _past_roster_problems(rosters, minutes) == [
+        "2000-01 team 10: slot for player 99, no minutes"
+    ]
+
+
+def test_past_roster_check_allows_a_share_that_rounds_to_zero() -> None:
+    # 1 minute of 10,000 is 0.02 a game, under the 0.05 limit, so no slot is needed.
+    minutes = {("2000-01", 10, 1): 5000.0, ("2000-01", 10, 2): 4999.0, ("2000-01", 10, 3): 1.0}
+    rosters = {"2000-01": {10: {1, 2}}}
+    assert _past_roster_problems(rosters, minutes) == []
+
+
+@real
+def test_real_past_season_rosters_match_the_game_logs(real_export: Path) -> None:
+    """Every past season file: its slots are players of that team in the game log, and every
+    player of the log without a slot rounds to 0.0 minutes a game. The 2026-27 file is not
+    checked here: its minutes come from the current database, not this log."""
+    assert REAL_MAIN is not None
+    rosters: dict[str, dict[int, set[int]]] = {}
+    for path in sorted((real_export / "seasons").glob("*.json")):
+        if path.name == "index.json" or path.stem == "2026-27":
+            continue
+        doc = _json(path)
+        rosters[doc["season"]] = {
+            int(t["id"]): {int(s["playerId"]) for s in t["roster"]} for t in doc["teams"]
+        }
+    con = duckdb.connect(f"{REAL_MAIN}/data/simnba.duckdb", read_only=True)
+    try:
+        rows = con.execute(
+            'SELECT season, team_id, player_id, SUM("min") FROM raw_leaguegamelog__p '
+            "WHERE season BETWEEN '2007-08' AND '2025-26' AND \"min\" > 0 "
+            "GROUP BY season, team_id, player_id"
+        ).fetchall()
+    finally:
+        con.close()
+    minutes = {(str(s), int(t), int(p)): float(m) for s, t, p, m in rows}
+    assert len(rosters) == 19
+    assert _past_roster_problems(rosters, minutes) == []
+
+
+def _season_index_problems(index_seasons: list[str], files: list[str]) -> list[str]:
+    """Seasons listed in seasons/index.json that have no file, and files not listed."""
+    listed, present = set(index_seasons), set(files)
+    problems = [f"{season} is listed with no file" for season in sorted(listed - present)]
+    problems += [f"{season} has a file but is not listed" for season in sorted(present - listed)]
+    return problems
+
+
+@real
+def test_real_season_index_lists_exactly_the_season_files(real_export: Path) -> None:
+    """A year in seasons/index.json without its file lets the page offer a season it cannot load."""
+    index = _json(real_export / "seasons" / "index.json")["seasons"]
+    files = [p.stem for p in (real_export / "seasons").glob("*.json") if p.name != "index.json"]
+    assert _season_index_problems(index, files) == []
+    assert index == sorted(files, reverse=True)
+    assert len(set(index)) == len(index)
+
+
+def test_season_index_check_names_a_listed_year_without_its_file() -> None:
+    assert _season_index_problems(["2026-27", "1999-00"], ["2026-27"]) == [
+        "1999-00 is listed with no file"
+    ]
+
+
+def test_season_index_check_names_a_file_the_index_leaves_out() -> None:
+    assert _season_index_problems(["2026-27"], ["2026-27", "1999-00"]) == [
+        "1999-00 has a file but is not listed"
+    ]
+
+
 @real
 def test_real_run_refuses_team_lists_that_disagree_with_the_rosters(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1685,11 +1819,11 @@ def test_real_coverage_cells_are_the_saved_cells(real_export: Path) -> None:
         assert exported[name]["held"] == int(cell["hits"]), name
         assert exported[name]["n"] == int(cell["n"]), name
         assert exported[name]["coverage"] == pytest.approx(float(cell["rate"]), abs=1e-12), name
-    # netBefore: the 37 of 60 held-out team seasons whose actual net sits in the published range.
+    # netBefore: the 36 of 60 held-out team seasons whose actual net sits in the published range.
     proj = pd.read_parquet(main / "outputs/phase4/projection.parquet")
     held = proj[proj["season"].isin(["2024-25", "2025-26"])]
     inside = (held["net_actual"] >= held["net_lo"]) & (held["net_actual"] <= held["net_hi"])
-    assert int(inside.sum()) == int(cells["netBefore"]["hits"]) == 37
+    assert int(inside.sum()) == int(cells["netBefore"]["hits"]) == 36
 
 
 @real
@@ -1773,7 +1907,8 @@ def test_real_field_names_and_player_positions_are_the_source_ones(real_export: 
     try:
         logs = con.execute(
             "SELECT DISTINCT season, team_id, team_abbreviation, team_name "
-            "FROM raw_leaguegamelog__t WHERE season BETWEEN '2007-08' AND '2025-26'"
+            "FROM raw_leaguegamelog__t WHERE season BETWEEN ? AND '2025-26'",
+            [PBP_BACKFILL_FIRST_SEASON],
         ).fetchall()
         rosters = con.execute(
             "SELECT player_id, season, position FROM raw_commonteamroster__commonteamroster "
@@ -1972,7 +2107,7 @@ def test_real_lineup_style_and_missing_usage_are_the_saved_values(real_export: P
     assert sim["verdict"] == check["verdict"]
     assert sim["difference"] == pytest.approx(float(check["difference"]), rel=1e-12)
     assert sim["z"] == pytest.approx(float(check["z_two_team"]), rel=1e-12)
-    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2454
+    assert sim["n"] == sum(int(s["n_games"]) for s in check["per_season"].values()) == 2451
     assert sim["verdict"] == (
         "sampled_worse" if float(check["z_two_team"]) >= NORMAL_95 else "sampled_ok"
     )
@@ -2000,7 +2135,16 @@ def test_real_field_and_units_and_pace_match_the_stints(real_export: Path) -> No
     main, _ = _real_inputs()
     assert REAL_CURRENT_DB is not None
     field = _json(real_export / "field.json")["seasons"]
-    assert len(field) == 570
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        (team_seasons,) = con.execute(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT season, team_id FROM raw_leaguegamelog__t "
+            "WHERE season BETWEEN ? AND '2025-26')",
+            [PBP_BACKFILL_FIRST_SEASON],
+        ).fetchone()
+    finally:
+        con.close()
+    assert len(field) == team_seasons
     by_season: dict[str, dict[int, dict[str, Any]]] = {}
     for row in field:
         by_season.setdefault(row["season"], {})[int(row["teamId"])] = row
@@ -2374,7 +2518,7 @@ def test_net_row_and_net_before_row_read_their_own_saved_cells() -> None:
     summary = {"coverage": {"scaled_actual": {"both": _cell(19, 20)}}}
     block = ex.coverage_block({"coverage": coverage}, summary)
     assert block["net"]["held"] == 51  # the after cell; before_no_miss holds 40
-    assert block["netBefore"]["held"] == 37  # as first published; before_no_miss holds 40
+    assert block["netBefore"]["held"] == 37  # the netBefore cell; before_no_miss holds 40
 
 
 def test_field_row_takes_offence_and_defence_from_their_own_columns() -> None:

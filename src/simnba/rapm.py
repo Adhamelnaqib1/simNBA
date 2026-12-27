@@ -1,6 +1,6 @@
 """RAPM: regularised adjusted plus-minus from stints (Phase 3, M6 and T11).
 
-Data tier: play-by-play + rotations (stints, 2007-08 onwards in this project's backfill).
+Data tier: play-by-play + rotations (stints, 1996-97 onwards in this project's backfill).
 
 Model. Every stint gives two offence rows, one per team on offence. For a row,
 ``y = 100 * pts_off / poss_off`` with weight ``poss_off``; a row with no possession for the

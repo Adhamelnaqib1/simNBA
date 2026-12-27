@@ -17,7 +17,7 @@ from scipy.optimize import brentq
 from scipy.stats import norm
 from test_rapm import make_stints, make_truth
 
-from simnba import app_range
+from simnba import app_export, app_lineups, app_range
 from simnba.app_model import fit_app_rapm
 from simnba.app_range import (
     BacktestJob,
@@ -48,6 +48,7 @@ from simnba.app_range import (
     team_draws,
     team_miss,
 )
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.phase2 import HELDOUT_SEASONS
 from simnba.projection import oncourt_shares, project_teams, rating_noise_sd
 
@@ -156,6 +157,13 @@ def _hand_world() -> tuple[pd.DataFrame, pd.DataFrame, dict[str, np.ndarray]]:
 
 
 # --- projection: the draws reproduce project_teams --------------------------------------
+
+
+def test_app_start_seasons_follow_the_play_by_play_backfill_config() -> None:
+    # The play-by-play tier starts in PBP_BACKFILL_FIRST_SEASON; the app must not keep 2007-08.
+    assert app_export.FIRST_FIELD_SEASON == PBP_BACKFILL_FIRST_SEASON
+    assert app_lineups.STINT_FIRST == PBP_BACKFILL_FIRST_SEASON
+    assert app_range.FIRST_SEASON == PBP_BACKFILL_FIRST_SEASON
 
 
 def test_team_draws_match_project_teams_point_and_zero_noise() -> None:
@@ -1339,3 +1347,12 @@ def test_forward_stage_learns_the_miss_from_the_scaled_rows(tmp_path: Path) -> N
     for r in RATINGS:
         assert out["by_origin"][o]["miss_sd"][r] == pytest.approx(expected[r], rel=1e-12)
     assert any(abs(expected[r] - unscaled[r]) > 1e-9 for r in RATINGS)  # the choice matters here
+
+
+def test_disclosure_gives_this_runs_net_hits_without_the_miss_and_shrink() -> None:
+    text = app_range._disclosure(36, 60)
+    assert text.startswith(
+        "The miss and the shrink were added after the first held-out test had shown the ranges "
+        "too narrow (without them, 36 of 60 for net in this run). "
+    )
+    assert "as published" not in text

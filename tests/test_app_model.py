@@ -25,6 +25,7 @@ from simnba.app_model import (
     run_ratings,
     season_range,
 )
+from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.exposure import COUNT_STATS
 from simnba.phase3 import FactorInputs
 from simnba.rapm import bootstrap_rapm_draws, fit_rapm
@@ -303,7 +304,7 @@ def test_saved_lam_reads_the_value_and_errors_when_missing(tmp_path: Path) -> No
 def test_main_fits_the_ratings_at_the_saved_lambda(tmp_path: Path) -> None:
     truth = make_truth()
     processed = tmp_path / "processed"
-    for k, season in enumerate(season_range("2007-08", "2023-24")):
+    for k, season in enumerate(season_range(PBP_BACKFILL_FIRST_SEASON, "2023-24")):
         stints = make_stints(truth, seed=k, n_games=8, season=season, game_prefix=season)
         _write_stints(processed, season, stints)
     phase3 = tmp_path / "phase3_models"

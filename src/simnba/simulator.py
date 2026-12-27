@@ -1,6 +1,6 @@
 """Possession-level game simulator (Phase 4, H) and the win-probability baselines.
 
-Data tiers used: play-by-play (stints, 2007-08+) for lineups, possessions and the points
+Data tiers used: play-by-play (stints, 1996-97+) for lineups, possessions and the points
 distribution; RAPM draws and the usage curve come from the box and play-by-play tiers.
 
 Everything here is a pure function: no database, no file IO. The Phase 4 runner loads the data

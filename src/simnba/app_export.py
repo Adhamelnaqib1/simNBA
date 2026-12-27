@@ -58,7 +58,7 @@ from simnba.app_seasons import (
     season_pairs,
     team_minutes,
 )
-from simnba.config import CURRENT_SEASON
+from simnba.config import CURRENT_SEASON, PBP_BACKFILL_FIRST_SEASON
 from simnba.era_data import load_possession_coef
 from simnba.era_regression import ENV as ERA_ENV
 from simnba.phase4 import NOMINAL_COVERAGE, pace_map, usage_inputs
@@ -92,9 +92,15 @@ CONTRACT_VERSION = 4
 LATEST_SEASON = "2025-26"
 # The season of the rosters teams.json and the Player.teams lists are read from (version 4).
 ROSTER_SEASON = CURRENT_SEASON
-# One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.0005 points,
-# which is below the 0.005 tolerance of the brief. At this step the Int16 range is +-32 points.
-DRAW_SCALE = 2.0**-10
+# The first season with a season file (seasons/<season>.json). Older seasons need the conference
+# exception and 29 teams first; the task that adds them moves this constant.
+FIRST_SEASON_FILE = "2007-08"
+# One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.004 points,
+# which is below ROUNDING_LIMIT (0.005). The next coarser step would give 0.0078, above it, so
+# 2^-7 is the coarsest step allowed. draws.bin holds 2,858 players since 1996-97, and a coarser
+# step compresses better, which keeps the first visit of a page under 1.5 MB gzipped. At this
+# step the Int16 range is +-256 points.
+DRAW_SCALE = 2.0**-7
 INT16_MAX = 32767
 # The five player columns of a stint (simulator and units use the same order).
 FIVE_COLS = ("p1", "p2", "p3", "p4", "p5")
@@ -202,7 +208,7 @@ def checked_statement(
 
 # ---------------------------------------------------------------- inputs
 
-FIRST_FIELD_SEASON = "2007-08"  # the first season with stints (the play-by-play tier)
+FIRST_FIELD_SEASON = PBP_BACKFILL_FIRST_SEASON  # the first season with stints (play-by-play)
 USAGE_FIRST = "1996-97"  # the box tier's usage (LeagueDashPlayerStats) starts here
 USAGE_LAST = (
     LATEST_SEASON  # usage is recorded fact, read through the latest season; nothing is fitted on it
@@ -1356,7 +1362,7 @@ def coverage_block(
         ),
         "netBefore": coverage_entry(
             "Team net rating without the error allowance and without the pull toward the average, "
-            f"as first published, {given}",
+            f"{given}",
             levels["net"]["before_phase4_as_published"]["by_season"]["both"],
         ),
         "change": coverage_entry(
@@ -1826,7 +1832,8 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         teams_now = current_team_records(now_info, now_roster, now_minutes, now_paces)
         check_player_teams(players, teams_now, now_roster[["player_id", "team_id"]])
         past = season_range(FIRST_FIELD_SEASON, LATEST_SEASON)
-        season_files = [past_season_doc(con, processed, s, known) for s in past]
+        file_seasons = season_range(FIRST_SEASON_FILE, LATEST_SEASON)
+        season_files = [past_season_doc(con, processed, s, known) for s in file_seasons]
         current_file = current_season_file(teams_now, ordered_games(current_schedule(current)))
         field = field_seasons(con, processed, past)
         team_ids = {as_int(t) for t in team_info["team_id"]}
@@ -1853,7 +1860,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     held = season_doc["heldout_seasons"]
     index = season_index(
         season_doc,
-        [ROSTER_SEASON, *reversed(past)],
+        [ROSTER_SEASON, *reversed(file_seasons)],
         heldout_text(held) if held else "",
     )
     out = Path(args.out)

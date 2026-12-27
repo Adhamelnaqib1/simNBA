@@ -9,24 +9,24 @@
       "teamId": 1610612760,
       "season": "2016-17"
     },
-    "homeWinShare": 0.598825,
+    "homeWinShare": 0.61435,
     "sims": 40000,
     "seed": 42
   },
   "season": {
     "teamId": 1610612748,
     "season": "2012-13",
-    "mean": 53.99415,
-    "sd": 7.158867106352256,
-    "low": 39.0,
-    "high": 67.0,
+    "mean": 55.52925,
+    "sd": 7.01583961744971,
+    "low": 41.0,
+    "high": 68.0,
     "lowBand": [
-      36.0,
-      41.0
+      38.0,
+      43.0
     ],
     "highBand": [
-      66.0,
-      69.0
+      67.0,
+      70.0
     ],
     "sims": 20000,
     "seed": 42
@@ -34,7 +34,7 @@
   "fingerprint": {
     "algorithm": "sha256",
     "files": {
-      "draws.bin": "4d403e11c124a41cc65debbd802dd10412a1f29e46a21554a48793c08fc9233a",
+      "draws.bin": "cd5fc7c39fd0b2ca1128d68fc1c0be7ce242377551073e7f7a7327717f4adbed",
       "eras/1980-81.json": "67047b46d05596b81388a9938da5f30b81821c3100082ae17bf67268f72b68a5",
       "eras/1981-82.json": "48e7353a76ede8d9d676a0128a4a206e2b0ad642a3d3552baa2e02a4abf1515f",
       "eras/1982-83.json": "7ee01c8c913d976cefe44a802677ae2d32da17eec4e08a4b99e434ed8c8d82bf",
@@ -81,35 +81,35 @@
       "eras/2023-24.json": "68fcf743c3f12e9ba0b2ea3ae9a17e95922301835197cf16e07d853a2e4ef327",
       "eras/index.json": "7231543289e928683258b70efd74d623adc59210ed9e411b04aa5246316b3b91",
       "eras/players.json": "4ea208f53f4f8b237841f64cbe7d8c1ce751b47980afff2084cf1718192848b5",
-      "field.json": "d68d5a4431013016b9d492f63b8f514810087436c3ab2af0da82bbaa21b51000",
+      "field.json": "30c5f08efa244ccedf2eba44a737479dfd8403e27966fedbdac5f3f3ee13627c",
       "fit.json": "f6a595037dfa20868cd796986dece73e5ca0ae026363d5909ae558bd10494ff0",
-      "league.json": "1e9c8e939a500b3a6e1a84e9a3b3d0662da731105da44c065351e539833369fd",
-      "meta.json": "229fcbab625c06702c1d7a6ee1f9c922836bae7ed3485776ffdd50a4275a01d8",
-      "players.json": "9c018c91d869fab0557fb4f4b145b88182679190663fa76d1f8cfe93e5628fdd",
+      "league.json": "9b00953ea9bb365db52faf6e55a248c94e316701ce6608dd510080b8628a6bca",
+      "meta.json": "ec7c29b72f4dbc0d881bfa6da807fe2583dfffd02d905acb5e3b45d5d7aa2656",
+      "players.json": "ad7e94be6a82ffe37b418ab91a01e5f7a77b1328fd308dd6ba00a2f01940422c",
       "seasons/2007-08.json": "a00edb2a802b7a77e5b95dc3d8f551528640cc8809b2c7087ef2c8879701b14c",
       "seasons/2008-09.json": "ec4706bbcb29773432a5fce6262e7b359eb2e25b35f0476138061674424e461d",
-      "seasons/2009-10.json": "e0dab03a88a35a7bbb5367e115a6895b8865d38ed809fddcabc9387edd587cd9",
-      "seasons/2010-11.json": "db9758936b1cde1d67761eff8ad28e4f8f7a1a6dfd82bfc3bab5b19f69549074",
+      "seasons/2009-10.json": "275aa9ea9294b77afe3e2ad9e4dbc08ea7582b888d71123063b2daa8e6f35932",
+      "seasons/2010-11.json": "0fd3af8e6e92565fa2ce99a6c26a8196a1ca2329fd693d8b3cc4c86ed7aad097",
       "seasons/2011-12.json": "cea94ab18366230d5a0a908250b1a23c67cd724d8430a47910c276689fd0807b",
-      "seasons/2012-13.json": "d2483555ac7f92fe259362daabcd734bd115d0afd4e9f4a1aa9fea4ae6a282b5",
-      "seasons/2013-14.json": "c2f7538db31f67c9d108fa54f2259e72bac1525082c243eea078272e1719b10a",
-      "seasons/2014-15.json": "b1f2fe9f95555f7f7af69658bb783ebacf0dcd0c0001491efff38536894e9296",
-      "seasons/2015-16.json": "8267183819d4e215672ddb7bc9b8f283e0d262576bc00be9cf309d9aaf1328db",
-      "seasons/2016-17.json": "71f210e0d0774561642a5edf09e7e21296f1aa63b0e029e2048478dd03dbeb4d",
+      "seasons/2012-13.json": "26047196299c443a19695ca9e5a660d4339df8c698f4d487824de6d5fbc52841",
+      "seasons/2013-14.json": "b792e5928c01b1dcec69d7941e57bbd761801ae29a81ab5463a6d515fbc1e761",
+      "seasons/2014-15.json": "6b6abfc3ba2527486433e67609a85e2dce5306ce0f6b086b607fb462847a8a28",
+      "seasons/2015-16.json": "63e5293901ccd146949387eb1ab9421f1406eb09ee2ee54ce16ae23e81658fe9",
+      "seasons/2016-17.json": "7473f980d443d932087b47a4c46cd57d3771cf15e05324e707c2360c8d4c4bc0",
       "seasons/2017-18.json": "2223a3b162e446782a25d69afad6a5d11358e4baf26fb8b19948828649209652",
-      "seasons/2018-19.json": "c83a3874672c13f213cdcc43782b4544c81ee1142ea5ba5b81e8eb93d86f8618",
+      "seasons/2018-19.json": "52b3efa8f6ddbf980a26b1a1c2a94e15c59831e4da35d6e571f92ed21d433e65",
       "seasons/2019-20.json": "c62d1d8c8c2ecd4ba7ec6810da50fbc1148305ed43d99ef16ca7d671c1f7bf7b",
       "seasons/2020-21.json": "05b34bd3a95388a37ccf9f2de0cbbcc4121cc414c06c5a0d89c81feddaa235f7",
-      "seasons/2021-22.json": "ddb24d4f03a84be6b9f2196c4189f7406d97aeb2720ce749b52e82f34e049094",
-      "seasons/2022-23.json": "d939773bde9ea034d0054493417ffc98cdfd03953328b9749955ec3ba001fb11",
-      "seasons/2023-24.json": "907c840f1e0d0ebdd55600e7abe427550c190432b8cbe3c001ea79a41ca01605",
+      "seasons/2021-22.json": "517a3d83547d2be1a0e6ff3eca199f11c9f1ee5662b86bcfaf6459253b0b5ef6",
+      "seasons/2022-23.json": "7da4bf8c807f949e5fe4e9f307e47f614582bce8a99a1915fe0b48e0f715f6f1",
+      "seasons/2023-24.json": "1edcd97d1a82533bb0d1f85d7c4daeeed3b1483677027a99fae543f0006bc546",
       "seasons/2024-25.json": "206e126bafee237fad9e1b5325b920a672cc31c9da948c86749b85d9ac2b5486",
-      "seasons/2025-26.json": "8d791635cb93748adaa9c4bddb26f301bfb6c0283f1693ac8ba084aa4e9db4a4",
+      "seasons/2025-26.json": "2cab3ee0933dc0462899b0d05fc3da4b09dad4664c916aea1c8bf6ac249081ca",
       "seasons/2026-27.json": "2d5ca74d7e2efb81faba1cb26b462c9f52056a384687f26d284f2a6cdcd30033",
       "seasons/index.json": "b18a1d8a64fefc216a890f2b6cece458568d82dfceeeb0ea1cdc89f6f4863e5f",
-      "sim.json": "4b2837e4676109058e0d63510814f198b79c96e27691d8777308157d38a17e0a",
+      "sim.json": "38c480907363e49e7d59fe239abc390437d1556fedb733b5be02bba30704143d",
       "teams.json": "b36c0a8167e67287c7f0a88519d970e03ebafd35c09987871706a40bc0b1e4ef",
-      "units.json": "96b49b71d000d58eefe22dc7d8f777ef0c615c425a13f2b682b71e2d8cba1c5b"
+      "units.json": "c4108a9c023d5d3bc2b924f889f904c489a4eb07695aa06c8b901c5dbf9bd209"
     }
   }
 }

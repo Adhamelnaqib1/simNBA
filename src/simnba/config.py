@@ -38,7 +38,7 @@ LAST_COMPLETE_SEASON = "2025-26"
 # schedule; no model is fitted on them.
 CURRENT_SEASON = "2026-27"
 CURRENT_TIERS: tuple[Tier, ...] = ("gamelogs", "schedule", "rosters")
-PBP_BACKFILL_FIRST_SEASON = "2007-08"
+PBP_BACKFILL_FIRST_SEASON = "1996-97"  # first season of PlayByPlayV3 and GameRotation
 SEED = 42
 
 # Seasons are fixed by the plan before any fitting. Held-out seasons never touch training:
