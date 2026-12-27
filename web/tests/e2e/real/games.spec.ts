@@ -1,9 +1,19 @@
 import { type Page, expect, test } from "@playwright/test";
 
 import { firstVisitTeams } from "../../../components/pages/games/firstVisit";
-import type { FieldFile, PlayersFile, TeamsFile } from "../../../lib/data/types";
+import type { FieldFile, TeamsFile } from "../../../lib/data/types";
 import type { TradeState } from "../../../lib/state/url";
-import { REAL_DATA_SKIP, expectCleanText, realEngine, realFile, signed, watchPage } from "./realData";
+import {
+  REAL_DATA_SKIP,
+  expectCleanText,
+  nameStart,
+  playerNameOf,
+  realEngine,
+  realFile,
+  rosterPlayerId,
+  signed,
+  watchPage,
+} from "./realData";
 
 test.skip(REAL_DATA_SKIP !== null, REAL_DATA_SKIP ?? "");
 
@@ -19,13 +29,6 @@ function teamId(abbr: string): number {
 }
 
 /** The id of a player in the real export, by his full name. */
-function playerId(name: string): number {
-  const players = JSON.parse(realFile("players.json")) as PlayersFile;
-  const player = players.players.find((p) => p.name === name);
-  if (player === undefined) throw new Error(`no player ${name} in the real export`);
-  return player.id;
-}
-
 /** The team's change in net rating as the trade lab writes it, from its own region. */
 async function changeOf(page: Page, team: string): Promise<string> {
   const text = await page.getByRole("region", { name: `${team} after the trade` }).innerText();
@@ -83,16 +86,16 @@ test("a one-for-one trade shows each team's change, which is the engine's own", 
   const state: TradeState = {
     a: teamId("ATL"),
     b: teamId("WAS"),
-    aOut: [playerId("Jalen Johnson")],
-    bOut: [playerId("Bub Carrington")],
+    aOut: [rosterPlayerId("ATL", 0)],
+    bOut: [rosterPlayerId("WAS", 0)],
     minutes: [],
   };
   const watch = watchPage(page);
   await page.goto("/trade/");
   await chooseTeam(page, 0, /^Atlanta Hawks/, "Atlanta");
   await chooseTeam(page, 1, /^Washington Wizards/, "Washington");
-  await sendPlayer(page, 0, /^Jalen Johnson/);
-  await sendPlayer(page, 1, /^Bub Carrington/);
+  await sendPlayer(page, 0, nameStart(playerNameOf(rosterPlayerId("ATL", 0))));
+  await sendPlayer(page, 1, nameStart(playerNameOf(rosterPlayerId("WAS", 0))));
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).toBe(
     await expectedChange(state, "a"),
   );
@@ -108,21 +111,22 @@ test("a two-for-one trade shows the engine's change, and no shared-player note, 
   const state: TradeState = {
     a: teamId("ATL"),
     b: teamId("WAS"),
-    aOut: [playerId("Jalen Johnson"), playerId("Dyson Daniels")],
-    bOut: [playerId("Bub Carrington")],
+    aOut: [rosterPlayerId("ATL", 0), rosterPlayerId("ATL", 1)],
+    bOut: [rosterPlayerId("WAS", 0)],
     minutes: [],
   };
   await page.goto("/trade/");
   await chooseTeam(page, 0, /^Atlanta Hawks/, "Atlanta");
   await chooseTeam(page, 1, /^Washington Wizards/, "Washington");
-  await sendPlayer(page, 0, /^Jalen Johnson/);
-  await sendPlayer(page, 0, /^Dyson Daniels/);
-  await sendPlayer(page, 1, /^Bub Carrington/);
-  // No player is on both 2026-27 rosters, so the pair note with the shared players does not appear.
-  await expect(page.getByText("played for both teams", { exact: false })).toHaveCount(0);
+  await sendPlayer(page, 0, nameStart(playerNameOf(rosterPlayerId("ATL", 0))));
+  await sendPlayer(page, 0, nameStart(playerNameOf(rosterPlayerId("ATL", 1))));
+  await sendPlayer(page, 1, nameStart(playerNameOf(rosterPlayerId("WAS", 0))));
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).toBe(
     await expectedChange(state, "a"),
   );
+  // The answer has arrived, so the note would be on screen by now if it were going to appear: no
+  // player is on both 2026-27 rosters, so the pair note with the shared players does not appear.
+  await expect(page.getByText("played for both teams", { exact: false })).toHaveCount(0);
 });
 
 test("the trade link opened in a new page repeats both teams' changes", async ({ page, context }) => {
@@ -132,8 +136,8 @@ test("the trade link opened in a new page repeats both teams' changes", async ({
   });
   await chooseTeam(page, 0, /^Atlanta Hawks/, "Atlanta");
   await chooseTeam(page, 1, /^Washington Wizards/, "Washington");
-  await sendPlayer(page, 0, /^Jalen Johnson/);
-  await sendPlayer(page, 1, /^Bub Carrington/);
+  await sendPlayer(page, 0, nameStart(playerNameOf(rosterPlayerId("ATL", 0))));
+  await sendPlayer(page, 1, nameStart(playerNameOf(rosterPlayerId("WAS", 0))));
   await expect.poll(() => changeOf(page, "Atlanta"), { timeout: 5000 }).not.toBe("");
   const atlanta = await changeOf(page, "Atlanta");
   const washington = await changeOf(page, "Washington");
