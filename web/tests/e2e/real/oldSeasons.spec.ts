@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 
 import type { SeasonFile } from "../../../lib/data/types";
 import { expectNoSidewaysScroll } from "../helpers";
@@ -199,5 +199,58 @@ test("a team that did not exist in the year is named, and the first team of the 
   await expect(note).toBeVisible({ timeout: 5000 });
   await expectNoSidewaysScroll(page);
   await expectCleanText(page);
+  expect(watch.problems()).toEqual([]);
+});
+
+// The sentence the pages add when a team or season is 1996-97, whose play-by-play is partial.
+const PARTIAL_LINE =
+  "Some 1996-97 games have no play-by-play, so the minutes come from the games that do.";
+
+/** How many times the partial-play sentence is on the page, as the visitor reads the text. */
+async function partialLineCount(page: Page): Promise<number> {
+  const text = await page.locator("body").innerText();
+  return text.split(PARTIAL_LINE).length - 1;
+}
+
+test("the 1996-97 play-by-play sentence shows once for a 1996-97 team on three pages, and not for 1998-99", async ({
+  page,
+}) => {
+  const team = teamIn("1996-97", CHICAGO);
+  const watch = watchPage(page);
+
+  // Team builder: the note under the projected rating names the season's partial play-by-play.
+  await page.goto(`/?t=${CHICAGO}&y=1996-97`);
+  await expect(
+    page.getByRole("heading", { level: 1, name: `${team.city}, 1996-97`, exact: true }),
+  ).toBeVisible({ timeout: 5000 });
+  expect(await partialLineCount(page)).toBe(1);
+
+  // Simulator: after a game is played, with both sides from 1996-97.
+  await page.goto(`/simulator/?h=${CHICAGO}&hy=1996-97&a=${VANCOUVER}&ay=1996-97`);
+  await page.getByRole("button", { name: "Play 2,000 games", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "New games", exact: true })).toBeVisible({
+    timeout: 20000,
+  });
+  expect(await partialLineCount(page)).toBe(1);
+
+  // Season simulator: after a season is played with 1996-97 as the season in play.
+  await page.goto(`/season/?t=${BOSTON}&y=2026-27&in=1996-97&r=${CHICAGO}`);
+  await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Eastern conference standings" }),
+  ).toBeVisible({ timeout: 20000 });
+  expect(await partialLineCount(page)).toBe(1);
+
+  // Another season has no partial play-by-play, so the sentence is absent on the same pages.
+  await page.goto(`/?t=${CHICAGO}&y=1998-99`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 5000 });
+  expect(await partialLineCount(page)).toBe(0);
+  await page.goto(`/season/?t=${BOSTON}&y=2026-27&in=1998-99&r=${CHICAGO}`);
+  await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Eastern conference standings" }),
+  ).toBeVisible({ timeout: 20000 });
+  expect(await partialLineCount(page)).toBe(0);
+
   expect(watch.problems()).toEqual([]);
 });
