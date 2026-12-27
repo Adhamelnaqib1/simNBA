@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 import { WithData } from "@/components/pages/frame";
 import { STAT_ROWS, statName } from "@/components/pages/eras/eraLogic";
@@ -236,6 +236,39 @@ function TestGroup({
   );
 }
 
+/** The section ids the page draws. An address hash scrolls only when it is one of these. */
+const SECTION_IDS: readonly string[] = [
+  "results",
+  "season-simulator",
+  "coverage",
+  "likely",
+  "pulled",
+  "made-of",
+  "tested-before",
+  "unknown",
+];
+
+/**
+ * Scrolls to the section the address names, once, after the sections are drawn. The page draws
+ * after its files load, so the browser's own jump to the hash finds nothing. It does nothing when
+ * the visitor has already scrolled or the hash is not a section.
+ */
+function OpenAtHash(): null {
+  // Strict mode runs mount effects twice in development; the ref keeps this to one scroll.
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current) return;
+    done.current = true;
+    const id = window.location.hash.slice(1);
+    if (!SECTION_IDS.includes(id) || window.scrollY > 0) return;
+    const panel = document.getElementById(id);
+    if (panel === null) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panel.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  }, []);
+  return null;
+}
+
 /** The testing page: how far to trust the site, in plain words, with the numbers from the file. */
 export function TestedBody({
   meta,
@@ -260,6 +293,7 @@ export function TestedBody({
   const { shrink, ratings } = meta;
   return (
     <article className={styles.page}>
+      <OpenAtHash />
       <h1>How it was tested</h1>
       <p className={styles.lead}>
         Most tools were tested on seasons or players they had not learned from; each row says which.
