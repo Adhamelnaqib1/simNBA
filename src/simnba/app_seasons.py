@@ -4,13 +4,13 @@
 builds the documents. It never imports ``app_export`` (that would be a circular import).
 
 Pace of 2026-27 is the box-score estimate (``exposure.team_game_poss`` with the possession
-coefficient saved in ``outputs/phase2/systems_summary.json``). The box estimate is higher than
-the stint pace used for past seasons: on 2025-26 the mean difference is 0.65 possessions a game
-(box minus stint, largest 2.89 for Charlotte). For Charlotte one game explains 1.03 of the 2.89:
-0022500620, where the stints hold 128 excluded records and 16 possessions against 101 in the box
-score. Without that game Charlotte's gap is still 1.88 a game, and that part is not explained by
-excluded stints. The gap is kept, not corrected: no correction is fitted, and the page does not
-claim the two are equal.
+coefficient saved in ``outputs/phase2/systems_summary.json``). The box estimate is higher than the
+stint pace used for past seasons: on 2025-26 the mean difference is 0.48 possessions a game (box
+minus stint, 30 teams, largest 1.89 for Charlotte). Game 0022500620 has no stints, so the
+exporter's input leaves it out; the box score counts it. Without it Charlotte's box pace over its
+81 games with stints is 99.78 against a stint pace of 97.90, a gap of 1.88 a game, so that game
+does not explain the gap. The gap is kept, not corrected: no correction is fitted, and the page
+does not claim the two are equal.
 """
 
 from __future__ import annotations
