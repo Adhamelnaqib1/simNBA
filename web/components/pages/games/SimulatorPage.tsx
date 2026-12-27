@@ -38,6 +38,7 @@ import { Button } from "@/components/ui/Button";
 import { DroppedNote } from "@/components/ui/DroppedNote";
 import { count, sharePercent } from "@/components/ui/format";
 import { TestNote } from "@/components/ui/TestNote";
+import { partialPbpLine } from "@/components/ui/words";
 import { cityName } from "@/components/ui/teamCity";
 import type { SimFile, SeasonTeam } from "@/lib/data/types";
 import type { PageSource } from "@/lib/results/source";
@@ -258,6 +259,7 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
     ...openings.away.dropped.map((text) => ({ text })),
   ];
 
+  const partial = partialPbpLine([state.home.season, state.away.season]);
   return (
     <div className={styles.page}>
       <PageHead title={`${homeName} against ${awayName}`} note={homeNoteOf(pair, homeName)}>
@@ -290,6 +292,7 @@ function SimulatorBody({ loaded, source, loadTeams, openings, link }: BodyProps)
       </div>
       <p className={styles.quiet}>{ratingYearsSentence()}</p>
       <p className={styles.quiet}>{simCourtsSentence()}</p>
+      {partial === null ? null : <p className={styles.quiet}>{partial}</p>}
       {/* Always mounted, so a screen reader hears the sentence when it appears; empty it takes no room. */}
       <p role="status" className={styles.note}>{note}</p>
       <div ref={resultRef}>

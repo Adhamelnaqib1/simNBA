@@ -10,6 +10,21 @@ const TIER_WORDS: Record<Tier, string> = {
   "play types": "play types",
 };
 
+/**
+ * The season in which some games have no play-by-play. Their minutes come from the games that have
+ * it, so a player who played only in the others has no slot (see docs/plans and the export tests).
+ */
+export const PARTIAL_PBP_SEASON = "1996-97";
+
+/**
+ * One sentence about PARTIAL_PBP_SEASON, when a team or season on the page is that season. Null for
+ * every other season, so the page says nothing about it.
+ */
+export function partialPbpLine(seasons: readonly (string | null)[]): string | null {
+  if (!seasons.includes(PARTIAL_PBP_SEASON)) return null;
+  return `Some ${PARTIAL_PBP_SEASON} games have no play-by-play, so the minutes come from the games that do.`;
+}
+
 /** A list in words: "a", "a and b", "a, b and c". */
 export function joinWords(items: readonly string[]): string {
   if (items.length <= 1) return items.join("");

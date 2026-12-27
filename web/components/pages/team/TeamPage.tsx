@@ -6,6 +6,7 @@ import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pag
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { TestNote } from "@/components/ui/TestNote";
+import { partialPbpLine } from "@/components/ui/words";
 import { cityName } from "@/components/ui/teamCity";
 import type { PageSource } from "@/lib/results/source";
 import type { SeasonTeam } from "@/lib/data/types";
@@ -127,7 +128,13 @@ function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProp
   // The newest season that is over: the season in progress is the one the rosters are read for.
   const newestFull = seasons.find((s) => s !== files.teams.season);
   const title = view.team === undefined ? "Team builder" : teamTitle(cityName(view.team), season, view.real);
-  const note = teamNote({ season, current: files.teams.season, newestFull, asOf: files.teams.asOf });
+  // The note under the title is about minutes, so the one about 1996-97's missing play-by-play joins it.
+  const note = [
+    teamNote({ season, current: files.teams.season, newestFull, asOf: files.teams.asOf }),
+    partialPbpLine([season]),
+  ]
+    .filter((line): line is string => line !== null)
+    .join(" ");
 
   return (
     <>

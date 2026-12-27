@@ -11,6 +11,7 @@ import {
   unratedLine,
   unratedOpponentsLine,
 } from "@/components/pages/season/seasonWords";
+import { partialPbpLine } from "@/components/ui/words";
 import type { Conference, SeasonIndex } from "@/lib/data/types";
 import type { SeasonAnswer } from "@/lib/results/types";
 
@@ -53,6 +54,7 @@ export function SeasonDetail({
 }: SeasonDetailProps) {
   const unrated = unratedLine(unratedNames);
   const opponents = unratedOpponentsLine(opponentsUnrated, playing);
+  const partial = partialPbpLine([playing, builtSeason]);
   return (
     <div className={styles.detail}>
       <h2 className={styles.sub}>Standings</h2>
@@ -65,6 +67,7 @@ export function SeasonDetail({
             {line}
           </p>
         ))}
+        {partial === null ? null : <p className={styles.quiet}>{partial}</p>}
         <p className={styles.quiet}>{testParagraph(test, ratingsLine)}</p>
         <p className={styles.quiet}>{singleGameLine()}</p>
         <p className={styles.quiet}>{`${basisLine(answer.seasons)} ${seedLine(answer.seed)}`}</p>
