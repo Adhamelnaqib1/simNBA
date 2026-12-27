@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
 import os
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
@@ -339,6 +340,13 @@ def test_player_numbers_in_players_json_are_rounded_to_four_decimals() -> None:
     assert players[0]["poss"] == pytest.approx(900.1235, abs=1e-12)
     assert players[0]["usg"] == pytest.approx(0.2041, abs=1e-12)
     assert players[0]["shot"] == pytest.approx(0.445, abs=1e-12)
+
+
+def test_tiny_negative_player_number_is_written_as_zero_not_minus_zero() -> None:
+    # Player 203126 has a number a hair below zero; round() keeps the sign, and JSON writes "-0.0".
+    value = ex.player_number(-0.00001)
+    assert value == 0.0
+    assert math.copysign(1.0, value) == 1.0
 
 
 def test_traded_player_is_on_each_team_with_that_teams_minutes() -> None:
