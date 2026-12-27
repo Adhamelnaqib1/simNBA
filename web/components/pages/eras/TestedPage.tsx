@@ -280,7 +280,10 @@ export function TestedBody({
   /** The season simulator's test, from seasons/index.json. */
   readonly seasonTest: SeasonIndex["test"];
 }) {
-  const counts = tallies(meta.tests);
+  // The season simulator's row is shown in the results, so it counts with the others.
+  const seasonRow = seasonTestRow(seasonTest);
+  const shownTests = [...meta.tests, seasonRow];
+  const counts = tallies(shownTests);
   const groups: ToolGroup[] = groupByTool(meta.tests);
   // The range sentence looks at the net rating alone: the other measures would always trigger it.
   const netBelow = meta.coverage.net.coverage < meta.coverage.net.nominal;
@@ -303,7 +306,7 @@ export function TestedBody({
       <section id="results" aria-labelledby="results-title">
         <h2 id="results-title">Wins, ties and losses</h2>
         <p>{countSentence(counts)}</p>
-        <p>With {meta.tests.length} comparisons a few can come out well or badly by luck.</p>
+        <p>With {shownTests.length} comparisons a few can come out well or badly by luck.</p>
         {groups.map((group) => (
           <TestGroup
             key={group.tool ?? "shown-only-here"}
@@ -325,7 +328,7 @@ export function TestedBody({
           It predicted how many wins each team had in the test seasons, given the real minutes of
           those seasons. That is not a forecast made before a season.
         </p>
-        <ResultTable tests={[seasonTestRow(seasonTest)]} name="Season simulator" />
+        <ResultTable tests={[seasonRow]} name="Season simulator" />
         <p>{seasonZSentence(seasonTest)}</p>
         <p>{seasonRangeSentence(seasonTest)}</p>
         <p>

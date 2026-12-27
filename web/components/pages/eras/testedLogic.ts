@@ -23,7 +23,7 @@ export function seasonTestRow(test: SeasonIndex["test"]): TestResult {
     model: "Season simulator",
     target: "Wins of each team",
     baseline: "Last season's win share",
-    metric: "typical miss in wins",
+    metric: "Typical miss in wins (RMSE), lower is better",
     modelScore: test.rmse,
     baselineScore: test.baselineRmse,
     z: test.z,

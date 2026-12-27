@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { TestedBody } from "@/components/pages/eras/TestedPage";
+import { countSentence, seasonTestRow, tallies } from "@/components/pages/eras/testedLogic";
 import type { Meta, SeasonIndex } from "@/lib/data/types";
 
 /** The fixture's meta.json, as the exporter wrote it. */
@@ -53,6 +54,19 @@ describe("testing page: tested before", () => {
   });
 });
 
+describe("testing page: the tally counts the season row", () => {
+  it("counts the season simulator's row with the comparisons the page shows", () => {
+    const meta = fixtureMeta();
+    const shown = [...meta.tests, seasonTestRow(SEASON_TEST)];
+    const markup = pageMarkup();
+    // The tally and the comparison count come from the rows shown, so the season row is in both.
+    expect(markup).toContain(`<p>${countSentence(tallies(shown))}</p>`);
+    expect(markup).toContain(
+      `With ${shown.length} comparisons a few can come out well or badly by luck.`,
+    );
+  });
+});
+
 describe("testing page: season simulator", () => {
   it("says what was predicted, against which baseline, and how the result reads", () => {
     const seasons = section(pageMarkup(), "season-simulator");
@@ -62,7 +76,9 @@ describe("testing page: season simulator", () => {
         "That is not a forecast made before a season.",
     );
     expect(seasons).toContain("Last season's win share");
-    expect(seasons).toContain("typical miss in wins, Test seasons 2024-25 and 2025-26");
+    expect(seasons).toContain(
+      "Typical miss in wins (RMSE), lower is better, Test seasons 2024-25 and 2025-26",
+    );
     expect(seasons).toContain("Beats");
     expect(seasons).toContain("The gap is 2.6 standard errors, and a clear difference needs 1.96.");
     expect(seasons).toContain("54 of 60 real win totals (90%) were inside the 95% range.");
