@@ -11,6 +11,7 @@ import inspect
 import json
 import os
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -1502,6 +1503,7 @@ PAST_SLOT_MIN_SHARE = 0.05  # a share that rounds to 0.0 a game at one decimal
 def _past_roster_problems(
     rosters: Mapping[str, Mapping[int, set[int]]],
     minutes: Mapping[tuple[str, int, int], float],
+    excused: AbstractSet[tuple[str, int, int]] = frozenset(),
 ) -> list[str]:
     """Every way a past season's rosters disagree with its game log (empty when they agree).
 
@@ -1516,7 +1518,7 @@ def _past_roster_problems(
     for (season, team, player), mins in sorted(minutes.items()):
         slotted = player in rosters.get(season, {}).get(team, set())
         share = 240.0 * mins / totals[(season, team)]
-        if not slotted and share >= PAST_SLOT_MIN_SHARE:
+        if not slotted and share >= PAST_SLOT_MIN_SHARE and (season, team, player) not in excused:
             problems.append(
                 f"{season} team {team}: player {player} played {share:.2f} a game, no slot"
             )
@@ -1562,8 +1564,11 @@ def test_past_roster_check_allows_a_share_that_rounds_to_zero() -> None:
 @real
 def test_real_past_season_rosters_match_the_game_logs(real_export: Path) -> None:
     """Every past season file: its slots are players of that team in the game log, and every
-    player of the log without a slot rounds to 0.0 minutes a game. The 2026-27 file is not
-    checked here: its minutes come from the current database, not this log."""
+    player of the log without a slot rounds to 0.0 minutes a game. Minutes come only from games
+    that have stints (play-by-play): the exporter cannot share out the minutes of a game it has no
+    stints for. The lost players (PAST_LOST_PLAYERS) and the rounding cases (PAST_ROUNDING_CASES)
+    are pinned, so any other change in the slots fails. The 2026-27 file is not checked here: its
+    minutes come from the current database, not this log."""
     assert REAL_MAIN is not None
     rosters: dict[str, dict[int, set[int]]] = {}
     for path in sorted((real_export / "seasons").glob("*.json")):
@@ -1576,15 +1581,75 @@ def test_real_past_season_rosters_match_the_game_logs(real_export: Path) -> None
     con = duckdb.connect(f"{REAL_MAIN}/data/simnba.duckdb", read_only=True)
     try:
         rows = con.execute(
-            'SELECT season, team_id, player_id, SUM("min") FROM raw_leaguegamelog__p '
-            "WHERE season BETWEEN '2007-08' AND '2025-26' AND \"min\" > 0 "
-            "GROUP BY season, team_id, player_id"
+            'SELECT season, game_id, team_id, player_id, "min" FROM raw_leaguegamelog__p '
+            "WHERE season BETWEEN '1996-97' AND '2025-26' AND \"min\" > 0"
         ).fetchall()
     finally:
         con.close()
-    minutes = {(str(s), int(t), int(p)): float(m) for s, t, p, m in rows}
-    assert len(rosters) == 19
-    assert _past_roster_problems(rosters, minutes) == []
+    minutes, lost = _minutes_with_stints(rows)
+    assert len(rosters) == 30
+    assert lost == PAST_LOST_PLAYERS
+    # Each rounding case is still unslotted with its measured share (under a tenth), and no
+    # other player is: the pins fail as soon as a case gets a slot or a new case appears.
+    assert _past_roster_problems(rosters, minutes) == _rounding_case_lines(minutes)
+    assert _past_roster_problems(rosters, minutes, PAST_ROUNDING_CASES.keys()) == []
+
+
+def _rounding_case_lines(minutes: Mapping[tuple[str, int, int], float]) -> list[str]:
+    """The problem line of each pinned rounding case; asserts its measured share and the tenth."""
+    totals: dict[tuple[str, int], float] = {}
+    for (season, team, _), mins in minutes.items():
+        totals[(season, team)] = totals.get((season, team), 0.0) + mins
+    lines = []
+    for key in sorted(PAST_ROUNDING_CASES):
+        season, team, player = key
+        share = 240.0 * minutes[key] / totals[(season, team)]
+        assert round(share, 4) == PAST_ROUNDING_CASES[key], key
+        assert share < 0.1, key
+        lines.append(f"{season} team {team}: player {player} played {share:.2f} a game, no slot")
+    return lines
+
+
+# Players whose games all lack stints (play-by-play): the exporter has no minutes for them, so
+# they have no slot. Pinned by (season, team, player): another lost player fails the check.
+PAST_LOST_PLAYERS: set[tuple[str, int, int]] = {
+    ("1996-97", 1610612743, 1425),
+    ("1996-97", 1610612744, 511),
+    ("1996-97", 1610612753, 140),
+    ("1996-97", 1610612753, 280),
+}
+# Players above the 0.05 limit with no slot. The exporter gives tenths of a minute by largest
+# remainder on the possession shares, so a player whose exact share is under 0.1 a game can end
+# with 0 when the leftover tenths go to larger remainders. Value: the measured share a game.
+PAST_ROUNDING_CASES: dict[tuple[str, int, int], float] = {
+    ("1997-98", 1610612766, 1075): 0.0503,
+    ("1999-00", 1610612743, 1511): 0.0604,
+}
+
+
+def _minutes_with_stints(
+    rows: list[tuple[Any, ...]],
+) -> tuple[dict[tuple[str, int, int], float], set[tuple[str, int, int]]]:
+    """(season, team, player) minutes from the games that have stints, and the (season, team,
+    player) keys whose games all lack stints. A stint-less game is never counted as minutes."""
+    assert REAL_MAIN is not None
+    with_stints: dict[str, set[str]] = {}
+    for season in {str(r[0]) for r in rows}:
+        stints = read_stints(Path(REAL_MAIN) / "data" / "processed", season)
+        with_stints[season] = {str(g) for g in stints["game_id"]}
+    minutes: dict[tuple[str, int, int], float] = {}
+    seen: set[tuple[str, int, int]] = set()
+    for season, game, team, player, mins in rows:
+        key = (str(season), int(team), int(player))
+        seen.add(key)
+        if str(game) in with_stints[str(season)]:
+            minutes[key] = minutes.get(key, 0.0) + float(mins)
+    return minutes, seen - set(minutes)
+
+
+# Players of a past season's game log whose games all lack stints (play-by-play), by season.
+# The exporter has no minutes for them, so they have no slot; the count is pinned so that another
+# player who lost his slot for another reason still fails the check.
 
 
 def _season_index_problems(index_seasons: list[str], files: list[str]) -> list[str]:
@@ -3301,7 +3366,7 @@ def test_real_past_season_files_have_the_game_log_records_and_home_sides(real_ex
     try:
         rows = con.execute(
             "SELECT season, game_id, team_id, matchup, wl FROM raw_leaguegamelog__t "
-            "WHERE season BETWEEN '2007-08' AND '2025-26' "
+            "WHERE season BETWEEN '1996-97' AND '2025-26' "
             "AND season_id = '2' || substr(season, 1, 4) AND \"min\" > 0 AND wl IS NOT NULL"
         ).fetchall()
         schedule = {
@@ -3309,7 +3374,7 @@ def test_real_past_season_files_have_the_game_log_records_and_home_sides(real_ex
             for season, game_id, home, away in con.execute(
                 "SELECT season, game_id, home_team__team_id, away_team__team_id "
                 "FROM raw_scheduleleaguev2__seasongames "
-                "WHERE season BETWEEN '2007-08' AND '2025-26'"
+                "WHERE season BETWEEN '1996-97' AND '2025-26'"
             ).fetchall()
         }
     finally:
@@ -3345,7 +3410,7 @@ def test_real_past_season_files_have_the_game_log_records_and_home_sides(real_ex
 
 
 def _season_names() -> list[str]:
-    return [f"{year}-{str(year + 1)[-2:]}" for year in range(2007, 2026)]
+    return [f"{year}-{str(year + 1)[-2:]}" for year in range(1996, 2026)]
 
 
 @real

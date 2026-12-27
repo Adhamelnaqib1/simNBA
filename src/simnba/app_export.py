@@ -1,7 +1,7 @@
 """Export the team, rating, league, simulator and test-statement files the site reads.
 
 Writes ``players.json``, ``teams.json`` (2026-27 rosters), ``seasons/<season>.json`` and
-``seasons/index.json`` (2007-08 to 2026-27), ``field.json``, ``league.json``, ``sim.json``,
+``seasons/index.json`` (1996-97 to 2026-27), ``field.json``, ``league.json``, ``sim.json``,
 ``units.json``, ``draws.bin`` and ``meta.json`` (contract version 4, web/lib/data/types.ts). Reads
 saved outputs only, read only; the learned shrink is applied once here, through
 ``app_range.scale_ratings``, and every number the site shows comes from a saved file. The
@@ -41,8 +41,10 @@ from simnba.app_range import (
     scale_ratings,
 )
 from simnba.app_seasons import (
+    OLD_CONFERENCE_SEASONS,
     box_paces,
     check_conference_pattern,
+    check_past_conference_pattern,
     current_minutes,
     current_roster_rows,
     current_schedule,
@@ -53,6 +55,7 @@ from simnba.app_seasons import (
     last_played_date,
     newest_names,
     ordered_games,
+    season_conference_map,
     season_file,
     season_index,
     season_pairs,
@@ -92,9 +95,6 @@ CONTRACT_VERSION = 4
 LATEST_SEASON = "2025-26"
 # The season of the rosters teams.json and the Player.teams lists are read from (version 4).
 ROSTER_SEASON = CURRENT_SEASON
-# The first season with a season file (seasons/<season>.json). Older seasons need the conference
-# exception and 29 teams first; the task that adds them moves this constant.
-FIRST_SEASON_FILE = "2007-08"
 # One Int16 step per draw. The largest rounding error is DRAW_SCALE / 2, about 0.004 points,
 # which is below ROUNDING_LIMIT (0.005). The next coarser step would give 0.0078, above it, so
 # 2^-7 is the coarsest step allowed. draws.bin holds 2,858 players since 1996-97, and a coarser
@@ -558,14 +558,23 @@ def past_season_doc(
     info = team_names(con, season)
     pace_by_team = {as_int(t): paces[(season, as_int(t))] for t in info["team_id"]}
     teams = team_records(info, shares, pace_by_team, known)
+    wins = real_wins(con, season)
     records = {
         as_int(r.team_id): (as_int(r.wins), as_int(r.games) - as_int(r.wins))
-        for r in real_wins(con, season).itertuples(index=False)
+        for r in wins.itertuples(index=False)
     }
     schedule = season_schedule(con, season).merge(game_dates(con, season), on="game_id", how="left")
     if schedule["game_date"].isna().any():
         raise ValueError(f"{season}: a scheduled game has no date in the game log")
-    return season_file(season, teams, records, ordered_games(schedule))
+    games = ordered_games(schedule)
+    if season in OLD_CONFERENCE_SEASONS:
+        # The old conference map is season by season: check each season's schedule against it.
+        lengths = {as_int(g) for g in wins["games"]}
+        if len(lengths) != 1:
+            raise ValueError(f"{season}: teams play different numbers of games: {sorted(lengths)}")
+        conf = season_conference_map(season, sorted(records))
+        check_past_conference_pattern(games, conf, lengths.pop())
+    return season_file(season, teams, records, games)
 
 
 def team_records(
@@ -1832,7 +1841,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
         teams_now = current_team_records(now_info, now_roster, now_minutes, now_paces)
         check_player_teams(players, teams_now, now_roster[["player_id", "team_id"]])
         past = season_range(FIRST_FIELD_SEASON, LATEST_SEASON)
-        file_seasons = season_range(FIRST_SEASON_FILE, LATEST_SEASON)
+        file_seasons = season_range(PBP_BACKFILL_FIRST_SEASON, LATEST_SEASON)
         season_files = [past_season_doc(con, processed, s, known) for s in file_seasons]
         current_file = current_season_file(teams_now, ordered_games(current_schedule(current)))
         field = field_seasons(con, processed, past)
