@@ -40,11 +40,16 @@ SIGMAS = 4
 MIAMI = 1610612748
 OKC = 1610612760
 # The game pair, home side first. Each side's neighbouring seasons must move the share by more than
-# the tolerance, or a wrong season would pass unnoticed. Miami 2012-13 fails that: its next season
-# barely moves the share. The pair below passes it; the script prints the moves it measured.
-GAME_HOME = (MIAMI, "2010-11")
+# the tolerance, or a wrong season would pass unnoticed. Miami 2010-11 does not pass: its 2011-12
+# neighbour moves the share by less than the tolerance, so the home side is Golden State 2011-12.
+GOLDEN_STATE = 1610612744
+GAME_HOME = (GOLDEN_STATE, "2011-12")
 GAME_AWAY = (OKC, "2016-17")
-SEASON_TEAM = (MIAMI, "2012-13")
+CHICAGO = 1610612741
+UTAH = 1610612762
+# One team in one season each: a recent season, a 1996-97 season (29 teams, 82 games), and a
+# 1998-99 season (50 games). The spec checks every one of them with the same rule.
+SEASON_TEAMS = [(MIAMI, "2012-13"), (CHICAGO, "1996-97"), (UTAH, "1998-99")]
 
 
 def _load(name: str) -> Any:
@@ -209,7 +214,7 @@ def neighbours(team_id: int, season: str) -> list[str]:
     return found
 
 
-def print_tables(game_ref: float, season_mean: float, season_sd: float) -> None:
+def print_tables(game_ref: float, seasons: list[dict[str, Any]]) -> None:
     """The wrong-season tables, against the tolerance the spec allows, on stderr."""
     tolerance = game_tolerance(game_ref)
     lines = [
@@ -224,15 +229,18 @@ def print_tables(game_ref: float, season_mean: float, season_sd: float) -> None:
             diff = abs(share - game_ref)
             caught = "yes" if diff > tolerance else "no"
             lines.append(f"{side:<8}{other:<9}{share:>8.4f}{diff:>8.4f}  {caught}")
-    tol = season_tolerance(season_sd)
-    lines += [
-        f"Season, reference mean {season_mean:.3f}, tolerance {tol:.3f}",
-        f"{'season':<9}{'mean':>8}{'diff':>8}  caught",
-    ]
-    for other in neighbours(*SEASON_TEAM):
-        mean = float(season_wins(SEASON_TEAM[0], other).mean())
-        diff = abs(mean - season_mean)
-        lines.append(f"{other:<9}{mean:>8.3f}{diff:>8.3f}  {'yes' if diff > tol else 'no'}")
+    for entry in seasons:
+        team_id, season, mean = entry["teamId"], entry["season"], entry["mean"]
+        tol = season_tolerance(entry["sd"])
+        lines += [
+            f"Season {team_id} {season}, reference mean {mean:.3f}, tolerance {tol:.3f}",
+            f"{'season':<9}{'mean':>8}{'diff':>8}  caught",
+        ]
+        for other in neighbours(team_id, season):
+            other_mean = float(season_wins(team_id, other).mean())
+            diff = abs(other_mean - mean)
+            caught = "yes" if diff > tol else "no"
+            lines.append(f"{other:<9}{other_mean:>8.3f}{diff:>8.3f}  {caught}")
     print("\n".join(lines), file=sys.stderr)
 
 
@@ -251,11 +259,27 @@ def fingerprint() -> dict[str, Any]:
     return {"algorithm": "sha256", "files": digests}
 
 
+def season_entry(team_id: int, season: str) -> dict[str, Any]:
+    """One team's season as the reference records it: mean, spread and the 95% band of its wins."""
+    wins = season_wins(team_id, season)
+    return {
+        "teamId": team_id,
+        "season": season,
+        "mean": float(wins.mean()),
+        "sd": float(wins.std(ddof=1)),
+        "low": float(np.percentile(wins, 2.5)),
+        "high": float(np.percentile(wins, 97.5)),
+        "lowBand": tail_band(wins, 0.025),
+        "highBand": tail_band(wins, 0.975),
+        "sims": SEASON_SIMS,
+        "seed": SEED,
+    }
+
+
 def main() -> None:
     game_ref = game_share(GAME_HOME, GAME_AWAY)
-    wins = season_wins(*SEASON_TEAM)
-    mean, sd = float(wins.mean()), float(wins.std(ddof=1))
-    print_tables(game_ref, mean, sd)
+    seasons = [season_entry(team_id, season) for team_id, season in SEASON_TEAMS]
+    print_tables(game_ref, seasons)
     result = {
         "command": "uv run python web/tests/e2e/real/reference.py",
         "game": {
@@ -265,18 +289,7 @@ def main() -> None:
             "sims": GAME_SIMS,
             "seed": SEED,
         },
-        "season": {
-            "teamId": SEASON_TEAM[0],
-            "season": SEASON_TEAM[1],
-            "mean": mean,
-            "sd": sd,
-            "low": float(np.percentile(wins, 2.5)),
-            "high": float(np.percentile(wins, 97.5)),
-            "lowBand": tail_band(wins, 0.025),
-            "highBand": tail_band(wins, 0.975),
-            "sims": SEASON_SIMS,
-            "seed": SEED,
-        },
+        "seasons": seasons,
         "fingerprint": fingerprint(),
     }
     OUT.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
