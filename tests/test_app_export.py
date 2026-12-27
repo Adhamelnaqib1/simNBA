@@ -40,6 +40,8 @@ from simnba.projection import oncourt_shares, project_teams, team_ratings
 from simnba.stats_util import clustered_se
 
 LATEST = "2025-26"
+# players.json rounds its numbers to PLAYER_DECIMALS: each is within half a step of its value.
+ROUNDING_HALF_STEP = 0.5 * 10.0**-ex.PLAYER_DECIMALS
 HELD_SEASONS = ["2024-25", "2025-26"]
 HELD = "Test seasons 2024-25 and 2025-26"
 
@@ -317,6 +319,28 @@ def test_roster_player_without_rating_is_listed_unrated_and_rated_player_takes_l
     assert [p["pos"] for p in players] == ["G", "F"]
 
 
+def test_player_numbers_in_players_json_are_rounded_to_four_decimals() -> None:
+    rated = pd.DataFrame(
+        {
+            "player_id": [1],
+            "o": [0.123456],
+            "d": [-0.2500449],
+            "poss": [900.123456],
+            "drawn": [True],
+        }
+    )
+    roster = pd.DataFrame(
+        {"player_id": [1], "name": ["Roster Name"], "pos": ["G"], "season": [LATEST]}
+    )
+    usage = pd.DataFrame({"player_id": [1], "usg": [0.2041237], "shot": [0.4449999]})
+    players = ex.player_records(rated, roster, {}, {1: LATEST}, usage, {1: [10]})
+    assert players[0]["o"] == pytest.approx(0.1235, abs=1e-12)
+    assert players[0]["d"] == pytest.approx(-0.25, abs=1e-12)
+    assert players[0]["poss"] == pytest.approx(900.1235, abs=1e-12)
+    assert players[0]["usg"] == pytest.approx(0.2041, abs=1e-12)
+    assert players[0]["shot"] == pytest.approx(0.445, abs=1e-12)
+
+
 def test_traded_player_is_on_each_team_with_that_teams_minutes() -> None:
     # Player 5 is on team 1 for a full share and on team 2 for half a share. Each team's
     # shares sum to 5, so each team's minutes sum to 240 and player 5 carries his own minutes.
@@ -383,7 +407,7 @@ def test_real_export_applies_the_shrink_once_and_keeps_its_statements(tmp_path: 
     ratings = pd.read_parquet(app / "outputs/app/ratings.parquet")
     first = players[0]
     raw = float(ratings.loc[ratings["player_id"] == first["id"], "o_rapm"].iloc[0])
-    assert first["o"] == pytest.approx(factor * raw, rel=0, abs=1e-12)
+    assert first["o"] == pytest.approx(factor * raw, rel=0, abs=ROUNDING_HALF_STEP)
     for team in teams:
         assert sum(round(s["minutes"] * 10) for s in team["roster"]) == 2400
     for test in meta["tests"]:
@@ -1817,9 +1841,9 @@ def test_real_players_carry_the_scaled_saved_points_and_unrated_rows_are_empty(
         player = by_id[int(row.player_id)]
         if is_drawn:
             assert player["draw"] == column
-            assert player["o"] == pytest.approx(k * row.o_rapm, abs=1e-9)
-            assert player["d"] == pytest.approx(k * row.d_rapm, abs=1e-9)
-            assert player["poss"] == pytest.approx(row.poss_o + row.poss_d, abs=1e-9)
+            assert player["o"] == pytest.approx(k * row.o_rapm, abs=ROUNDING_HALF_STEP)
+            assert player["d"] == pytest.approx(k * row.d_rapm, abs=ROUNDING_HALF_STEP)
+            assert player["poss"] == pytest.approx(row.poss_o + row.poss_d, abs=ROUNDING_HALF_STEP)
             column += 1
         else:
             assert player["draw"] is None and player["o"] is None and player["d"] is None

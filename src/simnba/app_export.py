@@ -101,6 +101,11 @@ ROSTER_SEASON = CURRENT_SEASON
 # step compresses better, which keeps the first visit of a page under 1.5 MB gzipped. At this
 # step the Int16 range is +-256 points.
 DRAW_SCALE = 2.0**-7
+# Player numbers in players.json (o, d, poss, usg, shot) are rounded to this many decimals. The
+# Simulator's first visit must stay under 1,572,864 bytes gzipped, and 4 decimals frees about
+# 61,000 bytes (measured); the 0.00005 rounding is far below the 0.1 points the site shows, and
+# the team nets move by under 0.001 (measured in the team-season check).
+PLAYER_DECIMALS = 4
 INT16_MAX = 32767
 # The five player columns of a stint (simulator and units use the same order).
 FIVE_COLS = ("p1", "p2", "p3", "p4", "p5")
@@ -393,6 +398,11 @@ def latest_usage(con: duckdb.DuckDBPyConnection, curve_k: float) -> pd.DataFrame
 # ---------------------------------------------------------------- players and teams
 
 
+def player_number(value: float | None) -> float | None:
+    """A number for players.json, rounded to PLAYER_DECIMALS; a missing value stays null."""
+    return None if value is None else round(value, PLAYER_DECIMALS)
+
+
 def player_records(
     rated: pd.DataFrame,
     roster: pd.DataFrame,
@@ -446,11 +456,11 @@ def player_records(
             "lastSeason": last_season[pid],
             "teams": list(teams.get(pid, [])),
             "draw": draw,
-            "o": o,
-            "d": d,
-            "poss": poss,
-            "usg": None if usg is None else finite_or_none(usg.usg),
-            "shot": None if usg is None else finite_or_none(usg.shot),
+            "o": player_number(o),
+            "d": player_number(d),
+            "poss": player_number(poss),
+            "usg": None if usg is None else player_number(finite_or_none(usg.usg)),
+            "shot": None if usg is None else player_number(finite_or_none(usg.shot)),
         }
 
     rated_ids = set()
