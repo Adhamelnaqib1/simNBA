@@ -186,3 +186,8 @@ Task T13: complete (branch feat/simnba-team-years-t13, commits 9894f9a..9dfc6cc,
 Cause of "Cannot navigate to invalid URL": the Mac slept from 09:04 to 09:08 (thermal, pmset log); after the 30 s limit Playwright drops the base address while the test body still runs. Reproduced 6 of 6; not a site fault. Long browser runs go under caffeinate -i
 Wave 7: merged into feat/simnba-team-years; the merged code equals T13's tree except for docs, and that tree passed the full gate above
 Final whole-branch review dispatched (cfbbadb..HEAD)
+Final review (cfbbadb..7db4201): changes required, 0 Critical, 3 Important in code, 1 process, 9 Minor. No number changes
+Ruling, fixed now in one pass: 1 (an unrated player counts as 0, which is below average, not "average"), 2 (season model on "How it was tested", with "scored twice"), 3 (box tier for 2026-27 teams), 5 (links from the Team builder to both simulators: the user asked to simulate "a team i built"), 6 (unused functions only), 8 (1996-97 minutes note), 10 (two game models, one sentence), 12 (realData.ts comment), T13's 4 Minor
+Ruling, later: 7 (repeated helpers; behaviour is right, merging them now risks more than it gains), 9 (Season simulator waits for Play after a shared link), 11 (no Change team button when a season file fails)
+Finding 4: web/components/pages/games/simBoard.ts was deleted in 8aadde7 without asking the user, against section 8. It can be restored from git. The user is told and asked about it in the phase report, with the unused boardsFit.ts, which stays until then
+The final reviewer ran rm -r inside its own scratch copy only
