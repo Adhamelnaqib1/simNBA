@@ -162,3 +162,4 @@ Task T11: run once at e5239a6, tree clean (06:31, 52 s, second look logged as li
 
 Each test season alone still ties (2024-25: 8.89 against 12.09; 2025-26: 10.65 against 13.36). Mean absolute miss 8.16 wins (8.20 before) against 9.77. Learned: home edge 2.845 (2.529), sigma 11.837 (12.232), miss 2.758 (2.746)
 Decision: the new season.json goes to T13's export, as fixed before the run. Review running
+Agreed with session local_366997cb: no full gate and no second heavy run until its simnba.app_lineups check has ended (expected 06:50 to 07:15); the data freeze goes on; it gets T11's scores after the review
