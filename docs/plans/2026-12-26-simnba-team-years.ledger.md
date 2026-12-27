@@ -138,3 +138,4 @@ Wave 4: merged into feat/simnba-team-years. Gate: the merged code equals T9's br
 Wave 5: dispatched T10 (branch feat/simnba-team-years-t10, worktree ty-t10)
 Decision: T10 keeps the season files at 2007-08 with a constant of their own, T12 moves it to 1996-97 — the older seasons need the conference exception and 29 teams first — cost if wrong: one constant
 Data freeze from session local_366997cb: nobody rebuilds or replaces the stint files or data/simnba.duckdb in the main checkout until it lifts the freeze; reading is fine. Our steps only read there. Its range run lasts until about 03:35; T11 starts after it, T12's code may go first
+Task T10: done (e7405bc merge, cb7ff2f reference; Python 2,374 passed, 3 skipped; unit 1,386 passed, 6 skipped; real browser 90 passed). Measured: Simulator's first visit 1,572,339 of 1,572,864 bytes. Open: team pace moved in 12 past season files (up to 3.27), to be traced before T11. Review running
