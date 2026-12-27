@@ -153,3 +153,12 @@ Decision: those players stay out, no minutes are made up; the check counts log m
 Wave 6: dispatched T12 (branch feat/simnba-team-years-t12, worktree ty-t12); T11 starts when the other session's range run has ended
 T11, written before the run: specification S1, code, seasons, baseline (last season's wins), seed 42 and the test seasons 2024-25 and 2025-26 are unchanged; only the inputs change (ratings, miss, home edge, sigma and stints of main cfbbadb). It is the second look at the two test seasons, not a fresh test. Whatever it scores is used and shown; no choice follows from the score. The log of the first run is carried over, and the first season.json and rows stay in ty
 Usage limit stopped T12's implementer at 03:23 (4507788, 8131679 and open edits kept; diff read by the orchestrator, nothing odd); resumed 06:31. The other session's range run ended 03:27; T11 started 06:31
+Task T11: run once at e5239a6, tree clean (06:31, 52 s, second look logged as line 2 of heldout_runs.jsonl). 71 season model tests pass
+
+| | n | Old ratings RMSE | New ratings RMSE | Baseline (last season's wins) | z old / new | In 95% range old / new |
+|---|---|---|---|---|---|---|
+| Forward, in sample | 390 | 7.633 | 7.612 | 10.266 | 8.29 / 8.34 | 372 / 373 |
+| Test seasons, second look | 60 | 9.864 | 9.810 | 12.740 | 2.53 / 2.57, beats | 54 / 54 (90%, Wilson 80 to 95%) |
+
+Each test season alone still ties (2024-25: 8.89 against 12.09; 2025-26: 10.65 against 13.36). Mean absolute miss 8.16 wins (8.20 before) against 9.77. Learned: home edge 2.845 (2.529), sigma 11.837 (12.232), miss 2.758 (2.746)
+Decision: the new season.json goes to T13's export, as fixed before the run. Review running
