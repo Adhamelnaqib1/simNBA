@@ -24,7 +24,14 @@ import pytest
 from simnba import app_export as ex
 from simnba.app_export_eras import dumps, require_input
 from simnba.app_model import AppRatings, read_stints
-from simnba.app_seasons import check_conference_pattern, last_played_date, season_pairs
+from simnba.app_seasons import (
+    OLD_CONFERENCE_SEASONS,
+    check_conference_pattern,
+    check_past_conference_pattern,
+    last_played_date,
+    season_conference_map,
+    season_pairs,
+)
 from simnba.config import PBP_BACKFILL_FIRST_SEASON
 from simnba.era_data import load_possession_coef
 from simnba.exposure import team_game_poss
@@ -3413,3 +3420,63 @@ def test_real_conference_map_matches_the_2018_19_schedule_pattern() -> None:
         check_conference_pattern(season_pairs(con, "2018-19"))
     finally:
         con.close()
+
+
+@real
+@pytest.mark.parametrize("season", OLD_CONFERENCE_SEASONS)
+def test_real_old_season_schedule_matches_the_conference_map(season: str) -> None:
+    """Each season 1996-97 to 2006-07 has its schedule rule on the real game log, with the
+    29-team or 30-team league and the 82-game or 50-game length the map was checked on."""
+    main, _ = _real_inputs()
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        games = season_pairs(con, season)
+    finally:
+        con.close()
+    teams = sorted({t for game in games for t in game})
+    per_team = set(_games_per_team(games).values())
+    assert len(per_team) == 1
+    assert len(teams) == (29 if season <= "2003-04" else 30)
+    games_per_team = per_team.pop()
+    assert games_per_team == (50 if season == "1998-99" else 82)
+    conf = season_conference_map(season, teams)
+    check_past_conference_pattern(games, conf, games_per_team)
+
+
+def _games_per_team(games: list[tuple[int, int]]) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    for a, b in games:
+        counts[a] = counts.get(a, 0) + 1
+        counts[b] = counts.get(b, 0) + 1
+    return counts
+
+
+@real
+def test_real_2002_03_fails_when_new_orleans_is_put_in_the_west() -> None:
+    main, _ = _real_inputs()
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        games = season_pairs(con, "2002-03")
+    finally:
+        con.close()
+    teams = sorted({t for game in games for t in game})
+    conf = {**season_conference_map("2002-03", teams), 1610612740: "West"}
+    with pytest.raises(ValueError, match="across conferences|in one conference"):
+        check_past_conference_pattern(games, conf, 82)
+
+
+@real
+def test_real_every_team_moved_to_the_other_conference_fails_its_season() -> None:
+    """A single team in the wrong conference breaks the old rule, whichever team it is."""
+    main, _ = _real_inputs()
+    con = duckdb.connect(str(main / "data" / "simnba.duckdb"), read_only=True)
+    try:
+        games = season_pairs(con, "1999-00")
+    finally:
+        con.close()
+    teams = sorted({t for game in games for t in game})
+    conf = season_conference_map("1999-00", teams)
+    for team in teams:
+        moved = {**conf, team: "West" if conf[team] == "East" else "East"}
+        with pytest.raises(ValueError):
+            check_past_conference_pattern(games, moved, 82)
