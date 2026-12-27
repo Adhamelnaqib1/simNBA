@@ -209,26 +209,31 @@ test("one game between two past teams, each from its own year, is within simulat
 });
 
 for (const entry of REFERENCE.seasons) {
-test(`one season of team ${entry.teamId} in ${entry.season} is within simulation noise of Python`, async ({
-  page,
-}) => {
-  const { teamId, season, mean, sd, sims, lowBand, highBand } = entry;
-  const watch = watchPage(page);
-  await page.goto(`/season/?t=${teamId}&y=${season}&in=${season}`);
-  await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
-  await expect(page.getByText(/^Usually between \d+ and \d+ wins/).first()).toBeVisible({ timeout: 20000 });
-  const text = await page.locator("body").innerText();
-  const average = /the average, ([\d.]+) wins/.exec(text);
-  const range = /Usually between (\d+) and (\d+) wins/.exec(text);
-  if (average === null || range === null) throw new Error("the season page shows no average or range");
-  const tolerance = SIGMAS * sd * Math.sqrt(1 / PAGE_RUNS + 1 / sims) + 0.05; // the average is shown to 0.1
-  expect(Math.abs(Number(average[1]) - mean)).toBeLessThanOrEqual(tolerance);
-  expect(Number(range[1])).toBeGreaterThanOrEqual(lowBand[0] ?? 0);
-  expect(Number(range[1])).toBeLessThanOrEqual(lowBand[1] ?? 0);
-  expect(Number(range[2])).toBeGreaterThanOrEqual(highBand[0] ?? 0);
-  expect(Number(range[2])).toBeLessThanOrEqual(highBand[1] ?? 0);
-  expect(watch.problems()).toEqual([]);
-});
+  test(`one season of team ${entry.teamId} in ${entry.season} is within simulation noise of Python`, async ({
+    page,
+  }) => {
+    const { teamId, season, mean, sd, sims, lowBand, highBand } = entry;
+    // The real record the page prints for this team comes from the season file, so a file of
+    // another year fails here: each reference season names its own real record.
+    const team = seasonFile(season).teams.find((t) => t.id === teamId);
+    if (team === undefined || team.record === null) throw new Error(`team ${teamId} has no real record in ${season}`);
+    const watch = watchPage(page);
+    await page.goto(`/season/?t=${teamId}&y=${season}&in=${season}`);
+    await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
+    await expect(page.getByText(/^Usually between \d+ and \d+ wins/).first()).toBeVisible({ timeout: 20000 });
+    const text = await page.locator("body").innerText();
+    expect(text).toContain(`${team.city} really won ${team.record.w} and lost ${team.record.l}.`);
+    const average = /the average, ([\d.]+) wins/.exec(text);
+    const range = /Usually between (\d+) and (\d+) wins/.exec(text);
+    if (average === null || range === null) throw new Error("the season page shows no average or range");
+    const tolerance = SIGMAS * sd * Math.sqrt(1 / PAGE_RUNS + 1 / sims) + 0.05; // the average is shown to 0.1
+    expect(Math.abs(Number(average[1]) - mean)).toBeLessThanOrEqual(tolerance);
+    expect(Number(range[1])).toBeGreaterThanOrEqual(lowBand[0] ?? 0);
+    expect(Number(range[1])).toBeLessThanOrEqual(lowBand[1] ?? 0);
+    expect(Number(range[2])).toBeGreaterThanOrEqual(highBand[0] ?? 0);
+    expect(Number(range[2])).toBeLessThanOrEqual(highBand[1] ?? 0);
+    expect(watch.problems()).toEqual([]);
+  });
 }
 
 test("Seattle 2007-08 and Oklahoma City 2025-26 name both cities, in both orders", async ({ page }) => {
@@ -271,8 +276,8 @@ test("the season page for Oklahoma City in 2026-27 counts the unrated players of
   await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
   const wording =
     unrated === 1
-      ? "1 player on the other teams in 2026-27 has no rating and counts as average."
-      : `${unrated} players on the other teams in 2026-27 have no rating and count as average.`;
+      ? "1 player on the other teams in 2026-27 has no rating and is counted as 0, which is below the average player on the floor."
+      : `${unrated} players on the other teams in 2026-27 have no rating and are counted as 0, which is below the average player on the floor.`;
   await expect(page.getByText(wording, { exact: true })).toBeVisible({ timeout: 20000 });
   expect(watch.problems()).toEqual([]);
 });

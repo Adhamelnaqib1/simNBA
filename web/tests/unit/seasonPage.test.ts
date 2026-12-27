@@ -25,6 +25,7 @@ import {
   realRecordLine,
   placeLines,
   seedLine,
+  singleGameLine,
   unratedLine,
   usuallyBetween,
 } from "@/components/pages/season/seasonWords";
@@ -158,7 +159,7 @@ describe("season words", () => {
     };
     const paragraph = testParagraph(test, RATINGS);
     expect(paragraph).toBe(
-      "Test seasons 2024-25 and 2025-26: the typical miss was 3.1 wins, against 3.4 for last season's win share, so it did about as well as that baseline. 37 of 60 real win totals (62%) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.",
+      "Test seasons 2024-25 and 2025-26: the typical miss was 3.1 wins, against 3.4 for last season's win share, so it did about as well as that baseline. 37 of 60 real win totals (62%) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. These two seasons were scored twice: the second time after the ratings were refitted from 1996-97, with the same method. The test's ratings stopped at 2023-24; the page's also cover 2024-25 and 2025-26.",
     );
     expectPlain(paragraph);
   });
@@ -169,11 +170,17 @@ describe("season words", () => {
     expect(testParagraph({ ...base, verdict: "loses" }, RATINGS)).toContain("so it did worse than that baseline");
   });
 
-  it("names the built team's unrated players as average, five by name and the rest counted", () => {
+  it("says the season's single game is a simpler model than the Simulator's, so the same game's chance can differ", () => {
+    expect(singleGameLine()).toBe(
+      "Each game uses a simpler model than the Simulator, so the chance of the same game can differ between the two pages.",
+    );
+  });
+
+  it("names the built team's unrated players as counted as 0, five by name and the rest counted", () => {
     expect(unratedLine([])).toBeNull();
-    expect(unratedLine(["A. One"])).toBe("No rating, so counted as an average player: A. One.");
+    expect(unratedLine(["A. One"])).toBe("No rating, so counted as 0, which is below the average player on the floor: A. One.");
     expect(unratedLine(["A", "B", "C", "D", "E", "F", "G"])).toBe(
-      "No rating, so counted as an average player: A, B, C, D, E and 2 more.",
+      "No rating, so counted as 0, which is below the average player on the floor: A, B, C, D, E and 2 more.",
     );
   });
 
@@ -227,10 +234,10 @@ describe("season words", () => {
     );
   });
 
-  it("says how many players on the other teams count as average, in one line, and nothing when there are none", () => {
+  it("says how many players on the other teams are counted as 0, in one line, and nothing when there are none", () => {
     expect(unratedOpponentsLine(0, "2012-13")).toBeNull();
-    expect(unratedOpponentsLine(1, "2012-13")).toBe("1 player on the other teams in 2012-13 has no rating and counts as average.");
-    expect(unratedOpponentsLine(61, "2012-13")).toBe("61 players on the other teams in 2012-13 have no rating and count as average.");
+    expect(unratedOpponentsLine(1, "2012-13")).toBe("1 player on the other teams in 2012-13 has no rating and is counted as 0, which is below the average player on the floor.");
+    expect(unratedOpponentsLine(61, "2012-13")).toBe("61 players on the other teams in 2012-13 have no rating and are counted as 0, which is below the average player on the floor.");
   });
 
   it("says the built team's conference in the place sentences", () => {

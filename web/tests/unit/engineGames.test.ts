@@ -268,14 +268,15 @@ describe("the trade answer", () => {
     expect(outcome.ok).toBe(true);
   });
 
-  it("gives the trade's tiers from the projection entry of meta.json", async () => {
+  it("gives the trade's tiers from the projection entry of meta.json, and box scores for the newest season", async () => {
+    // A trade is on the rosters of teams.json's season, which is the newest, so its minutes are box scores.
     const answer = valueOf(
       await trade(tradeState({ aOut: [101], bOut: [112] }), {
         files: { "meta.json": metaWithTiers(["pbp"], ["box"]) },
       }),
     );
-    expect(answer.a.tiers).toEqual(["pbp"]);
-    expect(answer.b.tiers).toEqual(["pbp"]);
+    expect(answer.a.tiers).toEqual(["pbp", "box"]);
+    expect(answer.b.tiers).toEqual(["pbp", "box"]);
   });
 
   it("gives the answer that the lib/state and lib/model calls give, side for side", async () => {
@@ -289,8 +290,8 @@ describe("the trade answer", () => {
     expect(outcome.b.before).toEqual(projectTeam(pair.second, table, LEAGUE));
     expect(outcome.b.after).toEqual(projectTeam(afterB, table, LEAGUE));
     expect(outcome.b.change).toEqual(changeBetween(pair.second, afterB, table, LEAGUE));
-    expect(outcome.a.tiers).toEqual(META.provenance.projection.tiers);
-    expect(outcome.b.tiers).toEqual(META.provenance.projection.tiers);
+    expect(outcome.a.tiers).toEqual([...META.provenance.projection.tiers, "box"]);
+    expect(outcome.b.tiers).toEqual([...META.provenance.projection.tiers, "box"]);
   });
 
   it("works a three-for-one trade out to a total of 240 for the team that receives", async () => {

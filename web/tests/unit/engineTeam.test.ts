@@ -16,7 +16,7 @@ import {
   type Draws,
   createDataLoaders,
 } from "@/lib/data/load";
-import type { League, Meta, PlayersFile, Slot } from "@/lib/data/types";
+import type { League, Meta, PlayersFile, Slot, TeamsFile } from "@/lib/data/types";
 import { changeBetween, projectTeam, type RatingTable } from "@/lib/model/project";
 import { usageOfFive } from "@/lib/model/usage";
 import { replaceSlots } from "@/lib/state/minutes";
@@ -209,6 +209,38 @@ describe("the team answer", () => {
     const engine = createTeamEngine(data);
     const answer = valueOf(await engine.team(teamState(slotsOf(FIVE)), new AbortController().signal));
     expect(answer.tiers).toEqual(["pbp"]);
+  });
+
+  describe("box scores are named for the newest season only", () => {
+    // teams.json holds the newest season: its minutes come from box scores, older seasons' do not.
+    const NEWEST = "2026-27";
+    const newestTeams = { ...fixtureJson<TeamsFile>("teams.json"), season: NEWEST };
+
+    it("names box scores after the projection's own tiers for a team of the newest season", async () => {
+      const { data } = fixtureData({ files: { "meta.json": tieredMeta(), "teams.json": newestTeams } });
+      const engine = createTeamEngine(data);
+      const state = { ...teamState(slotsOf(FIVE)), season: NEWEST };
+      const answer = valueOf(await engine.team(state, new AbortController().signal));
+      expect(answer.tiers).toEqual(["pbp", "box"]);
+    });
+
+    it("leaves an older season's team with the projection's own tiers", async () => {
+      const { data } = fixtureData({ files: { "meta.json": tieredMeta(), "teams.json": newestTeams } });
+      const engine = createTeamEngine(data);
+      const state = { ...teamState(slotsOf(FIVE)), season: "2025-26" };
+      const answer = valueOf(await engine.team(state, new AbortController().signal));
+      expect(answer.tiers).toEqual(["pbp"]);
+    });
+
+    it("names box scores once when the projection's tiers already name them", async () => {
+      const meta = tieredMeta();
+      meta.provenance.projection.tiers = ["pbp", "box"];
+      const { data } = fixtureData({ files: { "meta.json": meta, "teams.json": newestTeams } });
+      const engine = createTeamEngine(data);
+      const state = { ...teamState(slotsOf(FIVE)), season: NEWEST };
+      const answer = valueOf(await engine.team(state, new AbortController().signal));
+      expect(answer.tiers).toEqual(["pbp", "box"]);
+    });
   });
 
   describe("fiveUsage", () => {
@@ -431,13 +463,14 @@ describe("the swap answer", () => {
     expect(back.change.drtg.point).toBeCloseTo(-there.change.drtg.point, 9);
   });
 
-  it("names the tiers of the projection's own meta on a swap too", async () => {
+  it("names the tiers of the projection's own meta on a swap too, and box scores for the newest season", async () => {
+    // A swap is always on the roster of teams.json's season, so the fixture's 2025-26 counts as newest.
     const { data } = fixtureData({ files: { "meta.json": tieredMeta() } });
     const engine = createTeamEngine(data);
     const answer = valueOf(
       await engine.swap(swapState({ out: 105, in: 108 }), new AbortController().signal),
     );
-    expect(answer.tiers).toEqual(["pbp"]);
+    expect(answer.tiers).toEqual(["pbp", "box"]);
   });
 });
 

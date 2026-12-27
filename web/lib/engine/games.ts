@@ -18,6 +18,7 @@ import type {
 import {
   checkNotAborted,
   incomplete,
+  projectionTiers,
   ratingTableOf,
   unratedCandidates,
   untilAborted,
@@ -69,8 +70,9 @@ async function loadTradeInputs(data: DataLoaders, signal: AbortSignal): Promise<
     signal,
   );
   checkNotAborted(signal);
+  // A trade is on the rosters of teams.json's season, the newest one, so its tiers name box scores.
   return {
-    tiers: meta.provenance.projection.tiers,
+    tiers: projectionTiers(meta.provenance.projection.tiers, teams.season, teams.season),
     table: ratingTableOf(players.players, draws),
     league,
     teams,

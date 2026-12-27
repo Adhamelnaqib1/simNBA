@@ -65,7 +65,7 @@ export function SeasonResult({
       {placeLines(conf, answer.place).map((line) => (
         <p key={line}>{line}</p>
       ))}
-      <TestNote tiers={answer.tiers} ratingFrom={ratingFrom}>
+      <TestNote tiers={answer.tiers} ratingFrom={ratingFrom} testedHref="/tested/#season-simulator">
         The range is the spread of the simulated seasons, not a forecast.
       </TestNote>
       <Button isDisabled={busy} onPress={onNewGames}>

@@ -13,7 +13,6 @@ import {
   placeByPosition,
   realNetSentence,
   removeStep,
-  reopenRoster,
   sameRoster,
   setMinutesStep,
   startingPlacement,
@@ -23,7 +22,9 @@ import {
 } from "@/components/pages/team/rosterState";
 import { asOfWords, dialogHeading, teamNote, teamTitle } from "@/components/pages/team/teamWords";
 import { changeWords, checkSwapLink, courtFive, minutesSentence, unratedSentence } from "@/components/pages/team/swapState";
+import { playLinkOf, seasonLinkOf, simulatorLinkOf } from "@/components/pages/team/teamLinks";
 import type { FieldFile, Position, SeasonTeam, Slot, Team, TeamsFile } from "@/lib/data/types";
+import { type KnownIds, type TeamState, decodeSeason, decodeSim } from "@/lib/state/url";
 
 const POS: Record<number, Position | null> = {
   1: "G",
@@ -297,23 +298,13 @@ describe("the dialog headings name the editor they belong to", () => {
   });
 });
 
-describe("an editor view rebuilds the editor it came from", () => {
+describe("an editor view carries its season's teams and places", () => {
   const OKC: SeasonTeam = { id: 1, abbr: "OKC", city: "Oklahoma City", name: "Thunder", pace: 100, roster: SLOTS, conf: "West", record: null };
 
-  it("carries the teams of its season and the places, so a page can seed a new editor from it", () => {
+  it("carries the teams of its season and the places", () => {
     const view = viewOf(start(), [OKC]);
     expect(view.teams).toEqual([OKC]);
     expect(view.placement).toEqual(start().placement);
-  });
-
-  it("gives back the same roster: the bench order and the places, with an empty floor kept empty", () => {
-    const roster = start();
-    expect(reopenRoster(viewOf(roster, [OKC]))).toEqual({ ...roster, note: { message: "", deltas: {} } });
-    const empty: RosterState = {
-      ...start(),
-      placement: { [FLOOR.id]: [null, null, null, null, null], [BENCH.id]: SLOTS.map((s) => s.playerId) },
-    };
-    expect(reopenRoster(viewOf(empty, [OKC])).placement[FLOOR.id]).toEqual([null, null, null, null, null]);
   });
 });
 
@@ -486,5 +477,57 @@ describe("a swap link", () => {
 
   it("keeps nothing that is not a player", () => {
     expect(checkSwapLink(null, null, onTeam)).toEqual({ out: null, incoming: null });
+  });
+});
+
+describe("the links from a built team to the two simulators", () => {
+  // The team as the board holds it: two players, minutes in tenths, one of them on the floor.
+  const BUILT: TeamState = {
+    team: 1,
+    season: "2026-27",
+    slots: [
+      { playerId: 7, minutes: 34.5 },
+      { playerId: 8, minutes: 13.5 },
+    ],
+    floor: [7],
+  };
+  const KNOWN: KnownIds = {
+    players: new Set([7, 8]),
+    eraPlayers: new Set<number>(),
+    teams: new Set([1]),
+    seasons: new Set(["2026-27"]),
+  };
+  /** The query of a link, decoded as the page that opens it decodes it. */
+  const queryOf = (href: string): string => href.slice(href.indexOf("?") + 1);
+
+  it("plays the built team on the Simulator's home side, with its year and minutes", () => {
+    const href = simulatorLinkOf(BUILT);
+    expect(href.startsWith("/simulator/?")).toBe(true);
+    const { state, dropped } = decodeSim(queryOf(href), KNOWN);
+    expect(dropped).toEqual([]);
+    expect(state.home).toEqual({ team: 1, season: "2026-27", slots: BUILT.slots });
+    expect(state.away.team).toBeNull();
+  });
+
+  it("plays the built team in its own year on the Season simulator, with its floor and minutes", () => {
+    const href = seasonLinkOf(BUILT);
+    expect(href.startsWith("/season/?")).toBe(true);
+    const { state, dropped } = decodeSeason(queryOf(href), KNOWN);
+    expect(dropped).toEqual([]);
+    expect(state.team).toBe(1);
+    expect(state.season).toBe("2026-27");
+    expect(state.slots).toEqual(BUILT.slots);
+    expect(state.floor).toEqual([7]);
+    expect(state.in).toBe("2026-27");
+    expect(state.replaces).toBeNull();
+  });
+
+  it("gives the two links in the order the page shows them: the Simulator first", () => {
+    const links = playLinkOf(BUILT);
+    expect(links.map((link) => link.label)).toEqual([
+      "Play this team in the Simulator",
+      "Play a season with this team",
+    ]);
+    expect(links.map((link) => link.href)).toEqual([simulatorLinkOf(BUILT), seasonLinkOf(BUILT)]);
   });
 });

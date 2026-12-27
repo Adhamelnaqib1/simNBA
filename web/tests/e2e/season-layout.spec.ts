@@ -483,9 +483,9 @@ test.describe("season page edits, chart and unrated players", () => {
 
   test("the built team's unrated player is named, and the other teams' unrated players are counted", async ({ page }) => {
     await playFirst(page, `${SEASON}?case=unrated`);
-    await expect(page.getByText("No rating, so counted as an average player: Tobin Greaves.")).toBeVisible();
+    await expect(page.getByText("No rating, so counted as 0, which is below the average player on the floor: Tobin Greaves.")).toBeVisible();
     // Halvard is replaced, so the other three teams' unrated players count: Solheim, Lindahl and Marr.
-    await expect(page.getByText("3 players on the other teams in 2025-26 have no rating and count as average.")).toBeVisible();
+    await expect(page.getByText("3 players on the other teams in 2025-26 have no rating and are counted as 0, which is below the average player on the floor.")).toBeVisible();
   });
 
   test("New games is off while a year's teams have failed to load", async ({ page }) => {

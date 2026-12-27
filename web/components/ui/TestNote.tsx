@@ -16,10 +16,12 @@ export interface TestNoteProps {
   readonly ratingFrom?: string;
   /** Optional extra text after the first sentence. Keep it free of numbers. */
   readonly children?: ReactNode;
+  /** Where the link to the testing page goes: a section of it, when a page names one. */
+  readonly testedHref?: string;
 }
 
 /** Says what kind of answer this is, what it was built from, and links to how it was tested. */
-export function TestNote({ tiers, ratingFrom, children }: TestNoteProps) {
+export function TestNote({ tiers, ratingFrom, children, testedHref = "/tested/" }: TestNoteProps) {
   return (
     <aside className={styles.note}>
       <p>
@@ -34,7 +36,7 @@ export function TestNote({ tiers, ratingFrom, children }: TestNoteProps) {
         )}
       </p>
       {children === undefined ? null : <p>{children}</p>}
-      <Link className={styles.link} href="/tested/">
+      <Link className={styles.link} href={testedHref}>
         How it was tested
       </Link>
     </aside>

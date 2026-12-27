@@ -20,7 +20,7 @@ import { playerDetail, sharedNames } from "@/components/ui/playerDetail";
 import { problemSentence } from "@/components/ui/problemText";
 import { searchNames } from "@/components/ui/search";
 import { TestNote } from "@/components/ui/TestNote";
-import { joinWords, tierWords } from "@/components/ui/words";
+import { joinWords, partialPbpLine, tierWords } from "@/components/ui/words";
 import { BeforeAfter } from "@/components/charts/BeforeAfter";
 import { MarginHistogram } from "@/components/charts/MarginHistogram";
 import histogramStyles from "@/components/charts/MarginHistogram.module.css";
@@ -309,6 +309,14 @@ describe("words", () => {
     expect(tierWords(["box", "shot zones", "tracking", "play types"])).toBe(
       "box scores, shot zones, player tracking and play types",
     );
+  });
+
+  it("says that some 1996-97 games have no play-by-play, only when a team or season of that year is on the page", () => {
+    const line = "Some 1996-97 games have no play-by-play, so the minutes come from the games that do.";
+    expect(partialPbpLine(["2026-27", "1996-97"])).toBe(line);
+    expect(partialPbpLine([null, "1996-97"])).toBe(line);
+    expect(partialPbpLine(["2025-26", null])).toBeNull();
+    expect(partialPbpLine([])).toBeNull();
   });
 });
 

@@ -20,10 +20,8 @@ import type {
 import type { PageSource } from "@/lib/results/source";
 import type { KnownIds } from "@/lib/state/url";
 import {
-  type EditorView,
   type RosterState,
   firstVisitPick,
-  reopenRoster,
   startingPlacement,
 } from "@/components/pages/team/rosterState";
 import { LINK_SEASON, type TeamState } from "@/lib/state/url";
@@ -228,11 +226,6 @@ async function openFirstVisit(
 function cityAndName(teamId: number, teams: readonly SeasonTeam[]): string {
   const team = teams.find((t) => t.id === teamId);
   return team === undefined ? "the first visit's team" : `${team.city} ${team.name}`;
-}
-
-/** The state a page seeds an editor with, from the editor's last view: its roster, teams and nothing dropped. */
-export function openingOfView(view: EditorView): Opening {
-  return { roster: reopenRoster(view), teams: view.teams, dropped: [] };
 }
 
 /** The name a link's team is known by in teams.json, or a plain "The team in the link" when it is not there. */

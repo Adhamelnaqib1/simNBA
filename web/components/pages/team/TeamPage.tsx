@@ -3,9 +3,12 @@
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 
 import { Answer, Panel, PageHead, ShareButton, WithData } from "@/components/pages/frame";
+import Link from "next/link";
 import { DroppedNote, type DroppedItem } from "@/components/ui/DroppedNote";
 import { LoadState } from "@/components/ui/LoadState";
 import { TestNote } from "@/components/ui/TestNote";
+import sr from "@/components/ui/srOnly.module.css";
+import { partialPbpLine } from "@/components/ui/words";
 import { cityName } from "@/components/ui/teamCity";
 import type { PageSource } from "@/lib/results/source";
 import type { SeasonTeam } from "@/lib/data/types";
@@ -15,6 +18,7 @@ import { type EditorView, answerPrefix, viewOf } from "@/components/pages/team/r
 import { Button } from "@/components/ui/Button";
 import { TeamEditor, type TeamEditorHandle } from "@/components/pages/team/TeamEditor";
 import { TeamFigures } from "@/components/pages/team/TeamFigures";
+import { type PlayLink, playLinkOf } from "@/components/pages/team/teamLinks";
 import {
   type FileIndex,
   type Opening,
@@ -39,6 +43,23 @@ interface PageFiles {
   readonly files: TeamFiles;
   /** Every season with a season file, newest first. */
   readonly seasons: readonly string[];
+}
+
+/**
+ * The links that play the built team in a simulator. Each is a real link that opens in a new tab;
+ * the page shows them only for a full, valid team, when its numbers are ready.
+ */
+function PlayLinks({ links }: { readonly links: readonly PlayLink[] }) {
+  return (
+    <div className={styles.playLinks}>
+      {links.map((link) => (
+        <Link key={link.label} className={styles.playLink} href={link.href} target="_blank" rel="noopener">
+          {link.label}
+          <span className={sr.srOnly}> (opens in a new tab)</span>
+        </Link>
+      ))}
+    </div>
+  );
 }
 
 /** The team builder: the team editor with its rating beside it, and the players below. */
@@ -127,7 +148,13 @@ function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProp
   // The newest season that is over: the season in progress is the one the rosters are read for.
   const newestFull = seasons.find((s) => s !== files.teams.season);
   const title = view.team === undefined ? "Team builder" : teamTitle(cityName(view.team), season, view.real);
-  const note = teamNote({ season, current: files.teams.season, newestFull, asOf: files.teams.asOf });
+  // The note under the title is about minutes, so the one about 1996-97's missing play-by-play joins it.
+  const note = [
+    teamNote({ season, current: files.teams.season, newestFull, asOf: files.teams.asOf }),
+    partialPbpLine([season]),
+  ]
+    .filter((line): line is string => line !== null)
+    .join(" ");
 
   return (
     <>
@@ -180,6 +207,7 @@ function TeamBody({ page, source, loadTeams, opening, dropped, write }: BodyProp
                   )
                 }
               </Answer>
+              {answer.status === "ready" ? <PlayLinks links={playLinkOf(current.state)} /> : null}
             </Panel>
           </div>
         )}

@@ -3,7 +3,7 @@
  * the model functions read.
  */
 import type { Draws } from "@/lib/data/load";
-import type { Player, Slot } from "@/lib/data/types";
+import type { Player, Slot, Tier } from "@/lib/data/types";
 import { abortError } from "@/lib/results/abort";
 import type { Outcome } from "@/lib/results/types";
 import type { RatingTable } from "@/lib/model/project";
@@ -42,6 +42,16 @@ export function incomplete<T>(): Outcome<T> {
 /** The rating table the model reads: every known player, and the draws of the rated ones. */
 export function ratingTableOf(players: readonly Player[], draws: Draws): RatingTable {
   return { players: new Map(players.map((player) => [player.id, player])), draws };
+}
+
+/**
+ * The data tiers a projection of a team in `season` names. Only the newest season (teams.json's)
+ * has its minutes from box scores, so box is added for it; a tier the list already names is not
+ * named twice. A null season is a team with no season set, which is not the newest.
+ */
+export function projectionTiers(base: readonly Tier[], season: string | null, newest: string): Tier[] {
+  if (season !== newest || base.includes("box")) return [...base];
+  return [...base, "box"];
 }
 
 /**

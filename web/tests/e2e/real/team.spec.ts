@@ -7,7 +7,7 @@ import { floorIds } from "../../../components/pages/team/rosterState";
 import { tierWords } from "../../../components/ui/words";
 import { firstVisit, loadOpening, loadTeamFiles, openingTeam } from "../../../components/pages/team/teamFiles";
 import { expectNoSidewaysScroll } from "../helpers";
-import type { Meta, TeamsFile, Tier } from "../../../lib/data/types";
+import type { Meta, SeasonIndex, TeamsFile, Tier } from "../../../lib/data/types";
 import { encodeSwap, encodeTrade } from "../../../lib/state/url";
 import {
   REAL_DATA_SKIP,
@@ -171,6 +171,48 @@ test("the copied link opened in a new page shows the same number", async ({ page
   await second.close();
 });
 
+/** Follows a play link: it opens in a new tab, which is returned once its address is set. */
+async function followPlayLink(page: Page, label: string): Promise<Page> {
+  const link = page.getByRole("link", { name: `${label} (opens in a new tab)`, exact: true });
+  await expect(link).toBeVisible({ timeout: 5000 });
+  const [opened] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+  await opened.waitForURL(/\/(simulator|season)\//, { waitUntil: "commit" });
+  return opened;
+}
+
+test("the play links of an edited team open the same players and minutes in both simulators", async ({
+  page,
+}) => {
+  const name = await openedRotationPlayer();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Change minutes", exact: true }).click();
+  const slider = page.getByRole("group", { name: `Minutes for ${name}` }).locator("input");
+  await slider.focus();
+  for (let step = 0; step < 4; step += 1) await slider.press("ArrowRight");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  // The board writes its address a moment after the change; each link must match that address.
+  await expect(page).toHaveURL(/[?&]s=/);
+  const board = new URL(page.url()).searchParams;
+
+  const simulator = await followPlayLink(page, "Play this team in the Simulator");
+  const sim = new URL(simulator.url());
+  expect(sim.pathname).toBe("/simulator/");
+  expect(sim.searchParams.get("h")).toBe(board.get("t"));
+  expect(sim.searchParams.get("hy")).toBe(board.get("y"));
+  expect(sim.searchParams.get("hs")).toBe(board.get("s"));
+  await simulator.close();
+
+  const season = await followPlayLink(page, "Play a season with this team");
+  const plays = new URL(season.url());
+  expect(plays.pathname).toBe("/season/");
+  expect(plays.searchParams.get("t")).toBe(board.get("t"));
+  expect(plays.searchParams.get("y")).toBe(board.get("y"));
+  expect(plays.searchParams.get("s")).toBe(board.get("s"));
+  expect(plays.searchParams.get("f")).toBe(board.get("f"));
+  expect(plays.searchParams.get("in")).toBe(board.get("y"));
+  await season.close();
+});
+
 /** A signed number as the pages write it, with a true minus sign, read as a number. */
 function signedNumber(text: string): number {
   return Number(text.replace("−", "-"));
@@ -223,9 +265,15 @@ function teamIdOf(abbr: string): number {
   return team.id;
 }
 
-/** The testing page's summary line: how many comparisons each verdict has, from meta.json. */
+/**
+ * The testing page's summary line: how many comparisons each verdict has. The season simulator's
+ * test is one more comparison on the page, with the verdict of seasons/index.json.
+ */
 function testedSummary(meta: Meta): string {
-  const count = (verdict: string) => meta.tests.filter((test) => test.verdict === verdict).length;
+  const seasonVerdict = (JSON.parse(realFile("seasons/index.json")) as SeasonIndex).test.verdict;
+  const count = (verdict: string) =>
+    meta.tests.filter((test) => test.verdict === verdict).length +
+    (verdict === seasonVerdict ? 1 : 0);
   return `${count("beats")} wins, ${count("ties")} ties, ${count("loses")} losses.`;
 }
 
@@ -248,8 +296,10 @@ interface SitePage {
 const ESTIMATE = "This is an estimate.";
 
 /** Every page of the site. Each page's own test checks its answer and its "Built from" line. */
+// The Team builder's first visit, the swap and the trade are all on teams.json's season (2026-27),
+// whose minutes are box scores, so box scores follow the projection's own tiers.
 const PAGES: readonly SitePage[] = [
-  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => m.provenance.projection.tiers },
+  { route: "/", name: "Team builder", answer: () => ESTIMATE, tiers: (m) => [...m.provenance.projection.tiers, "box"] },
   {
     route: "/swap/",
     name: "Player swap",
@@ -261,7 +311,7 @@ const PAGES: readonly SitePage[] = [
         in: freePlayerId(),
       })}`,
     answer: () => ESTIMATE,
-    tiers: (m) => m.provenance.projection.tiers,
+    tiers: (m) => [...m.provenance.projection.tiers, "box"],
   },
   {
     route: "/trade/",
@@ -275,7 +325,7 @@ const PAGES: readonly SitePage[] = [
         minutes: [],
       })}`,
     answer: () => ESTIMATE,
-    tiers: (m) => m.provenance.projection.tiers,
+    tiers: (m) => [...m.provenance.projection.tiers, "box"],
   },
   {
     route: "/simulator/",

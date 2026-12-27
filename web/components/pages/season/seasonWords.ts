@@ -4,7 +4,7 @@
  * whole percentage, so "under 1%" and "over 99%" never read as impossible or certain.
  */
 import { count, plain, sharePercent } from "@/components/ui/format";
-import { joinWords } from "@/components/ui/words";
+import { TWICE_SCORED_SENTENCE, joinWords } from "@/components/ui/words";
 import { asOfWords } from "@/components/pages/team/teamWords";
 import type { Conference, SeasonIndex } from "@/lib/data/types";
 import type { Estimate, SeasonAnswer } from "@/lib/results/types";
@@ -54,7 +54,15 @@ export function placeLines(conf: Conference, place: SeasonAnswer["place"]): stri
  * out come from the file's own words; `ratings` says where the page's ratings go past the test.
  */
 export function testParagraph(test: SeasonIndex["test"], ratings: string): string {
-  return `${test.heldout}: the typical miss was ${plain(test.rmse, 1)} wins, against ${plain(test.baselineRmse, 1)} for last season's win share, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals (${sharePercent(test.n === 0 ? 0 : test.held / test.n)}) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. ${ratings}`;
+  return `${test.heldout}: the typical miss was ${plain(test.rmse, 1)} wins, against ${plain(test.baselineRmse, 1)} for last season's win share, so it ${OUTCOME[test.verdict]} that baseline. ${count(test.held)} of ${count(test.n)} real win totals (${sharePercent(test.n === 0 ? 0 : test.held / test.n)}) were inside the range, which aims at 95%. The test used the real minutes of those seasons, so it is not a forecast made before a season. ${TWICE_SCORED_SENTENCE} ${ratings}`;
+}
+
+/**
+ * The season model plays each game with one margin, not the Simulator's possessions, so its chance
+ * for one game can differ from the Simulator's. Said here so the two pages are not read as disagreeing.
+ */
+export function singleGameLine(): string {
+  return "Each game uses a simpler model than the Simulator, so the chance of the same game can differ between the two pages.";
 }
 
 /**
@@ -68,22 +76,23 @@ export function ratingsSentence(testedThrough: string, lastRated: string, season
 }
 
 /**
- * The players on the other teams with no rating, counted as average, for the season played. Null
- * when there are none, so the page says nothing rather than "0 players".
+ * The players on the other teams with no rating, counted as 0, for the season played. Null when
+ * there are none, so the page says nothing rather than "0 players". Counting as 0 is below the
+ * average player on the floor, so the sentence says so.
  */
 export function unratedOpponentsLine(total: number, season: string): string | null {
   if (total === 0) return null;
   const one = total === 1;
-  return `${count(total)} ${one ? "player" : "players"} on the other teams in ${season} ${one ? "has" : "have"} no rating and ${one ? "counts" : "count"} as average.`;
+  return `${count(total)} ${one ? "player" : "players"} on the other teams in ${season} ${one ? "has" : "have"} no rating and ${one ? "is" : "are"} counted as 0, which is below the average player on the floor.`;
 }
 
-/** Players with no rating, named and counted as average. Null when everyone has a rating. */
+/** Players with no rating, named and counted as 0. Null when everyone has a rating. */
 export function unratedLine(names: readonly string[]): string | null {
   if (names.length === 0) return null;
   const named = names.slice(0, NAMED_LIMIT);
   const more = names.length - named.length;
   const items = more > 0 ? [...named, `${more} more`] : [...named];
-  return `No rating, so counted as an average player: ${joinWords(items)}.`;
+  return `No rating, so counted as 0, which is below the average player on the floor: ${joinWords(items)}.`;
 }
 
 /**

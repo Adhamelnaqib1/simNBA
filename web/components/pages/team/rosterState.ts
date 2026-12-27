@@ -324,17 +324,6 @@ export function viewOf(roster: RosterState, teams: readonly SeasonTeam[]): Edito
   };
 }
 
-/** The roster a view stands for, with no note: a page rebuilds an editor from its last view with this. */
-export function reopenRoster(view: EditorView): RosterState {
-  return {
-    team: view.state.team,
-    season: view.state.season,
-    slots: [...view.state.slots],
-    placement: view.placement,
-    note: { message: "", deltas: {} },
-  };
-}
-
 /** The key an answer is held under starts with its season and team: another year of the same franchise is another key. */
 export function answerPrefix(state: { readonly season: string; readonly team: number }): string {
   return `${state.season}|${state.team}|`;

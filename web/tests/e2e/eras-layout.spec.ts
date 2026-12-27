@@ -191,7 +191,7 @@ test("choosing a player and a team shows the offence and defence tables on one s
 test("the testing page counts its results and names the Era machine", async ({ page }) => {
   await page.goto(TESTED);
   await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeVisible();
-  await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("1 win, 3 ties, 2 losses.")).toBeVisible();
   await expect(page.getByText("On 2,454 test games that did as well as real lineups")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Era machine" })).toBeVisible();
 });
@@ -264,7 +264,7 @@ test("the real testing page shows its loading state, then its numbers from the s
   await page.goto(TESTED_REAL);
   await expect(page.getByText("Loading the data")).toBeVisible();
   release();
-  await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("1 win, 3 ties, 2 losses.")).toBeVisible();
 });
 
 test("the real testing page says when its data fails, and Retry loads it", async ({ page }) => {
@@ -281,7 +281,7 @@ test("the real testing page says when its data fails, and Retry loads it", async
   await page.goto(TESTED_REAL);
   await expect(page.getByText("The data did not load")).toBeVisible();
   await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByText("1 win, 2 ties, 2 losses.")).toBeVisible();
+  await expect(page.getByText("1 win, 3 ties, 2 losses.")).toBeVisible();
 });
 
 test("the testing page's numbers and their headers sit at the end of their column on a desktop", async ({
@@ -485,7 +485,8 @@ test("the testing page titles the team group by every tool its rows show", async
 
 test("the possessions sentence stands directly under the Simulator table", async ({ page }) => {
   await page.goto(TESTED);
-  const section = page.getByRole("region", { name: "Simulator" });
+  // Exact: the season simulator's section is a region too, and its name contains "simulator".
+  const section = page.getByRole("region", { name: "Simulator", exact: true });
   await expect(section.getByRole("table")).toBeVisible();
   // The possessions sentence is the first thing under the table; the lineup check follows it.
   const under = await section.evaluate((el) => {
@@ -735,4 +736,38 @@ test("the 'Both are estimates' mark stands on the 3-point percentage row only", 
   const mark = "Both are estimates, evened out for few shots";
   await expect(result.getByRole("row", { name: /3-point percentage/ }).getByText(mark)).toBeVisible();
   await expect(result.getByText(mark)).toHaveCount(1);
+});
+
+test.describe("testing page opens at the season simulator section", () => {
+  const SECTION = { level: 2, name: "Season simulator", exact: true } as const;
+
+  test("a link from the season page lands on the section, in view", async ({ page }) => {
+    await page.goto("/parts/season/");
+    await page.getByRole("button", { name: "Play 2,000 seasons", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "How it was tested", exact: true }).click();
+    await expect(page).toHaveURL(/\/tested\/#season-simulator$/);
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+  });
+
+  test("opening the address with the section's hash shows the section, and a reload keeps it in view", async ({ page }) => {
+    await page.goto(`${TESTED}#season-simulator`);
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+    await page.reload();
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+  });
+
+  test("an unknown hash leaves the page at the top", async ({ page }) => {
+    await page.goto(`${TESTED}#no-such-section`);
+    await expect(page.getByRole("heading", { level: 1, name: "How it was tested" })).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("the page is not moved again once the visitor has scrolled away", async ({ page }) => {
+    await page.goto(`${TESTED}#season-simulator`);
+    await expect(page.getByRole("heading", SECTION)).toBeInViewport({ timeout: 10000 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const bottom = await page.evaluate(() => window.scrollY);
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => window.scrollY)).toBe(bottom);
+  });
 });
