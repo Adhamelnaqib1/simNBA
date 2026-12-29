@@ -1,4 +1,4 @@
-"""Tests for the 2026-27 teams, the season files and the season index (contract version 4).
+"""Tests for the 2026-27 teams, the season files and the season index (contract version 5).
 
 Every test uses small synthetic data: in-memory DuckDB, no network, nothing from data/.
 """

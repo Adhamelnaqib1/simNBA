@@ -1,4 +1,4 @@
-"""Export the era files and fit.json the site reads (contract version 3, web/lib/data/types.ts).
+"""Export the era files and fit.json the site reads (contract version 5, web/lib/data/types.ts).
 
 Reads saved outputs (read only) and the season box totals from DuckDB, then writes
 ``eras/index.json``, ``eras/players.json``, ``eras/<season>.json`` and ``fit.json`` under ``--out``.
@@ -140,12 +140,38 @@ def exported_seasons(league_env: Mapping[str, Mapping[str, float | None]]) -> li
     return seasons[first:]
 
 
-def season_file(season: str, box: pd.DataFrame, three: pd.DataFrame) -> dict[str, Any]:
-    """One ``eras/<season>.json``: players with minutes, their totals and their 3-point posterior.
+def games_played(con: duckdb.DuckDBPyConnection, seasons: Sequence[str]) -> pd.DataFrame:
+    """Games with minutes per (season, player), summed over the teams of a traded player.
+
+    One row per (season, player_id) with ``games`` the count of game-log rows with ``"min" > 0``.
+    Raises ValueError for invalid seasons, as era_data does.
+    """
+    wanted = era_data.check_era_seasons(seasons)
+    rows = con.execute(
+        f"""
+        SELECT season, player_id, count(*) AS games
+        FROM {PLAYER_LOG_TABLE}
+        WHERE season = any(?) AND "min" > 0
+        GROUP BY season, player_id
+        ORDER BY season, player_id
+        """,
+        [wanted],
+    ).df()
+    rows["player_id"] = rows["player_id"].astype("int64")
+    rows["games"] = rows["games"].astype("int64")
+    return rows
+
+
+def season_file(
+    season: str, box: pd.DataFrame, three: pd.DataFrame, games: pd.DataFrame
+) -> dict[str, Any]:
+    """One ``eras/<season>.json``: players with minutes, games, their totals and 3-point posterior.
 
     ``box`` is the output of ``era_data.player_season_box``: one row per (season, player), with
     ``min_<stat>`` the minutes in which that stat was recorded. A stat with no recorded minutes
-    for a player is null in both arrays; a stat nobody recorded is an absent key.
+    for a player is null in both arrays; a stat nobody recorded is an absent key. ``games`` is
+    the output of ``games_played``; ``games`` and ``gameMinutes`` follow ``ids``. Minutes per game
+    is ``gameMinutes / games``, so a player with no games is an error, never a guess.
     """
     rows = _index_by(
         box.loc[(box["season"] == season) & (box["minutes"] > 0)],
@@ -153,7 +179,12 @@ def season_file(season: str, box: pd.DataFrame, three: pd.DataFrame) -> dict[str
         f"{season} box",
     ).sort_index()
     posterior = _index_by(three.loc[three["season"] == season], ["player_id"], f"{season} three")
+    game_counts = _index_by(games.loc[games["season"] == season], ["player_id"], f"{season} games")
     ids = [int(pid) for pid in rows.index]
+    played = [_games_of(game_counts, season, pid) for pid in ids]
+    game_minutes = [
+        whole(rows.loc[pid, "minutes"], f"{season} {pid} season minutes") for pid in ids
+    ]
     total: dict[str, list[int | float | None]] = {}
     minutes: dict[str, list[int | float | None]] = {}
     for stat in ERA_STATS:
@@ -175,10 +206,24 @@ def season_file(season: str, box: pd.DataFrame, three: pd.DataFrame) -> dict[str
         "season": season,
         "ids": ids,
         "names": names,
+        "games": played,
+        "gameMinutes": game_minutes,
         "total": total,
         "minutes": minutes,
         "three": [_three_entry(posterior, pid, season) for pid in ids],
     }
+
+
+def _games_of(game_counts: pd.DataFrame, season: str, pid: int) -> int:
+    """A player's games with minutes in a season: a whole number of at least 1, else an error."""
+    if pid not in game_counts.index:
+        raise ValueError(f"{season} player {pid} has no games with minutes in the game log")
+    number = finite(game_counts.loc[pid, "games"], f"{season} player {pid} games")
+    if not number.is_integer() or number < 1:
+        raise ValueError(
+            f"{season} player {pid} has {number!r} games, need a whole number of 1 or more"
+        )
+    return int(number)
 
 
 def _player_name(value: Any, season: str, pid: int) -> str:
@@ -581,6 +626,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
     con = duckdb.connect(str(args.db), read_only=True)
     try:
         box = era_data.player_season_box(con, seasons)
+        games = games_played(con, seasons)
         team_of = teams_by_player(con, FIT_SEASON)
     finally:
         con.close()
@@ -605,7 +651,7 @@ def run(args: argparse.Namespace) -> list[FileRow]:
 
     z = _load_z(features)
     index = build_index(seasons, regression, three_point, eras, z, box)
-    season_files = [season_file(season, box, posterior) for season in seasons]
+    season_files = [season_file(season, box, posterior, games) for season in seasons]
     players = players_file(season_files, seasons)
     fit, dropped = build_fit(roles, systems, draws, team_of, role_names, offence_axes, defence_axes)
     outputs = [

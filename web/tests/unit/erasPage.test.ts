@@ -17,6 +17,7 @@ import {
   eraCaption,
   headNote,
   headTitle,
+  minutesNote,
   placeEraLabels,
   seasonsEndSentence,
   defaultsFor,
@@ -30,6 +31,7 @@ import {
   nextTarget,
   placeLabels,
   playerSpan,
+  RANGE_MINUTES_NOTE,
   rangeScale,
   seasonHelp,
   statName,
@@ -108,9 +110,28 @@ describe("era heading", () => {
 
   it("says which season moved to which league once everything is chosen", () => {
     expect(headNote("2023-24", "1995-96")).toBe(
-      "The 2023-24 season, moved to the 1995-96 league. Per 36 minutes.",
+      "The 2023-24 season, moved to the 1995-96 league. Per game.",
     );
-    expect(headNote(null, null)).toBe("Per 36 minutes. The same season, moved to another year's league.");
+    expect(headNote(null, null)).toBe(
+      "Per game. The same season, moved to another year's league.",
+    );
+  });
+});
+
+describe("the Era machine's minutes note", () => {
+  it("says the numbers are per game at the minutes played, rounded to one decimal", () => {
+    expect(minutesNote(2420 / 74)).toBe(
+      "Per game, at 32.7 minutes a game in both seasons: the real minutes of the season played.",
+    );
+  });
+
+  it("says the range does not cover a change in minutes", () => {
+    expect(RANGE_MINUTES_NOTE).toBe("It does not cover a change in minutes.");
+  });
+
+  it("never says per 36 or uses he or his", () => {
+    const text = `${minutesNote(32.7)} ${RANGE_MINUTES_NOTE}`;
+    expect(text).not.toMatch(/36|\bhe\b|\bhis\b/i);
   });
 });
 
@@ -413,8 +434,8 @@ describe("the 3-point percentage row says both numbers are estimates", () => {
     expect(rowMarks("fg3_pct", [], true)).toEqual([ESTIMATE_MARK, TOP_END_MARK]);
   });
 
-  it("says the top end is above every regular player's rate that season, not every real season", () => {
-    expect(TOP_END_MARK).toBe("The top end is above every regular player's rate that season");
+  it("says the top end is above every regular player's rate per minute that season, not every real season", () => {
+    expect(TOP_END_MARK).toBe("The top end is above every regular player's rate per minute that season");
   });
 
   it("leaves the count rows unmarked when nothing else applies", () => {

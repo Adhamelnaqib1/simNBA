@@ -3142,8 +3142,8 @@ def test_real_last_season_is_never_earlier_than_the_last_season_with_minutes(
 # ---------------------------------------------------------------- contract version 4: 2026-27
 
 
-def test_contract_is_version_four_with_2026_27_rosters_and_2025_26_ratings() -> None:
-    assert ex.CONTRACT_VERSION == 4
+def test_contract_is_version_five_with_2026_27_rosters_and_2025_26_ratings() -> None:
+    assert ex.CONTRACT_VERSION == 5
     assert ex.ROSTER_SEASON == "2026-27"
     assert ex.LATEST_SEASON == "2025-26"
 

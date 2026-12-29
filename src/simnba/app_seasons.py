@@ -1,4 +1,4 @@
-"""The 2026-27 teams, the season files and the season index the site reads (contract version 4).
+"""The 2026-27 teams, the season files and the season index the site reads (contract version 5).
 
 ``app_export`` gathers the rows from the databases and the saved files; this module checks them and
 builds the documents. It never imports ``app_export`` (that would be a circular import).

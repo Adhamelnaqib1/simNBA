@@ -355,7 +355,7 @@ function eraAnswer(state: EraState, question: string): EraAnswer {
       aboveReal: translated !== null && u("above") < 0.2,
     };
   });
-  return { tiers: TIERS.era, rows };
+  return { tiers: TIERS.era, minutesPerGame: 30, rows };
 }
 
 /**

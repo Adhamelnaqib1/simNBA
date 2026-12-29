@@ -102,10 +102,15 @@ export interface FitAnswer extends Sourced {
 }
 
 export interface EraAnswer extends Sourced {
-  /** Per 36 minutes; `fg3_pct` is a fraction. */
+  /** The player's minutes per game in the start season: the minutes every row is scaled to. */
+  readonly minutesPerGame: number;
+  /** Per game at `minutesPerGame`; `fg3_pct` is a fraction. */
   readonly rows: readonly {
     readonly stat: EraStat | "fg3_pct";
-    /** What the player really did, as recorded; null when the season did not record it. */
+    /**
+     * The recorded rate at `minutesPerGame`; null when the season did not record it. When a stat
+     * was recorded in only some games (mostly 1980-81 to 1982-83), the rate is from those games.
+     */
     readonly then: number | null;
     readonly translated: Estimate | null;
     /** The upper end is above every regular player's rate in the target season. False without a value. */

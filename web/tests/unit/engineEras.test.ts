@@ -18,7 +18,7 @@ import {
 import { createErasEngine } from "@/lib/engine/eras";
 import type { Outcome, Problem } from "@/lib/results/types";
 import { fitFactors } from "@/lib/model/fit";
-import { translateSeason } from "@/lib/model/era";
+import { scaleRowsToMinutes, translateSeason } from "@/lib/model/era";
 import type { EraState, FitState } from "@/lib/state/url";
 import golden from "../golden/engine_real.json";
 
@@ -114,6 +114,8 @@ function withoutPlayer(season: EraSeason, playerId: number): EraSeason {
     ...season,
     ids: drop(season.ids),
     names: drop(season.names),
+    games: drop(season.games),
+    gameMinutes: drop(season.gameMinutes),
     total: dropColumns(season.total),
     minutes: dropColumns(season.minutes),
     three: drop(season.three),
@@ -260,12 +262,41 @@ describe("the era answer", () => {
     expectProblem(outcome, { kind: "did_not_play", playerId: 1001, season: "1995-96" });
   });
 
-  it("equals a direct translateSeason call, with the era tiers of its own meta", async () => {
+  it("equals a direct translateSeason call scaled to the minutes per game, with the era tiers of its own meta", async () => {
     const { data } = fixtureData({ files: { "meta.json": tieredMeta() } });
     const engine = createErasEngine(data);
     const answer = valueOf(await engine.era(eraState({}), new AbortController().signal));
-    expect(answer.rows).toEqual(translateSeason(ERA_1995, 1001, "2023-24", ERA_INDEX));
+    const k = ERA_1995.ids.indexOf(1001);
+    const perGame = (ERA_1995.gameMinutes[k] ?? NaN) / (ERA_1995.games[k] ?? NaN);
+    expect(answer.minutesPerGame).toBeCloseTo(perGame, 12);
+    expect(answer.rows).toEqual(
+      scaleRowsToMinutes(translateSeason(ERA_1995, 1001, "2023-24", ERA_INDEX) ?? [], perGame),
+    );
     expect(answer.tiers).toEqual(["box"]);
+  });
+
+  it("gives the player's minutes per game in the start season, not per 36", async () => {
+    const { data } = fixtureData();
+    const answer = valueOf(
+      await createErasEngine(data).era(eraState({}), new AbortController().signal),
+    );
+    const k = ERA_1995.ids.indexOf(1001);
+    expect(answer.minutesPerGame).toBeCloseTo(
+      (ERA_1995.gameMinutes[k] ?? NaN) / (ERA_1995.games[k] ?? NaN),
+      12,
+    );
+    expect(answer.minutesPerGame).toBeGreaterThan(0);
+  });
+
+  it("scales Then to per game: the per 36 rate times minutes per game over 36", async () => {
+    const { data } = fixtureData();
+    const answer = valueOf(
+      await createErasEngine(data).era(eraState({}), new AbortController().signal),
+    );
+    const pts = answer.rows.find((row) => row.stat === "pts");
+    const k = ERA_1995.ids.indexOf(1001);
+    const per36 = (36 * (ERA_1995.total.pts?.[k] ?? NaN)) / (ERA_1995.minutes.pts?.[k] ?? NaN);
+    expect(pts?.then).toBeCloseTo((per36 * answer.minutesPerGame) / 36, 9);
   });
 
   it("aborting while only the season file is loading rejects with an AbortError", async () => {
@@ -338,12 +369,16 @@ describe.skipIf(REAL_DIR === undefined)("the real export, era", () => {
         new AbortController().signal,
       ),
     );
+    // The golden rates are per 36; the site shows them per game at the player's minutes.
+    // Jordan's 1995-96 in the game logs: 3,090 minutes in 82 games.
+    expect(answer.minutesPerGame).toBeCloseTo(3090 / 82, 6);
+    const factor = answer.minutesPerGame / 36;
     for (const expected of golden.jordan.rows) {
       const row = answer.rows.find((r) => r.stat === expected.stat);
       if (row === undefined || row.translated === null) throw new Error(`no row for ${expected.stat}`);
-      expect(Math.abs(row.translated.point - expected.point), expected.stat).toBeLessThan(0.1);
-      expect(Math.abs(row.translated.lo - expected.lo), expected.stat).toBeLessThan(0.1);
-      expect(Math.abs(row.translated.hi - expected.hi), expected.stat).toBeLessThan(0.1);
+      expect(Math.abs(row.translated.point - expected.point * factor), expected.stat).toBeLessThan(0.1);
+      expect(Math.abs(row.translated.lo - expected.lo * factor), expected.stat).toBeLessThan(0.1);
+      expect(Math.abs(row.translated.hi - expected.hi * factor), expected.stat).toBeLessThan(0.1);
     }
   });
 });

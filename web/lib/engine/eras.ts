@@ -5,7 +5,7 @@
  */
 import type { DataLoaders } from "@/lib/data/load";
 import { checkNotAborted, incomplete, untilAborted } from "@/lib/engine/shared";
-import { translateSeason } from "@/lib/model/era";
+import { scaleRowsToMinutes, seasonMinutesPerGame, translateSeason } from "@/lib/model/era";
 import { fitFactors } from "@/lib/model/fit";
 import type { Engine, FitAnswer, EraAnswer, Outcome } from "@/lib/results/types";
 import type { EraState, FitState } from "@/lib/state/url";
@@ -65,11 +65,17 @@ export function createErasEngine(data: DataLoaders): Pick<Engine, "fit" | "era">
       }
       const row = await untilAborted(data.loadEraSeason(from), signal);
       checkNotAborted(signal);
-      const rows = translateSeason(row, player, to, index);
-      if (rows === null) {
+      const per36 = translateSeason(row, player, to, index);
+      if (per36 === null) {
         return { ok: false, problem: { kind: "did_not_play", playerId: player, season: from } };
       }
-      return { ok: true, value: { tiers: meta.provenance.era.tiers, rows } };
+      // The rates are per 36; the page shows them per game at the minutes the player really played.
+      const minutesPerGame = seasonMinutesPerGame(row, player);
+      const rows = scaleRowsToMinutes(per36, minutesPerGame);
+      return {
+        ok: true,
+        value: { tiers: meta.provenance.era.tiers, minutesPerGame, rows },
+      };
     },
   };
 }

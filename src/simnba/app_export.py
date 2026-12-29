@@ -2,7 +2,7 @@
 
 Writes ``players.json``, ``teams.json`` (2026-27 rosters), ``seasons/<season>.json`` and
 ``seasons/index.json`` (1996-97 to 2026-27), ``field.json``, ``league.json``, ``sim.json``,
-``units.json``, ``draws.bin`` and ``meta.json`` (contract version 4, web/lib/data/types.ts). Reads
+``units.json``, ``draws.bin`` and ``meta.json`` (contract version 5, web/lib/data/types.ts). Reads
 saved outputs only, read only; the learned shrink is applied once here, through
 ``app_range.scale_ratings``, and every number the site shows comes from a saved file. The
 2026-27 files and the season files are built in ``app_seasons``.
@@ -90,7 +90,7 @@ def as_int(value: Any) -> int:
 
 
 # Contract version: web/lib/data/types.ts CONTRACT_VERSION. The site refuses any other value.
-CONTRACT_VERSION = 4
+CONTRACT_VERSION = 5
 # The season the site projects and the held-out check is named for (user decision 2026-12-16).
 LATEST_SEASON = "2025-26"
 # The season of the rosters teams.json and the Player.teams lists are read from (version 4).

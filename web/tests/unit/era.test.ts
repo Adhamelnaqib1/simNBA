@@ -4,10 +4,13 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { EraIndex, EraModel, EraSeason, EraStat, FitFile } from "@/lib/data/types";
+import type { EraAnswer } from "@/lib/results/types";
 import { ERA_STATS } from "@/lib/data/types";
 import {
   leagueDistance,
   leagueState,
+  scaleRowsToMinutes,
+  seasonMinutesPerGame,
   translateRate,
   translateSeason,
   translateThree,
@@ -314,6 +317,8 @@ describe("translateSeason", () => {
     season,
     ids: [7, 8],
     names: ["A", "B"],
+    games: [50, 10],
+    gameMinutes: [1000, 200],
     total: { pts: [500, 150] },
     minutes: { pts: [1000, 200] },
     three: [threeOf(0.35), threeOf(0.45)],
@@ -619,5 +624,81 @@ describe("fitFactors", () => {
   it("throws RangeError when there are no bootstrap draws", () => {
     const noDraws: FitFile = { ...FIT, stats: [{ ...FIT.stats[0]!, draws: [] }] };
     expect(() => fitFactors(noDraws, 1, 7)).toThrow(RangeError);
+  });
+});
+
+describe("scaleRowsToMinutes: per game at the player's own minutes", () => {
+  // Stephen Curry 2023-24: 74 games, 2,420 minutes, 1,956 points.
+  const CURRY_MINUTES_PER_GAME = 2420 / 74;
+  const CURRY_PER_36 = (36 * 1956) / 2420;
+  const rows: EraAnswer["rows"] = [
+    { stat: "pts", then: CURRY_PER_36, translated: { point: 30, lo: 20, hi: 40 }, aboveReal: true },
+    {
+      stat: "fg3_pct",
+      then: 0.4,
+      translated: { point: 0.36, lo: 0.3, hi: 0.42 },
+      aboveReal: false,
+    },
+    { stat: "stl", then: null, translated: null, aboveReal: false },
+  ];
+
+  it("moves Curry 2023-24's points from 29.10 per 36 to 26.43 per game", () => {
+    const [pts] = scaleRowsToMinutes(rows, CURRY_MINUTES_PER_GAME);
+    expect(CURRY_PER_36).toBeCloseTo(29.1, 2);
+    expect(pts?.then).toBeCloseTo(26.43, 2);
+  });
+
+  it("scales the moved point and both ends of the range by minutes per game over 36", () => {
+    const [pts] = scaleRowsToMinutes(rows, CURRY_MINUTES_PER_GAME);
+    const factor = CURRY_MINUTES_PER_GAME / 36;
+    expect(pts?.translated?.point).toBeCloseTo(30 * factor, 12);
+    expect(pts?.translated?.lo).toBeCloseTo(20 * factor, 12);
+    expect(pts?.translated?.hi).toBeCloseTo(40 * factor, 12);
+  });
+
+  it("leaves the three-point percentage, nulls and the above-real mark unchanged", () => {
+    const scaled = scaleRowsToMinutes(rows, CURRY_MINUTES_PER_GAME);
+    expect(scaled[0]?.aboveReal).toBe(true);
+    expect(scaled[1]).toEqual(rows[1]);
+    expect(scaled[2]).toEqual(rows[2]);
+  });
+
+  it("keeps every number when the player's minutes are 36 a game", () => {
+    expect(scaleRowsToMinutes(rows, 36)).toEqual(rows);
+  });
+
+  it("does not change the rows it is given", () => {
+    const before = structuredClone(rows);
+    scaleRowsToMinutes(rows, CURRY_MINUTES_PER_GAME);
+    expect(rows).toEqual(before);
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "throws a RangeError for minutes per game of %s",
+    (minutes) => {
+      expect(() => scaleRowsToMinutes(rows, minutes)).toThrow(RangeError);
+    },
+  );
+});
+
+describe("seasonMinutesPerGame", () => {
+  // Stephen Curry 2023-24 first, a second player second, so the position is not always the first.
+  const season: EraSeason = {
+    season: "2023-24",
+    ids: [7, 201939],
+    names: ["Other Player", "Stephen Curry"],
+    games: [40, 74],
+    gameMinutes: [1000, 2420],
+    total: {},
+    minutes: {},
+    three: [null, null],
+  };
+
+  it("is the season minutes over the games with minutes, for the player's own position", () => {
+    expect(seasonMinutesPerGame(season, 201939)).toBeCloseTo(2420 / 74, 12);
+  });
+
+  it("throws a RangeError for a player the season file does not hold", () => {
+    expect(() => seasonMinutesPerGame(season, 999999)).toThrow(RangeError);
   });
 });
