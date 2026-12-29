@@ -1192,6 +1192,69 @@ const guardCases: GuardCase[] = [
     load: (l) => l.loadEraSeason("2010-11"),
   },
   {
+    name: "an era season with no games column",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      delete r.games;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.games should be present.",
+  },
+  {
+    name: "an era season with one game count too few",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      r.games = arr(r.games).slice(0, -1);
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.games should be a list of 40 items, found 39.",
+  },
+  {
+    name: "an era season with a game count of zero",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(r.games)[0] = 0;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.games[0] should be a whole number above zero.",
+  },
+  {
+    name: "an era season with a fractional game count",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(r.games)[0] = 2.5;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.games[0] should be a whole number.",
+  },
+  {
+    name: "an era season with no game minutes column",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      delete r.gameMinutes;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.gameMinutes should be present.",
+  },
+  {
+    name: "an era season with one game minutes figure too few",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      r.gameMinutes = arr(r.gameMinutes).slice(0, -1);
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.gameMinutes should be a list of 40 items, found 39.",
+  },
+  {
+    name: "an era season with zero season minutes for a player",
+    file: "eras/2010-11.json",
+    override: edited("eras/2010-11.json", (r) => {
+      arr(r.gameMinutes)[0] = 0;
+    }),
+    load: (l) => l.loadEraSeason("2010-11"),
+    message: "eras/2010-11.json: era.gameMinutes[0] should be above zero.",
+  },
+  {
     name: "a fit player whose roles add to more than one",
     file: "fit.json",
     override: edited("fit.json", (r) => {

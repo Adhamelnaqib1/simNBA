@@ -1283,6 +1283,12 @@ export function parseEraSeason(raw: unknown, season: string): EraSeason {
   const total = readStatColumns(r, r.field(o, "total", "era"), "era.total", n, (x, p) =>
     r.nonNeg(x, p),
   );
+  const games = r
+    .list(r.field(o, "games", "era"), "era.games", n)
+    .map((v, i) => r.positiveInt(v, `era.games[${i}]`));
+  const gameMinutes = r
+    .list(r.field(o, "gameMinutes", "era"), "era.gameMinutes", n)
+    .map((v, i) => r.positive(v, `era.gameMinutes[${i}]`));
   const minutes = readStatColumns(r, r.field(o, "minutes", "era"), "era.minutes", n, (x, p) =>
     r.positive(x, p),
   );
@@ -1303,7 +1309,7 @@ export function parseEraSeason(raw: unknown, season: string): EraSeason {
   const three = r
     .list(r.field(o, "three", "era"), "era.three", n)
     .map((v, i) => readThree(r, v, `era.three[${i}]`));
-  return { season, ids, names, total, minutes, three };
+  return { season, ids, names, games, gameMinutes, total, minutes, three };
 }
 
 /** eras/players.json: ids unique and whole, season positions inside the index and ascending. */

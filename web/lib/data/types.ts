@@ -5,7 +5,7 @@
  * change to `CONTRACT_VERSION`, the exporters, the golden generator and the fixtures together.
  * A missing value is `null` or an absent key. It is never 0 and never a league average.
  */
-export const CONTRACT_VERSION = 4;
+export const CONTRACT_VERSION = 5;
 
 export type Tier = "pbp" | "rotation" | "box" | "shot zones" | "tracking" | "play types";
 export type Position = "G" | "F" | "C" | "G-F" | "F-G" | "F-C" | "C-F";
@@ -319,6 +319,10 @@ export interface EraSeason {
   season: string;
   ids: number[];
   names: string[];
+  /** Regular-season games with minutes, whole and at least 1; the player's own games that season. */
+  games: number[];
+  /** The season's minutes in total, over `games`, so minutes per game is gameMinutes / games. */
+  gameMinutes: number[];
   /** Totals and the minutes they were recorded in; null where not recorded. */
   total: Partial<Record<EraStat, (number | null)[]>>;
   minutes: Partial<Record<EraStat, (number | null)[]>>;

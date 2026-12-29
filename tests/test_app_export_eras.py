@@ -1,4 +1,4 @@
-"""Tests for the era files and fit.json exporter (contract version 3).
+"""Tests for the era files and fit.json exporter (contract version 5).
 
 Every test builds its own small tables, so each expected value can be worked out by hand. The
 real-data checks skip unless SIMNBA_MAIN and SIMNBA_APP name the input folders; they read the
@@ -68,6 +68,11 @@ def _row(
         row[stat] = total
         row[f"min_{stat}"] = mins
     return row
+
+
+def _games_for(box: pd.DataFrame, games: int = 30) -> pd.DataFrame:
+    """A games_played-shaped frame giving every player in ``box`` the same number of games."""
+    return pd.DataFrame({"season": box["season"], "player_id": box["player_id"], "games": games})
 
 
 def _regression_dict(stat: str) -> dict[str, Any]:
@@ -144,12 +149,43 @@ def test_era_runs_refuse_a_season_with_no_era() -> None:
 def test_traded_player_is_one_row_and_duplicates_are_an_error() -> None:
     # player_season_box already sums a traded player's teams into one (season, player) row.
     box = _box([_row("2010-11", 7, "Trade Man", 2000.0, pts=(1000.0, 2000.0))])
-    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS))
+    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), _games_for(box))
     assert file["ids"] == [7]
     assert file["names"] == ["Trade Man"]
     duplicated = pd.concat([box, box], ignore_index=True)
     with pytest.raises(ValueError, match="duplicate"):
-        ex.season_file("2010-11", duplicated, pd.DataFrame(columns=_POSTERIOR_COLUMNS))
+        ex.season_file(
+            "2010-11", duplicated, pd.DataFrame(columns=_POSTERIOR_COLUMNS), _games_for(duplicated)
+        )
+
+
+def test_games_and_game_minutes_follow_ids() -> None:
+    box = _box(
+        [
+            _row("2010-11", 5, "Five", 2420.0, pts=(1956.0, 2420.0)),
+            _row("2010-11", 2, "Two", 1200.0, pts=(700.0, 1200.0)),
+        ]
+    )
+    games = pd.DataFrame({"season": ["2010-11", "2010-11"], "player_id": [5, 2], "games": [74, 40]})
+    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), games)
+    assert file["ids"] == [2, 5]
+    assert file["games"] == [40, 74]
+    assert file["gameMinutes"] == [1200, 2420]
+    assert all(isinstance(g, int) for g in file["games"])
+
+
+def test_a_player_without_games_is_an_error_naming_season_and_player() -> None:
+    box = _box([_row("2010-11", 7, "No Games", 900.0, pts=(500.0, 900.0))])
+    games = pd.DataFrame({"season": ["2010-11"], "player_id": [8], "games": [10]})
+    with pytest.raises(ValueError, match="2010-11 player 7"):
+        ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), games)
+
+
+def test_zero_games_is_an_error_naming_season_and_player() -> None:
+    box = _box([_row("2010-11", 7, "Zero Games", 900.0, pts=(500.0, 900.0))])
+    games = pd.DataFrame({"season": ["2010-11"], "player_id": [7], "games": [0]})
+    with pytest.raises(ValueError, match="2010-11 player 7"):
+        ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), games)
 
 
 def test_stat_not_recorded_for_a_player_is_null_never_zero() -> None:
@@ -159,14 +195,14 @@ def test_stat_not_recorded_for_a_player_is_null_never_zero() -> None:
             _row("2010-11", 2, "B", 1200.0, pts=(700.0, 1200.0), fg3a=(120.0, 1200.0)),
         ]
     )
-    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS))
+    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), _games_for(box))
     assert file["total"]["fg3a"] == [None, 120]
     assert file["minutes"]["fg3a"] == [None, 1200]
 
 
 def test_stat_nobody_recorded_is_an_absent_key() -> None:
     box = _box([_row("2010-11", 1, "A", 1500.0, pts=(900.0, 1500.0))])
-    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS))
+    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), _games_for(box))
     assert "stl" not in file["total"]
     assert "stl" not in file["minutes"]
     assert set(file["total"]) == set(file["minutes"]) == {"pts"}
@@ -179,7 +215,7 @@ def test_players_without_minutes_are_not_in_the_season_file() -> None:
             _row("2010-11", 2, "B", 300.0, pts=(200.0, 300.0)),
         ]
     )
-    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS))
+    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), _games_for(box))
     assert file["ids"] == [2]
 
 
@@ -197,7 +233,7 @@ def test_totals_are_whole_numbers_and_three_values_come_from_the_posterior() -> 
             }
         ]
     )
-    file = ex.season_file("2010-11", box, posterior)
+    file = ex.season_file("2010-11", box, posterior, _games_for(box))
     assert file["total"]["pts"] == [512]
     assert isinstance(file["total"]["pts"][0], int)
     assert file["three"] == [{"median": 0.3, "lo": 0.2, "hi": 0.4, "attempts": 88.0}]
@@ -205,7 +241,7 @@ def test_totals_are_whole_numbers_and_three_values_come_from_the_posterior() -> 
 
 def test_three_is_null_without_a_posterior_row() -> None:
     box = _box([_row("2010-11", 3, "C", 900.0, pts=(512.0, 900.0))])
-    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS))
+    file = ex.season_file("2010-11", box, pd.DataFrame(columns=_POSTERIOR_COLUMNS), _games_for(box))
     assert file["three"] == [None]
 
 
@@ -636,6 +672,23 @@ def test_team_with_most_minutes_is_the_player_team() -> None:
     assert 3 not in teams
 
 
+def test_games_count_rows_with_minutes_and_sum_a_traded_players_teams() -> None:
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE raw_leaguegamelog__p "
+        '(season VARCHAR, player_id BIGINT, team_id BIGINT, "min" BIGINT)'
+    )
+    con.execute(
+        "INSERT INTO raw_leaguegamelog__p VALUES "
+        "('2010-11', 1, 10, 30), ('2010-11', 1, 20, 12), ('2010-11', 1, 20, 0), "
+        "('2010-11', 2, 10, 0), ('2010-11', 2, 10, 20), ('2009-10', 2, 10, 20)"
+    )
+    games = ex.games_played(con, ["2010-11"])
+    counts = {int(r.player_id): int(r.games) for r in games.itertuples()}
+    assert counts == {1: 2, 2: 1}
+    assert set(games["season"]) == {"2010-11"}
+
+
 # ---------------------------------------------------------------- real data
 
 
@@ -730,6 +783,11 @@ def test_real_export_matches_the_source_files(tmp_path: Path) -> None:
                     assert got == pytest.approx(want, rel=1e-12)
     finally:
         con.close()
+
+    # Games and minutes of one season in the game logs: Curry 2023-24.
+    curry = json.loads((tmp_path / "eras" / "2023-24.json").read_text(encoding="utf-8"))
+    at = curry["ids"].index(201939)
+    assert (curry["games"][at], curry["gameMinutes"][at]) == (74, 2420)
 
     # Jordan 1995-96 points per 36 equals the regression example's source rate.
     example = pd.read_parquet(main / "outputs" / "era_regression" / "example.parquet")

@@ -44,6 +44,14 @@ test("the Era machine opens with its example and shows the numbers within 5 s, a
   expect(watch.problems()).toEqual([]);
 });
 
+test("the Era machine shows points per game at the player's real minutes", async ({ page }) => {
+  // Stephen Curry 2023-24 in the game logs: 74 games, 2,420 minutes, 1,956 points.
+  await page.goto("/eras/?p=201939&from=2023-24&to=1995-96");
+  await expect(page.getByText("Per game, at 32.7 minutes a game in both seasons", { exact: false })).toBeVisible();
+  await expect(page.getByRole("row", { name: /^Points/ }).getByText("26.4", { exact: true })).toBeVisible();
+  await expect(page.getByText(/per.?36/i)).toHaveCount(0);
+});
+
 test("system fit opens with its example and shows the numbers within 5 s, address bare", async ({
   page,
 }) => {

@@ -2,7 +2,14 @@
 
 import { RangeTable, type RangeRow } from "@/components/ui/RangeTable";
 import { percent, plain } from "@/components/ui/format";
-import { STAT_ROWS, rangeScale, rowMarks, statName } from "@/components/pages/eras/eraLogic";
+import {
+  RANGE_MINUTES_NOTE,
+  STAT_ROWS,
+  minutesNote,
+  rangeScale,
+  rowMarks,
+  statName,
+} from "@/components/pages/eras/eraLogic";
 import styles from "@/components/pages/eras/EraResult.module.css";
 import type { EraStat, TestResult } from "@/lib/data/types";
 import type { EraAnswer } from "@/lib/results/types";
@@ -72,10 +79,11 @@ export function EraResult({ answer, tests, caption }: EraResultProps) {
         range={{ domain: [0, 1], format: (x) => plain(x, 1), label: "Range" }}
       />
       <div className={styles.notes}>
+        <p>{minutesNote(answer.minutesPerGame)}</p>
         <p>
           Moved is the same season in another league. The range is for a real later season, so
           it also holds age and a bad or good year. That is why it often reaches further down for a
-          star.
+          star. {RANGE_MINUTES_NOTE}
         </p>
         <p>
           Each number is moved alone, so points need not match shots and free throws.

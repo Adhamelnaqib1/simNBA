@@ -2,6 +2,7 @@
  * Pure helpers for the Era machine and its season strip. No maths here: the numbers come from the
  * engine and the files, and this file only decides how they are laid out and worded.
  */
+import { plain } from "@/components/ui/format";
 import type { EraIndex, EraPlayer, EraStat, TestResult } from "@/lib/data/types";
 
 /** The stats in the order the table shows them. */
@@ -269,7 +270,7 @@ export function eraCaption(key: string, nameOf: (id: number) => string): string 
 
 /**
  * Says why 1979-80 is not in the list, when the list starts at 1980-81: that season has no pace
- * data, so the per-36 rates cannot be made for it. Empty for any other start.
+ * data, so its rates cannot be made. Empty for any other start.
  */
 export function seasonHelp(seasons: readonly string[]): string {
   if (seasons[0] !== "1980-81") return "";
@@ -295,7 +296,15 @@ export function marksFor(tests: readonly TestResult[], stat: EraStat | "fg3_pct"
 
 /** The 3-point rate is the model's estimate, evened out for few shots, never the recorded rate. */
 export const ESTIMATE_MARK = "Both are estimates, evened out for few shots";
-export const TOP_END_MARK = "The top end is above every regular player's rate that season";
+export const TOP_END_MARK = "The top end is above every regular player's rate per minute that season";
+
+/** The first note of the result: the numbers are per game, at the minutes the player played. */
+export function minutesNote(minutesPerGame: number): string {
+  return `Per game, at ${plain(minutesPerGame, 1)} minutes a game in both seasons: the real minutes of the season played.`;
+}
+
+/** The range is for a change of league and of years, not of minutes: the page says so. */
+export const RANGE_MINUTES_NOTE = "It does not cover a change in minutes.";
 
 /** The marks under a row's stat name, in the order the page shows them. */
 export function rowMarks(
@@ -324,6 +333,6 @@ export function headTitle(
 
 /** The line under the heading: which season moved to which league, or the plain rule before that. */
 export function headNote(from: string | null, to: string | null): string {
-  if (from === null || to === null) return "Per 36 minutes. The same season, moved to another year's league.";
-  return `The ${from} season, moved to the ${to} league. Per 36 minutes.`;
+  if (from === null || to === null) return "Per game. The same season, moved to another year's league.";
+  return `The ${from} season, moved to the ${to} league. Per game.`;
 }

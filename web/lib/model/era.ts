@@ -12,6 +12,8 @@ import type { EraAnswer, Estimate } from "@/lib/results/types";
 const MINUTES_UNIT = 1000;
 /** norm.ppf(0.975) as simnba.three_point._Z95 computes it. */
 const Z95 = 1.959963984540054;
+/** The minutes the model's rates are written per: a rate per 36 minutes. */
+const RATE_MINUTES = 36;
 /** Environment features in ERA_ENV order. */
 const ENV_COUNT = ERA_ENV.length;
 
@@ -133,6 +135,49 @@ export function translateSeason(
   const t = seasonIndex(index, target);
   const stats = ERA_STATS.map((stat) => statRow(row, k, stat, target, t, index));
   return [...stats, threeRow(row, k, s, t, index)];
+}
+
+/**
+ * The player's minutes per game in the season: the season minutes over the games with minutes.
+ * The rates of translateSeason are per 36 minutes; this is the minutes they are scaled to. Throws
+ * RangeError for a player the season file does not hold.
+ */
+export function seasonMinutesPerGame(row: EraSeason, playerId: number): number {
+  const k = row.ids.indexOf(playerId);
+  if (k < 0) throw new RangeError(`player ${playerId} is not in the ${row.season} season file`);
+  return atIndex(row.gameMinutes, k, "season minutes") / atIndex(row.games, k, "games");
+}
+
+/**
+ * The Era machine rows scaled from per 36 minutes to per game at `minutesPerGame`: each count
+ * stat's `then`, moved point and both ends are multiplied by minutesPerGame / 36. The 3-point
+ * percentage is kept as it is, and so is `aboveReal`, which was judged per 36 against the per-36
+ * maxima. Nulls stay null. Throws RangeError unless minutesPerGame is finite and above 0.
+ */
+export function scaleRowsToMinutes(
+  rows: EraAnswer["rows"],
+  minutesPerGame: number,
+): EraAnswer["rows"] {
+  if (!Number.isFinite(minutesPerGame) || minutesPerGame <= 0) {
+    throw new RangeError(`minutes per game must be a finite number above 0, got ${minutesPerGame}`);
+  }
+  // 36 is the unit the rates are written in, not a weight: a rate per 36 times minutes over 36.
+  const factor = minutesPerGame / RATE_MINUTES;
+  return rows.map((row) => {
+    if (row.stat === "fg3_pct") return row;
+    return {
+      ...row,
+      then: row.then === null ? null : row.then * factor,
+      translated:
+        row.translated === null
+          ? null
+          : {
+              point: row.translated.point * factor,
+              lo: row.translated.lo * factor,
+              hi: row.translated.hi * factor,
+            },
+    };
+  });
 }
 
 function statRow(

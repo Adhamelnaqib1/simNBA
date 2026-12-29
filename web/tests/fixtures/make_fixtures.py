@@ -351,10 +351,16 @@ def _era_season(rng: np.random.Generator, season: str, names: list[str]) -> Obj:
         attempts = int(rng.integers(20, 600))
         three.append({"median": median, "lo": round(median - 0.05, 4),
                       "hi": round(median + 0.05, 4), "attempts": attempts})  # fmt: skip
+    # Games come from the minutes, not from rng, so the numbers drawn after them do not move.
+    # Each player plays about 30 minutes a game; a player with few minutes still has one game.
+    games = [max(1, round(float(m) / 30.0)) for m in mins]
+    game_minutes = [round(float(m), 1) for m in mins]
     return {
         "season": season,
         "ids": list(ERA_IDS),
         "names": names,
+        "games": games,
+        "gameMinutes": game_minutes,
         "total": total,
         "minutes": minutes,
         "three": three,
@@ -443,7 +449,7 @@ def _meta() -> Obj:
     ]  # fmt: skip
     cov: Obj = {"what": "Team range", "held": 37, "n": 60, "coverage": 0.62, "nominal": 0.95}
     return {
-        "version": 4,
+        "version": 5,
         "latestSeason": SEASON,
         "ratings": {
             **prov,
